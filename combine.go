@@ -1,0 +1,468 @@
+package gotorch
+
+import "fmt"
+
+// Cat concatenates tensors along dim (aten::cat). All inputs must share rank
+// and every size except dim. Backward slices the gradient back per input.
+func Cat[T DType](tensors []*Tensor[T], dim int) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: cat of empty tensor list", ErrShapeMismatch)
+	}
+	rank := len(tensors[0].impl.sizes)
+	d := normDim(dim, rank)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: cat dim %d of rank %d", ErrDimInvalid, dim, rank)
+	}
+	outSizes := append([]int(nil), tensors[0].impl.sizes...)
+	outSizes[d] = 0
+	for _, t := range tensors {
+		if len(t.impl.sizes) != rank {
+			return nil, fmt.Errorf("%w: cat rank %d vs %d", ErrShapeMismatch, len(t.impl.sizes), rank)
+		}
+		for i := range rank {
+			if i != d && t.impl.sizes[i] != outSizes[i] {
+				return nil, fmt.Errorf("%w: cat sizes %v vs %v on dim %d", ErrShapeMismatch, t.impl.sizes, outSizes, i)
+			}
+		}
+		outSizes[d] += t.impl.sizes[d]
+	}
+	return record("Cat", tensors,
+		func() (*Tensor[T], error) {
+			out, err := Zeros[T](outSizes...)
+			if err != nil {
+				return nil, err
+			}
+			off := 0
+			for _, t := range tensors {
+				copyRegion(out, t, d, off)
+				off += t.impl.sizes[d]
+			}
+			return out, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			grads := make([]*Tensor[T], len(tensors))
+			off := 0
+			for i, t := range tensors {
+				grads[i] = sliceCopy(g, d, off, t.impl.sizes[d])
+				off += t.impl.sizes[d]
+			}
+			return grads, nil
+		})
+}
+
+// Stack concatenates tensors along a new dim (aten::stack); implemented as
+// Unsqueeze followed by Cat so backward is the existing squeeze-and-slice.
+func Stack[T DType](tensors []*Tensor[T], dim int) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: stack of empty tensor list", ErrShapeMismatch)
+	}
+	rank := len(tensors[0].impl.sizes)
+	d := dim
+	if d < 0 {
+		d += rank + 1
+	}
+	if d < 0 || d > rank {
+		return nil, fmt.Errorf("%w: stack dim %d of rank %d", ErrDimInvalid, dim, rank)
+	}
+	uns := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		if len(t.impl.sizes) != rank {
+			return nil, fmt.Errorf("%w: stack rank %d vs %d", ErrShapeMismatch, len(t.impl.sizes), rank)
+		}
+		u, err := t.Unsqueeze(d)
+		if err != nil {
+			return nil, err
+		}
+		uns[i] = u
+	}
+	return Cat(uns, d)
+}
+
+// Flatten merges dims startDim..endDim into one (aten::flatten.using_ints).
+// Backward is handled by the underlying Reshape.
+func (t *Tensor[T]) Flatten(startDim, endDim int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	s, e := normDim(startDim, n), normDim(endDim, n)
+	if s < 0 || e < 0 || s > e {
+		return nil, fmt.Errorf("%w: flatten dims %d..%d of rank %d", ErrDimInvalid, startDim, endDim, n)
+	}
+	sizes := append([]int(nil), t.impl.sizes[:s]...)
+	sizes = append(sizes, product(t.impl.sizes[s:e+1]))
+	sizes = append(sizes, t.impl.sizes[e+1:]...)
+	return t.Reshape(sizes...)
+}
+
+// Permute reorders dims as a zero-copy view (aten::permute). Backward applies
+// the inverse permutation to the gradient.
+func (t *Tensor[T]) Permute(dims ...int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	if len(dims) != n {
+		return nil, fmt.Errorf("%w: permute %d dims for rank %d", ErrDimInvalid, len(dims), n)
+	}
+	perm := make([]int, n)
+	seen := make([]bool, n)
+	for i, d := range dims {
+		j := normDim(d, n)
+		if j < 0 || seen[j] {
+			return nil, fmt.Errorf("%w: permute dims %v", ErrDimInvalid, dims)
+		}
+		seen[j] = true
+		perm[i] = j
+	}
+	return record("Permute", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return permuteView(t, perm), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			inv := make([]int, n)
+			for i, p := range perm {
+				inv[p] = i
+			}
+			return []*Tensor[T]{permuteView(g, inv)}, nil
+		})
+}
+
+// permuteView builds the view with sizes/strides reordered by perm.
+func permuteView[T DType](t *Tensor[T], perm []int) *Tensor[T] {
+	n := len(perm)
+	sizes := make([]int, n)
+	strides := make([]int, n)
+	for i, p := range perm {
+		sizes[i] = t.impl.sizes[p]
+		strides[i] = t.impl.strides[p]
+	}
+	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
+	_ = res.setSizesAndStrides(sizes, strides)
+	return &Tensor[T]{impl: res}
+}
+
+// Narrow returns a view of length elements starting at start along dim
+// (aten::narrow). A negative start counts from the end. Backward scatters the
+// gradient into a zero tensor at the same range.
+func (t *Tensor[T]) Narrow(dim, start, length int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: narrow dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	st := start
+	if st < 0 {
+		st += t.impl.sizes[d]
+	}
+	if st < 0 || length < 0 || st+length > t.impl.sizes[d] {
+		return nil, fmt.Errorf("%w: narrow [%d:%d] of size %d", ErrShapeMismatch, start, start+length, t.impl.sizes[d])
+	}
+	src := t.impl.sizes
+	return record("Narrow", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return narrowView(t, d, st, length), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			out, err := Zeros[T](src...)
+			if err != nil {
+				return nil, err
+			}
+			copyRegion(out, g, d, st)
+			return []*Tensor[T]{out}, nil
+		})
+}
+
+// narrowView builds a strided view of a dim range sharing storage.
+func narrowView[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
+	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset + start*t.impl.strides[dim]}
+	sizes := append([]int(nil), t.impl.sizes...)
+	sizes[dim] = length
+	_ = res.setSizesAndStrides(sizes, append([]int(nil), t.impl.strides...))
+	return &Tensor[T]{impl: res}
+}
+
+// sliceCopy returns a contiguous copy of a dim range of t (used by backward,
+// so it must not record a graph node).
+func sliceCopy[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
+	return &Tensor[T]{impl: narrowView(t, dim, start, length).cloneImpl()}
+}
+
+// copyRegion writes src into the given dim range of contiguous dst; every
+// other dim must already align.
+func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
+	n := len(src.impl.sizes)
+	idx := make([]int, n)
+	for v := range src.iterSeq() {
+		off := 0
+		mul := 1
+		for i := n - 1; i >= 0; i-- {
+			d := idx[i]
+			if i == dim {
+				d += start
+			}
+			off += d * mul
+			mul *= dst.impl.sizes[i]
+		}
+		dst.impl.data[off] = v
+		for i := n - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < src.impl.sizes[i] {
+				break
+			}
+			idx[i] = 0
+		}
+	}
+}
+
+// Split splits t along dim into contiguous chunks with the given sizes
+// (aten::split.sizes). The sizes must sum to the selected dim's size.
+func (t *Tensor[T]) Split(sizes []int, dim int) ([]*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: split dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	sum := 0
+	for _, s := range sizes {
+		if s < 0 {
+			return nil, fmt.Errorf("%w: split negative size %d", ErrShapeMismatch, s)
+		}
+		sum += s
+	}
+	if sum != t.impl.sizes[d] {
+		return nil, fmt.Errorf("%w: split sizes %v sum %d != %d", ErrShapeMismatch, sizes, sum, t.impl.sizes[d])
+	}
+	out := make([]*Tensor[T], len(sizes))
+	off := 0
+	for i, s := range sizes {
+		part, err := t.Narrow(d, off, s)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = part
+		off += s
+	}
+	return out, nil
+}
+
+// Repeat tiles t by the per-dim repeat counts (aten::repeat). Fewer repeats
+// than dims is an error; extra leading repeats treat those dims as size 1.
+// Backward sums the repeated blocks back onto the source shape.
+func (t *Tensor[T]) Repeat(repeats ...int) (*Tensor[T], error) {
+	rank := len(t.impl.sizes)
+	r := len(repeats)
+	if r < rank {
+		return nil, fmt.Errorf("%w: repeat %d dims for rank %d", ErrShapeMismatch, r, rank)
+	}
+	inSizes := make([]int, r)
+	for i := range r {
+		if j := i - (r - rank); j >= 0 {
+			inSizes[i] = t.impl.sizes[j]
+		} else {
+			inSizes[i] = 1
+		}
+	}
+	outSizes := make([]int, r)
+	for i := range r {
+		if repeats[i] < 0 {
+			return nil, fmt.Errorf("%w: repeat negative %d", ErrShapeMismatch, repeats[i])
+		}
+		outSizes[i] = inSizes[i] * repeats[i]
+	}
+	return record("Repeat", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return repeatCopy(t, outSizes), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gb, err := repeatBackward(g, t.impl.sizes, repeats, r-rank)
+			return []*Tensor[T]{gb}, err
+		})
+}
+
+// repeatCopy builds the tiled contiguous output.
+func repeatCopy[T DType](t *Tensor[T], outSizes []int) *Tensor[T] {
+	r := len(outSizes)
+	rank := len(t.impl.sizes)
+	data := make([]T, product(outSizes))
+	idx := make([]int, r)
+	for flat := range data {
+		off := t.impl.offset
+		for i := r - 1; i >= 0; i-- {
+			if j := i - (r - rank); j >= 0 {
+				off += (idx[i] % t.impl.sizes[j]) * t.impl.strides[j]
+			}
+		}
+		data[flat] = t.impl.data[off]
+		for i := r - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < outSizes[i] {
+				break
+			}
+			idx[i] = 0
+		}
+	}
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = res.impl.setSizesAndStrides(outSizes, nil)
+	return res
+}
+
+// repeatBackward sums g's repeated blocks back to the source (last rank
+// dims), ignoring the virtual leading repeat dims.
+func repeatBackward[T DType](g *Tensor[T], sizes, repeats []int, lead int) (*Tensor[T], error) {
+	r := len(repeats)
+	out, err := Zeros[T](sizes...)
+	if err != nil {
+		return nil, err
+	}
+	idx := make([]int, r)
+	for v := range g.iterSeq() {
+		off := 0
+		mul := 1
+		for i := r - 1; i >= lead; i-- {
+			j := i - lead
+			off += (idx[i] % sizes[j]) * mul
+			mul *= sizes[j]
+		}
+		out.impl.data[off] = arith[T]().add(out.impl.data[off], v)
+		for i := r - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < g.impl.sizes[i] {
+				break
+			}
+			idx[i] = 0
+		}
+	}
+	return out, nil
+}
+
+// Flip reverses the order along each dim (aten::flip). Backward is the same
+// flip applied to the gradient.
+func (t *Tensor[T]) Flip(dims ...int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	flip := make([]bool, n)
+	for _, d := range dims {
+		j := normDim(d, n)
+		if j < 0 {
+			return nil, fmt.Errorf("%w: flip dim %d of rank %d", ErrDimInvalid, d, n)
+		}
+		flip[j] = true
+	}
+	return record("Flip", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return flipCopy(t, flip), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{flipCopy(g, flip)}, nil
+		})
+}
+
+// flipCopy builds a contiguous flipped copy.
+func flipCopy[T DType](t *Tensor[T], flip []bool) *Tensor[T] {
+	n := len(t.impl.sizes)
+	data := make([]T, t.impl.numel)
+	idx := make([]int, n)
+	for v := range t.iterSeq() {
+		off := 0
+		mul := 1
+		for i := n - 1; i >= 0; i-- {
+			d := idx[i]
+			if flip[i] {
+				d = t.impl.sizes[i] - 1 - d
+			}
+			off += d * mul
+			mul *= t.impl.sizes[i]
+		}
+		data[off] = v
+		for i := n - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < t.impl.sizes[i] {
+				break
+			}
+			idx[i] = 0
+		}
+	}
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = res.impl.setSizesAndStrides(t.impl.sizes, nil)
+	return res
+}
+
+// Roll shifts elements along dims cyclically (aten::roll). With no dims it
+// rolls the flattened tensor by shifts[0]. Backward rolls by -shifts.
+func (t *Tensor[T]) Roll(shifts, dims []int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	if len(dims) == 0 {
+		if len(shifts) > 1 {
+			return nil, fmt.Errorf("%w: roll flat needs one shift", ErrShapeMismatch)
+		}
+		shift := 0
+		if len(shifts) == 1 {
+			shift = shifts[0]
+		}
+		return record("Roll", []*Tensor[T]{t},
+			func() (*Tensor[T], error) { return rollFlatCopy(t, shift), nil },
+			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+				return []*Tensor[T]{rollFlatCopy(g, -shift)}, nil
+			})
+	}
+	if len(shifts) != len(dims) {
+		return nil, fmt.Errorf("%w: roll %d shifts for %d dims", ErrShapeMismatch, len(shifts), len(dims))
+	}
+	per := make([]int, n)
+	for i, d := range dims {
+		j := normDim(d, n)
+		if j < 0 {
+			return nil, fmt.Errorf("%w: roll dim %d of rank %d", ErrDimInvalid, d, n)
+		}
+		if t.impl.sizes[j] > 0 {
+			per[j] += shifts[i] % t.impl.sizes[j]
+		}
+	}
+	return record("Roll", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return rollDimsCopy(t, per), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			neg := make([]int, n)
+			for i := range per {
+				neg[i] = -per[i]
+			}
+			return []*Tensor[T]{rollDimsCopy(g, neg)}, nil
+		})
+}
+
+// rollFlatCopy rolls the logical flattened order by shift.
+func rollFlatCopy[T DType](t *Tensor[T], shift int) *Tensor[T] {
+	n := t.impl.numel
+	data := make([]T, n)
+	if n == 0 {
+		return contigLike(t, data)
+	}
+	shift = ((shift % n) + n) % n
+	i := 0
+	for v := range t.iterSeq() {
+		data[(i+shift)%n] = v
+		i++
+	}
+	return contigLike(t, data)
+}
+
+// rollDimsCopy rolls each dim by its (already reduced) shift.
+func rollDimsCopy[T DType](t *Tensor[T], per []int) *Tensor[T] {
+	n := len(t.impl.sizes)
+	data := make([]T, t.impl.numel)
+	idx := make([]int, n)
+	for v := range t.iterSeq() {
+		off := 0
+		mul := 1
+		for i := n - 1; i >= 0; i-- {
+			s := t.impl.sizes[i]
+			d := idx[i]
+			if s > 0 {
+				d = ((d+per[i])%s + s) % s
+			}
+			off += d * mul
+			mul *= s
+		}
+		data[off] = v
+		for i := n - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < t.impl.sizes[i] {
+				break
+			}
+			idx[i] = 0
+		}
+	}
+	return contigLike(t, data)
+}
+
+// contigLike wraps data with t's sizes.
+func contigLike[T DType](t *Tensor[T], data []T) *Tensor[T] {
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = res.impl.setSizesAndStrides(t.impl.sizes, nil)
+	return res
+}
