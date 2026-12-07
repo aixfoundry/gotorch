@@ -103,10 +103,15 @@ func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 	if err != nil {
 		return nil, err
 	}
-	w := c.weight
+	return conv2dForward(x, c.weight, c.bias, outShape, c)
+}
+
+// conv2dForward is the Conv2d kernel shared with Conv1d (weight/bias are the
+// caller's registered parameters, so gradients land on them directly).
+func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) (*gotorch.Tensor[float32], error) {
 	inputs := []*gotorch.Tensor[float32]{x, w}
-	if c.bias != nil {
-		inputs = append(inputs, c.bias)
+	if b != nil {
+		inputs = append(inputs, b)
 	}
 	return gotorch.Custom("nn.Conv2d", inputs,
 		func() (*gotorch.Tensor[float32], error) {
@@ -125,8 +130,8 @@ func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 				if err != nil {
 					return err
 				}
-				if c.bias != nil {
-					b4, err := c.bias.View(1, c.OutChannels, 1, 1)
+				if b != nil {
+					b4, err := b.View(1, c.OutChannels, 1, 1)
 					if err != nil {
 						return err
 					}
@@ -161,7 +166,7 @@ func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 			gw := make([]float32, w.Numel())
 			gx := make([]float32, x.Numel())
 			var gb []float32
-			if c.bias != nil {
+			if b != nil {
 				gb = make([]float32, oc)
 			}
 			// scatter: each output element contributes to one weight row per
@@ -171,7 +176,7 @@ func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 					for j := range ow {
 						for ocI := range oc {
 							gv := gd[((nI*oc+ocI)*oh+i)*ow+j]
-							if c.bias != nil {
+							if gb != nil {
 								gb[ocI] += gv
 							}
 							if gv == 0 {

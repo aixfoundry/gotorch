@@ -173,7 +173,7 @@
 - [ ] `aten::conj_physical`
 - [ ] `aten::conj_physical.out`
 - [ ] `aten::conj_physical_`
-- [ ] `aten::constant_pad_nd`
+- [x] `aten::constant_pad_nd`
 - [ ] `aten::corrcoef`
 - [ ] `aten::cos`
 - [ ] `aten::cos.out`
@@ -804,7 +804,7 @@
 - [ ] `aten::batch_norm_stats`
 - [ ] `aten::batch_norm_update_stats`
 - [ ] `aten::bilinear`
-- [ ] `aten::conv1d`
+- [x] `aten::conv1d`
 - [ ] `aten::conv1d.padding`
 - [x] `aten::conv2d`
 - [ ] `aten::conv2d.padding`
@@ -814,7 +814,7 @@
 - [ ] `aten::conv_tbc`
 - [ ] `aten::conv_tbc_backward`
 - [ ] `aten::conv_transpose1d`
-- [ ] `aten::conv_transpose2d.input`
+- [x] `aten::conv_transpose2d.input`
 - [ ] `aten::conv_transpose3d.input`
 - [ ] `aten::convolution`
 - [ ] `aten::convolution_backward`
@@ -910,7 +910,7 @@
 - [ ] `aten::upsample_bicubic2d.vec`
 - [ ] `aten::upsample_bicubic2d_backward`
 - [ ] `aten::upsample_bicubic2d_backward.grad_input`
-- [ ] `aten::upsample_bilinear2d`
+- [x] `aten::upsample_bilinear2d`
 - [ ] `aten::upsample_bilinear2d.out`
 - [ ] `aten::upsample_bilinear2d.vec`
 - [ ] `aten::upsample_bilinear2d_backward`
@@ -925,7 +925,7 @@
 - [ ] `aten::upsample_nearest1d.vec`
 - [ ] `aten::upsample_nearest1d_backward`
 - [ ] `aten::upsample_nearest1d_backward.grad_input`
-- [ ] `aten::upsample_nearest2d`
+- [x] `aten::upsample_nearest2d`
 - [ ] `aten::upsample_nearest2d.out`
 - [ ] `aten::upsample_nearest2d.vec`
 - [ ] `aten::upsample_nearest2d_backward`
@@ -1001,7 +1001,7 @@
 - [x] `aten::repeat`
 - [ ] `aten::repeat_interleave.Tensor`
 - [ ] `aten::repeat_interleave.self_Tensor`
-- [ ] `aten::repeat_interleave.self_int`
+- [x] `aten::repeat_interleave.self_int`
 - [x] `aten::reshape`
 - [ ] `aten::reshape_as`
 - [ ] `aten::resize_`

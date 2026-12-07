@@ -55,6 +55,43 @@ func (r *ReLU6) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], e
 		})
 }
 
+// Tanh applies tanh(x) (root Tanh).
+type Tanh struct{ Module }
+
+// NewTanh builds the activation.
+func NewTanh() *Tanh { return &Tanh{} }
+
+// Forward computes tanh(x).
+func (a *Tanh) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return x.Tanh()
+}
+
+// GELU applies the exact (erf) GELU (root GELU).
+type GELU struct{ Module }
+
+// NewGELU builds the activation.
+func NewGELU() *GELU { return &GELU{} }
+
+// Forward computes 0.5·x·(1+erf(x/√2)).
+func (a *GELU) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return x.GELU()
+}
+
+// SiLU applies x·σ(x) as a Custom node (root Sigmoid supplies σ).
+type SiLU struct{ Module }
+
+// NewSiLU builds the activation.
+func NewSiLU() *SiLU { return &SiLU{} }
+
+// Forward computes x·σ(x); backward = g·σ(x)·(1+x·(1−σ(x))).
+func (a *SiLU) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	s, err := x.Sigmoid()
+	if err != nil {
+		return nil, err
+	}
+	return x.Mul(s)
+}
+
 // Sigmoid applies 1/(1+e^-x).
 type Sigmoid struct{ Module }
 

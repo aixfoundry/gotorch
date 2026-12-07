@@ -6,7 +6,7 @@
 ## nn.Module 类（163）
 
 - [ ] `AdaptiveAvgPool1d`
-- [ ] `AdaptiveAvgPool2d`
+- [x] `AdaptiveAvgPool2d`
 - [ ] `AdaptiveAvgPool3d`
 - [ ] `AdaptiveLogSoftmaxWithLoss`
 - [ ] `AdaptiveMaxPool1d`
@@ -14,12 +14,12 @@
 - [ ] `AdaptiveMaxPool3d`
 - [ ] `AlphaDropout`
 - [ ] `AvgPool1d`
-- [ ] `AvgPool2d`
+- [x] `AvgPool2d`
 - [ ] `AvgPool3d`
 - [ ] `BCELoss`
 - [ ] `BCEWithLogitsLoss`
 - [ ] `BatchNorm1d`
-- [ ] `BatchNorm2d`
+- [x] `BatchNorm2d`
 - [ ] `BatchNorm3d`
 - [ ] `Bilinear`
 - [ ] `CELU`
@@ -32,29 +32,29 @@
 - [ ] `ConstantPad2d`
 - [ ] `ConstantPad3d`
 - [ ] `Container`
-- [ ] `Conv1d`
-- [ ] `Conv2d`
+- [x] `Conv1d`
+- [x] `Conv2d`
 - [ ] `Conv3d`
 - [ ] `ConvTranspose1d`
-- [ ] `ConvTranspose2d`
+- [x] `ConvTranspose2d`
 - [ ] `ConvTranspose3d`
 - [ ] `CosineEmbeddingLoss`
 - [ ] `CosineSimilarity`
 - [ ] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
-- [ ] `Dropout`
+- [x] `Dropout`
 - [ ] `Dropout1d`
 - [ ] `Dropout2d`
 - [ ] `Dropout3d`
 - [ ] `ELU`
-- [ ] `Embedding`
+- [x] `Embedding`
 - [ ] `EmbeddingBag`
 - [ ] `FeatureAlphaDropout`
 - [ ] `Flatten`
 - [ ] `Fold`
 - [ ] `FractionalMaxPool2d`
 - [ ] `FractionalMaxPool3d`
-- [ ] `GELU`
+- [x] `GELU`
 - [ ] `GLU`
 - [ ] `GRU`
 - [ ] `GRUCell`
@@ -77,7 +77,7 @@
 - [ ] `LPPool3d`
 - [ ] `LSTM`
 - [ ] `LSTMCell`
-- [ ] `LayerNorm`
+- [x] `LayerNorm`
 - [ ] `LazyBatchNorm1d`
 - [ ] `LazyBatchNorm2d`
 - [ ] `LazyBatchNorm3d`
@@ -92,7 +92,7 @@
 - [ ] `LazyInstanceNorm3d`
 - [ ] `LazyLinear`
 - [ ] `LeakyReLU`
-- [ ] `Linear`
+- [x] `Linear`
 - [ ] `LinearCrossEntropyLoss`
 - [ ] `LocalResponseNorm`
 - [ ] `LogSigmoid`
@@ -100,7 +100,7 @@
 - [ ] `MSELoss`
 - [ ] `MarginRankingLoss`
 - [ ] `MaxPool1d`
-- [ ] `MaxPool2d`
+- [x] `MaxPool2d`
 - [ ] `MaxPool3d`
 - [ ] `MaxUnpool1d`
 - [ ] `MaxUnpool2d`
@@ -129,8 +129,8 @@
 - [ ] `RNNCell`
 - [ ] `RNNCellBase`
 - [ ] `RReLU`
-- [ ] `ReLU`
-- [ ] `ReLU6`
+- [x] `ReLU`
+- [x] `ReLU6`
 - [ ] `ReflectionPad1d`
 - [ ] `ReflectionPad2d`
 - [ ] `ReflectionPad3d`
@@ -138,9 +138,9 @@
 - [ ] `ReplicationPad2d`
 - [ ] `ReplicationPad3d`
 - [ ] `SELU`
-- [ ] `Sequential`
-- [ ] `SiLU`
-- [ ] `Sigmoid`
+- [x] `Sequential`
+- [x] `SiLU`
+- [x] `Sigmoid`
 - [ ] `SmoothL1Loss`
 - [ ] `SoftMarginLoss`
 - [ ] `Softmax`
@@ -150,7 +150,7 @@
 - [ ] `Softshrink`
 - [ ] `Softsign`
 - [ ] `SyncBatchNorm`
-- [ ] `Tanh`
+- [x] `Tanh`
 - [ ] `Tanhshrink`
 - [ ] `Threshold`
 - [ ] `Transformer`

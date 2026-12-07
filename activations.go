@@ -50,6 +50,29 @@ func geluGrad[T DType](v T) T {
 	})
 }
 
+// sigmoidStable computes 1/(1+e^-x) with the exp(-|x|) form: for x<0 the
+// direct exp(-x) overflows (aten::sigmoid uses the same saturation trick).
+func sigmoidStable(x float64) float64 {
+	if x >= 0 {
+		return 1 / (1 + math.Exp(-x))
+	}
+	e := math.Exp(x)
+	return e / (1 + e)
+}
+
+// Sigmoid returns 1/(1+e^-x) elementwise (aten::sigmoid). Backward:
+// grad·out·(1−out), evaluated on the saved output.
+func (t *Tensor[T]) Sigmoid() (*Tensor[T], error) {
+	return record("Sigmoid", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, sigmoidStable) }) },
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, out, func(gv, ov T) T {
+				return floatKernel2(gv, ov, func(gf, of float64) float64 { return gf * of * (1 - of) })
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
 // Rsqrt returns the reciprocal square root elementwise (aten::rsqrt).
 // Backward: -0.5*grad/x^(3/2) = -0.5*grad*out³.
 func (t *Tensor[T]) Rsqrt() (*Tensor[T], error) {
