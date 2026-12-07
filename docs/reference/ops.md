@@ -242,15 +242,15 @@
 - [ ] `aten::dsplit.array`
 - [ ] `aten::dsplit.int`
 - [x] `aten::einsum`
-- [ ] `aten::elu`
+- [x] `aten::elu`
 - [ ] `aten::elu.out`
 - [ ] `aten::elu_`
 - [ ] `aten::elu_backward`
 - [ ] `aten::elu_backward.grad_input`
-- [ ] `aten::erf`
+- [x] `aten::erf`
 - [ ] `aten::erf.out`
 - [ ] `aten::erf_`
-- [ ] `aten::erfc`
+- [x] `aten::erfc`
 - [ ] `aten::erfc.out`
 - [ ] `aten::erfc_`
 - [ ] `aten::erfinv`
@@ -371,11 +371,11 @@
 - [ ] `aten::hamming_window.periodic_alpha_beta`
 - [ ] `aten::hann_window`
 - [ ] `aten::hann_window.periodic`
-- [ ] `aten::hardswish`
+- [x] `aten::hardswish`
 - [ ] `aten::hardswish.out`
 - [ ] `aten::hardswish_`
 - [ ] `aten::hardswish_backward`
-- [ ] `aten::hardtanh`
+- [x] `aten::hardtanh`
 - [ ] `aten::hardtanh.out`
 - [ ] `aten::hardtanh_`
 - [ ] `aten::hardtanh_backward`
@@ -411,8 +411,8 @@
 - [ ] `aten::int_repr`
 - [ ] `aten::inverse`
 - [ ] `aten::inverse.out`
-- [ ] `aten::isfinite`
-- [ ] `aten::isnan`
+- [x] `aten::isfinite`
+- [x] `aten::isnan`
 - [ ] `aten::isneginf`
 - [ ] `aten::isneginf.out`
 - [ ] `aten::isposinf`
@@ -860,7 +860,7 @@
 - [ ] `aten::lstm.input`
 - [ ] `aten::lstm_cell`
 - [ ] `aten::lstm_mps_backward`
-- [ ] `aten::mish`
+- [x] `aten::mish`
 - [ ] `aten::mish.out`
 - [ ] `aten::mish_`
 - [ ] `aten::mish_backward`
@@ -887,7 +887,7 @@
 - [ ] `aten::sigmoid_`
 - [ ] `aten::sigmoid_backward`
 - [ ] `aten::sigmoid_backward.grad_input`
-- [ ] `aten::silu`
+- [x] `aten::silu`
 - [ ] `aten::silu.out`
 - [ ] `aten::silu_`
 - [ ] `aten::silu_backward`
@@ -902,6 +902,7 @@
 - [ ] `aten::softshrink.out`
 - [ ] `aten::softshrink_backward`
 - [ ] `aten::softshrink_backward.grad_input`
+- [x] `aten::softsign`
 - [x] `aten::unfold`
 - [ ] `aten::unfold_backward`
 - [ ] `aten::unfold_copy`
@@ -949,7 +950,7 @@
 - [ ] `aten::as_strided_`
 - [ ] `aten::as_strided_copy`
 - [ ] `aten::as_strided_scatter`
-- [ ] `aten::chunk`
+- [x] `aten::chunk`
 - [x] `aten::contiguous`
 - [x] `aten::diag`
 - [ ] `aten::diag.out`
@@ -1106,9 +1107,9 @@
 - [ ] `aten::all.dims`
 - [ ] `aten::all.dims_out`
 - [ ] `aten::all.out`
-- [ ] `aten::amax`
+- [x] `aten::amax`
 - [ ] `aten::amax.out`
-- [ ] `aten::amin`
+- [x] `aten::amin`
 - [ ] `aten::amin.out`
 - [ ] `aten::aminmax`
 - [ ] `aten::aminmax.out`
@@ -1176,7 +1177,7 @@
 - [x] `aten::mean.dim`
 - [ ] `aten::mean.dtype_out`
 - [ ] `aten::mean.out`
-- [ ] `aten::median`
+- [x] `aten::median`
 - [ ] `aten::median.dim`
 - [ ] `aten::median.dim_values`
 - [x] `aten::min`
@@ -1313,21 +1314,21 @@
 - [ ] `aten::is_set_to`
 - [ ] `aten::is_signed`
 - [ ] `aten::is_vulkan_available`
-- [ ] `aten::isclose`
+- [x] `aten::isclose`
 - [ ] `aten::isin.Scalar_Tensor`
 - [ ] `aten::isin.Scalar_Tensor_out`
 - [ ] `aten::isin.Tensor_Scalar`
 - [ ] `aten::isin.Tensor_Scalar_out`
 - [ ] `aten::isin.Tensor_Tensor`
 - [ ] `aten::isin.Tensor_Tensor_out`
-- [ ] `aten::isinf`
+- [x] `aten::isinf`
 - [ ] `aten::le.Scalar`
 - [ ] `aten::le.Scalar_out`
 - [x] `aten::le.Tensor`
 - [ ] `aten::le.Tensor_out`
 - [ ] `aten::le_.Scalar`
 - [ ] `aten::le_.Tensor`
-- [ ] `aten::leaky_relu`
+- [x] `aten::leaky_relu`
 - [ ] `aten::leaky_relu.out`
 - [ ] `aten::leaky_relu_`
 - [ ] `aten::leaky_relu_backward`
@@ -1462,7 +1463,7 @@
 - [ ] `aten::hstack.out`
 - [ ] `aten::imag`
 - [ ] `aten::item`
-- [ ] `aten::linspace`
+- [x] `aten::linspace`
 - [ ] `aten::linspace.Scalar_Tensor`
 - [ ] `aten::linspace.Scalar_Tensor_out`
 - [ ] `aten::linspace.Tensor_Scalar`
@@ -1470,7 +1471,7 @@
 - [ ] `aten::linspace.Tensor_Tensor`
 - [ ] `aten::linspace.Tensor_Tensor_out`
 - [ ] `aten::linspace.out`
-- [ ] `aten::logspace`
+- [x] `aten::logspace`
 - [ ] `aten::logspace.Scalar_Tensor`
 - [ ] `aten::logspace.Scalar_Tensor_out`
 - [ ] `aten::logspace.Tensor_Scalar`
@@ -1497,7 +1498,7 @@
 - [x] `aten::stack`
 - [ ] `aten::stack.out`
 - [ ] `aten::tensor_split.indices`
-- [ ] `aten::tensor_split.sections`
+- [x] `aten::tensor_split.sections`
 - [ ] `aten::tensor_split.tensor_indices_or_sections`
 - [ ] `aten::tensordot`
 - [ ] `aten::tensordot.out`
