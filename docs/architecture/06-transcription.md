@@ -44,6 +44,9 @@
 
 共性：除 torch.compile 外均有重引入条件；清单（ops.md/features.md）保留全部条目，便于追踪后续纳入。
 
-## 包布局（初版决策）
+## 包布局（已决策，P3 前执行）
 
-单包 `gotorch`，文件分层：`tensor*.go`、`ops_*.go`、`autograd*.go`、`nn_*.go`、`optim_*.go`；超过 ~5k 行或出现清晰边界再拆子包（`tensor`、`autograd`、`nn`、`optim`）。理由：单包 import 最简、跨层小类型不产生循环依赖压力；拆包时机写进代码注释。
+- 根包 `gotorch`：tensor + autograd 一体（建图包装直接读写 `tensorImpl` 私有字段，拆开即循环依赖；PyTorch 靠 Dispatcher 解耦，本转录砍掉了该层）。
+- 子包 `gotorch/nn`（P3）、`gotorch/optim`（P4）：单向依赖根包，对齐 PyTorch 的 `torch.nn`/`torch.optim` 导入结构。
+- 根包需为子包导出自定义建图入口（对应 `torch.autograd.Function` 模式），供 nn 的 conv/batchnorm 等复杂算子挂 backward。
+
