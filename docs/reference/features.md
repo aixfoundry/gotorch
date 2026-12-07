@@ -96,7 +96,7 @@
 - [ ] `LinearCrossEntropyLoss`
 - [ ] `LocalResponseNorm`
 - [ ] `LogSigmoid`
-- [ ] `LogSoftmax`
+- [x] `LogSoftmax`
 - [ ] `MSELoss`
 - [ ] `MarginRankingLoss`
 - [ ] `MaxPool1d`
@@ -112,7 +112,7 @@
 - [ ] `MultiLabelMarginLoss`
 - [ ] `MultiLabelSoftMarginLoss`
 - [ ] `MultiMarginLoss`
-- [ ] `MultiheadAttention`
+- [x] `MultiheadAttention`
 - [ ] `NLLLoss`
 - [ ] `NLLLoss2d`
 - [ ] `PReLU`
@@ -143,7 +143,7 @@
 - [x] `Sigmoid`
 - [ ] `SmoothL1Loss`
 - [ ] `SoftMarginLoss`
-- [ ] `Softmax`
+- [x] `Softmax`
 - [ ] `Softmax2d`
 - [ ] `Softmin`
 - [ ] `Softplus`
@@ -153,11 +153,11 @@
 - [x] `Tanh`
 - [ ] `Tanhshrink`
 - [ ] `Threshold`
-- [ ] `Transformer`
-- [ ] `TransformerDecoder`
-- [ ] `TransformerDecoderLayer`
-- [ ] `TransformerEncoder`
-- [ ] `TransformerEncoderLayer`
+- [x] `Transformer`
+- [x] `TransformerDecoder`
+- [x] `TransformerDecoderLayer`
+- [x] `TransformerEncoder`
+- [x] `TransformerEncoderLayer`
 - [ ] `TripletMarginLoss`
 - [ ] `TripletMarginWithDistanceLoss`
 - [x] `Unflatten`
