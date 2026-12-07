@@ -75,6 +75,11 @@ func (t *Tensor[T]) SetRequiresGrad(v bool) error {
 // PyTorch's grad_ before accumulation).
 func (t *Tensor[T]) Grad() *Tensor[T] { return t.impl.grad }
 
+// ZeroGrad resets the accumulated gradient to none (setToNone semantics:
+// PyTorch's grad_.set_to_none(True), the P3 default). Setting to zero
+// instead is not exposed yet.
+func (t *Tensor[T]) ZeroGrad() { t.impl.grad = nil }
+
 // requiresGradOf is the PyTorch criterion requires_grad = flag || grad_fn.
 func requiresGradOf[T DType](t *Tensor[T]) bool {
 	return t.impl.requiresGrad || t.impl.gradFn != nil
@@ -107,6 +112,16 @@ func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor
 	out.impl.gradFn = node
 	out.impl.requiresGrad = true
 	return out, nil
+}
+
+// Custom is the exported graph-building entry for ops defined outside this
+// package (the torch.autograd.Function pattern; P3 nn uses it for
+// log_softmax/batch_norm/conv2d kernels). Thin wrapper over record — the
+// semantics are identical: forward runs first, the node is attached only
+// when GradMode is on and some input requires grad, and backward receives
+// (grad, savedOutput) returning one gradient per input slot (nil drops it).
+func Custom[T DType](name string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
+	return record(name, inputs, forward, backward)
 }
 
 // anyRequiresGrad reports whether any input participates in the graph.

@@ -113,7 +113,7 @@
 - [ ] `aten::binary_cross_entropy.out`
 - [ ] `aten::binary_cross_entropy_backward`
 - [ ] `aten::binary_cross_entropy_backward.grad_input`
-- [ ] `aten::binary_cross_entropy_with_logits`
+- [x] `aten::binary_cross_entropy_with_logits`
 - [ ] `aten::binomial`
 - [ ] `aten::blackman_window`
 - [ ] `aten::blackman_window.periodic`
@@ -793,7 +793,7 @@
 - [ ] `aten::adaptive_max_pool3d.out`
 - [ ] `aten::adaptive_max_pool3d_backward`
 - [ ] `aten::adaptive_max_pool3d_backward.grad_input`
-- [ ] `aten::batch_norm`
+- [x] `aten::batch_norm`
 - [ ] `aten::batch_norm_backward`
 - [ ] `aten::batch_norm_backward_elemt`
 - [ ] `aten::batch_norm_backward_reduce`
@@ -806,7 +806,7 @@
 - [ ] `aten::bilinear`
 - [ ] `aten::conv1d`
 - [ ] `aten::conv1d.padding`
-- [ ] `aten::conv2d`
+- [x] `aten::conv2d`
 - [ ] `aten::conv2d.padding`
 - [ ] `aten::conv3d`
 - [ ] `aten::conv3d.padding`
@@ -854,7 +854,7 @@
 - [ ] `aten::linear`
 - [ ] `aten::linear.out`
 - [ ] `aten::linear_backward`
-- [ ] `aten::log_softmax.int`
+- [x] `aten::log_softmax.int`
 - [ ] `aten::log_softmax.int_out`
 - [ ] `aten::lstm.data`
 - [ ] `aten::lstm.input`
@@ -870,7 +870,7 @@
 - [ ] `aten::pixel_shuffle`
 - [ ] `aten::pixel_unshuffle`
 - [x] `aten::relu`
-- [ ] `aten::relu6`
+- [x] `aten::relu6`
 - [ ] `aten::relu6_`
 - [ ] `aten::relu_`
 - [ ] `aten::rnn_relu.data`
@@ -882,7 +882,7 @@
 - [ ] `aten::scaled_dot_product_attention`
 - [ ] `aten::selu`
 - [ ] `aten::selu_`
-- [ ] `aten::sigmoid`
+- [x] `aten::sigmoid`
 - [ ] `aten::sigmoid.out`
 - [ ] `aten::sigmoid_`
 - [ ] `aten::sigmoid_backward`
@@ -892,7 +892,7 @@
 - [ ] `aten::silu_`
 - [ ] `aten::silu_backward`
 - [ ] `aten::silu_backward.grad_input`
-- [ ] `aten::softmax.int`
+- [x] `aten::softmax.int`
 - [ ] `aten::softmax.int_out`
 - [ ] `aten::softplus`
 - [ ] `aten::softplus.out`
@@ -1722,7 +1722,7 @@
 ## 损失函数（51）
 
 - [ ] `aten::cosine_embedding_loss`
-- [ ] `aten::cross_entropy_loss`
+- [x] `aten::cross_entropy_loss`
 - [ ] `aten::ctc_loss.IntList`
 - [ ] `aten::ctc_loss.Tensor`
 - [ ] `aten::hinge_embedding_loss`
@@ -1731,11 +1731,11 @@
 - [ ] `aten::huber_loss_backward`
 - [ ] `aten::huber_loss_backward.out`
 - [ ] `aten::kl_div`
-- [ ] `aten::l1_loss`
+- [x] `aten::l1_loss`
 - [ ] `aten::margin_ranking_loss`
 - [ ] `aten::miopen_ctc_loss`
 - [ ] `aten::miopen_ctc_loss.Tensor`
-- [ ] `aten::mse_loss`
+- [x] `aten::mse_loss`
 - [ ] `aten::mse_loss.out`
 - [ ] `aten::mse_loss_backward`
 - [ ] `aten::mse_loss_backward.grad_input`
