@@ -9,7 +9,7 @@ import (
 // Conv1d: hand-checked small example + float32 central-difference FD (the
 // conv2d_test.go style, eps=1e-2 tol 5e-4).
 func TestConv1dHand(t *testing.T) {
-	c, err := NewConv1d(1, 1, 3, 1, 0, 1, false)
+	c, err := NewConv1d(1, 1, 3, 1, 0, 1, false, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestConv1dHand(t *testing.T) {
 // TestConv1dFD: full gx/gw/gb FD through Forward.
 func TestConv1dFD(t *testing.T) {
 	SetSeed(7)
-	c, _ := NewConv1d(2, 3, 3, 2, 1, 1, true)
+	c, _ := NewConv1d(2, 3, 3, 2, 1, 1, true, 1)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25,
 		-0.75, -2, 1, 0.5, 0.3,
@@ -162,7 +162,7 @@ func TestConvTranspose2dFD(t *testing.T) {
 // adjoint identity holds when convT carries conv's relaid-out weights.
 func TestConvTransposeCompanion(t *testing.T) {
 	SetSeed(3)
-	conv, _ := NewConv2d(2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, false)
+	conv, _ := NewConv2d(2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
 	tr, _ := NewConvTranspose2d(3, 2, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, false)
 	x, err := gotorch.New([]float32{
 		0.5, -1, 2, 1.5,
@@ -194,7 +194,7 @@ func TestConvTransposeCompanion(t *testing.T) {
 	// adjointness: ⟨conv(x), y⟩ == ⟨x, convT(y)⟩ for the transposed-weight
 	// pair (minimal 1×1-kernel case; the 2×2 stride-2 backward is FD-checked
 	// in TestConvTranspose2dFD)
-	conv1, _ := NewConv2d(2, 1, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false)
+	conv1, _ := NewConv2d(2, 1, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
 	tr1, _ := NewConvTranspose2d(1, 2, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, false)
 	tr1.weight.Data()[0], tr1.weight.Data()[1] = conv1.weight.Data()[0], conv1.weight.Data()[1]
 	x1, _ := gotorch.New([]float32{1, 2, 3, 4, 5, 6, 7, 8}, 1, 2, 2, 2)

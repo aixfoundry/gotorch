@@ -9,11 +9,12 @@ import (
 
 // Conv1d reuses the Conv2d im2col pipeline with H=1: unsqueeze the [N,C,L]
 // input to [N,C,1,L], run the 2-D kernel [1,kW], squeeze back
-// (torch/nn/modules/conv.py Conv1d). Weight [outC, inC, kW]; init matches
-// Conv2d (kaiming_uniform_ a=√5, bias U(±1/√fan_in)).
+// (torch/nn/modules/conv.py Conv1d). Weight [outC, inC/groups, kW]; init
+// matches Conv2d (kaiming_uniform_ a=√5, bias U(±1/√fan_in)).
 type Conv1d struct {
 	Module
 	InChannels, OutChannels int
+	Groups                  int
 	KernelSize              int
 	Stride                  int
 	Padding                 int
@@ -24,12 +25,15 @@ type Conv1d struct {
 }
 
 // NewConv1d builds a C_in→C_out temporal conv.
-func NewConv1d(inChannels, outChannels, kernel, stride, padding, dilation int, bias bool) (*Conv1d, error) {
+func NewConv1d(inChannels, outChannels, kernel, stride, padding, dilation int, bias bool, groups int) (*Conv1d, error) {
+	if err := validateGroups("conv1d", groups, inChannels, outChannels); err != nil {
+		return nil, err
+	}
 	c := &Conv1d{
-		InChannels: inChannels, OutChannels: outChannels,
+		InChannels: inChannels, OutChannels: outChannels, Groups: groups,
 		KernelSize: kernel, Stride: stride, Padding: padding, Dilation: dilation,
 	}
-	w, err := gotorch.New(make([]float32, outChannels*inChannels*kernel), outChannels, inChannels, kernel)
+	w, err := gotorch.New(make([]float32, outChannels*(inChannels/groups)*kernel), outChannels, inChannels/groups, kernel)
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv1d weight: %w", err)
 	}
@@ -44,7 +48,7 @@ func NewConv1d(inChannels, outChannels, kernel, stride, padding, dilation int, b
 		return nil, err
 	}
 	if bias {
-		fanIn := inChannels * kernel
+		fanIn := (inChannels / groups) * kernel
 		b, err := gotorch.New(make([]float32, outChannels), outChannels)
 		if err != nil {
 			return nil, fmt.Errorf("nn: conv1d bias: %w", err)
@@ -86,7 +90,7 @@ func (c *Conv1d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 		return nil, err
 	}
 	geometry := &Conv2d{
-		InChannels: c.InChannels, OutChannels: c.OutChannels,
+		InChannels: c.InChannels, OutChannels: c.OutChannels, Groups: c.Groups,
 		KernelSize: [2]int{1, c.KernelSize}, Stride: [2]int{1, c.Stride},
 		Padding: [2]int{0, c.Padding}, Dilation: [2]int{1, c.Dilation},
 	}

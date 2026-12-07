@@ -8,13 +8,15 @@ import (
 )
 
 // Conv2d is the P3 im2col+matmul transcription of torch/nn/modules/conv.py:
-// weight [outC, inC/groups, kH, kW], stride/dilation/zero-padding, groups=1
-// (groups>1 deferred to P5 per docs/architecture/04-nn.md). One Custom node
-// computes gx/gw for x and weight; bias joins the graph through the plain
+// weight [outC, inC/groups, kH, kW], stride/dilation/zero-padding. One Custom
+// node computes gx/gw for x and weight; bias joins the graph through the plain
 // broadcast Add afterwards, so its gradient uses the root AccumulateGrad.
+// groups>1 splits channels into groups: per-group im2col+MatMul on the
+// inC/groups-channel slice, outputs concatenated along the channel dim.
 type Conv2d struct {
 	Module
 	InChannels, OutChannels int
+	Groups                  int
 	KernelSize              [2]int // [kH, kW]
 	Stride                  [2]int
 	Padding                 [2]int
@@ -24,16 +26,30 @@ type Conv2d struct {
 	bias   *gotorch.Tensor[float32]
 }
 
+// validateGroups enforces torch's groups constraint: 0 < groups, and groups
+// must divide both in and out channels.
+func validateGroups(kind string, groups, inC, outC int) error {
+	if groups <= 0 || inC%groups != 0 || outC%groups != 0 {
+		return fmt.Errorf("nn: %s groups %d must divide in=%d and out=%d", kind, groups, inC, outC)
+	}
+	return nil
+}
+
 // NewConv2d builds a C_in→C_out conv (square or per-dim kernel/stride/
 // padding/dilation; padding is zero-padded). Init matches PyTorch
-// reset_parameters: kaiming_uniform_(weight, a=√5), bias U(±1/√fan_in).
-func NewConv2d(inChannels, outChannels int, kernel, stride, padding, dilation [2]int, bias bool) (*Conv2d, error) {
+// reset_parameters: kaiming_uniform_(weight, a=√5), bias U(±1/√fan_in),
+// fan_in counted on inC/groups.
+func NewConv2d(inChannels, outChannels int, kernel, stride, padding, dilation [2]int, bias bool, groups int) (*Conv2d, error) {
+	if err := validateGroups("conv2d", groups, inChannels, outChannels); err != nil {
+		return nil, err
+	}
+	icg := inChannels / groups
 	c := &Conv2d{
-		InChannels: inChannels, OutChannels: outChannels,
+		InChannels: inChannels, OutChannels: outChannels, Groups: groups,
 		KernelSize: kernel, Stride: stride, Padding: padding, Dilation: dilation,
 	}
-	wd := make([]float32, outChannels*inChannels*kernel[0]*kernel[1])
-	w, err := gotorch.New(wd, outChannels, inChannels, kernel[0], kernel[1])
+	wd := make([]float32, outChannels*icg*kernel[0]*kernel[1])
+	w, err := gotorch.New(wd, outChannels, icg, kernel[0], kernel[1])
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv2d weight: %w", err)
 	}
@@ -48,7 +64,7 @@ func NewConv2d(inChannels, outChannels int, kernel, stride, padding, dilation [2
 		return nil, err
 	}
 	if bias {
-		fanIn := inChannels * kernel[0] * kernel[1]
+		fanIn := icg * kernel[0] * kernel[1]
 		bd := make([]float32, outChannels)
 		b, err := gotorch.New(bd, outChannels)
 		if err != nil {
@@ -108,6 +124,10 @@ func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 
 // conv2dForward is the Conv2d kernel shared with Conv1d (weight/bias are the
 // caller's registered parameters, so gradients land on them directly).
+// groups>1 is a channel-grouped loop (torch conv2d_call: conv(inC/groups →
+// outC/groups) per group, concatenated along channels). Both directions
+// reuse the groups=1 kernels — im2col/convWeightGrad/convGradInput from
+// conv_fast.go — on per-group channel slices.
 func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) (*gotorch.Tensor[float32], error) {
 	inputs := []*gotorch.Tensor[float32]{x, w}
 	if b != nil {
@@ -116,59 +136,131 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 	return gotorch.Custom("nn.Conv2d", inputs,
 		func() (*gotorch.Tensor[float32], error) {
 			var out *gotorch.Tensor[float32]
-			err := gotorch.NoGrad(func() error {
-				cols := im2col(x, c)
-				wm, err := w.View(c.OutChannels, c.InChannels*c.KernelSize[0]*c.KernelSize[1])
-				if err != nil {
-					return err
-				}
-				mm, err := gotorch.MatMul(wm, cols)
-				if err != nil {
-					return err
-				}
-				out, err = mm.View(outShape...)
-				if err != nil {
-					return err
-				}
-				if b != nil {
-					b4, err := b.View(1, c.OutChannels, 1, 1)
+			if err := gotorch.NoGrad(func() error {
+				g := c.Groups
+				icg, ocg := c.InChannels/g, c.OutChannels/g
+				oc := c.OutChannels
+				xs := x.Shape()
+				n, inH, inW := xs[0], xs[2], xs[3]
+				oh, ow := outShape[2], outShape[3]
+				pp := oh * ow
+				kk := c.KernelSize[0] * c.KernelSize[1]
+				wd := w.Data()
+				// out flat [n, oc, oh·ow] (the graph contract; interleave
+				// MatMul's [ocg, n·pp] blocks back to n-major below).
+				full := make([]float32, n*oc*pp)
+				for gi := range g {
+					// x group slice [n, icg, inH, inW] contiguous
+					xg := make([]float32, n*icg*inH*inW)
+					for nI := range n {
+						for icI := range icg {
+							src := x.Data()[(nI*c.InChannels+gi*icg+icI)*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inH*inW]
+							copy(xg[(nI*icg+icI)*inH*inW:(nI*icg+icI+1)*inH*inW], src)
+						}
+					}
+					xc, err := gotorch.New(xg, n, icg, inH, inW)
 					if err != nil {
 						return err
 					}
-					// plain broadcast add (no recording: Custom owns the node)
-					od, bd := out.Data(), b4.Data()
-					od2 := make([]float32, len(od))
-					for n := range od2 {
-						ch := (n / (outShape[2] * outShape[3])) % outShape[1]
-						od2[n] = od[n] + bd[ch]
+					wg := make([]float32, ocg*icg*kk)
+					copy(wg, wd[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk])
+					wm, err := gotorch.New(wg, ocg, icg*kk)
+					if err != nil {
+						return err
 					}
-					out, err = gotorch.New(od2, outShape...)
-					return err
+					mm, err := gotorch.MatMul(wm, im2col(xc, c))
+					if err != nil {
+						return err
+					}
+					// mm rows [ocg, n·pp] → full [n, oc, pp]
+					md := mm.Data()
+					for o := range ocg {
+						src := md[o*n*pp : (o+1)*n*pp]
+						for nI := range n {
+							copy(full[(nI*oc+ocg*gi+o)*pp:(nI*oc+ocg*gi+o+1)*pp], src[nI*pp:(nI+1)*pp])
+						}
+					}
 				}
-				return nil
-			})
-			return out, err
+				if b != nil {
+					bd := b.Data()
+					for nI := range n {
+						for ocI := range oc {
+							dst := full[(nI*oc+ocI)*pp : (nI*oc+ocI+1)*pp]
+							for p := range dst {
+								dst[p] += bd[ocI]
+							}
+						}
+					}
+				}
+				o, nerr := gotorch.New(full, outShape...)
+				out = o
+				return nerr
+			}); err != nil {
+				return nil, err
+			}
+			return out, nil
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
 			gs := g.Shape()
 			n, oh, ow := gs[0], gs[2], gs[3]
 			gd := g.Data()
 			xs := x.Shape()
-			// gw = Σ g @ xcolᵀ, gx = masked-gather GEMM (conv_fast.go):
-			// both contract k² into contiguous-row dot products / axpys.
-			gwt, err := gotorch.New(convWeightGrad(gd, x, c), w.Shape()...)
+			inH, inW := xs[2], xs[3]
+			grps := c.Groups
+			icg, ocg := c.InChannels/grps, c.OutChannels/grps
+			oc := c.OutChannels
+			pp := oh * ow
+			kk := c.KernelSize[0] * c.KernelSize[1]
+			// per-group geometry (icg→ocg) for the shared kernels
+			geo := &Conv2d{InChannels: icg, OutChannels: ocg, Groups: 1,
+				KernelSize: c.KernelSize, Stride: c.Stride,
+				Padding: c.Padding, Dilation: c.Dilation}
+			gw := make([]float32, w.Numel())
+			gx := make([]float32, x.Numel())
+			wd := w.Data()
+			for gi := range grps {
+				xg := make([]float32, n*icg*inH*inW)
+				for nI := range n {
+					for icI := range icg {
+						src := x.Data()[(nI*c.InChannels+gi*icg+icI)*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inH*inW]
+						copy(xg[(nI*icg+icI)*inH*inW:(nI*icg+icI+1)*inH*inW], src)
+					}
+				}
+				wg := make([]float32, ocg*icg*kk)
+				copy(wg, wd[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk])
+				gg := make([]float32, n*ocg*pp)
+				for nI := range n {
+					for o := range ocg {
+						src := gd[(nI*oc+ocg*gi+o)*pp : (nI*oc+ocg*gi+o+1)*pp]
+						copy(gg[(nI*ocg+o)*pp:(nI*ocg+o+1)*pp], src)
+					}
+				}
+				xc, err := gotorch.New(xg, n, icg, inH, inW)
+				if err != nil {
+					return nil, err
+				}
+				// gw group slice [ocg, icg, kk] → w layout [oc, icg', kk]
+				copy(gw[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk], convWeightGrad(gg, xc, geo))
+				// gx group slice [n, icg, inH, inW] → scatter to channels
+				gxg := convGradInput(wg, gg, n, icg, ocg, inH, inW, oh, ow,
+					c.KernelSize[0], c.KernelSize[1], c.Stride[0], c.Stride[1],
+					c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1])
+				for nI := range n {
+					for icI := range icg {
+						dst := gx[(nI*c.InChannels+gi*icg+icI)*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inH*inW]
+						copy(dst, gxg[(nI*icg+icI)*inH*inW:(nI*icg+icI+1)*inH*inW])
+					}
+				}
+			}
+			gwt, err := gotorch.New(gw, w.Shape()...)
 			if err != nil {
 				return nil, err
 			}
-			gxt, err := gotorch.New(convGradInput(w.Data(), gd, n, c.InChannels, c.OutChannels,
-				xs[2], xs[3], oh, ow, c.KernelSize[0], c.KernelSize[1],
-				c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1],
-				c.Dilation[0], c.Dilation[1]), xs...)
+			gxt, err := gotorch.New(gx, xs...)
 			if err != nil {
 				return nil, err
 			}
 			var gb []float32
-			oc := gs[1]
 			if b != nil {
 				gb = make([]float32, oc)
 				for nI := range n {
