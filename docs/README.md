@@ -1,7 +1,16 @@
 # 文档
 
-设计与使用文档目录（规划中）：
+## 架构（PyTorch 转录基线）
 
-- 架构设计：Tensor 布局、Autograd 计算图、NN 模块体系
-- 内核与 SIMD：纯 Go 回退路径与 `GOEXPERIMENT=simd` 快路径
-- 与 PyTorch 的对照表
+调查自本地 PyTorch 源码快照，为纯 Go 转录提供依据，见 [architecture/](architecture/)：
+
+1. [总览](architecture/00-overview.md)——分层、调用路径、总体简化
+2. [张量核心](architecture/01-tensor.md)——Storage/TensorImpl/strides/广播
+3. [分发器](architecture/02-dispatcher.md)——DispatchKey 机制与砍除方案
+4. [自动求导](architecture/03-autograd.md)——计算图/引擎/梯度公式
+5. [NN 模块](architecture/04-nn.md)——Module 体系/典型模块/初始化/损失
+6. [优化器](architecture/05-optim.md)——param_groups/SGD/Adam 公式
+7. [转录映射与路线图](architecture/06-transcription.md)——概念映射总表、P1-P5 阶段
+
+规划中的其他文档：使用教程、op 支持清单、与 PyTorch 数值对照报告。
+

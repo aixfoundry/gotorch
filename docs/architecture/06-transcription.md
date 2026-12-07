@@ -1,0 +1,35 @@
+# 转录映射与路线图
+
+## 概念映射总表
+
+| PyTorch | gotorch | 处理 |
+|---|---|---|
+| `at::Tensor` / TensorImpl / Storage | `Tensor[T]` 句柄 + 共享 `tensorImpl[T]` | GC 替代引用计数；view=共享 data 切片 |
+| ScalarType（48 值） | 编译期 `DType` 泛型约束 | 首版 float32/64、int64、bool；枚举仅在序列化时引入 |
+| DispatchKeySet / Dispatcher | `map[opName]kernel` + `GradMode` | 全砍多后端机制（02 分册） |
+| native_functions.yaml（2599 ops） | 手写 ~30 个核心 op（`op`/`op.out`/`op_` 三分法） | 无 codegen |
+| VariableType 自动建图 | kernel 外层统一建图包装（03 分册） | 手写同骨架 |
+| derivatives.yaml | 手写 backward 的对照表 | 不生成代码 |
+| Node / Edge / GraphTask / 引擎 | Node/Edge struct + 单线程就绪队列 | 依赖计数 + 梯度聚合，CPU 本就单线程 |
+| SavedVariable + 版本计数 | 存 `*Tensor` + `Version int` | view+inplace+grad 组合初版不支持 |
+| `nn.Module` 三字典 | struct 组合 + 显式 Register | `iter.Seq2` 遍历（04 分册） |
+| optimizer state dict | 每优化器具名 state struct | Python 动态性静态化（05 分册） |
+| TensorIterator 广播循环 | 输出索引→输入偏移反算循环 | stride=0 天然兼容 |
+
+## 路线图
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| **P1 张量核心** | `Tensor[T]`、view/reshape/transpose、广播、contiguous、点位算子（add/mul/exp/relu…）、matmul、reductions（sum/mean/max） | 数值对照 PyTorch；基准测试（AGENTS.md 要求） |
+| **P2 自动求导** | Node/Edge/引擎/建图包装、核心 op backward 集、AccumulateGrad、no_grad | 与 PyTorch autograd 逐 op 数值对齐（容差写在用例里） |
+| **P3 NN** | Module 基类、init、Linear/Dropout/BatchNorm2d/Conv2d、损失函数（mse/cross_entropy/bce/l1） | 小型 MLP/CNN 在固定种子下与 PyTorch 前向+梯度一致 |
+| **P4 优化器** | SGD（momentum/nesterov/dampening/wd）、Adam/AdamW（bias correction、amsgrad） | 收敛曲线对照 PyTorch 同种子结果 |
+| **P5 增强** | `GOEXPERIMENT=simd` 快路径（matmul/点位）、ChannelsLast、state_dict 序列化、更多 op | SIMD 与纯 Go 路径数值一致（AGENTS.md） |
+
+## 明确不做（初版）
+
+分布式（c10d）、CUDA/多设备、JIT/TorchScript、functorch/vmap、autocast、量化、forward-AD/高阶导、前向钩子、lr_scheduler、代码生成体系。需要时按 02/03 分册的「重引入条件」逐项评估。
+
+## 包布局（初版决策）
+
+单包 `gotorch`，文件分层：`tensor*.go`、`ops_*.go`、`autograd*.go`、`nn_*.go`、`optim_*.go`；超过 ~5k 行或出现清晰边界再拆子包（`tensor`、`autograd`、`nn`、`optim`）。理由：单包 import 最简、跨层小类型不产生循环依赖压力；拆包时机写进代码注释。
