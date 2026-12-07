@@ -1,0 +1,127 @@
+package optim
+
+import "github.com/aixfoundry/gotorch"
+
+// sgdState is the per-param SGD state (sgd.py state["momentum_buffer"]).
+type sgdState struct {
+	MomentumBuffer *gotorch.Tensor[float32]
+}
+
+// SGD is stochastic gradient descent with optional momentum, transcribed from
+// torch/optim/sgd.py (single-tensor path, _single_tensor_sgd).
+type SGD struct {
+	Groups []ParamGroup
+	State  map[*gotorch.Tensor[float32]]sgdState
+}
+
+// NewSGD wraps params into one group, overriding the sgd.py defaults with opts.
+// It panics on invalid hyperparameters, mirroring PyTorch's ValueError.
+func NewSGD(params []*gotorch.Tensor[float32], opts ...GroupOption) *SGD {
+	return NewSGDGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+}
+
+// NewSGDGroups builds SGD over several groups with distinct hyperparameters.
+// An explicit field on defaults replaces the sgd.py value; each group then
+// inherits whatever it leaves unset.
+func NewSGDGroups(defaults ParamGroup, groups []ParamGroup) *SGD {
+	base := sgdDefaults().overlay(defaults)
+	o := &SGD{State: map[*gotorch.Tensor[float32]]sgdState{}}
+	for _, g := range groups {
+		rg := base.overlay(g)
+		rg.Params = g.Params
+		checkRate("learning rate", rg.LR)
+		checkRate("momentum value", rg.Momentum)
+		checkRate("weight_decay value", rg.WeightDecay)
+		checkRate("dampening value", rg.Dampening)
+		if rg.Dampening > 1 {
+			panic("optim: dampening must be in [0, 1]")
+		}
+		// sgd.py:66-67: Nesterov needs momentum and zero dampening, otherwise
+		// the update silently differs from the documented algorithm.
+		if rg.Nesterov && (rg.Momentum <= 0 || rg.Dampening != 0) {
+			panic("optim: Nesterov momentum requires a momentum and zero dampening")
+		}
+		o.Groups = append(o.Groups, rg)
+	}
+	checkGroups(o.Groups)
+	return o
+}
+
+// sgdDefaults returns the sgd.py constructor defaults (sgd.py:55-65).
+func sgdDefaults() ParamGroup { return ParamGroup{LR: 1e-3} }
+
+// Step performs one update per param and returns the closure's loss. closure
+// re-evaluates the model before the step (sgd.py:116-119) and may be nil.
+func (o *SGD) Step(closure func() float64) float64 {
+	var loss float64
+	if closure != nil {
+		loss = closure()
+	}
+	for _, g := range o.Groups {
+		for _, p := range g.Params {
+			o.stepParam(p, g)
+		}
+	}
+	return loss
+}
+
+// ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
+func (o *SGD) ZeroGrad() { zeroGrad(o.Groups) }
+
+// stepParam applies one _single_tensor_sgd update to p. Params without a grad
+// are skipped (p.grad is None filters them out, sgd.py:91).
+func (o *SGD) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	param := p.Data()
+	n := len(param)
+	// g_t = grad, then maximize (sgd.py:346) and weight decay (sgd.py:348-357).
+	// Copied so the stored .grad is left untouched.
+	gr := make([]float32, n)
+	copy(gr, grad.Data())
+	if g.Maximize {
+		for i := range gr {
+			gr[i] = -gr[i]
+		}
+	}
+	if g.WeightDecay != 0 {
+		wd := float32(g.WeightDecay)
+		for i := range gr {
+			gr[i] += wd * param[i]
+		}
+	}
+	if g.Momentum != 0 {
+		st := o.State[p]
+		if st.MomentumBuffer == nil {
+			// Lazy first step: the buffer starts as g_t and is not dampened
+			// (sgd.py:362-364).
+			buf := make([]float32, n)
+			copy(buf, gr)
+			st.MomentumBuffer = mustTensor(buf, p.Shape())
+		} else {
+			// buf = momentum*buf + (1-dampening)*g_t (sgd.py:366).
+			buf := st.MomentumBuffer.Data()
+			m := float32(g.Momentum)
+			inv := float32(1 - g.Dampening)
+			for i := range buf {
+				buf[i] = buf[i]*m + gr[i]*inv
+			}
+		}
+		o.State[p] = st
+		buf := st.MomentumBuffer.Data()
+		if g.Nesterov {
+			m := float32(g.Momentum)
+			for i := range gr {
+				gr[i] += m * buf[i] // g_t + momentum*buf (sgd.py:369)
+			}
+		} else {
+			copy(gr, buf) // without Nesterov the buffer is the update (sgd.py:371)
+		}
+	}
+	lr := float32(g.LR)
+	for i := range param {
+		param[i] -= lr * gr[i] // p -= lr*g_t (sgd.py:381)
+	}
+}
