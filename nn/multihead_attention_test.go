@@ -362,7 +362,7 @@ func TestMHAFD(t *testing.T) {
 func TestTransformerEncoderLayerFD(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 5, 2, 3
 	SetSeed(42)
-	l, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu")
+	l, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestTransformerEncoderLayerFD(t *testing.T) {
 func TestTransformerDecoderLayerFD(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 5, 2, 3, 2
 	SetSeed(43)
-	l, err := NewTransformerDecoderLayer(D, H, FF, 0.1, "gelu")
+	l, err := NewTransformerDecoderLayer(D, H, FF, 0.1, "gelu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestTransformerDecoderLayerFD(t *testing.T) {
 func TestTransformerStacks(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 6, 2, 3, 2
 	SetSeed(44)
-	enc, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu")
+	enc, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestTransformerStacks(t *testing.T) {
 		}
 	}
 
-	dec, err := NewTransformerDecoderLayer(D, H, FF, 0.1, "relu")
+	dec, err := NewTransformerDecoderLayer(D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestTransformerStacks(t *testing.T) {
 	}
 
 	// full model: causal tgt_mask, gradient reaches every parameter.
-	tf, err := NewTransformer(D, H, 2, 2, FF)
+	tf, err := NewTransformer(D, H, 2, 2, FF, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,7 @@ func TestTransformerScopeChecks(t *testing.T) {
 	if _, err := NewMultiheadAttention(0, 1, 0, true); err == nil {
 		t.Fatal("embed_dim=0 accepted")
 	}
-	if _, err := NewTransformerEncoderLayer(4, 2, 8, 0.1, "swish"); err == nil {
+	if _, err := NewTransformerEncoderLayer(4, 2, 8, 0.1, "swish", false, false); err == nil {
 		t.Fatal("unknown activation accepted")
 	}
 	if _, err := NewTransformerEncoder(nil, 0); err == nil {
