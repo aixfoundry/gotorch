@@ -221,7 +221,7 @@ func runBackward(t *testing.T, out *gotorch.Tensor[float32]) {
 // four parameters.
 func TestRNNFD(t *testing.T) {
 	SetSeed(21)
-	r, err := NewRNN(3, 2, 1, "tanh", true, false, false)
+	r, err := NewRNN(3, 2, 1, "tanh", true, false, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,25 +236,25 @@ func TestRNNFD(t *testing.T) {
 		t.Fatal(err)
 	}
 	runBackward(t, s)
-	if !equalShape(hN.Shape(), []int{2, 2}) {
+	if !equalShape(hN.Shape(), []int{1, 2, 2}) {
 		t.Fatalf("hN shape %v", hN.Shape())
 	}
 	fdCheckAll(t, "rnn", lossFn, map[string]*gotorch.Tensor[float32]{
 		"x": x, "h0": h0,
-		"weight_ih_l0": r.weightIH, "weight_hh_l0": r.weightHH,
-		"bias_ih_l0": r.biasIH, "bias_hh_l0": r.biasHH,
+		"weight_ih_l0": r.cell(0, 0).weightIH, "weight_hh_l0": r.cell(0, 0).weightHH,
+		"bias_ih_l0": r.cell(0, 0).biasIH, "bias_hh_l0": r.cell(0, 0).biasHH,
 	})
 }
 
 // TestLSTMFD: same shape, leaves are x, h0, c0 and the four parameters.
 func TestLSTMFD(t *testing.T) {
 	SetSeed(22)
-	l, err := NewLSTM(3, 2, 1, true, false, false)
+	l, err := NewLSTM(3, 2, 1, true, false, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	x, h0 := rnnSeqInput(t, 3, 2, 3, false)
-	c0, _ := gotorch.New([]float32{0.3, -0.4, -0.2, 0.6}, 2, 2)
+	c0, _ := gotorch.New([]float32{0.3, -0.4, -0.2, 0.6}, 1, 2, 2)
 	_ = c0.SetRequiresGrad(true)
 	lossFn := func() float32 {
 		out, _, _, err := l.Forward(x, h0, c0)
@@ -277,20 +277,20 @@ func TestLSTMFD(t *testing.T) {
 		t.Fatal(err)
 	}
 	runBackward(t, s)
-	if !equalShape(hN.Shape(), []int{2, 2}) || !equalShape(cN.Shape(), []int{2, 2}) {
+	if !equalShape(hN.Shape(), []int{1, 2, 2}) || !equalShape(cN.Shape(), []int{1, 2, 2}) {
 		t.Fatalf("hN/cN shape %v/%v", hN.Shape(), cN.Shape())
 	}
 	fdCheckAll(t, "lstm", lossFn, map[string]*gotorch.Tensor[float32]{
 		"x": x, "h0": h0, "c0": c0,
-		"weight_ih_l0": l.weightIH, "weight_hh_l0": l.weightHH,
-		"bias_ih_l0": l.biasIH, "bias_hh_l0": l.biasHH,
+		"weight_ih_l0": l.cell(0, 0).weightIH, "weight_hh_l0": l.cell(0, 0).weightHH,
+		"bias_ih_l0": l.cell(0, 0).biasIH, "bias_hh_l0": l.cell(0, 0).biasHH,
 	})
 }
 
 // TestGRUFD: same shape, leaves are x, h0 and the four parameters.
 func TestGRUFD(t *testing.T) {
 	SetSeed(23)
-	g, err := NewGRU(3, 2, 1, true, false, false)
+	g, err := NewGRU(3, 2, 1, true, false, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,8 +307,8 @@ func TestGRUFD(t *testing.T) {
 	runBackward(t, s)
 	fdCheckAll(t, "gru", lossFn, map[string]*gotorch.Tensor[float32]{
 		"x": x, "h0": h0,
-		"weight_ih_l0": g.weightIH, "weight_hh_l0": g.weightHH,
-		"bias_ih_l0": g.biasIH, "bias_hh_l0": g.biasHH,
+		"weight_ih_l0": g.cell(0, 0).weightIH, "weight_hh_l0": g.cell(0, 0).weightHH,
+		"bias_ih_l0": g.cell(0, 0).biasIH, "bias_hh_l0": g.cell(0, 0).biasHH,
 	})
 }
 
@@ -351,7 +351,8 @@ func rnnSeqInput(t *testing.T, seq, batch, in int, batchFirst bool) (*gotorch.Te
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
-	h0, err := gotorch.New([]float32{0.1, -0.2, 0.3, -0.1}, batch, 2)
+	// [numLayers*numDirections=1, batch, H] per torch hidden semantics.
+	h0, err := gotorch.New([]float32{0.1, -0.2, 0.3, -0.1}, 1, batch, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +371,7 @@ func TestRNNBatchFirstEquivalence(t *testing.T) {
 	g := makeGRUBF(t, false)
 	seq, batch, in := 3, 2, 3
 	xs, _ := rnnSeqInput(t, seq, batch, in, false)
-	h0, _ := gotorch.New([]float32{0.1, -0.2, 0.3, -0.1}, batch, 2)
+	h0, _ := gotorch.New([]float32{0.1, -0.2, 0.3, -0.1}, 1, batch, 2)
 	// forward seq-major
 	outS, _, err := r.Forward(xs, h0)
 	if err != nil {
@@ -431,7 +432,7 @@ func TestRNNBatchFirstEquivalence(t *testing.T) {
 func makeRNNBF(t *testing.T, nonlin string) *RNN {
 	t.Helper()
 	SetSeed(77)
-	r, err := NewRNN(3, 2, 1, nonlin, true, false, false)
+	r, err := NewRNN(3, 2, 1, nonlin, true, false, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +442,7 @@ func makeRNNBF(t *testing.T, nonlin string) *RNN {
 func makeRNNFirst(t *testing.T, nonlin string) *RNN {
 	t.Helper()
 	SetSeed(77)
-	r, err := NewRNN(3, 2, 1, nonlin, true, true, false)
+	r, err := NewRNN(3, 2, 1, nonlin, true, true, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +452,7 @@ func makeRNNFirst(t *testing.T, nonlin string) *RNN {
 func makeLSTMBF(t *testing.T, batchFirst bool) *LSTM {
 	t.Helper()
 	SetSeed(78)
-	l, err := NewLSTM(3, 2, 1, true, batchFirst, false)
+	l, err := NewLSTM(3, 2, 1, true, batchFirst, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +462,7 @@ func makeLSTMBF(t *testing.T, batchFirst bool) *LSTM {
 func makeGRUBF(t *testing.T, batchFirst bool) *GRU {
 	t.Helper()
 	SetSeed(79)
-	g, err := NewGRU(3, 2, 1, true, batchFirst, false)
+	g, err := NewGRU(3, 2, 1, true, batchFirst, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,11 +488,11 @@ func copyParamsOf(t *testing.T, dst, src interface{ modulePtr() *Module }) {
 // TestRNNHNMatchesLastOutput: hN equals output's last time step.
 func TestRNNHNMatchesLastOutput(t *testing.T) {
 	SetSeed(25)
-	r, _ := NewRNN(3, 2, 1, "tanh", true, false, false)
-	l, _ := NewLSTM(3, 2, 1, true, false, false)
-	g, _ := NewGRU(3, 2, 1, true, false, false)
+	r, _ := NewRNN(3, 2, 1, "tanh", true, false, 0, false)
+	l, _ := NewLSTM(3, 2, 1, true, false, 0, false)
+	g, _ := NewGRU(3, 2, 1, true, false, 0, false)
 	x, h0 := rnnSeqInput(t, 3, 2, 3, false)
-	c0, _ := gotorch.New([]float32{0.2, -0.3, 0.1, 0.4}, 2, 2)
+	c0, _ := gotorch.New([]float32{0.2, -0.3, 0.1, 0.4}, 1, 2, 2)
 	outR, hNR, err := r.Forward(x, h0)
 	if err != nil {
 		t.Fatal(err)
@@ -513,9 +514,9 @@ func TestRNNHNMatchesLastOutput(t *testing.T) {
 // TestRNNShapeSemantics checks output shapes for both conventions.
 func TestRNNShapeSemantics(t *testing.T) {
 	SetSeed(26)
-	r, _ := NewRNN(3, 2, 1, "tanh", true, false, false)
-	l, _ := NewLSTM(3, 2, 1, true, false, false)
-	g, _ := NewGRU(3, 2, 1, true, false, false)
+	r, _ := NewRNN(3, 2, 1, "tanh", true, false, 0, false)
+	l, _ := NewLSTM(3, 2, 1, true, false, 0, false)
+	g, _ := NewGRU(3, 2, 1, true, false, 0, false)
 	x, h0 := rnnSeqInput(t, 3, 2, 3, false)
 	outR, _, _ := r.Forward(x, h0)
 	if !equalShape(outR.Shape(), []int{3, 2, 2}) {
@@ -529,7 +530,7 @@ func TestRNNShapeSemantics(t *testing.T) {
 	if !equalShape(outG.Shape(), []int{3, 2, 2}) {
 		t.Fatalf("gru out %v", outG.Shape())
 	}
-	rb, err := NewRNN(3, 2, 1, "tanh", true, true, false)
+	rb, err := NewRNN(3, 2, 1, "tanh", true, true, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,28 +544,19 @@ func TestRNNShapeSemantics(t *testing.T) {
 	}
 }
 
-// TestRNNErrorPaths: num_layers≠1, bidirectional, bad input ranks/sizes —
-// errors, no panics.
+// TestRNNErrorPaths: num_layers=0, dropout out of range, bad nonlinearity,
+// bad input ranks/sizes — errors, no panics.
 func TestRNNErrorPaths(t *testing.T) {
-	if _, err := NewRNN(3, 2, 2, "tanh", true, false, false); err == nil {
-		t.Fatal("RNN num_layers=2 must error")
+	if _, err := NewRNN(3, 2, 0, "tanh", true, false, 0, false); err == nil {
+		t.Fatal("RNN num_layers=0 must error")
 	}
-	if _, err := NewLSTM(3, 2, 2, true, false, false); err == nil {
-		t.Fatal("LSTM num_layers=2 must error")
-	}
-	if _, err := NewGRU(3, 2, 2, true, false, false); err == nil {
-		t.Fatal("GRU num_layers=2 must error")
-	}
-	if _, err := NewRNN(3, 2, 1, "tanh", true, false, true); err == nil {
-		t.Fatal("RNN bidirectional must error")
-	}
-	if _, err := NewLSTM(3, 2, 1, true, false, true); err == nil {
-		t.Fatal("LSTM bidirectional must error")
+	if _, err := NewRNN(3, 2, 2, "tanh", true, false, 1.5, false); err == nil {
+		t.Fatal("RNN dropout=1.5 must error")
 	}
 	if _, err := NewRNNCell(3, 2, true, "gelu"); err == nil {
 		t.Fatal("RNNCell unknown nonlinearity must error")
 	}
-	r, _ := NewRNN(3, 2, 1, "tanh", true, false, false)
+	r, _ := NewRNN(3, 2, 1, "tanh", true, false, 0, false)
 	bad, _ := gotorch.New(make([]float32, 2*3*5), 2, 3, 5) // in=5 ≠ 3
 	if _, _, err := r.Forward(bad, nil); err == nil {
 		t.Fatal("RNN input.size(-1) mismatch must error")
@@ -582,13 +574,13 @@ func TestRNNErrorPaths(t *testing.T) {
 	if _, err := c.Forward(badCell, badH); err == nil {
 		t.Fatal("RNNCell hidden size mismatch must error")
 	}
-	l, _ := NewLSTM(3, 2, 1, true, false, false)
+	l, _ := NewLSTM(3, 2, 1, true, false, 0, false)
 	ok, _ := gotorch.New(make([]float32, 4*3), 4, 3)
 	hOnly, _ := gotorch.New(make([]float32, 4*2), 4, 2)
 	if _, _, _, err := l.Forward(ok, hOnly, nil); err == nil {
 		t.Fatal("LSTMCell hx without cx must error")
 	}
-	g, _ := NewGRU(3, 2, 1, true, false, false)
+	g, _ := NewGRU(3, 2, 1, true, false, 0, false)
 	badH0, _ := gotorch.New(make([]float32, 3*2), 3, 2) // batch 3 ≠ 2
 	xok, _ := gotorch.New(make([]float32, 3*2*3), 3, 2, 3)
 	if _, _, err := g.Forward(xok, badH0); err == nil {
