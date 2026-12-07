@@ -1,6 +1,9 @@
 package gotorch
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // approx reports |a-b| <= tol for float tensors.
 func approxF[T float32 | float64](a, b []T, tol float64) bool {
@@ -140,4 +143,24 @@ func TestIndexAndDim(t *testing.T) {
 	if _, err := x.Dim(2); err == nil {
 		t.Fatal("Dim(2) must error")
 	}
+}
+
+func TestDataOverlappingView(t *testing.T) {
+	// Data() on a numel > storage strided view (Unfold/Expand) must not panic.
+	x, _ := New([]float64{1, 2, 3, 4, 5}, 5)
+	uf, err := x.Unfold(0, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = uf.Data() // clamped slice, no panic
+	want := []float64{1, 2, 2, 3, 3, 4, 4, 5}
+	if got := uf.Contiguous().Data(); !slices.Equal(got, want) {
+		t.Fatalf("contiguous unfold data = %v want %v", got, want)
+	}
+	e, _ := Ones[float64](1, 3)
+	exp, err := e.Expand(2, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = exp.Data() // numel 6 > storage 3
 }

@@ -15,7 +15,7 @@
 - [ ] `aten::acos`
 - [ ] `aten::acos.out`
 - [ ] `aten::acos_`
-- [ ] `aten::acosh`
+- [x] `aten::acosh`
 - [ ] `aten::acosh.out`
 - [ ] `aten::acosh_`
 - [ ] `aten::add.Scalar`
@@ -75,7 +75,7 @@
 - [ ] `aten::asin`
 - [ ] `aten::asin.out`
 - [ ] `aten::asin_`
-- [ ] `aten::asinh`
+- [x] `aten::asinh`
 - [ ] `aten::asinh.out`
 - [ ] `aten::asinh_`
 - [ ] `aten::atan`
@@ -84,7 +84,7 @@
 - [ ] `aten::atan2.out`
 - [ ] `aten::atan2_`
 - [ ] `aten::atan_`
-- [ ] `aten::atanh`
+- [x] `aten::atanh`
 - [ ] `aten::atanh.out`
 - [ ] `aten::atanh_`
 - [ ] `aten::atleast_1d`
@@ -241,7 +241,7 @@
 - [ ] `aten::dot.out`
 - [ ] `aten::dsplit.array`
 - [ ] `aten::dsplit.int`
-- [ ] `aten::einsum`
+- [x] `aten::einsum`
 - [ ] `aten::elu`
 - [ ] `aten::elu.out`
 - [ ] `aten::elu_`
@@ -301,7 +301,7 @@
 - [x] `aten::floor`
 - [ ] `aten::floor.out`
 - [ ] `aten::floor_`
-- [ ] `aten::floor_divide`
+- [x] `aten::floor_divide`
 - [ ] `aten::floor_divide.Scalar`
 - [ ] `aten::floor_divide.out`
 - [ ] `aten::floor_divide_.Scalar`
@@ -453,7 +453,7 @@
 - [ ] `aten::log_sigmoid_backward.grad_input`
 - [ ] `aten::log_sigmoid_forward`
 - [ ] `aten::log_sigmoid_forward.output`
-- [ ] `aten::logaddexp`
+- [x] `aten::logaddexp`
 - [ ] `aten::logaddexp.out`
 - [ ] `aten::logaddexp2`
 - [ ] `aten::logaddexp2.out`
@@ -864,7 +864,7 @@
 - [ ] `aten::mish.out`
 - [ ] `aten::mish_`
 - [ ] `aten::mish_backward`
-- [ ] `aten::one_hot`
+- [x] `aten::one_hot`
 - [ ] `aten::pad`
 - [ ] `aten::pad_sequence`
 - [ ] `aten::pixel_shuffle`
@@ -894,7 +894,7 @@
 - [ ] `aten::silu_backward.grad_input`
 - [x] `aten::softmax.int`
 - [ ] `aten::softmax.int_out`
-- [ ] `aten::softplus`
+- [x] `aten::softplus`
 - [ ] `aten::softplus.out`
 - [ ] `aten::softplus_backward`
 - [ ] `aten::softplus_backward.grad_input`
@@ -902,7 +902,7 @@
 - [ ] `aten::softshrink.out`
 - [ ] `aten::softshrink_backward`
 - [ ] `aten::softshrink_backward.grad_input`
-- [ ] `aten::unfold`
+- [x] `aten::unfold`
 - [ ] `aten::unfold_backward`
 - [ ] `aten::unfold_copy`
 - [ ] `aten::upsample_bicubic2d`
@@ -972,7 +972,7 @@
 - [ ] `aten::gather_backward`
 - [ ] `aten::index.Tensor`
 - [ ] `aten::index.Tensor_out`
-- [ ] `aten::index_add`
+- [x] `aten::index_add`
 - [ ] `aten::index_add.out`
 - [ ] `aten::index_add_`
 - [ ] `aten::index_copy`
@@ -1013,7 +1013,7 @@
 - [ ] `aten::rot90`
 - [ ] `aten::scatter.reduce`
 - [ ] `aten::scatter.reduce_out`
-- [ ] `aten::scatter.src`
+- [x] `aten::scatter.src`
 - [ ] `aten::scatter.src_out`
 - [ ] `aten::scatter.value`
 - [ ] `aten::scatter.value_out`
@@ -1023,7 +1023,7 @@
 - [ ] `aten::scatter_.src`
 - [ ] `aten::scatter_.value`
 - [ ] `aten::scatter_.value_reduce`
-- [ ] `aten::scatter_add`
+- [x] `aten::scatter_add`
 - [ ] `aten::scatter_add.out`
 - [ ] `aten::scatter_add_`
 - [ ] `aten::scatter_reduce.two`
@@ -1122,7 +1122,7 @@
 - [ ] `aten::argmax.out`
 - [x] `aten::argmin`
 - [ ] `aten::argmin.out`
-- [ ] `aten::bincount`
+- [x] `aten::bincount`
 - [ ] `aten::bucketize.Scalar`
 - [ ] `aten::bucketize.Tensor`
 - [ ] `aten::bucketize.Tensor_out`
@@ -1238,7 +1238,7 @@
 - [ ] `aten::bitwise_and.Scalar`
 - [ ] `aten::bitwise_and.Scalar_Tensor`
 - [ ] `aten::bitwise_and.Scalar_out`
-- [ ] `aten::bitwise_and.Tensor`
+- [x] `aten::bitwise_and.Tensor`
 - [ ] `aten::bitwise_and.Tensor_out`
 - [ ] `aten::bitwise_and_.Scalar`
 - [ ] `aten::bitwise_and_.Tensor`
@@ -1255,7 +1255,7 @@
 - [ ] `aten::bitwise_or.Scalar`
 - [ ] `aten::bitwise_or.Scalar_Tensor`
 - [ ] `aten::bitwise_or.Scalar_out`
-- [ ] `aten::bitwise_or.Tensor`
+- [x] `aten::bitwise_or.Tensor`
 - [ ] `aten::bitwise_or.Tensor_out`
 - [ ] `aten::bitwise_or_.Scalar`
 - [ ] `aten::bitwise_or_.Tensor`
@@ -1269,7 +1269,7 @@
 - [ ] `aten::bitwise_xor.Scalar`
 - [ ] `aten::bitwise_xor.Scalar_Tensor`
 - [ ] `aten::bitwise_xor.Scalar_out`
-- [ ] `aten::bitwise_xor.Tensor`
+- [x] `aten::bitwise_xor.Tensor`
 - [ ] `aten::bitwise_xor.Tensor_out`
 - [ ] `aten::bitwise_xor_.Scalar`
 - [ ] `aten::bitwise_xor_.Tensor`

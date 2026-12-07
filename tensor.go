@@ -187,11 +187,19 @@ func Full[T DType](value T, sizes ...int) (*Tensor[T], error) {
 
 // Data returns the shared backing slice; no copy is made. Only valid on a
 // contiguous tensor (non-contiguous views read through Index/Item instead).
+// For a strided view the result is the storage-ordered window starting at the
+// offset, clamped to the storage bounds — overlapping views (numel > storage)
+// return the shorter storage slice, never a panic; use Contiguous().Data()
+// for logical-order elements.
 func (t *Tensor[T]) Data() []T {
 	if t.impl.contig && t.impl.offset == 0 {
 		return t.impl.data
 	}
-	return t.impl.data[t.impl.offset : t.impl.offset+t.impl.numel]
+	end := t.impl.offset + t.impl.numel
+	if end > len(t.impl.data) {
+		end = len(t.impl.data)
+	}
+	return t.impl.data[t.impl.offset:end]
 }
 
 // Shape returns the tensor sizes (do not mutate).
