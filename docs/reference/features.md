@@ -1,0 +1,338 @@
+# PyTorch 功能全量对照清单（非算子部分）
+
+> 提取自本地 PyTorch 快照（torch/nn、torch/optim），勾选表示 gotorch 已实现。
+> 算子部分见 [ops.md](ops.md)（2599 个，含生成脚本）。
+
+## nn.Module 类（163）
+
+- [ ] `AdaptiveAvgPool1d`
+- [ ] `AdaptiveAvgPool2d`
+- [ ] `AdaptiveAvgPool3d`
+- [ ] `AdaptiveLogSoftmaxWithLoss`
+- [ ] `AdaptiveMaxPool1d`
+- [ ] `AdaptiveMaxPool2d`
+- [ ] `AdaptiveMaxPool3d`
+- [ ] `AlphaDropout`
+- [ ] `AvgPool1d`
+- [ ] `AvgPool2d`
+- [ ] `AvgPool3d`
+- [ ] `BCELoss`
+- [ ] `BCEWithLogitsLoss`
+- [ ] `BatchNorm1d`
+- [ ] `BatchNorm2d`
+- [ ] `BatchNorm3d`
+- [ ] `Bilinear`
+- [ ] `CELU`
+- [ ] `CTCLoss`
+- [ ] `ChannelShuffle`
+- [ ] `CircularPad1d`
+- [ ] `CircularPad2d`
+- [ ] `CircularPad3d`
+- [ ] `ConstantPad1d`
+- [ ] `ConstantPad2d`
+- [ ] `ConstantPad3d`
+- [ ] `Container`
+- [ ] `Conv1d`
+- [ ] `Conv2d`
+- [ ] `Conv3d`
+- [ ] `ConvTranspose1d`
+- [ ] `ConvTranspose2d`
+- [ ] `ConvTranspose3d`
+- [ ] `CosineEmbeddingLoss`
+- [ ] `CosineSimilarity`
+- [ ] `CrossEntropyLoss`
+- [ ] `CrossMapLRN2d`
+- [ ] `Dropout`
+- [ ] `Dropout1d`
+- [ ] `Dropout2d`
+- [ ] `Dropout3d`
+- [ ] `ELU`
+- [ ] `Embedding`
+- [ ] `EmbeddingBag`
+- [ ] `FeatureAlphaDropout`
+- [ ] `Flatten`
+- [ ] `Fold`
+- [ ] `FractionalMaxPool2d`
+- [ ] `FractionalMaxPool3d`
+- [ ] `GELU`
+- [ ] `GLU`
+- [ ] `GRU`
+- [ ] `GRUCell`
+- [ ] `GaussianNLLLoss`
+- [ ] `GroupNorm`
+- [ ] `Hardshrink`
+- [ ] `Hardsigmoid`
+- [ ] `Hardswish`
+- [ ] `Hardtanh`
+- [ ] `HingeEmbeddingLoss`
+- [ ] `HuberLoss`
+- [ ] `Identity`
+- [ ] `InstanceNorm1d`
+- [ ] `InstanceNorm2d`
+- [ ] `InstanceNorm3d`
+- [ ] `KLDivLoss`
+- [ ] `L1Loss`
+- [ ] `LPPool1d`
+- [ ] `LPPool2d`
+- [ ] `LPPool3d`
+- [ ] `LSTM`
+- [ ] `LSTMCell`
+- [ ] `LayerNorm`
+- [ ] `LazyBatchNorm1d`
+- [ ] `LazyBatchNorm2d`
+- [ ] `LazyBatchNorm3d`
+- [ ] `LazyConv1d`
+- [ ] `LazyConv2d`
+- [ ] `LazyConv3d`
+- [ ] `LazyConvTranspose1d`
+- [ ] `LazyConvTranspose2d`
+- [ ] `LazyConvTranspose3d`
+- [ ] `LazyInstanceNorm1d`
+- [ ] `LazyInstanceNorm2d`
+- [ ] `LazyInstanceNorm3d`
+- [ ] `LazyLinear`
+- [ ] `LeakyReLU`
+- [ ] `Linear`
+- [ ] `LinearCrossEntropyLoss`
+- [ ] `LocalResponseNorm`
+- [ ] `LogSigmoid`
+- [ ] `LogSoftmax`
+- [ ] `MSELoss`
+- [ ] `MarginRankingLoss`
+- [ ] `MaxPool1d`
+- [ ] `MaxPool2d`
+- [ ] `MaxPool3d`
+- [ ] `MaxUnpool1d`
+- [ ] `MaxUnpool2d`
+- [ ] `MaxUnpool3d`
+- [ ] `Mish`
+- [ ] `Module`
+- [ ] `ModuleDict`
+- [ ] `ModuleList`
+- [ ] `MultiLabelMarginLoss`
+- [ ] `MultiLabelSoftMarginLoss`
+- [ ] `MultiMarginLoss`
+- [ ] `MultiheadAttention`
+- [ ] `NLLLoss`
+- [ ] `NLLLoss2d`
+- [ ] `PReLU`
+- [ ] `PairwiseDistance`
+- [ ] `ParameterDict`
+- [ ] `ParameterList`
+- [ ] `PixelShuffle`
+- [ ] `PixelUnshuffle`
+- [ ] `Please`
+- [ ] `PoissonNLLLoss`
+- [ ] `RMSNorm`
+- [ ] `RNN`
+- [ ] `RNNBase`
+- [ ] `RNNCell`
+- [ ] `RNNCellBase`
+- [ ] `RReLU`
+- [ ] `ReLU`
+- [ ] `ReLU6`
+- [ ] `ReflectionPad1d`
+- [ ] `ReflectionPad2d`
+- [ ] `ReflectionPad3d`
+- [ ] `ReplicationPad1d`
+- [ ] `ReplicationPad2d`
+- [ ] `ReplicationPad3d`
+- [ ] `SELU`
+- [ ] `Sequential`
+- [ ] `SiLU`
+- [ ] `Sigmoid`
+- [ ] `SmoothL1Loss`
+- [ ] `SoftMarginLoss`
+- [ ] `Softmax`
+- [ ] `Softmax2d`
+- [ ] `Softmin`
+- [ ] `Softplus`
+- [ ] `Softshrink`
+- [ ] `Softsign`
+- [ ] `SyncBatchNorm`
+- [ ] `Tanh`
+- [ ] `Tanhshrink`
+- [ ] `Threshold`
+- [ ] `Transformer`
+- [ ] `TransformerDecoder`
+- [ ] `TransformerDecoderLayer`
+- [ ] `TransformerEncoder`
+- [ ] `TransformerEncoderLayer`
+- [ ] `TripletMarginLoss`
+- [ ] `TripletMarginWithDistanceLoss`
+- [ ] `Unflatten`
+- [ ] `Unfold`
+- [ ] `Upsample`
+- [ ] `UpsamplingBilinear2d`
+- [ ] `UpsamplingNearest2d`
+- [ ] `ZeroPad1d`
+- [ ] `ZeroPad2d`
+- [ ] `ZeroPad3d`
+
+
+## nn.functional 函数（92）
+
+- [ ] `F.adaptive_avg_pool2d`
+- [ ] `F.adaptive_avg_pool3d`
+- [ ] `F.adaptive_max_pool1d_with_indices`
+- [ ] `F.adaptive_max_pool2d_with_indices`
+- [ ] `F.adaptive_max_pool3d_with_indices`
+- [ ] `F.affine_grid`
+- [ ] `F.alpha_dropout`
+- [ ] `F.assert_int_or_pair`
+- [ ] `F.batch_norm`
+- [ ] `F.binary_cross_entropy`
+- [ ] `F.binary_cross_entropy_with_logits`
+- [ ] `F.celu`
+- [ ] `F.cosine_embedding_loss`
+- [ ] `F.cross_entropy`
+- [ ] `F.ctc_loss`
+- [ ] `F.dropout`
+- [ ] `F.dropout1d`
+- [ ] `F.dropout2d`
+- [ ] `F.dropout3d`
+- [ ] `F.elu`
+- [ ] `F.embedding`
+- [ ] `F.embedding_bag`
+- [ ] `F.feature_alpha_dropout`
+- [ ] `F.fold`
+- [ ] `F.fractional_max_pool2d_with_indices`
+- [ ] `F.fractional_max_pool3d_with_indices`
+- [ ] `F.gaussian_nll_loss`
+- [ ] `F.glu`
+- [ ] `F.grid_sample`
+- [ ] `F.group_norm`
+- [ ] `F.grouped_mm`
+- [ ] `F.gumbel_softmax`
+- [ ] `F.hardsigmoid`
+- [ ] `F.hardswish`
+- [ ] `F.hardtanh`
+- [ ] `F.hinge_embedding_loss`
+- [ ] `F.huber_loss`
+- [ ] `F.instance_norm`
+- [ ] `F.interpolate`
+- [ ] `F.kl_div`
+- [ ] `F.l1_loss`
+- [ ] `F.layer_norm`
+- [ ] `F.leaky_relu`
+- [ ] `F.linear_cross_entropy`
+- [ ] `F.local_response_norm`
+- [ ] `F.log_softmax`
+- [ ] `F.lp_pool1d`
+- [ ] `F.lp_pool2d`
+- [ ] `F.lp_pool3d`
+- [ ] `F.margin_ranking_loss`
+- [ ] `F.max_pool1d_with_indices`
+- [ ] `F.max_pool2d_with_indices`
+- [ ] `F.max_pool3d_with_indices`
+- [ ] `F.max_unpool1d`
+- [ ] `F.max_unpool2d`
+- [ ] `F.max_unpool3d`
+- [ ] `F.mish`
+- [ ] `F.mse_loss`
+- [ ] `F.multi_head_attention_forward`
+- [ ] `F.multi_margin_loss`
+- [ ] `F.multilabel_margin_loss`
+- [ ] `F.multilabel_soft_margin_loss`
+- [ ] `F.nll_loss`
+- [ ] `F.normalize`
+- [ ] `F.pad`
+- [ ] `F.poisson_nll_loss`
+- [ ] `F.quantize_tensor`
+- [ ] `F.quantize_tensor_dual`
+- [ ] `F.relu`
+- [ ] `F.relu6`
+- [ ] `F.rms_norm`
+- [ ] `F.rrelu`
+- [ ] `F.scaled_addmm`
+- [ ] `F.scaled_addmm_`
+- [ ] `F.scaled_grouped_mm`
+- [ ] `F.scaled_mm`
+- [ ] `F.selu`
+- [ ] `F.sigmoid`
+- [ ] `F.silu`
+- [ ] `F.smooth_l1_loss`
+- [ ] `F.soft_margin_loss`
+- [ ] `F.softmax`
+- [ ] `F.softmin`
+- [ ] `F.softsign`
+- [ ] `F.tanh`
+- [ ] `F.tanhshrink`
+- [ ] `F.triplet_margin_loss`
+- [ ] `F.triplet_margin_with_distance_loss`
+- [ ] `F.unfold`
+- [ ] `F.upsample`
+- [ ] `F.upsample_bilinear`
+- [ ] `F.upsample_nearest`
+
+
+## 优化器（13）
+
+- [ ] `optim.ASGD`
+- [ ] `optim.Adadelta`
+- [ ] `optim.Adagrad`
+- [ ] `optim.Adam`
+- [ ] `optim.AdamW`
+- [ ] `optim.Adamax`
+- [ ] `optim.LBFGS`
+- [ ] `optim.NAdam`
+- [ ] `optim.RAdam`
+- [ ] `optim.RMSprop`
+- [ ] `optim.Rprop`
+- [ ] `optim.SGD`
+- [ ] `optim.SparseAdam`
+
+
+## 学习率调度器（16）
+
+- [ ] `ChainedScheduler`
+- [ ] `ConstantLR`
+- [ ] `CosineAnnealingLR`
+- [ ] `CosineAnnealingWarmRestarts`
+- [ ] `CyclicLR`
+- [ ] `ExponentialLR`
+- [ ] `LambdaLR`
+- [ ] `LinearLR`
+- [ ] `MultiStepLR`
+- [ ] `MultiplicativeLR`
+- [ ] `OneCycleLR`
+- [ ] `PolynomialLR`
+- [ ] `ReduceLROnPlateau`
+- [ ] `SequentialLR`
+- [ ] `StepLR`
+- [ ] `_SchedulePhase`
+
+
+## 初始化函数（15，含 calculate_gain）
+
+- [ ] `init.constant_`
+- [ ] `init.dirac_`
+- [ ] `init.eye_`
+- [ ] `init.kaiming_normal_`
+- [ ] `init.kaiming_uniform_`
+- [ ] `init.normal_`
+- [ ] `init.ones_`
+- [ ] `init.orthogonal_`
+- [ ] `init.sparse_`
+- [ ] `init.trunc_normal_`
+- [ ] `init.uniform_`
+- [ ] `init.xavier_normal_`
+- [ ] `init.xavier_uniform_`
+- [ ] `init.zeros_`
+- [ ] `init.calculate_gain`
+
+
+## 其他核心 API
+
+- [ ] `torch.save` / `torch.load`（zip+pickle 格式，序列化章节再定 Go 格式）
+- [ ] `state_dict` / `load_state_dict`（Module 与 Optimizer 两侧）
+- [ ] `torch.Tensor` / `Parameter`
+- [ ] autograd API：`backward` / `grad` / `no_grad` / `enable_grad` / `set_grad_enabled` / `is_grad_enabled`
+- [ ] 混合精度：`autocast` / `GradScaler`（CPU 侧；后置阶段）
+- [ ] 随机数：`Generator` / `manual_seed` / `get_rng_state` / `set_rng_state`（须与 PyTorch 种子算法数值一致才能对照实验）
+- [ ] `torch.compile` / Dynamo（**不做**）
+- [ ] `torch.utils.data`（Dataset/DataLoader，**不做**——纯 Go 生态自建）
+
+## 明确不做（对照 06-transcription.md）
+
+分布式（c10d 全部）、量化（`quantized*`、`QInt8` 等）、CUDA/多设备专属、JIT/TorchScript、functorch/vmap、前向 AD、`torch.compile`、DataLoader。

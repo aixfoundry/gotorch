@@ -14,3 +14,8 @@
 
 规划中的其他文档：使用教程、op 支持清单、与 PyTorch 数值对照报告。
 
+## 对照清单（reference/）
+
+- [算子全量清单](reference/ops.md)——2599 个（native_functions.yaml 提取，含再生脚本 `tools/gen_op_list.py`）
+- [功能全量清单](reference/features.md)——nn 模块/functional/优化器/调度器/初始化/核心 API
+
