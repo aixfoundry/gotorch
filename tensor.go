@@ -40,6 +40,17 @@ type tensorImpl[T DType] struct {
 	strides []int
 	numel   int
 	contig  bool // cached flag, recomputed in setSizesAndStrides
+
+	// Autograd meta (docs/architecture/03-autograd.md AutogradMeta), flat on
+	// the impl: grad is nil until Backward runs; gradFn != nil means
+	// non-leaf; requiresGrad marks a leaf that needs gradients. Version
+	// counts in-place writes; P2 has no bump points (no in-place ops and
+	// view+inplace+grad is unsupported) — bump in every in-place kernel
+	// when P3 adds one.
+	grad         *Tensor[T]
+	gradFn       *Node[T]
+	requiresGrad bool
+	version      int
 }
 
 // newImpl builds an impl over data with the given sizes and default
@@ -247,9 +258,7 @@ func (t *Tensor[T]) cloneImpl() *tensorImpl[T] {
 }
 
 // Clone returns a new tensor with copied storage.
-func (t *Tensor[T]) Clone() *Tensor[T] {
-	return &Tensor[T]{impl: t.cloneImpl()}
-}
+// (moved to view.go with the other passthrough backwards)
 
 // iterSeq yields logical elements in row-major order, stride-aware
 // (naturally handles stride=0 broadcast views and offset).

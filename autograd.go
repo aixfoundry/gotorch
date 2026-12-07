@@ -1,0 +1,348 @@
+package gotorch
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// P2 autograd (docs/architecture/03-autograd.md): graph is same-dtype
+// (Node[T DType]) so the whole chain stays type-assertion-free. The engine is
+// a single-goroutine ready queue; no sync (AGENTS.md zero-dependency rule).
+
+var (
+	// ErrNoGradFn is returned by Backward on a tensor without a grad_fn
+	// (PyTorch: "element 0 of tensors does not require grad").
+	ErrNoGradFn = errors.New("gotorch: backward on a tensor that does not require grad")
+	// ErrNonScalarSeed is returned when seed is omitted for a non-scalar
+	// output (PyTorch only auto-creates a gradient for scalar results).
+	ErrNonScalarSeed = errors.New("gotorch: only scalar outputs can be backwarded without an explicit seed")
+	// ErrNonLeafSetGrad is returned when setting requires_grad on a
+	// non-leaf tensor (PyTorch: "you can only change requires_grad flags
+	// of leaf variables").
+	ErrNonLeafSetGrad = errors.New("gotorch: requires_grad can only be set on leaf tensors")
+)
+
+// Node is one backward computation (PyTorch autograd::Node). Every P2 op has
+// a single output, so a node receives exactly one gradient and returns one
+// gradient per input slot. Leaf != nil marks the leaf-exclusive
+// AccumulateGrad node for that tensor.
+type Node[T DType] struct {
+	Name      string
+	NextEdges []Edge[T] // one per input slot; gradients flow toward them
+	Leaf      *Tensor[T]
+	Apply     func(grad *Tensor[T]) ([]*Tensor[T], error)
+}
+
+// Edge points at the node that produced this node's input. InputNr is that
+// producer's output slot (always 0: every P2 op is single-output, kept for
+// fidelity with torch/csrc/autograd/edge.h).
+type Edge[T DType] struct {
+	Fn      *Node[T]
+	InputNr uint32
+}
+
+// gradMode is package-level and single-goroutine by design (the P2 engine
+// runs on the caller's goroutine; no sync allowed).
+var gradMode = true
+
+// SetGradEnabled toggles graph recording globally.
+func SetGradEnabled(v bool) { gradMode = v }
+
+// IsGradEnabled reports whether graph recording is on.
+func IsGradEnabled() bool { return gradMode }
+
+// NoGrad runs fn with recording disabled and restores the previous mode.
+func NoGrad[V any](fn func() V) V {
+	saved := gradMode
+	gradMode = false
+	defer func() { gradMode = saved }()
+	return fn()
+}
+
+// SetRequiresGrad toggles the leaf grad flag; non-leaf tensors error
+// (PyTorch semantics). Views of a leaf are separate impls and keep their own
+// flag, matching the P2 rule that view+inplace+grad is unsupported.
+func (t *Tensor[T]) SetRequiresGrad(v bool) error {
+	if t.impl.gradFn != nil {
+		return fmt.Errorf("%w: tensor has grad_fn %s", ErrNonLeafSetGrad, t.impl.gradFn.Name)
+	}
+	t.impl.requiresGrad = v
+	return nil
+}
+
+// Grad returns the accumulated gradient, nil until Backward runs (lazy, like
+// PyTorch's grad_ before accumulation).
+func (t *Tensor[T]) Grad() *Tensor[T] { return t.impl.grad }
+
+// requiresGradOf is the PyTorch criterion requires_grad = flag || grad_fn.
+func requiresGradOf[T DType](t *Tensor[T]) bool {
+	return t.impl.requiresGrad || t.impl.gradFn != nil
+}
+
+// record is the per-op autograd skeleton from VariableType.cpp, transcribed:
+// 1) compute_requires_grad = GradMode && any input requires grad,
+// 2) false → pure forward (zero graph overhead),
+// 3) true → build the Node, save inputs/output in closures (SavedVariable
+// equivalent), attach it as the output's grad_fn (rebase_history).
+func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
+	out, err := forward()
+	if err != nil {
+		return nil, err
+	}
+	if !gradMode || !anyRequiresGrad(inputs) {
+		return out, nil
+	}
+	node := &Node[T]{Name: opName, NextEdges: make([]Edge[T], len(inputs))}
+	for i, in := range inputs {
+		switch {
+		case in.impl.gradFn != nil:
+			node.NextEdges[i] = Edge[T]{Fn: in.impl.gradFn}
+		case in.impl.requiresGrad:
+			node.NextEdges[i] = Edge[T]{Fn: newAccumNode(in)}
+		}
+		// default: constant input, its gradient is dropped
+	}
+	node.Apply = func(g *Tensor[T]) ([]*Tensor[T], error) { return backward(g, out) }
+	out.impl.gradFn = node
+	out.impl.requiresGrad = true
+	return out, nil
+}
+
+// anyRequiresGrad reports whether any input participates in the graph.
+func anyRequiresGrad[T DType](inputs []*Tensor[T]) bool {
+	for _, in := range inputs {
+		if requiresGradOf(in) {
+			return true
+		}
+	}
+	return false
+}
+
+// newAccumNode builds the AccumulateGrad node: applying it adds the incoming
+// gradient into the leaf's Grad, giving cross-Backward accumulation.
+func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
+	return &Node[T]{
+		Name: "AccumulateGrad",
+		Leaf: leaf,
+		Apply: func(g *Tensor[T]) ([]*Tensor[T], error) {
+			// 梯度以连续布局落地：view 反向可能回传非连续视图，
+			// 而 .grad 的读取（Data/Index）假定可寻址连续存储。
+			g = g.Contiguous()
+			if leaf.impl.grad == nil {
+				leaf.impl.grad = g
+				return nil, nil
+			}
+			sum, err := binaryOp(nil, leaf.impl.grad, g, arith[T]().add)
+			if err != nil {
+				return nil, err
+			}
+			leaf.impl.grad = sum
+			return nil, nil
+		},
+	}
+}
+
+// Backward runs the engine: count pending dependencies backwards from the
+// output node, then execute a FIFO ready queue on the caller's goroutine.
+// Node outputs are distributed along NextEdges; gradients for a node with
+// several producers are buffered in notReady until its dependency count
+// reaches zero (PyTorch engine's InputBuffer). Leaf gradients land in
+// AccumulateGrad, accumulating into the leaf's Grad.
+func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
+	root := t.impl.gradFn
+	if root == nil {
+		return fmt.Errorf("%w: no grad_fn", ErrNoGradFn)
+	}
+	if seed == nil {
+		if t.impl.numel != 1 {
+			return fmt.Errorf("%w: output has %d elements", ErrNonScalarSeed, t.impl.numel)
+		}
+		one, err := Ones[T](t.impl.sizes...)
+		if err != nil {
+			return err
+		}
+		seed = one
+	} else if !slices.Equal(seed.impl.sizes, t.impl.sizes) {
+		return fmt.Errorf("%w: seed %v for output %v", ErrShapeMismatch, seed.impl.sizes, t.impl.sizes)
+	}
+
+	// 1) dependency counting: every edge into a non-leaf node counts once.
+	deps := map[*Node[T]]int{}
+	visited := map[*Node[T]]bool{}
+	var walk func(n *Node[T])
+	walk = func(n *Node[T]) {
+		if visited[n] {
+			return
+		}
+		visited[n] = true
+		for _, e := range n.NextEdges {
+			if e.Fn == nil || e.Fn.Leaf != nil {
+				continue
+			}
+			deps[e.Fn]++
+			walk(e.Fn)
+		}
+	}
+	walk(root)
+
+	// 2) ready queue execution.
+	notReady := map[*Node[T]]*Tensor[T]{}
+	queue := []*Node[T]{root}
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		g := seed
+		if buf, ok := notReady[n]; ok {
+			g = buf
+			delete(notReady, n)
+		}
+		inGrads, err := n.Apply(g)
+		if err != nil {
+			return err
+		}
+		for i, ig := range inGrads {
+			if ig == nil || i >= len(n.NextEdges) {
+				continue
+			}
+			fn := n.NextEdges[i].Fn
+			if fn == nil {
+				continue
+			}
+			if fn.Leaf != nil {
+				if _, err := fn.Apply(ig); err != nil {
+					return err
+				}
+				continue
+			}
+			if buf, ok := notReady[fn]; ok {
+				sum, err := binaryOp(nil, buf, ig, arith[T]().add)
+				if err != nil {
+					return err
+				}
+				notReady[fn] = sum
+			} else {
+				notReady[fn] = ig
+			}
+			deps[fn]--
+			if deps[fn] == 0 {
+				queue = append(queue, fn)
+			}
+		}
+	}
+	return nil
+}
+
+// sumToShape reduces grad to sizes by summing broadcast-expanded dims
+// (PyTorch sum_to_size plus leading-dim sums, needed when batch broadcast
+// raised the grad rank above the input's). Handles: extra leading dims
+// summed out, size-1 dims accumulated, missing leading dims broadcast.
+func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
+	if slices.Equal(g.impl.sizes, sizes) {
+		return g, nil
+	}
+	gn, n := len(g.impl.sizes), len(sizes)
+	if gn > n {
+		// 挤掉多出的前导维（批广播来源）：逐维求和压回目标 rank。
+		for range gn - n {
+			var err error
+			g, err = sumDim0(g)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return sumToShape(g, sizes)
+	}
+	for j := range g.impl.sizes {
+		gd, td := g.impl.sizes[j], sizes[n-gn+j]
+		if gd != 1 && td != 1 && gd != td {
+			return nil, fmt.Errorf("%w: cannot sum grad %v to %v", ErrShapeMismatch, g.impl.sizes, sizes)
+		}
+	}
+	out, err := Zeros[T](sizes...)
+	if err != nil {
+		return nil, err
+	}
+	acc := arith[T]().add
+	if gn >= n {
+		// g 秩不低于目标：枚举 g 每个逻辑位置，右对齐映射到输出槽位
+		//（目标 size-1 与缺失维折 0），逐位置累加——广播展开的逆。
+		idx := make([]int, gn)
+		for v := range g.iterSeq() {
+			off := 0
+			mul := 1
+			for i := n - 1; i >= 0; i-- {
+				j := i - (n - gn)
+				d := 0
+				if j >= 0 && sizes[i] != 1 {
+					d = idx[j]
+				}
+				off += d * mul
+				mul *= sizes[i]
+			}
+			out.impl.data[off] = acc(out.impl.data[off], v)
+			for i := gn - 1; i >= 0; i-- {
+				idx[i]++
+				if idx[i] < g.impl.sizes[i] {
+					break
+				}
+				idx[i] = 0
+			}
+		}
+		return out, nil
+	}
+	// g 秩更低（如标量 loss 展开回去）：枚举输出每个位置，读取折 0 后
+	// 的 grad 槽位——每个目标位置取同一个 grad 元素。
+	idx := make([]int, n)
+	for p := range out.impl.numel {
+		goff := g.impl.offset
+		for i := range n {
+			j := i - (n - gn)
+			if j < 0 || g.impl.sizes[j] == 1 {
+				continue
+			}
+			goff += idx[i] * g.impl.strides[j]
+		}
+		out.impl.data[p] = acc(out.impl.data[p], g.impl.data[goff])
+		for i := n - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < sizes[i] {
+				break
+			}
+			idx[i] = 0
+		}
+	}
+	return out, nil
+}
+
+// sumDim0 sums over dim 0 of t (the leading batch dim).
+func sumDim0[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	if len(t.impl.sizes) == 0 {
+		return nil, fmt.Errorf("%w: cannot reduce 0-dim further", ErrShapeMismatch)
+	}
+	return t.Sum(0)
+}
+
+// scatterExtreme scatters the scalar gradient onto the first-seen max (or
+// min) element of t, zeros elsewhere (PyTorch max backward). Ties go to the
+// first position in row-major order, matching maxRed/minRed folding.
+func scatterExtreme[T DType](t, g *Tensor[T], wantMax bool) (*Tensor[T], error) {
+	if t.impl.numel == 0 || g.impl.numel != 1 {
+		return nil, fmt.Errorf("%w: scatter grad needs non-empty input and scalar grad", ErrShapeMismatch)
+	}
+	best := t.impl.data[t.impl.offset]
+	flat := 0
+	i := 0
+	for v := range t.iterSeq() {
+		if (wantMax && gtAny(any(v), any(best))) || (!wantMax && gtAny(any(best), any(v))) {
+			best, flat = v, i
+		}
+		i++
+	}
+	out, err := Zeros[T](t.impl.sizes...)
+	if err != nil {
+		return nil, err
+	}
+	out.impl.data[flat] = g.impl.data[g.impl.offset]
+	return out, nil
+}

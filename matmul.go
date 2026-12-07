@@ -6,8 +6,13 @@ import "fmt"
 // 2D×2D, 2D×1D, 1D×2D (batch broadcast), 1D×1D (dot product), ND batched.
 // 1D operands follow aten::matmul: a virtual batch dim is added/removed.
 // Naive triple loop, stride-aware (transposed inputs need no contiguous copy).
+// Backward follows derivatives.yaml matmul: self: mm(grad, mat2.T); other:
+// mm(mat1.T, grad), with 1D operands unsqueezed/squeezed to match the virtual
+// batch-dim convention and batch-broadcast gradients run through sumToShape.
 func MatMul[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	return matmulInto[T](a, b)
+	return record[T]("MatMul", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) { return matmulInto[T](a, b) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad[T](g, a, b) })
 }
 
 // MM is the 2D×2D shortcut of MatMul.
@@ -15,7 +20,126 @@ func MM[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	if len(a.impl.sizes) != 2 || len(b.impl.sizes) != 2 {
 		return nil, fmt.Errorf("%w: mm expects 2D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
 	}
-	return matmulInto[T](a, b)
+	return record[T]("MM", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) { return matmulInto[T](a, b) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad[T](g, a, b) })
+}
+
+// matmulGrad computes (gradA, gradB) per matmul semantics, mirroring the
+// virtual 1D handling of matmulInto.
+func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
+	as, bs := a.impl.sizes, b.impl.sizes
+	switch {
+	case len(as) == 1 && len(bs) == 1:
+		// dot: d/da = grad * b, d/db = grad * a
+		ga, err := mulByScalar(b, g)
+		if err != nil {
+			return nil, err
+		}
+		gb, err := mulByScalar(a, g)
+		if err != nil {
+			return nil, err
+		}
+		return []*Tensor[T]{ga, gb}, nil
+	case len(bs) == 1:
+		// ND @ 1D: out = (a @ b2) 挤掉末维，b2 = b[::,k,1]。
+		// d/da = g2 @ bᵀ（恢复末维）；d/db = g2ᵀ @ a 沿批与前导挤维求和。
+		g2, err := g.Unsqueeze(-1)
+		if err != nil {
+			return nil, err
+		}
+		b2, err := b.Unsqueeze(1)
+		if err != nil {
+			return nil, err
+		}
+		ga, err := matmulND[T](g2, transposed[T](b2))
+		if err != nil {
+			return nil, err
+		}
+		ga, err = sumToShape(ga, as)
+		if err != nil {
+			return nil, err
+		}
+		gbND, err := matmulND[T](transposed[T](g2), a)
+		if err != nil {
+			return nil, err
+		}
+		gb, err := sumToShape(gbND, bs)
+		if err != nil {
+			return nil, err
+		}
+		return []*Tensor[T]{ga, gb}, nil
+	case len(as) == 1:
+		// 1D @ ND: out = (a2 @ b) 挤掉倒数第二维，a2 = [1,k]。
+		// d/da = (b @ g2) 挤末维再沿批求和；d/db = a2ᵀ @ g2。
+		a2, err := a.Unsqueeze(0)
+		if err != nil {
+			return nil, err
+		}
+		g2, err := g.Unsqueeze(-1)
+		if err != nil {
+			return nil, err
+		}
+		gaND, err := matmulND[T](b, g2)
+		if err != nil {
+			return nil, err
+		}
+		gaSq, err := gaND.Squeeze(-1)
+		if err != nil {
+			return nil, err
+		}
+		ga, err := sumToShape(gaSq, as)
+		if err != nil {
+			return nil, err
+		}
+		gu, err := g.Unsqueeze(-2)
+		if err != nil {
+			return nil, err
+		}
+		gbND, err := matmulND[T](transposed[T](a2), gu)
+		if err != nil {
+			return nil, err
+		}
+		gb, err := sumToShape(gbND, bs)
+		if err != nil {
+			return nil, err
+		}
+		return []*Tensor[T]{ga, gb}, nil
+	default:
+		ga, err := matmulND[T](g, transposed[T](b))
+		if err != nil {
+			return nil, err
+		}
+		gb, err := matmulND[T](transposed[T](a), g)
+		if err != nil {
+			return nil, err
+		}
+		// 批维广播：梯度 sum 回各输入批形状。
+		ga, err = sumToShape(ga, as)
+		if err != nil {
+			return nil, err
+		}
+		gb, err = sumToShape(gb, bs)
+		if err != nil {
+			return nil, err
+		}
+		return []*Tensor[T]{ga, gb}, nil
+	}
+}
+
+// mulByScalar multiplies x by the 0-dim scalar g.
+func mulByScalar[T DType](x, g *Tensor[T]) (*Tensor[T], error) {
+	gv, err := g.Item()
+	if err != nil {
+		return nil, err
+	}
+	return unary(x, func(v T) T { return arith[T]().mul(v, gv) })
+}
+
+// transposed swaps the last two dims of a rank≥2 tensor (a view).
+func transposed[T DType](t *Tensor[T]) *Tensor[T] {
+	n := len(t.impl.sizes)
+	return t.withDimsSwapped(n-2, n-1)
 }
 
 // matmulInto normalizes 1D operands per aten::matmul then runs the ND kernel.

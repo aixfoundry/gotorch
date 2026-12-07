@@ -5,11 +5,20 @@ import "fmt"
 // Sum returns the sum of all elements as a 0-dim tensor, or along dims
 // (variadic, negative allowed) with reduced dims dropped (PyTorch
 // keepdims=False default).
+// derivatives.yaml sum: self: expand_as(grad) — expansion is exactly
+// sumToShape over the pre-reduction shape.
 func (t *Tensor[T]) Sum(dims ...int) (*Tensor[T], error) {
-	return reduceKeep[T](t, dims, false, addRed[T])
+	src := t.impl.sizes
+	return record[T]("Sum", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return reduceKeep[T](t, dims, false, addRed[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := sumToShape(g, src)
+			return []*Tensor[T]{ga}, err
+		})
 }
 
 // Mean returns the mean over all elements or along dims.
+// derivatives.yaml mean: self: sum_backward(grad)/N — expand then scale.
 func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 	// nil dims 全量归约：count = numel。
 	count := t.impl.numel
@@ -22,6 +31,22 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 	if count == 0 {
 		return nil, fmt.Errorf("%w: mean of empty reduction", ErrShapeMismatch)
 	}
+	src := t.impl.sizes
+	return record[T]("Mean", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return meanInto[T](t, dims, count) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ge, err := sumToShape(g, src)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := unary(ge, divScalar[T](count))
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// meanInto is the P1 mean computation (sum then divide), extracted so the
+// record closure stays allocation-free of autograd concerns.
+func meanInto[T DType](t *Tensor[T], dims []int, count int) (*Tensor[T], error) {
 	res, err := reduceKeep[T](t, dims, false, addRed[T])
 	if err != nil {
 		return nil, err
@@ -34,16 +59,32 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 }
 
 // Max returns the maximum over all elements as a 0-dim tensor.
+// Backward scatters the gradient onto the first-seen maximum.
 func (t *Tensor[T]) Max() (*Tensor[T], error) {
-	return reduceKeep[T](t, nil, true, maxRed[T])
+	src := t
+	return record[T]("Max", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return reduceKeep[T](t, nil, true, maxRed[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := scatterExtreme(src, g, true)
+			return []*Tensor[T]{ga}, err
+		})
 }
 
 // Min returns the minimum over all elements as a 0-dim tensor.
+// Backward scatters the gradient onto the first-seen minimum.
 func (t *Tensor[T]) Min() (*Tensor[T], error) {
-	return reduceKeep[T](t, nil, true, minRed[T])
+	src := t
+	return record[T]("Min", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return reduceKeep[T](t, nil, true, minRed[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := scatterExtreme(src, g, false)
+			return []*Tensor[T]{ga}, err
+		})
 }
 
 // ArgMax returns the first-index-of-maximum as a 0-dim int64 tensor.
+// Non-differentiable: never recorded (no float input gradient exists;
+// PyTorch marks argmax nondifferentiable).
 func (t *Tensor[T]) ArgMax() (*Tensor[int64], error) {
 	if t.impl.numel == 0 {
 		return nil, fmt.Errorf("%w: argmax of empty tensor", ErrShapeMismatch)

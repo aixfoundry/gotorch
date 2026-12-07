@@ -1,0 +1,222 @@
+package gotorch
+
+import (
+	"errors"
+	"math"
+	"slices"
+	"testing"
+)
+
+// enableGradFor wraps a leaf creation with requires_grad=true.
+func leafF64(t *testing.T, data []float64, sizes ...int) *Tensor[float64] {
+	t.Helper()
+	x, err := New(data, sizes...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := x.SetRequiresGrad(true); err != nil {
+		t.Fatalf("SetRequiresGrad: %v", err)
+	}
+	return x
+}
+
+// requireNoErr fails the test on err.
+func requireNoErr(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// TestGradModeIsolation resets the global grad flag around each test.
+func TestGradModeIsolation(t *testing.T) {
+	if !IsGradEnabled() {
+		t.Fatal("grad should be enabled by default")
+	}
+	saved := IsGradEnabled()
+	SetGradEnabled(false)
+	if IsGradEnabled() {
+		t.Fatal("SetGradEnabled(false) had no effect")
+	}
+	SetGradEnabled(saved)
+}
+
+func TestNoGradRestoresMode(t *testing.T) {
+	a := leafF64(t, []float64{1, 2}, 2)
+	out := NoGrad(func() *Tensor[float64] {
+		y, err := a.Mul(a)
+		if err != nil {
+			t.Fatalf("Mul: %v", err)
+		}
+		return y
+	})
+	if out.impl.gradFn != nil {
+		t.Fatal("NoGrad must not build a graph: gradFn != nil")
+	}
+	if !IsGradEnabled() {
+		t.Fatal("NoGrad did not restore the previous mode")
+	}
+}
+
+func TestNoGradReturnValue(t *testing.T) {
+	got := NoGrad(func() int { return 7 })
+	if got != 7 {
+		t.Fatalf("NoGrad lost the return value: %d", got)
+	}
+}
+
+func TestSetRequiresGradOnNonLeafErrors(t *testing.T) {
+	a := leafF64(t, []float64{2}, 1)
+	out, err := a.Exp()
+	requireNoErr(t, err)
+	err = out.SetRequiresGrad(true)
+	if !errors.Is(err, ErrNonLeafSetGrad) {
+		t.Fatalf("want ErrNonLeafSetGrad, got %v", err)
+	}
+}
+
+func TestBackwardNoGradFnErrors(t *testing.T) {
+	a, err := New([]float64{1, 2}, 2)
+	requireNoErr(t, err)
+	err = a.Backward(nil)
+	if !errors.Is(err, ErrNoGradFn) {
+		t.Fatalf("want ErrNoGradFn, got %v", err)
+	}
+}
+
+func TestBackwardNonScalarWithoutSeedErrors(t *testing.T) {
+	a := leafF64(t, []float64{1, 2, 3}, 3)
+	out, err := a.Mul(a)
+	requireNoErr(t, err)
+	err = out.Backward(nil)
+	if !errors.Is(err, ErrNonScalarSeed) {
+		t.Fatalf("want ErrNonScalarSeed, got %v", err)
+	}
+}
+
+func TestBackwardSeedShapeMismatchErrors(t *testing.T) {
+	a := leafF64(t, []float64{1, 2, 3}, 3)
+	out, err := a.Mul(a)
+	requireNoErr(t, err)
+	seed, err := Ones[float64](2)
+	requireNoErr(t, err)
+	err = out.Backward(seed)
+	if !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("want ErrShapeMismatch, got %v", err)
+	}
+}
+
+// TestGradLazyNil checks Grad() is nil before any backward.
+func TestGradLazyNil(t *testing.T) {
+	a := leafF64(t, []float64{1}, 1)
+	if a.Grad() != nil {
+		t.Fatal("Grad must be nil before backward")
+	}
+}
+
+// TestDiamondAggregatesTwoPaths: c = a*b; d = c+a; loss = d.Sum().
+// dLoss/da picks up the direct edge and the diamond path (b+1).
+func TestDiamondAggregatesTwoPaths(t *testing.T) {
+	a := leafF64(t, []float64{2}, 1)
+	b := leafF64(t, []float64{3}, 1)
+	c, err := a.Mul(b)
+	requireNoErr(t, err)
+	d, err := c.Add(a)
+	requireNoErr(t, err)
+	loss, err := d.Sum()
+	requireNoErr(t, err)
+	requireNoErr(t, loss.Backward(nil))
+	// d/da = b + 1 = 4; d/db = a = 2
+	if g := a.Grad().impl.data[0]; g != 4 {
+		t.Fatalf("diamond d/da = %v, want 4", g)
+	}
+	if g := b.Grad().impl.data[0]; g != 2 {
+		t.Fatalf("diamond d/db = %v, want 2", g)
+	}
+}
+
+// TestBackwardAccumulates: two backwards add into the same leaf Grad
+// (PyTorch .grad accumulation semantics).
+func TestBackwardAccumulates(t *testing.T) {
+	a := leafF64(t, []float64{2}, 1)
+	y, err := a.Mul(a) // y = a²
+	requireNoErr(t, err)
+	loss, err := y.Sum()
+	requireNoErr(t, err)
+	requireNoErr(t, loss.Backward(nil)) // d/da = 2a = 4
+	requireNoErr(t, loss.Backward(nil)) // accumulates → 8
+	if g := a.Grad().impl.data[0]; g != 8 {
+		t.Fatalf("accumulated grad = %v, want 8", g)
+	}
+}
+
+// TestScalarSeedOnes checks the implicit ones seed for scalar outputs.
+func TestScalarSeedOnes(t *testing.T) {
+	a := leafF64(t, []float64{5}, 1)
+	y, err := a.Exp()
+	requireNoErr(t, err)
+	loss, err := y.Sum()
+	requireNoErr(t, err)
+	requireNoErr(t, loss.Backward(nil))
+	want := math.Exp(5)
+	if g := a.Grad().impl.data[0]; math.Abs(g-want) > 1e-12 {
+		t.Fatalf("d(exp)/da = %v, want %v", g, want)
+	}
+}
+
+// TestConstantInputDropsGradient: a requires grad, b is a constant.
+func TestConstantInputDropsGradient(t *testing.T) {
+	a := leafF64(t, []float64{2, 4}, 2)
+	b, err := New([]float64{1, 2}, 2) // constant leaf
+	requireNoErr(t, err)
+	out, err := a.Mul(b)
+	requireNoErr(t, err)
+	loss, err := out.Sum()
+	requireNoErr(t, err)
+	requireNoErr(t, loss.Backward(nil))
+	if got := a.Grad().impl.data; !slices.Equal(got, []float64{1, 2}) {
+		t.Fatalf("const-mul d/da = %v, want [1 2]", got)
+	}
+	if b.Grad() != nil {
+		t.Fatal("constant input must not accumulate a gradient")
+	}
+}
+
+// TestSumToShapeTable drives the broadcast-reduce primitive directly.
+func TestSumToShapeTable(t *testing.T) {
+	tests := []struct {
+		name  string
+		gData []float64
+		gSize []int
+		want  []float64
+		wSize []int
+	}{
+		{"identity", []float64{1, 2, 3}, []int{3}, []float64{1, 2, 3}, []int{3}},
+		{"leadingSum", []float64{1, 2, 3, 4}, []int{2, 2}, []float64{4, 6}, []int{2}},
+		{"trailingBroadcastSum", []float64{1, 2, 3, 4}, []int{2, 2}, []float64{3, 7}, []int{2, 1}},
+		{"rowSumToRank1", []float64{1, 2, 3, 4, 5, 6}, []int{2, 3}, []float64{5, 7, 9}, []int{3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g, err := New(tt.gData, tt.gSize...)
+			requireNoErr(t, err)
+			out, err := sumToShape(g, tt.wSize)
+			requireNoErr(t, err)
+			if !slices.Equal(out.impl.sizes, tt.wSize) {
+				t.Fatalf("shape %v, want %v", out.impl.sizes, tt.wSize)
+			}
+			if !slices.Equal(out.impl.data, tt.want) {
+				t.Fatalf("values %v, want %v", out.impl.data, tt.want)
+			}
+		})
+	}
+}
+
+func TestSumToShapeRejectsIncompatible(t *testing.T) {
+	g, err := New([]float64{1, 2, 3, 4}, 2, 2)
+	requireNoErr(t, err)
+	_, err = sumToShape(g, []int{3})
+	if !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("want ErrShapeMismatch, got %v", err)
+	}
+}
