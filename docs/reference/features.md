@@ -324,8 +324,8 @@
 
 ## 其他核心 API
 
-- [ ] `torch.save` / `torch.load`（zip+pickle 格式，序列化章节再定 Go 格式）
-- [ ] `state_dict` / `load_state_dict`（Module 与 Optimizer 两侧）
+- [x] `torch.save` / `torch.load`（`GTCH` 自定义二进制格式 v1，见 tensor_io.go 包注释；非 PyTorch zip+pickle 兼容格式）
+- [x] `state_dict` / `load_state_dict`（Module 严格加载 + SGD/Adam per-param state；param_groups 序列化留 P5+）
 - [ ] `torch.Tensor` / `Parameter`
 - [ ] autograd API：`backward` / `grad` / `no_grad` / `enable_grad` / `set_grad_enabled` / `is_grad_enabled`
 - [ ] 混合精度：`autocast` / `GradScaler`（CPU 侧；后置阶段）
