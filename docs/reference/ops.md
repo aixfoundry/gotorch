@@ -37,7 +37,7 @@
 - [ ] `aten::addmm.dtype_out`
 - [ ] `aten::addmm.out`
 - [ ] `aten::addmm_`
-- [ ] `aten::addmv`
+- [x] `aten::addmv`
 - [ ] `aten::addmv.out`
 - [ ] `aten::addmv_`
 - [ ] `aten::addr`
@@ -94,7 +94,7 @@
 - [ ] `aten::atleast_3d`
 - [ ] `aten::atleast_3d.Sequence`
 - [ ] `aten::avg_pool1d`
-- [ ] `aten::avg_pool2d`
+- [x] `aten::avg_pool2d`
 - [ ] `aten::avg_pool2d.out`
 - [ ] `aten::avg_pool2d_backward`
 - [ ] `aten::avg_pool2d_backward.grad_input`
@@ -552,7 +552,7 @@
 - [ ] `aten::nuclear_norm.out`
 - [ ] `aten::numel`
 - [ ] `aten::numpy_T`
-- [ ] `aten::outer`
+- [x] `aten::outer`
 - [ ] `aten::outer.out`
 - [ ] `aten::output_nr`
 - [ ] `aten::pairwise_distance`
@@ -594,7 +594,7 @@
 - [ ] `aten::rad2deg.out`
 - [ ] `aten::rad2deg_`
 - [ ] `aten::ravel`
-- [ ] `aten::reciprocal`
+- [x] `aten::reciprocal`
 - [ ] `aten::reciprocal.out`
 - [ ] `aten::reciprocal_`
 - [ ] `aten::record_stream`
@@ -656,7 +656,7 @@
 - [ ] `aten::rrelu_with_noise.out`
 - [ ] `aten::rrelu_with_noise_`
 - [ ] `aten::rrelu_with_noise_backward`
-- [ ] `aten::rsqrt`
+- [x] `aten::rsqrt`
 - [ ] `aten::rsqrt.out`
 - [ ] `aten::rsqrt_`
 - [ ] `aten::rsub.Scalar`
@@ -728,7 +728,7 @@
 - [ ] `aten::tan`
 - [ ] `aten::tan.out`
 - [ ] `aten::tan_`
-- [ ] `aten::tanh`
+- [x] `aten::tanh`
 - [ ] `aten::tanh.out`
 - [ ] `aten::tanh_`
 - [ ] `aten::tanh_backward`
@@ -779,13 +779,13 @@
 ## NN 层/激活/归一化（162）
 
 - [ ] `aten::adaptive_avg_pool1d`
-- [ ] `aten::adaptive_avg_pool2d`
+- [x] `aten::adaptive_avg_pool2d`
 - [ ] `aten::adaptive_avg_pool2d.out`
 - [ ] `aten::adaptive_avg_pool3d`
 - [ ] `aten::adaptive_avg_pool3d.out`
 - [ ] `aten::adaptive_avg_pool3d_backward.grad_input`
 - [ ] `aten::adaptive_max_pool1d`
-- [ ] `aten::adaptive_max_pool2d`
+- [x] `aten::adaptive_max_pool2d`
 - [ ] `aten::adaptive_max_pool2d.out`
 - [ ] `aten::adaptive_max_pool2d_backward`
 - [ ] `aten::adaptive_max_pool2d_backward.grad_input`
@@ -822,7 +822,7 @@
 - [ ] `aten::convolution_overrideable`
 - [ ] `aten::dropout`
 - [ ] `aten::dropout_`
-- [ ] `aten::embedding`
+- [x] `aten::embedding`
 - [ ] `aten::embedding_backward`
 - [ ] `aten::embedding_bag`
 - [ ] `aten::embedding_bag.padding_idx`
@@ -831,7 +831,7 @@
 - [ ] `aten::embedding_sparse_backward`
 - [ ] `aten::feature_alpha_dropout`
 - [ ] `aten::feature_alpha_dropout_`
-- [ ] `aten::gelu`
+- [x] `aten::gelu`
 - [ ] `aten::gelu.out`
 - [ ] `aten::gelu_`
 - [ ] `aten::gelu_backward`
@@ -951,7 +951,7 @@
 - [ ] `aten::as_strided_scatter`
 - [ ] `aten::chunk`
 - [x] `aten::contiguous`
-- [ ] `aten::diag`
+- [x] `aten::diag`
 - [ ] `aten::diag.out`
 - [ ] `aten::diag_embed`
 - [ ] `aten::diagflat`
@@ -1072,11 +1072,11 @@
 - [x] `aten::transpose.int`
 - [ ] `aten::transpose_`
 - [ ] `aten::transpose_copy.int`
-- [ ] `aten::tril`
+- [x] `aten::tril`
 - [ ] `aten::tril.out`
 - [ ] `aten::tril_`
 - [ ] `aten::tril_indices`
-- [ ] `aten::triu`
+- [x] `aten::triu`
 - [ ] `aten::triu.out`
 - [ ] `aten::triu_`
 - [ ] `aten::triu_indices`
@@ -1155,7 +1155,7 @@
 - [ ] `aten::max.unary_out`
 - [ ] `aten::max_pool1d`
 - [ ] `aten::max_pool1d_with_indices`
-- [ ] `aten::max_pool2d`
+- [x] `aten::max_pool2d`
 - [ ] `aten::max_pool2d_backward`
 - [ ] `aten::max_pool2d_with_indices`
 - [ ] `aten::max_pool2d_with_indices.out`
@@ -1192,16 +1192,16 @@
 - [ ] `aten::msort`
 - [ ] `aten::msort.out`
 - [ ] `aten::norm.Scalar`
-- [ ] `aten::norm.ScalarOpt_dim`
+- [x] `aten::norm.ScalarOpt_dim`
 - [ ] `aten::norm.ScalarOpt_dim_dtype`
 - [ ] `aten::norm.ScalarOpt_dtype`
 - [ ] `aten::norm.dtype_out`
 - [ ] `aten::norm.out`
 - [ ] `aten::norm_except_dim`
-- [ ] `aten::prod`
+- [x] `aten::prod`
 - [ ] `aten::prod.dim_int`
 - [ ] `aten::prod.int_out`
-- [ ] `aten::sort`
+- [x] `aten::sort`
 - [ ] `aten::sort.stable`
 - [ ] `aten::sort.values`
 - [ ] `aten::sort.values_stable`
@@ -1368,7 +1368,7 @@
 - [ ] `aten::lt.Tensor_out`
 - [ ] `aten::lt_.Scalar`
 - [ ] `aten::lt_.Tensor`
-- [ ] `aten::masked_fill.Scalar`
+- [x] `aten::masked_fill.Scalar`
 - [ ] `aten::masked_fill.Tensor`
 - [ ] `aten::masked_fill_.Scalar`
 - [ ] `aten::masked_fill_.Tensor`
@@ -1411,7 +1411,7 @@
 - [ ] `aten::where.Scalar`
 - [ ] `aten::where.ScalarOther`
 - [ ] `aten::where.ScalarSelf`
-- [ ] `aten::where.self`
+- [x] `aten::where.self`
 - [ ] `aten::where.self_out`
 
 ## 创建/组合（107）
@@ -1516,7 +1516,7 @@
 - [ ] `aten::to_sparse_bsr`
 - [ ] `aten::to_sparse_csc`
 - [ ] `aten::to_sparse_csr`
-- [ ] `aten::topk`
+- [x] `aten::topk`
 - [ ] `aten::topk.values`
 - [ ] `aten::vstack`
 - [ ] `aten::vstack.out`

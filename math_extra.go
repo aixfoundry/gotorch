@@ -130,6 +130,27 @@ func (t *Tensor[T]) Pow(b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Reciprocal returns 1/t elementwise (aten::reciprocal).
+// derivatives.yaml reciprocal: self: -grad/(self*self) = -grad*out².
+func (t *Tensor[T]) Reciprocal() (*Tensor[T], error) {
+	return record("Reciprocal", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T { return floatKernel(v, func(f float64) float64 { return 1 / f }) })
+		},
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, out, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, ga, out, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = unary(ga, fnNeg[T])
+			return []*Tensor[T]{ga}, err
+		})
+}
+
 // Clamp clamps elements to [min, max] (aten::clamp, scalar bounds).
 // Backward passes grad where min <= x <= max and zero outside.
 func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {

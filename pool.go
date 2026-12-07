@@ -1,0 +1,388 @@
+package gotorch
+
+import "fmt"
+
+// pool2dParams is the normalized geometry of a 2-D pooling window.
+type pool2dParams struct {
+	n, c, h, w int
+	kH, kW     int
+	sH, sW     int
+	pH, pW     int
+	dH, dW     int
+	outH, outW int
+}
+
+// newPool2dParams validates the [N,C,H,W] input and kernel/stride/padding/
+// dilation arguments, then computes the output size with the PyTorch formula
+// floor((H+2p-d*(k-1)-1)/s)+1.
+func newPool2dParams(sizes, kernel, stride []int, padding, dilation int) (pool2dParams, error) {
+	var p pool2dParams
+	if len(sizes) != 4 {
+		return p, fmt.Errorf("%w: pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, sizes)
+	}
+	if len(kernel) != 2 || kernel[0] <= 0 || kernel[1] <= 0 {
+		return p, fmt.Errorf("%w: pool2d kernel %v", ErrShapeMismatch, kernel)
+	}
+	if padding < 0 {
+		return p, fmt.Errorf("%w: pool2d negative padding %d", ErrShapeMismatch, padding)
+	}
+	if dilation <= 0 {
+		dilation = 1
+	}
+	p.n, p.c, p.h, p.w = sizes[0], sizes[1], sizes[2], sizes[3]
+	p.kH, p.kW = kernel[0], kernel[1]
+	p.sH, p.sW = p.kH, p.kW // stride defaults to kernel
+	switch len(stride) {
+	case 0:
+	case 2:
+		if stride[0] <= 0 || stride[1] <= 0 {
+			return p, fmt.Errorf("%w: pool2d stride %v", ErrShapeMismatch, stride)
+		}
+		p.sH, p.sW = stride[0], stride[1]
+	default:
+		return p, fmt.Errorf("%w: pool2d stride %v", ErrShapeMismatch, stride)
+	}
+	p.pH, p.pW = padding, padding
+	p.dH, p.dW = dilation, dilation
+	var err error
+	if p.outH, err = poolOutDim(p.h, p.kH, p.sH, p.pH, p.dH); err != nil {
+		return p, err
+	}
+	if p.outW, err = poolOutDim(p.w, p.kW, p.sW, p.pW, p.dW); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+
+// poolOutDim computes one pooling output dimension.
+func poolOutDim(size, k, s, pad, dil int) (int, error) {
+	numer := size + 2*pad - dil*(k-1) - 1
+	if numer < 0 {
+		return 0, fmt.Errorf("%w: pool output size <1 (input %d kernel %d stride %d pad %d dil %d)", ErrShapeMismatch, size, k, s, pad, dil)
+	}
+	return numer/s + 1, nil
+}
+
+// forEachPoolPos visits the in-bounds input positions of one max/avg-pool
+// output window in scan order (out-of-bounds padding is skipped, giving the
+// -inf semantics for max).
+func forEachPoolPos(p pool2dParams, oh, ow int, fn func(ih, iw int)) {
+	hs := oh*p.sH - p.pH
+	ws := ow*p.sW - p.pW
+	for i := range p.kH {
+		ih := hs + i*p.dH
+		if ih < 0 || ih >= p.h {
+			continue
+		}
+		for j := range p.kW {
+			iw := ws + j*p.dW
+			if iw < 0 || iw >= p.w {
+				continue
+			}
+			fn(ih, iw)
+		}
+	}
+}
+
+// MaxPool2d is 2-D max pooling over [N,C,H,W] (aten::max_pool2d). stride=nil
+// means stride=kernel; dilation<=0 means 1. Backward scatters the gradient to
+// the first-seen argmax of each window, matching PyTorch's tie rule.
+func MaxPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int) (*Tensor[T], error) {
+	pm, err := newPool2dParams(x.impl.sizes, kernel, stride, padding, dilation)
+	if err != nil {
+		return nil, err
+	}
+	// PyTorch rejects max-pool padding above half the effective kernel: any
+	// further would leave a fully-padded (empty) window.
+	if 2*pm.pH > pm.dH*(pm.kH-1)+1 || 2*pm.pW > pm.dW*(pm.kW-1)+1 {
+		return nil, fmt.Errorf("%w: max_pool2d padding %d too large for kernel %v dilation %d", ErrShapeMismatch, padding, kernel, dilation)
+	}
+	src := x.impl.sizes
+	var arg []int
+	return record("MaxPool2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			out, a, err := maxPoolForward(x, pm)
+			arg = a
+			return out, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		})
+}
+
+// maxPoolForward returns the pooled values and per-output argmax logical flat
+// indices into x.
+func maxPoolForward[T DType](x *Tensor[T], pm pool2dParams) (*Tensor[T], []int, error) {
+	outNum := pm.n * pm.c * pm.outH * pm.outW
+	data := make([]T, outNum)
+	arg := make([]int, outNum)
+	sh, sw := x.impl.strides[2], x.impl.strides[3]
+	on := 0
+	for ni := range pm.n {
+		for ci := range pm.c {
+			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			for oh := range pm.outH {
+				for ow := range pm.outW {
+					var best T
+					bestFlat := -1
+					seen := false
+					forEachPoolPos(pm, oh, ow, func(ih, iw int) {
+						v := x.impl.data[base+ih*sh+iw*sw]
+						if !seen || gtAny(any(v), any(best)) {
+							best, bestFlat, seen = v, ((ni*pm.c+ci)*pm.h+ih)*pm.w+iw, true
+						}
+					})
+					if !seen {
+						return nil, nil, fmt.Errorf("%w: empty max-pool window", ErrShapeMismatch)
+					}
+					data[on], arg[on] = best, bestFlat
+					on++
+				}
+			}
+		}
+	}
+	out, err := tensorFrom(data, []int{pm.n, pm.c, pm.outH, pm.outW})
+	return out, arg, err
+}
+
+// scatterPoolGrad adds the per-output gradient at the recorded argmax
+// positions of a zeroed input-shaped gradient.
+func scatterPoolGrad[T DType](arg, src []int, g *Tensor[T]) *Tensor[T] {
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
+	_ = out.impl.setSizesAndStrides(src, nil)
+	add := arith[T]().add
+	for i, flat := range arg {
+		out.impl.data[flat] = add(out.impl.data[flat], flatValue(g, i))
+	}
+	return out
+}
+
+// AvgPool2d is 2-D average pooling over [N,C,H,W] (aten::avg_pool2d).
+// countIncludePad divides by the full kernel area (padding counted as zero);
+// otherwise it divides by the number of in-bounds positions.
+func AvgPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int, countIncludePad bool) (*Tensor[T], error) {
+	pm, err := newPool2dParams(x.impl.sizes, kernel, stride, padding, dilation)
+	if err != nil {
+		return nil, err
+	}
+	src := x.impl.sizes
+	var divs []int
+	return record("AvgPool2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			out, d, err := avgPoolForward(x, pm, countIncludePad)
+			divs = d
+			return out, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{avgPoolBackward(g, pm, divs, src)}, nil
+		})
+}
+
+// avgPoolForward returns the averaged output and per-output divisor.
+func avgPoolForward[T DType](x *Tensor[T], pm pool2dParams, countIncludePad bool) (*Tensor[T], []int, error) {
+	outNum := pm.n * pm.c * pm.outH * pm.outW
+	data := make([]T, outNum)
+	divs := make([]int, outNum)
+	sh, sw := x.impl.strides[2], x.impl.strides[3]
+	on := 0
+	for ni := range pm.n {
+		for ci := range pm.c {
+			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			for oh := range pm.outH {
+				for ow := range pm.outW {
+					sum, count := 0.0, 0
+					forEachPoolPos(pm, oh, ow, func(ih, iw int) {
+						sum += asFloat64(x.impl.data[base+ih*sh+iw*sw])
+						count++
+					})
+					div := count
+					if countIncludePad {
+						div = pm.kH * pm.kW
+					}
+					if div == 0 {
+						return nil, nil, fmt.Errorf("%w: empty avg-pool window", ErrShapeMismatch)
+					}
+					data[on] = fromFloat64[T](sum / float64(div))
+					divs[on] = div
+					on++
+				}
+			}
+		}
+	}
+	out, err := tensorFrom(data, []int{pm.n, pm.c, pm.outH, pm.outW})
+	return out, divs, err
+}
+
+// avgPoolBackward spreads each output gradient evenly over its window.
+func avgPoolBackward[T DType](g *Tensor[T], pm pool2dParams, divs, src []int) *Tensor[T] {
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
+	_ = out.impl.setSizesAndStrides(src, nil)
+	add := arith[T]().add
+	sh, sw := out.impl.strides[2], out.impl.strides[3]
+	on := 0
+	for ni := range pm.n {
+		for ci := range pm.c {
+			base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+			for oh := range pm.outH {
+				for ow := range pm.outW {
+					gv := scaleFloat(flatValue(g, on), 1/float64(divs[on]))
+					forEachPoolPos(pm, oh, ow, func(ih, iw int) {
+						off := base + ih*sh + iw*sw
+						out.impl.data[off] = add(out.impl.data[off], gv)
+					})
+					on++
+				}
+			}
+		}
+	}
+	return out
+}
+
+// adaptiveBounds returns the half-open [start,end) input range pooled into
+// output position i (PyTorch adaptive pooling: floor start, ceil end).
+func adaptiveBounds(i, inSize, outSize int) (int, int) {
+	start := i * inSize / outSize
+	end := ((i+1)*inSize + outSize - 1) / outSize
+	return start, min(end, inSize)
+}
+
+// AdaptiveAvgPool2d pools [N,C,H,W] to (oH,oW) by averaging each adaptive
+// region (aten::adaptive_avg_pool2d). Backward spreads the gradient evenly.
+func AdaptiveAvgPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: adaptive_avg_pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	if oH <= 0 || oW <= 0 {
+		return nil, fmt.Errorf("%w: adaptive_avg_pool2d output %dx%d", ErrShapeMismatch, oH, oW)
+	}
+	src := x.impl.sizes
+	return record("AdaptiveAvgPool2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) { return adaptiveAvgPoolForward(x, oH, oW) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{adaptiveAvgPoolBackward(g, src, oH, oW)}, nil
+		})
+}
+
+// adaptiveAvgPoolForward averages each adaptive region.
+func adaptiveAvgPoolForward[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
+	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
+	data := make([]T, n*c*oH*oW)
+	sh, sw := x.impl.strides[2], x.impl.strides[3]
+	on := 0
+	for ni := range n {
+		for ci := range c {
+			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			for oh := range oH {
+				hs, he := adaptiveBounds(oh, h, oH)
+				for ow := range oW {
+					ws, we := adaptiveBounds(ow, w, oW)
+					sum, count := 0.0, 0
+					for ih := hs; ih < he; ih++ {
+						for iw := ws; iw < we; iw++ {
+							sum += asFloat64(x.impl.data[base+ih*sh+iw*sw])
+							count++
+						}
+					}
+					if count == 0 {
+						return nil, fmt.Errorf("%w: empty adaptive window", ErrShapeMismatch)
+					}
+					data[on] = fromFloat64[T](sum / float64(count))
+					on++
+				}
+			}
+		}
+	}
+	return tensorFrom(data, []int{n, c, oH, oW})
+}
+
+// adaptiveAvgPoolBackward spreads the gradient over each adaptive region.
+func adaptiveAvgPoolBackward[T DType](g *Tensor[T], src []int, oH, oW int) *Tensor[T] {
+	n, c, h, w := src[0], src[1], src[2], src[3]
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
+	_ = out.impl.setSizesAndStrides(src, nil)
+	sh, sw := out.impl.strides[2], out.impl.strides[3]
+	add := arith[T]().add
+	on := 0
+	for ni := range n {
+		for ci := range c {
+			base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+			for oh := range oH {
+				hs, he := adaptiveBounds(oh, h, oH)
+				for ow := range oW {
+					ws, we := adaptiveBounds(ow, w, oW)
+					div := float64((he - hs) * (we - ws))
+					gv := scaleFloat(flatValue(g, on), 1/div)
+					for ih := hs; ih < he; ih++ {
+						for iw := ws; iw < we; iw++ {
+							off := base + ih*sh + iw*sw
+							out.impl.data[off] = add(out.impl.data[off], gv)
+						}
+					}
+					on++
+				}
+			}
+		}
+	}
+	return out
+}
+
+// AdaptiveMaxPool2d pools [N,C,H,W] to (oH,oW) taking the max of each
+// adaptive region (aten::adaptive_max_pool2d). Backward scatters to the
+// first-seen argmax.
+func AdaptiveMaxPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: adaptive_max_pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	if oH <= 0 || oW <= 0 {
+		return nil, fmt.Errorf("%w: adaptive_max_pool2d output %dx%d", ErrShapeMismatch, oH, oW)
+	}
+	src := x.impl.sizes
+	var arg []int
+	return record("AdaptiveMaxPool2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			out, a, err := adaptiveMaxPoolForward(x, oH, oW)
+			arg = a
+			return out, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		})
+}
+
+// adaptiveMaxPoolForward returns the max pooled output and argmax indices.
+func adaptiveMaxPoolForward[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], []int, error) {
+	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
+	data := make([]T, n*c*oH*oW)
+	arg := make([]int, len(data))
+	sh, sw := x.impl.strides[2], x.impl.strides[3]
+	on := 0
+	for ni := range n {
+		for ci := range c {
+			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			for oh := range oH {
+				hs, he := adaptiveBounds(oh, h, oH)
+				for ow := range oW {
+					ws, we := adaptiveBounds(ow, w, oW)
+					var best T
+					bestFlat := -1
+					seen := false
+					for ih := hs; ih < he; ih++ {
+						for iw := ws; iw < we; iw++ {
+							v := x.impl.data[base+ih*sh+iw*sw]
+							if !seen || gtAny(any(v), any(best)) {
+								best, bestFlat, seen = v, ((ni*c+ci)*h+ih)*w+iw, true
+							}
+						}
+					}
+					if !seen {
+						return nil, nil, fmt.Errorf("%w: empty adaptive max window", ErrShapeMismatch)
+					}
+					data[on], arg[on] = best, bestFlat
+					on++
+				}
+			}
+		}
+	}
+	out, err := tensorFrom(data, []int{n, c, oH, oW})
+	return out, arg, err
+}
