@@ -64,7 +64,7 @@ func binaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error)
 	}
 	ia := broadcastImpls(shape, a)
 	ib := broadcastImpls(shape, b)
-	for i := 0; i < dst.impl.numel; i++ {
+	for i := range dst.impl.numel {
 		dst.impl.data[i] = f(ia.data[broadcastIndex(ia, shape, i)], ib.data[broadcastIndex(ib, shape, i)])
 	}
 	return dst, nil

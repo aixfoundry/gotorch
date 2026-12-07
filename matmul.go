@@ -118,13 +118,13 @@ type mmDims struct {
 func mmLoop[F float32 | float64 | int64](out, ad, bd []F, d mmDims) {
 	batchNumel := product(d.batch)
 	idx := 0
-	for flat := 0; flat < batchNumel; flat++ {
+	for flat := range batchNumel {
 		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
 		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
-		for i := 0; i < d.m; i++ {
-			for j := 0; j < d.n; j++ {
+		for i := range d.m {
+			for j := range d.n {
 				var s F
-				for k := 0; k < d.k; k++ {
+				for k := range d.k {
 					s += ad[ao+i*d.aM+k*d.aK] * bd[bo+j*d.bN+k*d.bK]
 				}
 				out[idx] = s
@@ -152,7 +152,7 @@ func dotFull[T DType](a, b *tensorImpl[T]) (T, error) {
 // dotLoop accumulates x[i·sa]·y[i·sb] over k elements.
 func dotLoop[F float32 | float64 | int64](xs, ys []F, xo, yo, k, sx, sy int) F {
 	var s F
-	for i := 0; i < k; i++ {
+	for i := range k {
 		s += xs[xo+i*sx] * ys[yo+i*sy]
 	}
 	return s

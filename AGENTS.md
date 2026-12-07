@@ -46,6 +46,7 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 - 平台特定内核用文件名后缀：`*_amd64.go`、`*_other.go`。
 - 性能敏感代码须有基准测试（`go test -bench`）佐证快路径收益。
 - 基准循环用 `b.Loop()`（Go 1.24+），不用 `for i := 0; i < b.N; i++`。
+- 纯计数循环用 range over int（`for i := range n`，Go 1.22+），不用三段式 for。
 
 ## 测试与验证
 
