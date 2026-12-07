@@ -116,7 +116,7 @@ func TestMatMul(t *testing.T) {
 func BenchmarkMatMul(b *testing.B) {
 	a, _ := Zeros[float64](256, 256)
 	x, _ := Zeros[float64](256, 256)
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _ = MatMul(a, x)
 	}
 }
