@@ -72,7 +72,7 @@ func makeStripes() (*gotorch.Tensor[float32], []int64, error) {
 // newModel builds the CNN; called twice so the checkpoint round-trip loads
 // into a freshly initialised module of the same structure.
 func newModel() (*nn.Sequential, error) {
-	conv, err := nn.NewConv2d(1, 4, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true)
+	conv, err := nn.NewConv2d(1, 4, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
 	if err != nil {
 		return nil, err
 	}

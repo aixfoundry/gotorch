@@ -337,7 +337,7 @@ func TestSequentialEndToEnd(t *testing.T) {
 	SetSeed(42)
 	fc1, _ := NewLinear(6, 40, true)                       // [N,6] → [N,40]
 	gelu := NewGELU()                                      // [N,40]
-	c1, _ := NewConv1d(8, 4, 3, 1, 1, 1, true)             // [N,8,5] → [N,4,5]
+	c1, _ := NewConv1d(8, 4, 3, 1, 1, 1, true, 1)          // [N,8,5] → [N,4,5]
 	pool, _ := NewMaxPool2d([2]int{2, 1}, [2]int{2, 1}, 0) // [N,4,5,1] → [N,4,3,1]
 	fc2, _ := NewLinear(8, 3, true)                        // [N,8] → [N,3]
 	seq, err := NewSequential(fc1, gelu,
