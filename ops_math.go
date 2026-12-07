@@ -15,20 +15,20 @@ type numOps[T DType] struct {
 func arith[T DType]() numOps[T] {
 	switch any([]T(nil)).(type) {
 	case []float32:
-		return wrapOps[T](binary[float32](func(a, b float32) float32 { return a + b }),
-			binary[float32](func(a, b float32) float32 { return a - b }),
-			binary[float32](func(a, b float32) float32 { return a * b }),
-			binary[float32](func(a, b float32) float32 { return a / b }))
+		return wrapOps[T](binary(func(a, b float32) float32 { return a + b }),
+			binary(func(a, b float32) float32 { return a - b }),
+			binary(func(a, b float32) float32 { return a * b }),
+			binary(func(a, b float32) float32 { return a / b }))
 	case []float64:
-		return wrapOps[T](binary[float64](func(a, b float64) float64 { return a + b }),
-			binary[float64](func(a, b float64) float64 { return a - b }),
-			binary[float64](func(a, b float64) float64 { return a * b }),
-			binary[float64](func(a, b float64) float64 { return a / b }))
+		return wrapOps[T](binary(func(a, b float64) float64 { return a + b }),
+			binary(func(a, b float64) float64 { return a - b }),
+			binary(func(a, b float64) float64 { return a * b }),
+			binary(func(a, b float64) float64 { return a / b }))
 	case []int64:
-		return wrapOps[T](binary[int64](func(a, b int64) int64 { return a + b }),
-			binary[int64](func(a, b int64) int64 { return a - b }),
-			binary[int64](func(a, b int64) int64 { return a * b }),
-			binary[int64](func(a, b int64) int64 { return a / b }))
+		return wrapOps[T](binary(func(a, b int64) int64 { return a + b }),
+			binary(func(a, b int64) int64 { return a - b }),
+			binary(func(a, b int64) int64 { return a * b }),
+			binary(func(a, b int64) int64 { return a / b }))
 	default:
 
 		panic(fmt.Errorf("%w: arithmetic on bool", ErrShapeMismatch))

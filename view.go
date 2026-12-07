@@ -8,7 +8,7 @@ import "fmt"
 // Backward reshapes the gradient back to the source shape (view backward).
 func (t *Tensor[T]) View(sizes ...int) (*Tensor[T], error) {
 	src := t.impl.sizes
-	return record[T]("View", []*Tensor[T]{t},
+	return record("View", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.viewInto(sizes...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := viewBackward(g, src)
@@ -73,7 +73,7 @@ func inferSizes(sizes []int, wantNumel int) ([]int, error) {
 // Backward reshapes the gradient back to the source shape.
 func (t *Tensor[T]) Reshape(sizes ...int) (*Tensor[T], error) {
 	src := t.impl.sizes
-	return record[T]("Reshape", []*Tensor[T]{t},
+	return record("Reshape", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.reshapeInto(sizes...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := viewBackward(g, src)
@@ -103,7 +103,7 @@ func (t *Tensor[T]) reshapeInto(sizes ...int) (*Tensor[T], error) {
 func (t *Tensor[T]) Transpose(dim0, dim1 int) (*Tensor[T], error) {
 	n := len(t.impl.sizes)
 	i, j := normDim(dim0, n), normDim(dim1, n)
-	return record[T]("Transpose", []*Tensor[T]{t},
+	return record("Transpose", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			if i < 0 || j < 0 {
 				return nil, fmt.Errorf("%w: transpose dims %d,%d of %d-dim tensor", ErrDimInvalid, dim0, dim1, n)
@@ -132,7 +132,7 @@ func (t *Tensor[T]) withDimsSwapped(i, j int) *Tensor[T] {
 // Backward is the same transpose (self-inverse).
 func (t *Tensor[T]) T() (*Tensor[T], error) {
 	src := t
-	return record[T]("T", []*Tensor[T]{t},
+	return record("T", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			if len(src.impl.sizes) != 2 {
 				return nil, fmt.Errorf("%w: t() expects 2 dims, got %d", ErrDimInvalid, len(src.impl.sizes))
@@ -149,7 +149,7 @@ func (t *Tensor[T]) T() (*Tensor[T], error) {
 // Zero-copy view. Backward unsqueezes the dropped dims back.
 func (t *Tensor[T]) Squeeze(dim ...int) (*Tensor[T], error) {
 	src := t.impl.sizes
-	return record[T]("Squeeze", []*Tensor[T]{t},
+	return record("Squeeze", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.squeezeInto(dim...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := unsqueezeDropped(g, src, dim)
@@ -237,7 +237,7 @@ func unsqueezeDropped[T DType](g *Tensor[T], src []int, dim []int) (*Tensor[T], 
 // Unsqueeze inserts a size-1 dim at dim. Zero-copy view.
 // Backward squeezes that dim out of the gradient.
 func (t *Tensor[T]) Unsqueeze(dim int) (*Tensor[T], error) {
-	return record[T]("Unsqueeze", []*Tensor[T]{t},
+	return record("Unsqueeze", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.unsqueezeInto(dim) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := g.Squeeze(dim)
@@ -272,7 +272,7 @@ func (t *Tensor[T]) unsqueezeInto(dim int) (*Tensor[T], error) {
 // derivatives.yaml expand: self: sum_to_size(grad) — sumToShape back to src.
 func (t *Tensor[T]) Expand(sizes ...int) (*Tensor[T], error) {
 	src := t.impl.sizes
-	return record[T]("Expand", []*Tensor[T]{t},
+	return record("Expand", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.expandInto(sizes) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := sumToShape(g, src)
@@ -318,7 +318,7 @@ func (t *Tensor[T]) expandInto(sizes []int) (*Tensor[T], error) {
 // Contiguous returns t itself when already contiguous, otherwise a real
 // copy in contiguous row-major layout. Backward: passthrough (identity).
 func (t *Tensor[T]) Contiguous() *Tensor[T] {
-	out, _ := record[T]("Contiguous", []*Tensor[T]{t},
+	out, _ := record("Contiguous", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.contiguousInto(), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return []*Tensor[T]{g}, nil })
 	return out
@@ -334,7 +334,7 @@ func (t *Tensor[T]) contiguousInto() *Tensor[T] {
 
 // Clone returns a new tensor with copied storage. Backward: passthrough.
 func (t *Tensor[T]) Clone() *Tensor[T] {
-	out, _ := record[T]("Clone", []*Tensor[T]{t},
+	out, _ := record("Clone", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return &Tensor[T]{impl: t.cloneImpl()}, nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return []*Tensor[T]{g}, nil })
 	return out

@@ -10,9 +10,9 @@ import "fmt"
 // mm(mat1.T, grad), with 1D operands unsqueezed/squeezed to match the virtual
 // batch-dim convention and batch-broadcast gradients run through sumToShape.
 func MatMul[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	return record[T]("MatMul", []*Tensor[T]{a, b},
-		func() (*Tensor[T], error) { return matmulInto[T](a, b) },
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad[T](g, a, b) })
+	return record("MatMul", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) { return matmulInto(a, b) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })
 }
 
 // MM is the 2D×2D shortcut of MatMul.
@@ -20,9 +20,9 @@ func MM[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	if len(a.impl.sizes) != 2 || len(b.impl.sizes) != 2 {
 		return nil, fmt.Errorf("%w: mm expects 2D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
 	}
-	return record[T]("MM", []*Tensor[T]{a, b},
-		func() (*Tensor[T], error) { return matmulInto[T](a, b) },
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad[T](g, a, b) })
+	return record("MM", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) { return matmulInto(a, b) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })
 }
 
 // matmulGrad computes (gradA, gradB) per matmul semantics, mirroring the
@@ -52,7 +52,7 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		ga, err := matmulND[T](g2, transposed[T](b2))
+		ga, err := matmulND(g2, transposed(b2))
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +60,7 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		gbND, err := matmulND[T](transposed[T](g2), a)
+		gbND, err := matmulND(transposed(g2), a)
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +80,7 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		gaND, err := matmulND[T](b, g2)
+		gaND, err := matmulND(b, g2)
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +96,7 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		gbND, err := matmulND[T](transposed[T](a2), gu)
+		gbND, err := matmulND(transposed(a2), gu)
 		if err != nil {
 			return nil, err
 		}
@@ -106,11 +106,11 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		}
 		return []*Tensor[T]{ga, gb}, nil
 	default:
-		ga, err := matmulND[T](g, transposed[T](b))
+		ga, err := matmulND(g, transposed(b))
 		if err != nil {
 			return nil, err
 		}
-		gb, err := matmulND[T](transposed[T](a), g)
+		gb, err := matmulND(transposed(a), g)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +161,7 @@ func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		res, err := matmulND[T](a, b2)
+		res, err := matmulND(a, b2)
 		if err != nil {
 			return nil, err
 		}
@@ -173,13 +173,13 @@ func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		res, err := matmulND[T](a2, b)
+		res, err := matmulND(a2, b)
 		if err != nil {
 			return nil, err
 		}
 		return res.Squeeze(-2)
 	}
-	return matmulND[T](a, b)
+	return matmulND(a, b)
 }
 
 // matmulND handles rank≥2 × rank≥2 with broadcast batch dims:

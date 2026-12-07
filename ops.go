@@ -6,8 +6,8 @@ import "fmt"
 // derivatives.yaml add.Tensor: self: grad; other: grad (sum_to_shape each).
 func (t *Tensor[T]) Add(b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := t.impl.sizes, b.impl.sizes
-	return record[T]("Add", []*Tensor[T]{t, b},
-		func() (*Tensor[T], error) { return AddTo[T](nil, t, b) },
+	return record("Add", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return AddTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := sumToShape(g, as)
 			if err != nil {
@@ -22,8 +22,8 @@ func (t *Tensor[T]) Add(b *Tensor[T]) (*Tensor[T], error) {
 // derivatives.yaml sub.Tensor: self: grad; other: -grad (sum_to_shape each).
 func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := t.impl.sizes, b.impl.sizes
-	return record[T]("Sub", []*Tensor[T]{t, b},
-		func() (*Tensor[T], error) { return SubTo[T](nil, t, b) },
+	return record("Sub", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return SubTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := sumToShape(g, as)
 			if err != nil {
@@ -42,8 +42,8 @@ func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
 // derivatives.yaml mul.Tensor: self: grad*other; other: grad*self.
 func (t *Tensor[T]) Mul(b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := t.impl.sizes, b.impl.sizes
-	return record[T]("Mul", []*Tensor[T]{t, b},
-		func() (*Tensor[T], error) { return MulTo[T](nil, t, b) },
+	return record("Mul", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return MulTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := binaryOp(nil, g, b, arith[T]().mul)
 			if err != nil {
@@ -67,8 +67,8 @@ func (t *Tensor[T]) Mul(b *Tensor[T]) (*Tensor[T], error) {
 // derivatives.yaml div.Tensor: self: grad/other; other: -grad*self/other².
 func (t *Tensor[T]) Div(b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := t.impl.sizes, b.impl.sizes
-	return record[T]("Div", []*Tensor[T]{t, b},
-		func() (*Tensor[T], error) { return DivTo[T](nil, t, b) },
+	return record("Div", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return DivTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gbRaw, err := binaryOp(nil, g, b, arith[T]().div)
 			if err != nil {
@@ -146,7 +146,7 @@ func binaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error)
 // Exp returns exp(t) elementwise.
 // derivatives.yaml exp: self: grad*result.
 func (t *Tensor[T]) Exp() (*Tensor[T], error) {
-	return record[T]("Exp", []*Tensor[T]{t},
+	return record("Exp", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnExp[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := binaryOp(nil, g, out, arith[T]().mul)
@@ -157,7 +157,7 @@ func (t *Tensor[T]) Exp() (*Tensor[T], error) {
 // Log returns ln(t) elementwise.
 // derivatives.yaml log: self: grad/self.
 func (t *Tensor[T]) Log() (*Tensor[T], error) {
-	return record[T]("Log", []*Tensor[T]{t},
+	return record("Log", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnLog[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := binaryOp(nil, g, t, arith[T]().div)
@@ -168,7 +168,7 @@ func (t *Tensor[T]) Log() (*Tensor[T], error) {
 // Sqrt returns sqrt(t) elementwise.
 // derivatives.yaml sqrt: self: grad/(2*sqrt(self)) = grad/(2*out).
 func (t *Tensor[T]) Sqrt() (*Tensor[T], error) {
-	return record[T]("Sqrt", []*Tensor[T]{t},
+	return record("Sqrt", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnSqrt[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			// g/(2*out)：先除 out 再乘 0.5，避开倒数精度损失。
@@ -199,7 +199,7 @@ func mulHalf[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // Abs returns |t| elementwise.
 // derivatives.yaml abs: self: grad*sign(self).
 func (t *Tensor[T]) Abs() (*Tensor[T], error) {
-	return record[T]("Abs", []*Tensor[T]{t},
+	return record("Abs", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnAbs[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return signGrad(g, t) })
 }
@@ -223,7 +223,7 @@ func signGrad[T DType](g, x *Tensor[T]) ([]*Tensor[T], error) {
 // Neg returns -t elementwise.
 // derivatives.yaml neg: self: -grad.
 func (t *Tensor[T]) Neg() (*Tensor[T], error) {
-	return record[T]("Neg", []*Tensor[T]{t},
+	return record("Neg", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnNeg[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ng, err := unary(g, fnNeg[T])
@@ -234,7 +234,7 @@ func (t *Tensor[T]) Neg() (*Tensor[T], error) {
 // Relu returns max(t,0) elementwise.
 // derivatives.yaml relu: self: grad*(result>0).
 func (t *Tensor[T]) Relu() (*Tensor[T], error) {
-	return record[T]("Relu", []*Tensor[T]{t},
+	return record("Relu", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnRelu[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			var zero T
