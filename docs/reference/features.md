@@ -16,7 +16,7 @@
 - [ ] `AvgPool1d`
 - [x] `AvgPool2d`
 - [ ] `AvgPool3d`
-- [ ] `BCELoss`
+- [ x `BCELoss`
 - [ ] `BCEWithLogitsLoss`
 - [ ] `BatchNorm1d`
 - [x] `BatchNorm2d`
@@ -38,7 +38,7 @@
 - [ ] `ConvTranspose1d`
 - [x] `ConvTranspose2d`
 - [ ] `ConvTranspose3d`
-- [ ] `CosineEmbeddingLoss`
+- [ x `CosineEmbeddingLoss`
 - [ ] `CosineSimilarity`
 - [ ] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
@@ -58,19 +58,19 @@
 - [ ] `GLU`
 - [x] `GRU`
 - [x] `GRUCell`
-- [ ] `GaussianNLLLoss`
+- [ x `GaussianNLLLoss`
 - [ ] `GroupNorm`
 - [ ] `Hardshrink`
 - [ ] `Hardsigmoid`
 - [ ] `Hardswish`
 - [ ] `Hardtanh`
-- [ ] `HingeEmbeddingLoss`
-- [ ] `HuberLoss`
+- [ x `HingeEmbeddingLoss`
+- [ x `HuberLoss`
 - [ ] `Identity`
 - [ ] `InstanceNorm1d`
 - [ ] `InstanceNorm2d`
 - [ ] `InstanceNorm3d`
-- [ ] `KLDivLoss`
+- [ x `KLDivLoss`
 - [ ] `L1Loss`
 - [ ] `LPPool1d`
 - [ ] `LPPool2d`
@@ -98,7 +98,7 @@
 - [ ] `LogSigmoid`
 - [x] `LogSoftmax`
 - [ ] `MSELoss`
-- [ ] `MarginRankingLoss`
+- [ x `MarginRankingLoss`
 - [ ] `MaxPool1d`
 - [x] `MaxPool2d`
 - [ ] `MaxPool3d`
@@ -109,11 +109,11 @@
 - [ ] `Module`
 - [x] `ModuleDict`
 - [x] `ModuleList`
-- [ ] `MultiLabelMarginLoss`
-- [ ] `MultiLabelSoftMarginLoss`
-- [ ] `MultiMarginLoss`
+- [ x `MultiLabelMarginLoss`
+- [ x `MultiLabelSoftMarginLoss`
+- [ x `MultiMarginLoss`
 - [x] `MultiheadAttention`
-- [ ] `NLLLoss`
+- [ x `NLLLoss`
 - [ ] `NLLLoss2d`
 - [ ] `PReLU`
 - [ ] `PairwiseDistance`
@@ -122,7 +122,7 @@
 - [ ] `PixelShuffle`
 - [ ] `PixelUnshuffle`
 - [ ] `Please`
-- [ ] `PoissonNLLLoss`
+- [ x `PoissonNLLLoss`
 - [ ] `RMSNorm`
 - [x] `RNN`
 - [ ] `RNNBase`
@@ -141,8 +141,8 @@
 - [x] `Sequential`
 - [x] `SiLU`
 - [x] `Sigmoid`
-- [ ] `SmoothL1Loss`
-- [ ] `SoftMarginLoss`
+- [ x `SmoothL1Loss`
+- [ x `SoftMarginLoss`
 - [x] `Softmax`
 - [ ] `Softmax2d`
 - [ ] `Softmin`
@@ -158,8 +158,8 @@
 - [x] `TransformerDecoderLayer`
 - [x] `TransformerEncoder`
 - [x] `TransformerEncoderLayer`
-- [ ] `TripletMarginLoss`
-- [ ] `TripletMarginWithDistanceLoss`
+- [ x `TripletMarginLoss`
+- [ x `TripletMarginWithDistanceLoss`
 - [x] `Unflatten`
 - [ ] `Unfold`
 - [ ] `Upsample`
@@ -268,15 +268,15 @@
 
 ## 优化器（13）
 
-- [ ] `optim.ASGD`
-- [ ] `optim.Adadelta`
-- [ ] `optim.Adagrad`
+- [ x `optim.ASGD`
+- [ x `optim.Adadelta`
+- [ x `optim.Adagrad`
 - [ ] `optim.Adam`
 - [ ] `optim.AdamW`
-- [ ] `optim.Adamax`
-- [ ] `optim.LBFGS`
-- [ ] `optim.NAdam`
-- [ ] `optim.RAdam`
+- [ x `optim.Adamax`
+- [ x `optim.LBFGS`
+- [ x `optim.NAdam`
+- [ x `optim.RAdam`
 - [ ] `optim.RMSprop`
 - [ ] `optim.Rprop`
 - [ ] `optim.SGD`

@@ -109,7 +109,7 @@
 - [ ] `aten::baddbmm_`
 - [ ] `aten::bartlett_window`
 - [ ] `aten::bartlett_window.periodic`
-- [ ] `aten::binary_cross_entropy`
+- [x] `aten::binary_cross_entropy`
 - [ ] `aten::binary_cross_entropy.out`
 - [ ] `aten::binary_cross_entropy_backward`
 - [ ] `aten::binary_cross_entropy_backward.grad_input`
@@ -1722,35 +1722,35 @@
 
 ## 损失函数（51）
 
-- [ ] `aten::cosine_embedding_loss`
+- [x] `aten::cosine_embedding_loss`
 - [x] `aten::cross_entropy_loss`
 - [ ] `aten::ctc_loss.IntList`
 - [ ] `aten::ctc_loss.Tensor`
-- [ ] `aten::hinge_embedding_loss`
-- [ ] `aten::huber_loss`
+- [x] `aten::hinge_embedding_loss`
+- [x] `aten::huber_loss`
 - [ ] `aten::huber_loss.out`
 - [ ] `aten::huber_loss_backward`
 - [ ] `aten::huber_loss_backward.out`
-- [ ] `aten::kl_div`
+- [x] `aten::kl_div`
 - [x] `aten::l1_loss`
-- [ ] `aten::margin_ranking_loss`
+- [x] `aten::margin_ranking_loss`
 - [ ] `aten::miopen_ctc_loss`
 - [ ] `aten::miopen_ctc_loss.Tensor`
 - [x] `aten::mse_loss`
 - [ ] `aten::mse_loss.out`
 - [ ] `aten::mse_loss_backward`
 - [ ] `aten::mse_loss_backward.grad_input`
-- [ ] `aten::multi_margin_loss`
+- [x] `aten::multi_margin_loss`
 - [ ] `aten::multi_margin_loss.out`
 - [ ] `aten::multi_margin_loss_backward`
 - [ ] `aten::multi_margin_loss_backward.grad_input`
-- [ ] `aten::multilabel_margin_loss`
+- [x] `aten::multilabel_margin_loss`
 - [ ] `aten::multilabel_margin_loss.out`
 - [ ] `aten::multilabel_margin_loss_backward`
 - [ ] `aten::multilabel_margin_loss_backward.grad_input`
 - [ ] `aten::multilabel_margin_loss_forward`
 - [ ] `aten::multilabel_margin_loss_forward.output`
-- [ ] `aten::nll_loss`
+- [x] `aten::nll_loss`
 - [ ] `aten::nll_loss.out`
 - [ ] `aten::nll_loss2d`
 - [ ] `aten::nll_loss2d.out`
@@ -1763,16 +1763,16 @@
 - [ ] `aten::nll_loss_forward`
 - [ ] `aten::nll_loss_forward.output`
 - [ ] `aten::nll_loss_nd`
-- [ ] `aten::poisson_nll_loss`
-- [ ] `aten::smooth_l1_loss`
+- [x] `aten::poisson_nll_loss`
+- [x] `aten::smooth_l1_loss`
 - [ ] `aten::smooth_l1_loss.out`
 - [ ] `aten::smooth_l1_loss_backward`
 - [ ] `aten::smooth_l1_loss_backward.grad_input`
-- [ ] `aten::soft_margin_loss`
+- [x] `aten::soft_margin_loss`
 - [ ] `aten::soft_margin_loss.out`
 - [ ] `aten::soft_margin_loss_backward`
 - [ ] `aten::soft_margin_loss_backward.grad_input`
-- [ ] `aten::triplet_margin_loss`
+- [x] `aten::triplet_margin_loss`
 
 ## 量化（不做，仅清单）（11）
 
