@@ -50,7 +50,7 @@
 - [x] `Embedding`
 - [ ] `EmbeddingBag`
 - [ ] `FeatureAlphaDropout`
-- [ ] `Flatten`
+- [x] `Flatten`
 - [ ] `Fold`
 - [ ] `FractionalMaxPool2d`
 - [ ] `FractionalMaxPool3d`
@@ -160,7 +160,7 @@
 - [ ] `TransformerEncoderLayer`
 - [ ] `TripletMarginLoss`
 - [ ] `TripletMarginWithDistanceLoss`
-- [ ] `Unflatten`
+- [x] `Unflatten`
 - [ ] `Unfold`
 - [ ] `Upsample`
 - [ ] `UpsamplingBilinear2d`

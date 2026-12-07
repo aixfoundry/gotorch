@@ -19,3 +19,7 @@
 - [算子全量清单](reference/ops.md)——2599 个（native_functions.yaml 提取，含再生脚本 `tools/gen_op_list.py`）
 - [功能全量清单](reference/features.md)——nn 模块/functional/优化器/调度器/初始化/核心 API
 
+## 使用
+
+- [快速上手](usage.md)——建张量/算子/autograd/训练循环/保存加载，配套 [examples/](../examples/) 两个可运行程序
+
