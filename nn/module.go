@@ -116,13 +116,18 @@ func (m *Module) Modules() iter.Seq2[string, *Module] {
 }
 
 // walkModules yields self under prefix then recurses; children are reached
-// with prefix+k so grandchildren get prefix+k+".".
+// with prefix+k (self-yield names the child), grandchildren with prefix+k+"."
+// so nested names read "0.0" like named_modules.
 func (m *Module) walkModules(prefix string, yield func(string, *Module) bool) bool {
 	if !yield(prefix, m) {
 		return false
 	}
 	for _, k := range m.childKeys {
-		if !m.children[k].walkModules(prefix+k, yield) {
+		next := k
+		if prefix != "" {
+			next = prefix + "." + k
+		}
+		if !m.children[k].walkModules(next, yield) {
 			return false
 		}
 	}

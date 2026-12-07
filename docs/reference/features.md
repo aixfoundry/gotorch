@@ -28,9 +28,9 @@
 - [ ] `CircularPad1d`
 - [ ] `CircularPad2d`
 - [ ] `CircularPad3d`
-- [ ] `ConstantPad1d`
-- [ ] `ConstantPad2d`
-- [ ] `ConstantPad3d`
+- [x] `ConstantPad1d`
+- [x] `ConstantPad2d`
+- [x] `ConstantPad3d`
 - [ ] `Container`
 - [x] `Conv1d`
 - [x] `Conv2d`
@@ -107,8 +107,8 @@
 - [ ] `MaxUnpool3d`
 - [ ] `Mish`
 - [ ] `Module`
-- [ ] `ModuleDict`
-- [ ] `ModuleList`
+- [x] `ModuleDict`
+- [x] `ModuleList`
 - [ ] `MultiLabelMarginLoss`
 - [ ] `MultiLabelSoftMarginLoss`
 - [ ] `MultiMarginLoss`
@@ -117,8 +117,8 @@
 - [ ] `NLLLoss2d`
 - [ ] `PReLU`
 - [ ] `PairwiseDistance`
-- [ ] `ParameterDict`
-- [ ] `ParameterList`
+- [x] `ParameterDict`
+- [x] `ParameterList`
 - [ ] `PixelShuffle`
 - [ ] `PixelUnshuffle`
 - [ ] `Please`
@@ -163,11 +163,11 @@
 - [x] `Unflatten`
 - [ ] `Unfold`
 - [ ] `Upsample`
-- [ ] `UpsamplingBilinear2d`
-- [ ] `UpsamplingNearest2d`
-- [ ] `ZeroPad1d`
-- [ ] `ZeroPad2d`
-- [ ] `ZeroPad3d`
+- [x] `UpsamplingBilinear2d`
+- [x] `UpsamplingNearest2d`
+- [x] `ZeroPad1d`
+- [x] `ZeroPad2d`
+- [x] `ZeroPad3d`
 
 
 ## nn.functional 函数（92）
