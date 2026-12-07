@@ -143,13 +143,13 @@
 - [ ] `aten::clamp.out`
 - [ ] `aten::clamp_`
 - [ ] `aten::clamp_.Tensor`
-- [ ] `aten::clamp_max`
+- [x] `aten::clamp_max`
 - [ ] `aten::clamp_max.Tensor`
 - [ ] `aten::clamp_max.Tensor_out`
 - [ ] `aten::clamp_max.out`
 - [ ] `aten::clamp_max_`
 - [ ] `aten::clamp_max_.Tensor`
-- [ ] `aten::clamp_min`
+- [x] `aten::clamp_min`
 - [ ] `aten::clamp_min.Tensor`
 - [ ] `aten::clamp_min.Tensor_out`
 - [ ] `aten::clamp_min.out`
@@ -183,7 +183,7 @@
 - [ ] `aten::cosh_`
 - [ ] `aten::cosine_similarity`
 - [ ] `aten::cov`
-- [ ] `aten::cross`
+- [x] `aten::cross`
 - [ ] `aten::cross.out`
 - [ ] `aten::crow_indices`
 - [ ] `aten::crow_indices_copy`
@@ -212,11 +212,11 @@
 - [ ] `aten::det`
 - [ ] `aten::diff`
 - [ ] `aten::diff.out`
-- [ ] `aten::digamma`
+- [x] `aten::digamma`
 - [ ] `aten::digamma.out`
 - [ ] `aten::digamma_`
 - [ ] `aten::dim`
-- [ ] `aten::dist`
+- [x] `aten::dist`
 - [ ] `aten::div.Scalar`
 - [ ] `aten::div.Scalar_mode`
 - [x] `aten::div.Tensor`
@@ -392,7 +392,7 @@
 - [x] `aten::hypot`
 - [ ] `aten::hypot.out`
 - [ ] `aten::hypot_`
-- [ ] `aten::i0`
+- [x] `aten::i0`
 - [ ] `aten::i0.out`
 - [ ] `aten::i0_`
 - [ ] `aten::igamma`
@@ -429,7 +429,7 @@
 - [ ] `aten::ldexp.Tensor`
 - [ ] `aten::ldexp.out`
 - [ ] `aten::ldexp_`
-- [ ] `aten::lgamma`
+- [x] `aten::lgamma`
 - [ ] `aten::lgamma.out`
 - [ ] `aten::lgamma_`
 - [ ] `aten::lift`
@@ -458,7 +458,7 @@
 - [ ] `aten::logaddexp2`
 - [ ] `aten::logaddexp2.out`
 - [ ] `aten::logdet`
-- [ ] `aten::logit`
+- [x] `aten::logit`
 - [ ] `aten::logit.out`
 - [ ] `aten::logit_`
 - [ ] `aten::logit_backward`
@@ -470,7 +470,7 @@
 - [x] `aten::matmul`
 - [x] `aten::matmul.out`
 - [ ] `aten::matmul_backward`
-- [ ] `aten::meshgrid`
+- [x] `aten::meshgrid`
 - [ ] `aten::meshgrid.indexing`
 - [ ] `aten::miopen_batch_norm`
 - [ ] `aten::miopen_batch_norm_backward`
@@ -617,7 +617,7 @@
 - [ ] `aten::remainder.Tensor_out`
 - [ ] `aten::remainder_.Scalar`
 - [ ] `aten::remainder_.Tensor`
-- [ ] `aten::renorm`
+- [x] `aten::renorm`
 - [ ] `aten::renorm.out`
 - [ ] `aten::renorm_`
 - [ ] `aten::replication_pad1d`
@@ -740,7 +740,7 @@
 - [ ] `aten::threshold_`
 - [ ] `aten::threshold_backward`
 - [ ] `aten::threshold_backward.grad_input`
-- [ ] `aten::trace`
+- [x] `aten::trace`
 - [ ] `aten::trace_backward`
 - [ ] `aten::trapezoid.dx`
 - [ ] `aten::trapezoid.x`
@@ -956,7 +956,7 @@
 - [ ] `aten::diag.out`
 - [ ] `aten::diag_embed`
 - [ ] `aten::diagflat`
-- [ ] `aten::diagonal`
+- [x] `aten::diagonal`
 - [ ] `aten::diagonal_backward`
 - [ ] `aten::diagonal_copy`
 - [ ] `aten::diagonal_scatter`
@@ -1127,10 +1127,10 @@
 - [ ] `aten::bucketize.Scalar`
 - [ ] `aten::bucketize.Tensor`
 - [ ] `aten::bucketize.Tensor_out`
-- [ ] `aten::cummax`
+- [x] `aten::cummax`
 - [ ] `aten::cummax.out`
 - [ ] `aten::cummaxmin_backward`
-- [ ] `aten::cummin`
+- [x] `aten::cummin`
 - [ ] `aten::cummin.out`
 - [x] `aten::cumsum`
 - [ ] `aten::cumsum.out`
@@ -1930,9 +1930,9 @@
 - [ ] `aten::special_hermite_polynomial_he.out`
 - [ ] `aten::special_hermite_polynomial_he.x_scalar`
 - [ ] `aten::special_hermite_polynomial_he.x_scalar_out`
-- [ ] `aten::special_i0`
+- [x] `aten::special_i0`
 - [ ] `aten::special_i0.out`
-- [ ] `aten::special_i0e`
+- [x] `aten::special_i0e`
 - [ ] `aten::special_i0e.out`
 - [ ] `aten::special_i1`
 - [ ] `aten::special_i1.out`
