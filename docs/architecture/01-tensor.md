@@ -55,3 +55,15 @@ type tensorImpl[T DType] struct {
 - MemoryFormat 首版只实现 Contiguous + Preserve；ChannelsLast 是另一组 stride 约定，可后补。
 - Device 收窄为 CPU（字段预留，`index=-1` 语义不转录）。
 - 特殊情形显式处理：0-dim（numel=1）、空张量（numel=0）、广播产生的 stride=0 只读语义。
+
+## PyTorch 的互操作（numpy / matplotlib，转录参考）
+
+机制不是接口声明，是三层：
+
+1. **C 层内存共享（零拷贝核心）**
+   - Tensor→numpy（`torch/csrc/utils/tensor_numpy.cpp:150-200`）：`PyArray_New` 直接包张量裸指针 `data_ptr()`，`PyArray_SetBaseObject` 以张量为 numpy 数组 base 保活内存。守卫：requires_grad 报错（先 detach）、conj/neg 位 resolve、非 CPU 先 `.cpu()`、stride 元素数→字节换算。
+   - numpy→Tensor（同文件 `:240-270`）：`at::from_blob(data_ptr, sizes, strides, deleter)` 包外部内存，deleter 持 Py_INCREF 的数组引用；拒绝负 stride、要求本机字节序。
+2. **Python 协议**：`Tensor.__array__` 使任何调 `np.asarray` 的库（含 matplotlib——它零 torch 专属代码，纯 numpy 消费者）自动支持张量；`torch/overrides.py` 的 `__torch_function__` 反向拦截 numpy 函数分发。
+3. **DLPack**（`torch/utils/dlpack`）：跨框架（JAX/TF/CuPy）零拷贝 capsule，含 CUDA 显存。
+
+**gotorch 对应**：Go 无统一数组生态，第 1 层机制近乎免费——slice 头即共享内存，`FromSlice(data []T)` 直接包调用方底层数组，等价 `from_blob`；`Data() []T` / `Sizes()` 暴露原始访问供适配器使用。gonum 等第三方适配放可选子包，核心保持零依赖（AGENTS.md）。
