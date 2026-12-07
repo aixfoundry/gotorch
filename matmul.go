@@ -201,25 +201,23 @@ func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	bB := mapStrides(batch, bs[:len(bs)-2], b.impl.strides[:len(bs)-2])
 
 	data := make([]T, product(outShape))
+	d := mmDims{m: am, n: bn, k: ak, batch: batch, aBatch: aB, bBatch: bB,
+		ao: a.impl.offset, bo: b.impl.offset,
+		aM: a.impl.strides[len(as)-2], aK: a.impl.strides[len(as)-1],
+		bN: b.impl.strides[len(bs)-1], bK: b.impl.strides[len(bs)-2]}
 	switch ad := any(a.impl.data).(type) {
 	case []float32:
-		mmLoop(any(data).([]float32), ad, any(b.impl.data).([]float32),
-			mmDims{m: am, n: bn, k: ak, batch: batch, aBatch: aB, bBatch: bB,
-				ao: a.impl.offset, bo: b.impl.offset,
-				aM: a.impl.strides[len(as)-2], aK: a.impl.strides[len(as)-1],
-				bN: b.impl.strides[len(bs)-1], bK: b.impl.strides[len(bs)-2]})
+		out, bd := any(data).([]float32), any(b.impl.data).([]float32)
+		if !mmFast(out, ad, bd, d) {
+			mmLoop(out, ad, bd, d)
+		}
 	case []float64:
-		mmLoop(any(data).([]float64), ad, any(b.impl.data).([]float64),
-			mmDims{m: am, n: bn, k: ak, batch: batch, aBatch: aB, bBatch: bB,
-				ao: a.impl.offset, bo: b.impl.offset,
-				aM: a.impl.strides[len(as)-2], aK: a.impl.strides[len(as)-1],
-				bN: b.impl.strides[len(bs)-1], bK: b.impl.strides[len(bs)-2]})
+		out, bd := any(data).([]float64), any(b.impl.data).([]float64)
+		if !mmFast(out, ad, bd, d) {
+			mmLoop(out, ad, bd, d)
+		}
 	case []int64:
-		mmLoop(any(data).([]int64), ad, any(b.impl.data).([]int64),
-			mmDims{m: am, n: bn, k: ak, batch: batch, aBatch: aB, bBatch: bB,
-				ao: a.impl.offset, bo: b.impl.offset,
-				aM: a.impl.strides[len(as)-2], aK: a.impl.strides[len(as)-1],
-				bN: b.impl.strides[len(bs)-1], bK: b.impl.strides[len(bs)-2]})
+		mmLoop(any(data).([]int64), ad, any(b.impl.data).([]int64), d)
 	default:
 		return nil, fmt.Errorf("%w: matmul not supported for bool", ErrShapeMismatch)
 	}

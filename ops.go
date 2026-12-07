@@ -96,23 +96,45 @@ func (t *Tensor[T]) Div(b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// binOpCode selects an arithmetic binary op for the optional SIMD fast path.
+type binOpCode uint8
+
+const (
+	opAdd binOpCode = iota
+	opSub
+	opMul
+	opDiv
+)
+
 // AddTo computes a+b into dst (allocated when nil); the out variant of Add.
 func AddTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binaryOpFast(dst, a, b, opAdd); ok {
+		return out, nil
+	}
 	return binaryOp(dst, a, b, arith[T]().add)
 }
 
 // SubTo computes a-b into dst; the out variant of Sub.
 func SubTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binaryOpFast(dst, a, b, opSub); ok {
+		return out, nil
+	}
 	return binaryOp(dst, a, b, arith[T]().sub)
 }
 
 // MulTo computes a*b into dst; the out variant of Mul.
 func MulTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binaryOpFast(dst, a, b, opMul); ok {
+		return out, nil
+	}
 	return binaryOp(dst, a, b, arith[T]().mul)
 }
 
 // DivTo computes a/b into dst; the out variant of Div.
 func DivTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binaryOpFast(dst, a, b, opDiv); ok {
+		return out, nil
+	}
 	return binaryOp(dst, a, b, arith[T]().div)
 }
 
