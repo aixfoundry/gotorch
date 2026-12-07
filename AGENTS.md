@@ -5,7 +5,7 @@
 ## 依赖
 
 - **零第三方依赖**：只允许 Go 官方标准库（`std`）。
-- `golang.org/x/*` 视为第三方，未经明确批准不得引入。
+- `golang.org/x/*` 视为官方库，允许使用。
 - 不使用 CGO、不调用 libtorch / BLAS 等外部库；默认纯 Go 构建。
 
 ## 命名与风格
@@ -23,7 +23,7 @@
 - 优先使用标准库泛型容器：`slices`、`maps`、`cmp`，不手写等价循环。
 - 迭代器用 `iter.Seq` / `iter.Seq2` 与 `range over func`。
 - 内置 `min` / `max` / `clear` 代替手写实现。
-- 泛型数值约束定义在仓库内（标准库没有 constraints 包，禁用 `golang.org/x/exp/constraints`）：
+- 泛型数值约束可用仓库内定义或 `golang.org/x/exp/constraints`：
 
 ```go
 type Float interface {
@@ -31,7 +31,11 @@ type Float interface {
 }
 ```
 
-- **注意**：Go 的方法不能声明自己的类型参数。泛型以「泛型类型 + 包级泛型函数」表达，例如 `func Add[T Float](a, b *Tensor[T]) *Tensor[T]`；不要尝试写 `func (t *Tensor[T]) Map[U any](...)`——无法编译。
+- 泛型方法（Go 1.27+ 支持，已在 go1.27.0 实测）：优先在泛型类型上声明带类型参数的方法：
+
+```go
+func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
+```
 
 ## 构建与性能
 
