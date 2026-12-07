@@ -56,8 +56,8 @@
 - [ ] `FractionalMaxPool3d`
 - [x] `GELU`
 - [ ] `GLU`
-- [ ] `GRU`
-- [ ] `GRUCell`
+- [x] `GRU`
+- [x] `GRUCell`
 - [ ] `GaussianNLLLoss`
 - [ ] `GroupNorm`
 - [ ] `Hardshrink`
@@ -75,8 +75,8 @@
 - [ ] `LPPool1d`
 - [ ] `LPPool2d`
 - [ ] `LPPool3d`
-- [ ] `LSTM`
-- [ ] `LSTMCell`
+- [x] `LSTM`
+- [x] `LSTMCell`
 - [x] `LayerNorm`
 - [ ] `LazyBatchNorm1d`
 - [ ] `LazyBatchNorm2d`
@@ -124,9 +124,9 @@
 - [ ] `Please`
 - [ ] `PoissonNLLLoss`
 - [ ] `RMSNorm`
-- [ ] `RNN`
+- [x] `RNN`
 - [ ] `RNNBase`
-- [ ] `RNNCell`
+- [x] `RNNCell`
 - [ ] `RNNCellBase`
 - [ ] `RReLU`
 - [x] `ReLU`
