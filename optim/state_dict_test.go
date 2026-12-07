@@ -37,6 +37,14 @@ func sameState(a, b any) bool {
 		xv, _ := x.Item()
 		yv, _ := y.Item()
 		return xv == yv
+	case *gotorch.Tensor[float64]:
+		y, ok := b.(*gotorch.Tensor[float64])
+		if !ok {
+			return false
+		}
+		xv, _ := x.Item()
+		yv, _ := y.Item()
+		return xv == yv
 	}
 	return false
 }

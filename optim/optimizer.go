@@ -16,20 +16,29 @@ import (
 type ParamGroup struct {
 	Params []*gotorch.Tensor[float32]
 
-	LR          float64    // learning rate
-	Momentum    float64    // SGD momentum factor
-	WeightDecay float64    // coupled L2 penalty, or decoupled decay in AdamW
-	Dampening   float64    // SGD dampening
-	Nesterov    bool       // SGD Nesterov momentum
-	Maximize    bool       // ascend the objective instead of descending
-	Betas       [2]float64 // Adam beta1, beta2
-	Eps         float64    // Adam epsilon
-	Amsgrad     bool       // Adam AMSGrad variant
+	LR            float64    // learning rate
+	Momentum      float64    // SGD momentum factor
+	WeightDecay   float64    // coupled L2 penalty, or decoupled decay in AdamW
+	Dampening     float64    // SGD dampening
+	Nesterov      bool       // SGD Nesterov momentum
+	Maximize      bool       // ascend the objective instead of descending
+	Betas         [2]float64 // Adam-family beta1, beta2
+	Eps           float64    // Adam-family epsilon
+	Amsgrad       bool       // Adam AMSGrad variant
+	LRDecay       float64    // Adagrad learning-rate decay
+	InitialAccum  float64    // Adagrad initial accumulator value
+	Alpha         float64    // RMSprop / ASGD smoothing constant
+	Rho           float64    // Adadelta decay rate
+	Lambd         float64    // ASGD decay term
+	T0            float64    // ASGD start of the mu schedule
+	Centered      bool       // RMSprop centered variant
+	MomentumDecay float64    // NAdam momentum-dampening decay
+	DecoupledWD   bool       // NAdam / RAdam decoupled weight decay
 
 	set fieldSet
 }
 
-type fieldSet uint16
+type fieldSet uint32
 
 const (
 	setLR fieldSet = 1 << iota
@@ -41,6 +50,15 @@ const (
 	setBetas
 	setEps
 	setAmsgrad
+	setLRDecay
+	setInitialAccum
+	setAlpha
+	setRho
+	setLambd
+	setT0
+	setCentered
+	setMomentumDecay
+	setDecoupledWD
 )
 
 // GroupOption overrides one hyperparameter of a ParamGroup.
@@ -87,6 +105,51 @@ func WithAmsgrad(v bool) GroupOption {
 	return func(g *ParamGroup) { g.Amsgrad, g.set = v, g.set|setAmsgrad }
 }
 
+// WithLRDecay sets the Adagrad learning-rate decay.
+func WithLRDecay(v float64) GroupOption {
+	return func(g *ParamGroup) { g.LRDecay, g.set = v, g.set|setLRDecay }
+}
+
+// WithInitialAccum sets the Adagrad initial accumulator value.
+func WithInitialAccum(v float64) GroupOption {
+	return func(g *ParamGroup) { g.InitialAccum, g.set = v, g.set|setInitialAccum }
+}
+
+// WithAlpha sets the RMSprop/ASGD smoothing constant.
+func WithAlpha(v float64) GroupOption {
+	return func(g *ParamGroup) { g.Alpha, g.set = v, g.set|setAlpha }
+}
+
+// WithRho sets the Adadelta decay rate.
+func WithRho(v float64) GroupOption {
+	return func(g *ParamGroup) { g.Rho, g.set = v, g.set|setRho }
+}
+
+// WithLambd sets the ASGD decay term.
+func WithLambd(v float64) GroupOption {
+	return func(g *ParamGroup) { g.Lambd, g.set = v, g.set|setLambd }
+}
+
+// WithT0 sets the ASGD schedule start point.
+func WithT0(v float64) GroupOption {
+	return func(g *ParamGroup) { g.T0, g.set = v, g.set|setT0 }
+}
+
+// WithCentered enables the centered RMSprop variant.
+func WithCentered(v bool) GroupOption {
+	return func(g *ParamGroup) { g.Centered, g.set = v, g.set|setCentered }
+}
+
+// WithMomentumDecay sets the NAdam momentum-dampening decay.
+func WithMomentumDecay(v float64) GroupOption {
+	return func(g *ParamGroup) { g.MomentumDecay, g.set = v, g.set|setMomentumDecay }
+}
+
+// WithDecoupledWD enables decoupled weight decay (NAdam / RAdam).
+func WithDecoupledWD(v bool) GroupOption {
+	return func(g *ParamGroup) { g.DecoupledWD, g.set = v, g.set|setDecoupledWD }
+}
+
 // Defaults builds an optimizer-defaults bag (a ParamGroup without params).
 func Defaults(opts ...GroupOption) ParamGroup {
 	var g ParamGroup
@@ -131,6 +194,33 @@ func (g ParamGroup) overlay(o ParamGroup) ParamGroup {
 	}
 	if o.set&setAmsgrad != 0 {
 		g.Amsgrad = o.Amsgrad
+	}
+	if o.set&setLRDecay != 0 {
+		g.LRDecay = o.LRDecay
+	}
+	if o.set&setInitialAccum != 0 {
+		g.InitialAccum = o.InitialAccum
+	}
+	if o.set&setAlpha != 0 {
+		g.Alpha = o.Alpha
+	}
+	if o.set&setRho != 0 {
+		g.Rho = o.Rho
+	}
+	if o.set&setLambd != 0 {
+		g.Lambd = o.Lambd
+	}
+	if o.set&setT0 != 0 {
+		g.T0 = o.T0
+	}
+	if o.set&setCentered != 0 {
+		g.Centered = o.Centered
+	}
+	if o.set&setMomentumDecay != 0 {
+		g.MomentumDecay = o.MomentumDecay
+	}
+	if o.set&setDecoupledWD != 0 {
+		g.DecoupledWD = o.DecoupledWD
 	}
 	return g
 }
