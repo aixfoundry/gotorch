@@ -151,67 +151,34 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
 			gs := g.Shape()
-			n, oc := gs[0], gs[1]
-			oh, ow := gs[2], gs[3]
+			n, oh, ow := gs[0], gs[2], gs[3]
 			gd := g.Data()
-			wd := w.Data()
-			xd := x.Data()
 			xs := x.Shape()
-			ic, kh, kw := c.InChannels, c.KernelSize[0], c.KernelSize[1]
-			inH, inW := xs[2], xs[3]
-			hw := inH * inW
-			sH, sW := c.Stride[0], c.Stride[1]
-			pH, pW := c.Padding[0], c.Padding[1]
-			dH, dW := c.Dilation[0], c.Dilation[1]
-			gw := make([]float32, w.Numel())
-			gx := make([]float32, x.Numel())
+			// gw = Σ g @ xcolᵀ, gx = masked-gather GEMM (conv_fast.go):
+			// both contract k² into contiguous-row dot products / axpys.
+			gwt, err := gotorch.New(convWeightGrad(gd, x, c), w.Shape()...)
+			if err != nil {
+				return nil, err
+			}
+			gxt, err := gotorch.New(convGradInput(w.Data(), gd, n, c.InChannels, c.OutChannels,
+				xs[2], xs[3], oh, ow, c.KernelSize[0], c.KernelSize[1],
+				c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1],
+				c.Dilation[0], c.Dilation[1]), xs...)
+			if err != nil {
+				return nil, err
+			}
 			var gb []float32
+			oc := gs[1]
 			if b != nil {
 				gb = make([]float32, oc)
-			}
-			// scatter: each output element contributes to one weight row per
-			// (ic,kh,kw) tap and to the input cell it read (col2im folded in).
-			for nI := range n {
-				for i := range oh {
-					for j := range ow {
-						for ocI := range oc {
-							gv := gd[((nI*oc+ocI)*oh+i)*ow+j]
-							if gb != nil {
-								gb[ocI] += gv
-							}
-							if gv == 0 {
-								continue
-							}
-							wBase := ocI * ic * kh * kw
-							for icI := range ic {
-								for khI := range kh {
-									yIn := i*sH - pH + khI*dH
-									if yIn < 0 || yIn >= inH {
-										continue
-									}
-									for kwI := range kw {
-										xIn := j*sW - pW + kwI*dW
-										if xIn < 0 || xIn >= inW {
-											continue
-										}
-										wIdx := wBase + (icI*kh+khI)*kw + kwI
-										xIdx := (nI*ic+icI)*hw + yIn*inW + xIn
-										gw[wIdx] += gv * xd[xIdx]
-										gx[xIdx] += gv * wd[wIdx]
-									}
-								}
-							}
+				for nI := range n {
+					for ocI := range oc {
+						base := (nI*oc + ocI) * oh * ow
+						for k := range oh * ow {
+							gb[ocI] += gd[base+k]
 						}
 					}
 				}
-			}
-			gxt, err := gotorch.New(gx, xs...)
-			if err != nil {
-				return nil, err
-			}
-			gwt, err := gotorch.New(gw, w.Shape()...)
-			if err != nil {
-				return nil, err
 			}
 			if gb == nil {
 				return []*gotorch.Tensor[float32]{gxt, gwt, nil}, nil

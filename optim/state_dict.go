@@ -15,10 +15,92 @@ import (
 // mapping). Adam's "<i>.step" is an int64 0-dim tensor; other entries are
 // float32.
 //
-// Hyperparameters are NOT included (torch's state_dict also carries
-// param_groups): rebuild the optimizer with the same groups/options before
-// LoadStateDict. Serializing param_groups is a P5+ gap.
+// ParamGroupsDict serializes the hyperparameters and param layout as
+// []map[string]any ({lr, momentum, weight_decay, dampening, nesterov,
+// maximize, betas, eps, amsgrad, params []int}, optimizer.py:749-802
+// pack_group). Only fields the optimizer actually uses are written: SGD
+// omits betas/eps/amsgrad, Adam omits momentum/dampening/nesterov. It is kept
+// out of StateDict (a tensor-only map passed to SaveTensors) and restored by
+// LoadStateDictWithGroups alongside the tensor state.
 type StateDict map[string]any
+
+// packGroups serializes the groups (optimizer.py:780-794 pack_group: per-group
+// hyperparameters plus the flattened param indices). Field keys:
+// SGD → lr, momentum, weight_decay, dampening, nesterov, maximize;
+// Adam → lr, weight_decay, betas, eps, amsgrad, maximize.
+func packGroups(groups []ParamGroup, adam bool) []map[string]any {
+	flat := 0
+	out := make([]map[string]any, len(groups))
+	for i, g := range groups {
+		pg := map[string]any{"params": []int{}}
+		for j := range g.Params {
+			pg["params"] = append(pg["params"].([]int), flat+j) // optimizer.py:789-791
+		}
+		flat += len(g.Params)
+		pg["lr"] = g.LR
+		if adam {
+			pg["weight_decay"] = g.WeightDecay
+			pg["betas"] = g.Betas
+			pg["eps"] = g.Eps
+			pg["amsgrad"] = g.Amsgrad
+		} else {
+			pg["momentum"] = g.Momentum
+			pg["weight_decay"] = g.WeightDecay
+			pg["dampening"] = g.Dampening
+			pg["nesterov"] = g.Nesterov
+		}
+		pg["maximize"] = g.Maximize
+		out[i] = pg
+	}
+	return out
+}
+
+// loadGroups restores hyperparameters from packed groups onto the live ones.
+// Group count and per-group param count must match (optimizer.py:825-830
+// zips saved and live groups in order).
+func loadGroups(groups []ParamGroup, packed []map[string]any) error {
+	if len(packed) != len(groups) {
+		return fmt.Errorf("optim: %d param groups in state, want %d", len(packed), len(groups))
+	}
+	for i, pg := range packed {
+		ps, ok := pg["params"].([]int)
+		if !ok {
+			return fmt.Errorf("optim: param_groups[%d] missing params", i)
+		}
+		if len(ps) != len(groups[i].Params) {
+			return fmt.Errorf("optim: param_groups[%d] holds %d params, want %d", i, len(ps), len(groups[i].Params))
+		}
+		for _, f := range []string{"lr", "momentum", "weight_decay", "dampening", "nesterov",
+			"maximize", "betas", "eps", "amsgrad"} { // union of both optimizers' fields
+			v, ok := pg[f]
+			if !ok {
+				continue // forward-compatible with dicts missing a field
+			}
+			g := &groups[i]
+			switch f {
+			case "lr":
+				g.LR = v.(float64)
+			case "momentum":
+				g.Momentum = v.(float64)
+			case "weight_decay":
+				g.WeightDecay = v.(float64)
+			case "dampening":
+				g.Dampening = v.(float64)
+			case "nesterov":
+				g.Nesterov = v.(bool)
+			case "maximize":
+				g.Maximize = v.(bool)
+			case "betas":
+				g.Betas = v.([2]float64)
+			case "eps":
+				g.Eps = v.(float64)
+			case "amsgrad":
+				g.Amsgrad = v.(bool)
+			}
+		}
+	}
+	return nil
+}
 
 // flatParams is the index space of StateDict and of the state maps.
 func flatParams(groups []ParamGroup) []*gotorch.Tensor[float32] {
@@ -75,10 +157,24 @@ func (o *SGD) StateDict() StateDict {
 	return sd
 }
 
-// LoadStateDict replaces SGD state from sd (strict field names and shapes).
-// Params are addressed by flattened group/param index; an index beyond this
-// optimizer's param count errors.
-func (o *SGD) LoadStateDict(sd StateDict) error {
+// ParamGroupsDict serializes the group hyperparameters and layout
+// (optimizer.py:753-802 pack_group).
+func (o *SGD) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, false) }
+
+// LoadStateDict replaces SGD state from sd (strict field names and shapes),
+// leaving group hyperparameters untouched. Params are addressed by flattened
+// group/param index; an index beyond this optimizer's param count errors.
+func (o *SGD) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGroups(sd, nil) }
+
+// LoadStateDictWithGroups is LoadStateDict plus hyperparameter restoration
+// from ParamGroupsDict output: groups, when non-nil, must match this
+// optimizer's group/param structure and is written onto the live groups.
+func (o *SGD) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
+	if groups != nil {
+		if err := loadGroups(o.Groups, groups); err != nil {
+			return err
+		}
+	}
 	ps := flatParams(o.Groups)
 	next := make(map[*gotorch.Tensor[float32]]sgdState, len(ps))
 	for name, v := range sd {
@@ -125,10 +221,25 @@ func (o *Adam) StateDict() StateDict {
 	return sd
 }
 
-// LoadStateDict replaces Adam state from sd. Every parameter touched by sd must
-// carry the full step/exp_avg/exp_avg_sq triple (max_exp_avg_sq is optional);
-// a partial state or an out-of-range param index errors.
-func (o *Adam) LoadStateDict(sd StateDict) error {
+// ParamGroupsDict serializes the group hyperparameters and layout
+// (optimizer.py:753-802 pack_group).
+func (o *Adam) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+
+// LoadStateDict replaces Adam state from sd, leaving group hyperparameters
+// untouched. Every parameter touched by sd must carry the full
+// step/exp_avg/exp_avg_sq triple (max_exp_avg_sq is optional); a partial
+// state or an out-of-range param index errors.
+func (o *Adam) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGroups(sd, nil) }
+
+// LoadStateDictWithGroups is LoadStateDict plus hyperparameter restoration
+// from ParamGroupsDict output: groups, when non-nil, must match this
+// optimizer's group/param structure and is written onto the live groups.
+func (o *Adam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
+	if groups != nil {
+		if err := loadGroups(o.Groups, groups); err != nil {
+			return err
+		}
+	}
 	ps := flatParams(o.Groups)
 	next := make(map[*gotorch.Tensor[float32]]adamState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))

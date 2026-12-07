@@ -102,13 +102,10 @@ func (c *Conv1d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 }
 
 // ConvTranspose2d is the strided transposed 2-D convolution
-// (torch/nn/modules/conv.py ConvTranspose2d): forward scatters each input
-// element over its output receptive field (col2im thinking). stride/padding
-// as in conv2d; dilation=1, groups=1 only.
-//
-// shortcut: per-output-cell scalar scatter loop, O(N·H·W·C·k²) with poor
-// cache reuse — upgrade to the col-matrix-transpose matmul layout when
-// transposed convs show up in benchmarks.
+// (torch/nn/modules/conv.py ConvTranspose2d). The forward is the conv2d
+// x-gradient path (W_col @ gcol through convInputGrad, k² folded into the
+// GEMM, col2im scatter retained); stride/padding as in conv2d; dilation=1,
+// groups=1 only.
 type ConvTranspose2d struct {
 	Module
 	InChannels, OutChannels int
@@ -191,41 +188,16 @@ func (c *ConvTranspose2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[f
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	// transposed forward ≡ conv2d x-gradient via convGradInput (GEMM +
+	// col2im; see the kernel comment in conv_fast.go).
 	return gotorch.Custom("nn.ConvTranspose2d", inputs,
 		func() (*gotorch.Tensor[float32], error) {
-			// scalar scatter: each input element sprays over the output
-			// cells its kernel footprint reaches; overlapping footprints sum
-			xd, wd := x.Data(), w.Data()
-			out := make([]float32, n*c.OutChannels*oH*oW)
-			kH, kW := c.KernelSize[0], c.KernelSize[1]
-			sH, sW := c.Stride[0], c.Stride[1]
-			pH, pW := c.Padding[0], c.Padding[1]
-			hw := inH * inW
-			for ni := range n {
-				for ic := range inC {
-					for i := range inH {
-						for j := range inW {
-							v := xd[(ni*inC+ic)*hw+i*inW+j]
-							wBase := (ic * c.OutChannels) * kH * kW
-							for oc := range c.OutChannels {
-								for kh := range kH {
-									y := i*sH - pH + kh
-									if y < 0 || y >= oH {
-										continue
-									}
-									for kw := range kW {
-										xo := j*sW - pW + kw
-										if xo < 0 || xo >= oW {
-											continue
-										}
-										out[(ni*c.OutChannels+oc)*oH*oW+y*oW+xo] += v * wd[wBase+oc*kH*kW+kh*kW+kw]
-									}
-								}
-							}
-						}
-					}
-				}
-			}
+			// The torch weight order [ic, oc, kH, kW] is exactly
+			// convGradInput's (ci·R+r)·kk+tap with C=oc, R=ic, so wd is used
+			// without reordering. src=x [inH,inW], dst=out [oH,oW].
+			out := convGradInput(w.Data(), x.Data(), n, c.OutChannels, c.InChannels,
+				oH, oW, inH, inW, c.KernelSize[0], c.KernelSize[1],
+				c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1], 1, 1)
 			if b != nil {
 				bd := b.Data()
 				for ni := range n {

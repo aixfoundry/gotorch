@@ -287,19 +287,19 @@
 
 - [ ] `ChainedScheduler`
 - [ ] `ConstantLR`
-- [ ] `CosineAnnealingLR`
+- [x] `CosineAnnealingLR`
 - [ ] `CosineAnnealingWarmRestarts`
 - [ ] `CyclicLR`
-- [ ] `ExponentialLR`
-- [ ] `LambdaLR`
+- [x] `ExponentialLR`
+- [x] `LambdaLR`
 - [ ] `LinearLR`
-- [ ] `MultiStepLR`
+- [x] `MultiStepLR`
 - [ ] `MultiplicativeLR`
 - [ ] `OneCycleLR`
 - [ ] `PolynomialLR`
 - [ ] `ReduceLROnPlateau`
 - [ ] `SequentialLR`
-- [ ] `StepLR`
+- [x] `StepLR`
 - [ ] `_SchedulePhase`
 
 
@@ -325,7 +325,7 @@
 ## 其他核心 API
 
 - [x] `torch.save` / `torch.load`（`GTCH` 自定义二进制格式 v1，见 tensor_io.go 包注释；非 PyTorch zip+pickle 兼容格式）
-- [x] `state_dict` / `load_state_dict`（Module 严格加载 + SGD/Adam per-param state；param_groups 序列化留 P5+）
+- [x] `state_dict` / `load_state_dict`（Module 严格加载 + SGD/Adam per-param state + ParamGroupsDict 超参序列化）
 - [ ] `torch.Tensor` / `Parameter`
 - [ ] autograd API：`backward` / `grad` / `no_grad` / `enable_grad` / `set_grad_enabled` / `is_grad_enabled`
 - [ ] 混合精度：`autocast` / `GradScaler`（CPU 侧；后置阶段）
