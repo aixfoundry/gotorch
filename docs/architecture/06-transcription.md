@@ -30,6 +30,20 @@
 
 分布式（c10d）、CUDA/多设备、JIT/TorchScript、functorch/vmap、autocast、量化、forward-AD/高阶导、前向钩子、lr_scheduler、代码生成体系。需要时按 02/03 分册的「重引入条件」逐项评估。
 
+## 不做的筛选标准
+
+三项标准：**(a)** 是否属于纯 CPU 训练/推理核心闭环（张量→算子→autograd→nn→optim）；**(b)** 转录成本是否大于价值——尤其是否依赖 PyTorch 特有基础设施（Python 运行时、第三方内核库、代码生成）；**(c)** 是否阻塞前置阶段。逐项归因：
+
+| 功能 | 结论 | 原因 |
+|---|---|---|
+| 量化 | 暂不做 | 收益全在底层内核（PyTorch 依赖 fbgemm/qnnpack/xnnpack），纯 Go 须手写 SIMD 内核才有意义，而 SIMD 排 P5；不阻塞 P1-P4。SIMD 建成后最有价值的后置项 |
+| functorch/vmap | 暂不做 | 实现要求每 op 额外注册 batch rule，实现成本 ×2；批维度向量化可用 reshape+广播手动等价完成，属抽象糖非能力 |
+| 前向 AD | 暂不做 | 服务 JVP/隐函数求导，训练/推理主路径不依赖；同样每 op 多一份公式（derivatives.yaml `result:`）。一阶反向导覆盖 95% 用例，公式已存对照表 |
+| torch.compile/Dynamo | 结构性不做 | Python 字节码追踪解释器 + FX 图 + Inductor（生成 Triton GPU kernel）；Go 无字节码层可追，Inductor 价值在 GPU 代码生成。Go 等价物是 AOT 静态图优化/算子融合，属另立项目 |
+| DataLoader | 不转录、Go 自建 | Python 生态设施（multiprocessing/pin_memory/sampler）；Go 对应物是 goroutine+channel，转录反而违背 Go 惯例；数据格式与框架正交，零依赖下不绑死格式 |
+
+共性：除 torch.compile 外均有重引入条件；清单（ops.md/features.md）保留全部条目，便于追踪后续纳入。
+
 ## 包布局（初版决策）
 
 单包 `gotorch`，文件分层：`tensor*.go`、`ops_*.go`、`autograd*.go`、`nn_*.go`、`optim_*.go`；超过 ~5k 行或出现清晰边界再拆子包（`tensor`、`autograd`、`nn`、`optim`）。理由：单包 import 最简、跨层小类型不产生循环依赖压力；拆包时机写进代码注释。
