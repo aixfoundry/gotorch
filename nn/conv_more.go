@@ -107,25 +107,43 @@ func (c *Conv1d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 
 // ConvTranspose2d is the strided transposed 2-D convolution
 // (torch/nn/modules/conv.py ConvTranspose2d). The forward is the conv2d
-// x-gradient path (W_col @ gcol through convInputGrad, k² folded into the
-// GEMM, col2im scatter retained); stride/padding as in conv2d; dilation=1,
-// groups=1 only.
+// x-gradient path (W_col @ gcol through convGradInput, k² folded into the
+// GEMM, col2im scatter retained); 尺寸公式（torch ConvTranspose2d forward）
+// H_out = (H−1)·s − 2p + d·(k−1) + outputPadding + 1；groups=1 only.
 type ConvTranspose2d struct {
 	Module
 	InChannels, OutChannels int
 	KernelSize              [2]int
 	Stride                  [2]int
 	Padding                 [2]int
+	Dilation                [2]int
+	OutputPadding           [2]int
 
 	weight *gotorch.Tensor[float32] // [inC, outC, kH, kW] (torch order)
 	bias   *gotorch.Tensor[float32]
 }
 
-// NewConvTranspose2d builds the transposed conv.
-func NewConvTranspose2d(inChannels, outChannels int, kernel, stride, padding [2]int, bias bool) (*ConvTranspose2d, error) {
+// NewConvTranspose2d builds the transposed conv. outputPadding[h] must be
+// smaller than stride[h] or dilation[h]（torch _output_padding 约束，构造
+// 时校验；torch 在 forward 报错，语义一致）。
+func NewConvTranspose2d(inChannels, outChannels int, kernel, stride, padding, dilation, outputPadding [2]int, bias bool) (*ConvTranspose2d, error) {
+	for _, d := range dilation {
+		if d < 1 {
+			return nil, fmt.Errorf("nn: conv_transpose2d dilation must be ≥1, got %v", dilation)
+		}
+	}
+	for h, op := range outputPadding {
+		if op < 0 {
+			return nil, fmt.Errorf("nn: conv_transpose2d output_padding must be ≥0, got %v", outputPadding)
+		}
+		if op >= stride[h] && op >= dilation[h] {
+			return nil, fmt.Errorf("nn: conv_transpose2d output padding must be smaller than either stride or dilation, got output_padding[%d]=%d stride=%d dilation=%d", h, op, stride[h], dilation[h])
+		}
+	}
 	c := &ConvTranspose2d{
 		InChannels: inChannels, OutChannels: outChannels,
 		KernelSize: kernel, Stride: stride, Padding: padding,
+		Dilation: dilation, OutputPadding: outputPadding,
 	}
 	// torch stores transposed weights as [inC, outC/groups, kH, kW]
 	w, err := gotorch.New(make([]float32, inChannels*outChannels*kernel[0]*kernel[1]), inChannels, outChannels, kernel[0], kernel[1])
@@ -165,11 +183,10 @@ func NewConvTranspose2d(inChannels, outChannels int, kernel, stride, padding [2]
 func (c *ConvTranspose2d) Weight() *gotorch.Tensor[float32] { return c.weight }
 func (c *ConvTranspose2d) Bias() *gotorch.Tensor[float32]   { return c.bias }
 
-// outTDim computes one transposed output dim: (in−1)·s − 2p + k
-// (torch/nn/modules/conv.py ConvTranspose2d output_size formula, no
-// output_padding).
-func (c *ConvTranspose2d) outTDim(in, k, s, p int) int {
-	return (in-1)*s - 2*p + k
+// outTDim computes one transposed output dim (torch conv.py formula):
+// (in−1)·s − 2p + d·(k−1) + outputPadding + 1.
+func (c *ConvTranspose2d) outTDim(in, k, s, p, d, op int) int {
+	return (in-1)*s - 2*p + d*(k-1) + op + 1
 }
 
 // Forward computes the transposed convolution on x [N,inC,H,W]:
@@ -181,8 +198,8 @@ func (c *ConvTranspose2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[f
 		return nil, fmt.Errorf("nn: conv_transpose2d expects [N,%d,H,W], got %v", c.InChannels, s)
 	}
 	n, inC, inH, inW := s[0], s[1], s[2], s[3]
-	oH := c.outTDim(inH, c.KernelSize[0], c.Stride[0], c.Padding[0])
-	oW := c.outTDim(inW, c.KernelSize[1], c.Stride[1], c.Padding[1])
+	oH := c.outTDim(inH, c.KernelSize[0], c.Stride[0], c.Padding[0], c.Dilation[0], c.OutputPadding[0])
+	oW := c.outTDim(inW, c.KernelSize[1], c.Stride[1], c.Padding[1], c.Dilation[1], c.OutputPadding[1])
 	if oH <= 0 || oW <= 0 {
 		return nil, fmt.Errorf("nn: conv_transpose2d output %dx%d for input %v", oH, oW, s)
 	}
@@ -201,7 +218,7 @@ func (c *ConvTranspose2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[f
 			// without reordering. src=x [inH,inW], dst=out [oH,oW].
 			out := convGradInput(w.Data(), x.Data(), n, c.OutChannels, c.InChannels,
 				oH, oW, inH, inW, c.KernelSize[0], c.KernelSize[1],
-				c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1], 1, 1)
+				c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1])
 			if b != nil {
 				bd := b.Data()
 				for ni := range n {
@@ -222,6 +239,7 @@ func (c *ConvTranspose2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[f
 			kH, kW := c.KernelSize[0], c.KernelSize[1]
 			sH, sW := c.Stride[0], c.Stride[1]
 			pH, pW := c.Padding[0], c.Padding[1]
+			dH, dW := c.Dilation[0], c.Dilation[1]
 			hw := inH * inW
 			gx := make([]float32, x.Numel())
 			gw := make([]float32, w.Numel())
@@ -230,19 +248,20 @@ func (c *ConvTranspose2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[f
 				gb = make([]float32, c.OutChannels)
 			}
 			// transpose of the forward scatter: gather from the output cells
-			// each input tap reaches
+			// each input tap reaches（dilation 进 tap 偏移；output_padding 加
+			// 宽的输出边带不进任何 tap，其梯度按 torch 语义丢弃）
 			for ni := range n {
 				for ic := range inC {
 					for i := range inH {
 						for j := range inW {
 							wBase := (ic * c.OutChannels) * kH * kW
 							for kh := range kH {
-								y := i*sH - pH + kh
+								y := i*sH - pH + kh*dH
 								if y < 0 || y >= oH {
 									continue
 								}
 								for kw := range kW {
-									xo := j*sW - pW + kw
+									xo := j*sW - pW + kw*dW
 									if xo < 0 || xo >= oW {
 										continue
 									}

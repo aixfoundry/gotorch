@@ -5,10 +5,11 @@ import (
 	"math"
 )
 
-// torch.special 转录（float32/float64）：Lgamma、Digamma、I0/I0e/I1e、Logit。
+// torch.special 转录（float32/float64）：Lgamma、Digamma（可微，
+// backward=Trigamma）、Trigamma、I0/I0e/I1/I1e、Logit、Sinc（可微）。
 // int64 输入按 floatKernel 惯例返回零（P2 autograd 只针对 float dtype）。
-// 可微性：Lgamma/Logit 建图（derivatives.yaml）；Digamma 与 Bessel 系列为
-// forward-only（其反向是 trigamma / I0±I2 等超出本批范围，见各函数注释）。
+// 可微性：Lgamma/Logit/Sinc/Digamma 建图（derivatives.yaml）；Bessel 系列
+// forward-only（其反向是 I0±I2 等超出本批范围，见各函数注释）。
 
 // fnLgamma returns ln|Γ(x)|, the forward of aten::lgamma (math.Lgamma,
 // whose sign result is dropped like torch does for positive reals).
@@ -48,12 +49,41 @@ func (t *Tensor[T]) Lgamma() (*Tensor[T], error) {
 		})
 }
 
+// trigamma evaluates ψ'(x) (d/dx ψ(x)) for x > 0, the ATen trigamma kernel
+// (aten/src/ATen/native/Math.h trigamma): pull x up to ≥8.5 with the
+// recurrence ψ'(x) = ψ'(x+1) + 1/x², then the asymptotic series
+// ψ'(x) ≈ 1/x + 1/(2x²) + 1/(6x³) − 1/(30x⁵) + 1/(42x⁷) − 1/(30x⁹)
+// （ψ'(9) 精度 ~5e-17，对照 π²/6 实测）。
+func trigamma(x float64) float64 {
+	res := 0.0
+	for x < 8.5 {
+		res += 1 / (x * x)
+		x++
+	}
+	z := 1 / x
+	return res + z*(1+z*(0.5+z*(1.0/6.0-z*z*(1.0/30.0-z*z*(1.0/42.0-z*z/30.0)))))
+}
+
 // Digamma returns ψ(t) elementwise (aten::digamma, torch.special.digamma).
-// Forward-only: the backward would be trigamma(x), out of scope for this
-// batch, so no graph is built (record with a zero-grad backward).
+// 可微（derivatives.yaml digamma）：backward = grad × Trigamma(self)。
 func (t *Tensor[T]) Digamma() (*Tensor[T], error) {
 	return record("Digamma", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, digamma) }) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := unary(t, func(v T) T { return floatKernel(v, trigamma) })
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, g, ga, arith[T]().mul)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Trigamma returns ψ'(t) elementwise (aten::special_polygamma(1),
+// torch.special.polygamma(1)); the ATen trigamma kernel above.
+func (t *Tensor[T]) Trigamma() (*Tensor[T], error) {
+	return record("Trigamma", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, trigamma) }) },
 		zeroGradOf[T])
 }
 
@@ -161,6 +191,66 @@ func (t *Tensor[T]) I1e() (*Tensor[T], error) {
 	return record("I1e", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnI1e[T]) },
 		zeroGradOf[T])
+}
+
+// fnI1 computes I1(x) (modified Bessel of the first kind, order 1; scipy
+// special.i1 / torch.nn.functional 没有, torch.special.i1e 的未缩放形),
+// A&S 9.8.3/9.8.4 多项式 forward-only：小 |x| 用 I1(x) = x·poly((x/3.75)²)，
+// 大 |x| 用 exp(|x|)/sqrt(|x|)·poly(3.75/|x|) 带符号。
+func fnI1[T DType](v T) T {
+	return floatKernel(v, func(x float64) float64 {
+		ax := math.Abs(x)
+		if ax < asSmallCut {
+			y := x / asSmallCut
+			return x * i1Poly(y*y)
+		}
+		y := asSmallCut / ax
+		return math.Copysign(math.Exp(ax)/math.Sqrt(ax)*i1Asym(y), x)
+	})
+}
+
+// I1 returns I1(t) elementwise. Forward-only（同 I1e：backward 要 I0±I2）。
+func (t *Tensor[T]) I1() (*Tensor[T], error) {
+	return record("I1", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, fnI1[T]) },
+		zeroGradOf[T])
+}
+
+// fnSinc computes sin(πx)/(πx), torch 归一化 sinc；x=0 → 1。
+// backward（derivatives.yaml sinc）：(cos(πx)/x − sin(πx)/(πx²))…展开即
+// (πx·cos(πx) − sin(πx))/(πx²)，x=0 处极限 0。
+func fnSinc[T DType](v T) T {
+	return floatKernel(v, func(x float64) float64 {
+		if x == 0 {
+			return 1
+		}
+		px := math.Pi * x
+		return math.Sin(px) / px
+	})
+}
+
+// Sinc returns sin(πt)/(πt) elementwise (aten::special_sinc,
+// torch.special.sinc); backward（torch 2.12.1 交叉验证）：
+// cos(πx)/x − sin(πx)/(πx²)，x=0 处极限 0。
+func (t *Tensor[T]) Sinc() (*Tensor[T], error) {
+	return record("Sinc", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, fnSinc[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					if x == 0 {
+						return 0
+					}
+					px := math.Pi * x
+					return math.Cos(px)/x - math.Sin(px)/(math.Pi*x*x)
+				})
+			})
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, g, ga, arith[T]().mul)
+			return []*Tensor[T]{ga}, err
+		})
 }
 
 // fnLogit computes log(x/(1−x)); torch.special.logit errors outside (0,1),
