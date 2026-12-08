@@ -1123,6 +1123,3 @@ func TripletMarginWithDistanceLoss(anchor, positive, negative *gotorch.Tensor[fl
 			return []*gotorch.Tensor[float32]{gat, gpt, gnt}, firstErr(err, err2, err3)
 		})
 }
-
-// CTCLoss is not implemented: alignment search (DP over time×labels) is
-// deferred; see the worklist note in loss.go's CrossEntropyLoss family.
