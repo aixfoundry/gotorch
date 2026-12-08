@@ -22,4 +22,5 @@
 ## 使用
 
 - [快速上手](usage.md)——建张量/算子/autograd/训练循环/保存加载，配套 [examples/](../examples/) 两个可运行程序
+- [基准报告](benchmarks.md)——根包/nn 核心算子基准快照（默认 vs GOEXPERIMENT=simd 对照）
 
