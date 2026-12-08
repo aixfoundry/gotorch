@@ -86,14 +86,40 @@ nn.LoadModule(&fresh.Module, file)
 
 加载后与原模型逐位一致；BatchNorm 的 running 统计等 buffer 一并往返。
 
+## 序列与 Transformer
+
+```go
+nn.SetSeed(0)
+emb, _ := nn.NewEmbedding(16, 32, 0) // 词表 16、dModel 32、0 = <bos>
+tf, _ := nn.NewTransformer(32, 4, 1, 1, 64, false, false) // seq-first、post-norm
+head, _ := nn.NewLinear(32, 16, true)
+
+// token 存成 [S,N] → Embedding 输出 indices.shape+[E] = [S,N,E]，
+// 正是 MHA/Transformer 的 batch_first=false [L,N,E]，无需 Permute。
+src, _ := emb.Forward(srcTokens) // srcTokens [S,N] int64
+tgt, _ := emb.Forward(tgtTokens)
+out, _ := tf.Forward(src, tgt, nil, causalMask, nil, nil, nil, nil)
+logits, _ := head.Forward(out)          // [T,N,V]
+logits2d, _ := logits.Reshape(T*N, 16)  // CrossEntropyLoss 要求 [N,C]
+loss, _ := nn.CrossEntropyLoss(logits2d, targets, nn.ReduceMean)
+```
+
+解码器自注意力用加性 causal mask（[T,T] float32，未来位置填 -1e9）做 teacher
+forcing；完整可运行的「序列翻转」seq2seq 示例见
+[examples/train_transformer](../examples/train_transformer)。
+
 ## 完整示例
 
 - [examples/train_mlp](../examples/train_mlp)——三团簇高斯数据，MLP + Adam，
   200 epoch 后 train acc=1.0
 - [examples/train_cnn](../examples/train_cnn)——条纹图像二分类，CNN + Adam +
   checkpoint 往返验证，50 epoch 后 train acc=0.93
+- [examples/train_transformer](../examples/train_transformer)——序列翻转
+  seq2seq（Embedding + Transformer + causal mask + teacher forcing），
+  300 epoch 后 token acc=1.0
 
 ```
 go run ./examples/train_mlp
 go run ./examples/train_cnn
+go run ./examples/train_transformer
 ```
