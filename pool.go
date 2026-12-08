@@ -1,6 +1,9 @@
 package gotorch
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // pool2dParams is the normalized geometry of a 2-D pooling window.
 type pool2dParams struct {
@@ -88,26 +91,48 @@ func forEachPoolPos(p pool2dParams, oh, ow int, fn func(ih, iw int)) {
 // means stride=kernel; dilation<=0 means 1. Backward scatters the gradient to
 // the first-seen argmax of each window, matching PyTorch's tie rule.
 func MaxPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int) (*Tensor[T], error) {
+	out, _, err := MaxPool2dWithIndices(x, kernel, stride, padding, dilation)
+	return out, err
+}
+
+// MaxPool2dWithIndices is MaxPool2d additionally returning the per-output
+// argmax (aten::max_pool2d_with_indices). Indices are int64 flat positions
+// within each [n,c] plane (in [0,H*W)), first-seen on ties, and are plain
+// data — torch's indices output carries no gradient.
+func MaxPool2dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int) (*Tensor[T], *Tensor[int64], error) {
 	pm, err := newPool2dParams(x.impl.sizes, kernel, stride, padding, dilation)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// PyTorch rejects max-pool padding above half the effective kernel: any
 	// further would leave a fully-padded (empty) window.
 	if 2*pm.pH > pm.dH*(pm.kH-1)+1 || 2*pm.pW > pm.dW*(pm.kW-1)+1 {
-		return nil, fmt.Errorf("%w: max_pool2d padding %d too large for kernel %v dilation %d", ErrShapeMismatch, padding, kernel, dilation)
+		return nil, nil, fmt.Errorf("%w: max_pool2d padding %d too large for kernel %v dilation %d", ErrShapeMismatch, padding, kernel, dilation)
 	}
 	src := x.impl.sizes
 	var arg []int
-	return record("MaxPool2d", []*Tensor[T]{x},
+	var idx *Tensor[int64]
+	out, err := record("MaxPool2dWithIndices", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
-			out, a, err := maxPoolForward(x, pm)
+			o, a, ferr := maxPoolForward(x, pm)
+			if ferr != nil {
+				return nil, ferr
+			}
 			arg = a
-			return out, err
+			ix := make([]int64, len(a))
+			for i, v := range a {
+				ix[i] = int64(v)
+			}
+			idx, ferr = tensorFrom(ix, []int{pm.n, pm.c, pm.outH, pm.outW})
+			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
 		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, idx, nil
 }
 
 // maxPoolForward returns the pooled values and per-output argmax logical flat
@@ -385,4 +410,303 @@ func adaptiveMaxPoolForward[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], []in
 	}
 	out, err := tensorFrom(data, []int{n, c, oH, oW})
 	return out, arg, err
+}
+
+// lpNorm validates the LPPool norm type (only p=1 and p=2 are supported).
+func lpNorm(p float64) error {
+	if p != 1 && p != 2 {
+		return fmt.Errorf("%w: lp_pool norm_type %v, want 1 or 2", ErrShapeMismatch, p)
+	}
+	return nil
+}
+
+// lpGeometry validates one LP pool call: rank, kernel/stride arity, p, and
+// divisibility of the unpooled remainder (torch lp_pool floors the output
+// size and requires kernel ≤ input and stride > 0).
+func lpGeometry[T DType](x *Tensor[T], p float64, kernel, stride []int, dims int, name string) error {
+	if err := lpNorm(p); err != nil {
+		return err
+	}
+	if len(x.impl.sizes) != dims {
+		return fmt.Errorf("%w: %s expects rank %d, got %v", ErrShapeMismatch, name, dims, x.impl.sizes)
+	}
+	if len(kernel) != dims-2 {
+		return fmt.Errorf("%w: %s kernel %v", ErrShapeMismatch, name, kernel)
+	}
+	if len(stride) > dims-2 {
+		return fmt.Errorf("%w: %s stride %v", ErrShapeMismatch, name, stride)
+	}
+	st := stride
+	if len(st) == 0 {
+		st = kernel
+	}
+	for i := range dims - 2 {
+		in, k, s := x.impl.sizes[2+i], kernel[i], st[i]
+		if k <= 0 || s <= 0 {
+			return fmt.Errorf("%w: %s kernel/stride %v/%v", ErrShapeMismatch, name, kernel, stride)
+		}
+		if _, err := poolOutDim(in, k, s, 0, 1); err != nil {
+			return fmt.Errorf("%w: %s", err, name)
+		}
+	}
+	return nil
+}
+
+// LPPool1d is 1-D L_p norm pooling over [N,C,L] (aten::lp_pool1d):
+// f(w) = (Σwᵢ²)^(1/2) for p=2; p=1 matches ATen's LP_POOL_P1, the signed
+// window sum -Σwᵢ. stride=nil means stride=kernel (torch requires
+// divisibility of the length by the kernel).
+func LPPool1d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T], error) {
+	if err := lpGeometry(x, p, kernel, stride, 3, "lp_pool1d"); err != nil {
+		return nil, err
+	}
+	var keep []lpSaved
+	var saved *Tensor[T]
+	st := stride
+	if len(st) == 0 {
+		st = kernel
+	}
+	out, err := record("LPPool1d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			o, k, ferr := lpForward(x, p, kernel, st, false)
+			keep, saved = k, o
+			return o, ferr
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{lpBackward(g, saved, x.impl.sizes, p, keep)}, nil
+		})
+	return out, err
+}
+
+// LPPool2d is 2-D L_p norm pooling over [N,C,H,W] (aten::lp_pool2d),
+// with the same norm convention as LPPool1d. stride=nil means stride=kernel.
+func LPPool2d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T], error) {
+	if err := lpGeometry(x, p, kernel, stride, 4, "lp_pool2d"); err != nil {
+		return nil, err
+	}
+	var keep []lpSaved
+	var saved *Tensor[T]
+	st := stride
+	if len(st) == 0 {
+		st = kernel
+	}
+	out, err := record("LPPool2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			o, k, ferr := lpForward(x, p, kernel, st, true)
+			keep, saved = k, o
+			return o, ferr
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{lpBackward(g, saved, x.impl.sizes, p, keep)}, nil
+		})
+	return out, err
+}
+
+// lpOutSizes returns the pooling output shape (floor((in-k)/s)+1 per axis).
+func lpOutSizes(sizes, kernel, stride []int) []int {
+	out := append([]int(nil), sizes[:2]...)
+	for i, k := range kernel {
+		out = append(out, (sizes[2+i]-k)/stride[i]+1)
+	}
+	return out
+}
+
+// lpForward computes the pooled values. It returns a flat list of
+// (outIndex, inFlat, value) triples for the nonzero window elements; the
+// backward folds them into per-input gradients, and zero elements drop out
+// because their gradient factor (x/‖w‖₂ or any constant) is 0.
+func lpForward[T DType](x *Tensor[T], p float64, kernel, stride []int, is2d bool) (*Tensor[T], []lpSaved, error) {
+	outSizes := lpOutSizes(x.impl.sizes, kernel, stride)
+	w := x.impl.sizes[len(x.impl.sizes)-1]
+	perPlane := product(x.impl.sizes[2:])
+	planeStride := x.impl.strides[0]
+	cStride := x.impl.strides[1]
+	// spatial strides: 1d folds the row onto the channel axes, so the last
+	// stride is always the innermost spatial step
+	sh := x.impl.strides[len(x.impl.strides)-1]
+	sl := sh
+	if is2d {
+		sl = x.impl.strides[len(x.impl.strides)-2]
+	}
+	data := make([]T, product(outSizes))
+	keep := make([]lpSaved, 0, 2*len(data))
+	mul, add := arith[T]().mul, arith[T]().add
+	on := 0
+	for ni := range x.impl.sizes[0] {
+		for ci := range x.impl.sizes[1] {
+			base := x.impl.offset + ni*planeStride + ci*cStride
+			for oh := range outSizes[2] {
+				wOut := 1
+				sW := 1
+				if is2d {
+					wOut = outSizes[3]
+					sW = stride[1]
+				}
+				for ow := range wOut {
+					var sum2 T
+					var sgn T
+					for i := range kernel[0] {
+						jLen := 1
+						if is2d {
+							jLen = kernel[1]
+						}
+						for j := range jLen {
+							ih := oh*stride[0] + i
+							iw := ow*sW + j
+							v := x.impl.data[base+ih*sl+iw*sh]
+							if v == zeroTyped[T]() {
+								continue
+							}
+							rowLen := 1 // 1d: ih is already the in-plane coordinate
+							if is2d {
+								rowLen = w
+							}
+							keep = append(keep, lpSaved{out: on, flat: (ni*x.impl.sizes[1]+ci)*perPlane + ih*rowLen + iw, v: v})
+							if p == 1 {
+								// ATen LP_POOL_P1: signed window sum -Σwᵢ
+								sgn = add(sgn, v)
+							} else {
+								sum2 = add(sum2, mul(v, v))
+							}
+						}
+					}
+					if p == 1 {
+						data[on] = sgn
+					} else {
+						data[on] = fnSqrt(sum2)
+					}
+					on++
+				}
+			}
+		}
+	}
+	out, err := tensorFrom(data, outSizes)
+	return out, keep, err
+}
+
+// lpBackward spreads g through each window element's norm derivative.
+// p=1 (signed sum): ∂out/∂xᵢ = 1 — gradient scatters unchanged; p=2:
+// ∂out/∂xᵢ = xᵢ/out. Elements outside any nonzero window get 0 implicitly.
+func lpBackward[T DType](g, out *Tensor[T], src []int, p float64, keep []lpSaved) *Tensor[T] {
+	grad := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
+	_ = grad.impl.setSizesAndStrides(src, nil)
+	mul, div, add := arith[T]().mul, arith[T]().div, arith[T]().add
+	for _, kv := range keep {
+		gv := flatValue(g, kv.out)
+		if p == 2 {
+			// x/out; forward kept only nonzero elements so out > 0 here
+			gv = mul(div(kv.v.(T), flatValue(out, kv.out)), gv)
+		}
+		grad.impl.data[kv.flat] = add(grad.impl.data[kv.flat], gv)
+	}
+	return grad
+}
+
+// lpSaved is one nonzero window element saved for the backward pass: the
+// output position it fed, its input flat index, and the input value.
+type lpSaved struct {
+	out  int
+	flat int
+	v    any
+}
+
+// MaxUnpool1d inverse of max_pool1d: scatters input back onto the flat
+// positions recorded in indices (aten::max_unpool1d). outputSize is the
+// spatial length of the reconstructed [N,C,L] output; uncovered positions
+// are zero. Indices are plain data (no gradient), so backward gathers the
+// gradient at the scattered positions.
+func MaxUnpool1d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize []int) (*Tensor[T], error) {
+	if len(input.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: max_unpool1d expects [N,C,L], got %v", ErrShapeMismatch, input.impl.sizes)
+	}
+	sizes, planeLen, err := unpoolPlan(input.impl.sizes, indices.impl.sizes, outputSize, 1, "max_unpool1d")
+	if err != nil {
+		return nil, err
+	}
+	ix := indexInts(indices)
+	var arg []int
+	out, err := record("MaxUnpool1d", []*Tensor[T]{input},
+		func() (*Tensor[T], error) {
+			o, a, ferr := unpoolForward(input, ix, sizes, planeLen)
+			arg = a
+			return o, ferr
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{unpoolBackward(g, arg, input.impl.sizes)}, nil
+		})
+	return out, err
+}
+
+// MaxUnpool2d inverse of max_pool2d over [N,C,H,W] (aten::max_unpool2d),
+// with the same scatter/gather convention as MaxUnpool1d.
+func MaxUnpool2d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize []int) (*Tensor[T], error) {
+	if len(input.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: max_unpool2d expects [N,C,H,W], got %v", ErrShapeMismatch, input.impl.sizes)
+	}
+	sizes, planeLen, err := unpoolPlan(input.impl.sizes, indices.impl.sizes, outputSize, 2, "max_unpool2d")
+	if err != nil {
+		return nil, err
+	}
+	ix := indexInts(indices)
+	var arg []int
+	out, err := record("MaxUnpool2d", []*Tensor[T]{input},
+		func() (*Tensor[T], error) {
+			o, a, ferr := unpoolForward(input, ix, sizes, planeLen)
+			arg = a
+			return o, ferr
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{unpoolBackward(g, arg, input.impl.sizes)}, nil
+		})
+	return out, err
+}
+
+// unpoolPlan validates input/indices/outputSize for an unpool call and
+// returns the output sizes and the spatial length (L or H*W) of the planes.
+func unpoolPlan(inSizes, idxSizes, outputSize []int, spatial int, name string) ([]int, int, error) {
+	if !slices.Equal(inSizes, idxSizes) {
+		return nil, 0, fmt.Errorf("%w: %s indices %v vs input %v", ErrShapeMismatch, name, idxSizes, inSizes)
+	}
+	if len(outputSize) != spatial {
+		return nil, 0, fmt.Errorf("%w: %s outputSize %v", ErrShapeMismatch, name, outputSize)
+	}
+	sizes := append([]int(nil), inSizes[:2]...)
+	planeLen := 1
+	for i := range spatial {
+		if outputSize[i] < 1 {
+			return nil, 0, fmt.Errorf("%w: %s output size %d <1", ErrShapeMismatch, name, outputSize[i])
+		}
+		sizes = append(sizes, outputSize[i])
+		planeLen *= outputSize[i]
+	}
+	return sizes, planeLen, nil
+}
+
+// unpoolForward scatters input values at the recorded flat indices of each
+// [n,c] plane and returns the gather map (out flat → input flat) reused by
+// the backward.
+func unpoolForward[T DType](input *Tensor[T], ix []int64, sizes []int, planeLen int) (*Tensor[T], []int, error) {
+	data := make([]T, product(sizes))
+	arg := make([]int, len(ix))
+	perPlane := product(input.impl.sizes[2:])
+	for p := range len(ix) {
+		if ix[p] < 0 || int(ix[p]) >= planeLen {
+			return nil, nil, fmt.Errorf("%w: max_unpool index %d out of plane volume %d", ErrShapeMismatch, ix[p], planeLen)
+		}
+		outFlat := (p/perPlane)*planeLen + int(ix[p])
+		data[outFlat] = flatValue(input, p)
+		arg[p] = outFlat
+	}
+	out, err := tensorFrom(data, sizes)
+	return out, arg, err
+}
+
+// unpoolBackward gathers grad at the scattered output positions.
+func unpoolBackward[T DType](g *Tensor[T], arg []int, inSizes []int) *Tensor[T] {
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(inSizes))}}
+	_ = out.impl.setSizesAndStrides(inSizes, nil)
+	for flat, o := range arg {
+		out.impl.data[flat] = flatValue(g, o)
+	}
+	return out
 }
