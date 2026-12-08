@@ -11,8 +11,11 @@ import "github.com/aixfoundry/gotorch"
 // src [n,R,oh,ow], dst [n,C,inH,inW]. The (r·C+ci) weight index covers both
 // callers without reordering: conv2d's weight [oc,ic,kH·kW] supplies the
 // transposed copy (r=oc, C=ic), the ConvTranspose2d torch-order weight
-// [ic,oc,kH·kW] is read directly (r=ic, C=oc). Benchmarks:
-// BenchmarkConv2dBackward / BenchmarkConvTranspose2d.
+// [ic,oc,kH·kW] is read directly (r=ic, C=oc). The contraction row-axpy
+// goes through colAxpyF32 (simd builds: MulAdd vector loop; see
+// conv_axpy_simd.go — routing through root MatMul instead regresses the
+// default build ~1.8× because mmLoop strides over the Wᵀ view).
+// Benchmarks: BenchmarkConv2dBackward / BenchmarkConvTranspose2d.
 
 // convGradInput runs the shared GEMM+col2im above.
 func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW, pH, pW, dH, dW int) []float32 {
@@ -21,7 +24,6 @@ func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW,
 	dst := make([]float32, n*C*inH*inW)
 	col := make([]float32, C*kk*cols)
 	for nI := range n {
-		clear(col)
 		srcRows := src[nI*R*cols : (nI+1)*R*cols]
 		for r := range R {
 			srow := srcRows[r*cols : (r+1)*cols]
@@ -32,10 +34,7 @@ func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW,
 					if wv == 0 {
 						continue
 					}
-					crow := col[(ci*kk+tap)*cols : (ci*kk+tap+1)*cols]
-					for p := range crow {
-						crow[p] += wv * srow[p]
-					}
+					colAxpyF32(col[(ci*kk+tap)*cols:(ci*kk+tap+1)*cols], srow, wv)
 				}
 			}
 		}
