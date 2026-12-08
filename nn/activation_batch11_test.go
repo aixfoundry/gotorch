@@ -192,7 +192,8 @@ func TestBatch11ModuleGrad(t *testing.T) {
 		if err := s.Backward(nil); err != nil {
 			t.Fatal(err)
 		}
-		// gx: [0.25, 0.25, 1, 1]; gw = Σ g·x over x<0 = −2.5
+		// gx: [0.25, 0.25, 1, 1]（x 全非 0，kink 未触及）；gw = Σ g·x over
+		// x<0 = −2.5
 		gx := x.Grad().Data()
 		wantX := []float32{0.25, 0.25, 1, 1}
 		if !closeF32(gx, wantX, 1e-6) {
@@ -200,6 +201,50 @@ func TestBatch11ModuleGrad(t *testing.T) {
 		}
 		if gw := w.Grad(); gw == nil || math.Abs(float64(gw.Data()[0])-2.5+5) > 1e-6 {
 			t.Fatalf("prelu gw %v want -2.5", gw)
+		}
+	})
+	t.Run("preluMultiChannel", func(t *testing.T) {
+		// C=3：weight [3] 按通道；forward 钉值 torch 2.12.1
+		// x=[[-1,0.5,-2],[3,-0.4,0]], w=[-0.5,0.8,1.5] → [[0.5,0.5,-3],[3,-0.32,0]]。
+		p, err := NewPReLU(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := p.Weight()
+		copy(w.Data(), []float32{-0.5, 0.8, 1.5})
+		x := mustF32(t, []float32{-1, 0.5, -2, 3, -0.4, 0}, 2, 3)
+		if err := x.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		y, err := p.Forward(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float32{0.5, 0.5, -3, 3, -0.32, 0}
+		if !closeF32(y.Data(), want, 1e-6) {
+			t.Fatalf("prelu C=3 forward %v want %v", y.Data(), want)
+		}
+		ones, err := gotorch.Ones[float32](y.Shape()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := y.Backward(ones); err != nil {
+			t.Fatal(err)
+		}
+		// gx 钉值 [-0.5,1,1.5,1,0.8,1.5]；gw [-1,-0.4,-2]。
+		wantX := []float32{-0.5, 1, 1.5, 1, 0.8, 1.5}
+		if !closeF32(x.Grad().Data(), wantX, 1e-6) {
+			t.Fatalf("prelu C=3 gx %v want %v", x.Grad().Data(), wantX)
+		}
+		wantW := []float32{-1, -0.4, -2}
+		if !closeF32(w.Grad().Data(), wantW, 1e-6) {
+			t.Fatalf("prelu C=3 gw %v want %v", w.Grad().Data(), wantW)
+		}
+		// C 不匹配报错（torch "Mismatch of parameter numbers and input
+		// channel size"）。
+		bad := mustF32(t, make([]float32, 4), 2, 2)
+		if _, err := p.Forward(bad); err == nil {
+			t.Fatal("prelu C mismatch must error")
 		}
 	})
 	t.Run("gluGradReachesInput", func(t *testing.T) {
@@ -272,8 +317,8 @@ func TestBatch11Sequential(t *testing.T) {
 
 // TestBatch11ModuleErrors module-level error paths.
 func TestBatch11ModuleErrors(t *testing.T) {
-	if _, err := NewPReLU(4); err == nil {
-		t.Fatal("numParameters 4 must error (single shared form only)")
+	if _, err := NewPReLU(0); err == nil {
+		t.Fatal("numParameters 0 must error")
 	}
 	m := NewGLU(-1)
 	if _, err := m.Forward(mustF32(t, make([]float32, 6), 2, 3)); err == nil {

@@ -75,7 +75,11 @@ func TestEntrValues(t *testing.T) {
 	d := out.Data()
 	want := []float64{0, 0.2496724607571127, math.Inf(-1), 0, -math.E}
 	for i := range want {
-		if math.Abs(d[i]-want[i]) > 1e-9 && !(math.IsInf(d[i], -1) && math.IsInf(want[i], -1)) {
+		// 显式判等：abs(NaN−x)=NaN 恒不大于 tol，旧写法会把 NaN 误放行；
+		// Inf 用 == 判等，NaN 用 IsNaN。
+		ok := d[i] == want[i] || (math.IsNaN(d[i]) && math.IsNaN(want[i])) ||
+			(math.Abs(d[i]-want[i]) <= 1e-9 && !math.IsInf(d[i], 0) && !math.IsInf(want[i], 0))
+		if !ok {
 			t.Errorf("entr[%d] = %v, want %v", i, d[i], want[i])
 		}
 	}

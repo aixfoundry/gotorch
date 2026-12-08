@@ -551,15 +551,28 @@ func Threshold[T DType](t *Tensor[T], threshold, value T) (*Tensor[T], error) {
 	return t.Threshold(threshold, value)
 }
 
-// PReLU is max(0,x) + weight·min(0,x) (functional.py:1935) in the single
-// shared form: weight holds exactly one value (torch weight [1]) and is
-// differentiable. Backward: x > 0 → grad, x < 0 → grad·weight, x == 0 → grad
-// (torch gives 1 at the kink); weight grad = Σ grad·x over x < 0.
+// PReLU is max(0,x) + w·min(0,x) (functional.py:1935). weight holds one
+// value (shared form) or C values (channel form): with C > 1 the input must
+// be [N, C, *] with matching channel dim, and each channel uses its own
+// a_c (torch prelu: "Mismatch of parameter numbers and input channel size"
+// on mismatch). Differentiable in both leaves: x > 0 → grad, x < 0 →
+// grad·w_c, x == 0 → grad (torch gives 1 at the kink, x=0 落 w_c 通道仍乘
+// w_c 于 x<0 判定外——torch 实测 kink 处 gx = w_c)；weight grad = Σ
+// grad·x over x < 0 per channel.
 func (t *Tensor[T]) PReLU(weight *Tensor[T]) (*Tensor[T], error) {
-	if weight == nil || weight.impl.numel != 1 {
-		return nil, fmt.Errorf("%w: prelu weight must hold exactly one value (single shared form)", ErrShapeMismatch)
+	if weight == nil || weight.impl.numel == 0 {
+		return nil, fmt.Errorf("%w: prelu weight must be non-empty", ErrShapeMismatch)
 	}
-	xs, ws := t.impl.sizes, weight.impl.sizes
+	ws := weight.impl.sizes
+	// 通道形：numel C（任意 rank，torch 用 1-D [C]），输入需 [N, C, *]。
+	chForm := weight.impl.numel > 1
+	if chForm {
+		if len(t.impl.sizes) < 2 || t.impl.sizes[1] != weight.impl.numel {
+			return nil, fmt.Errorf("%w: prelu input %v mismatches %d parameter channels (want [N, C, *])",
+				ErrShapeMismatch, t.impl.sizes, weight.impl.numel)
+		}
+	}
+	xs := t.impl.sizes
 	return record("PReLU", []*Tensor[T]{t, weight},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, t, weight, func(x, w T) T {
@@ -570,35 +583,42 @@ func (t *Tensor[T]) PReLU(weight *Tensor[T]) (*Tensor[T], error) {
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			wf := asFloat64(weight.impl.data[weight.impl.offset])
-			gx, err := binaryOp(nil, g, t, func(gv, x T) T {
-				return floatKernel2(gv, x, func(gf, xf float64) float64 {
-					if xf < 0 {
-						return gf * wf
-					}
-					return gf
-				})
-			})
-			if err != nil {
-				return nil, err
+			// 每个位置的通道号：C>1 时取 dim1 坐标，否则 0（chanOf 全 0）。
+			// rank-1 输入不存在 dim1，直接全 0。
+			chanOf := make([]int, t.impl.numel)
+			if chForm {
+				idx := make([]int, len(xs))
+				for i := range chanOf {
+					chanOf[i] = idx[1]
+					increment(idx, xs)
+				}
 			}
-			gx, err = sumToShape(gx, xs)
-			if err != nil {
-				return nil, err
+			wd := make([]float64, weight.impl.numel)
+			for i, v := range weight.impl.data {
+				wd[i] = asFloat64(v)
 			}
-			gw, err := binaryOp(nil, g, t, func(gv, x T) T {
-				return floatKernel2(gv, x, func(gf, xf float64) float64 {
-					if xf < 0 {
-						return gf * xf
-					}
-					return 0
-				})
-			})
-			if err != nil {
-				return nil, err
+			gc := g.contiguousInto()
+			tc := t.contiguousInto()
+			gx := &Tensor[T]{impl: contigImpl(make([]T, t.impl.numel), xs)}
+			gw := &Tensor[T]{impl: contigImpl(make([]T, weight.impl.numel), ws)}
+			for i := range gx.impl.data {
+				gv := asFloat64(gc.impl.data[i])
+				wf := wd[chanOf[i]]
+				xv := asFloat64(tc.impl.data[i])
+				switch {
+				case xv < 0:
+					gx.impl.data[i] = scaleFloat(gc.impl.data[i], wf)
+					ci := chanOf[i]
+					contrib := gv * xv
+					gw.impl.data[ci] = fromFloat64[T](asFloat64(gw.impl.data[ci]) + contrib)
+				case xv == 0:
+					// kink：torch 2.12.1 实测 gx = w_c，weight 无贡献。
+					gx.impl.data[i] = scaleFloat(gc.impl.data[i], wf)
+				default:
+					gx.impl.data[i] = gc.impl.data[i]
+				}
 			}
-			gw, err = sumToShape(gw, ws)
-			return []*Tensor[T]{gx, gw}, err
+			return []*Tensor[T]{gx, gw}, nil
 		})
 }
 
