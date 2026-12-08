@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -208,6 +209,152 @@ func TestRepeatFlipRoll(t *testing.T) {
 		}
 		if _, err := x.Roll([]int{1, 2}, []int{0}); err == nil {
 			t.Fatal("roll shift/dim count mismatch must error")
+		}
+	})
+}
+
+// TestBatch10Split chunk/tensor_split 余量分布（手算）+ FD。
+func TestBatch10Split(t *testing.T) {
+	t.Run("chunk even", func(t *testing.T) {
+		x := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 6)
+		cs, err := x.Chunk(3, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cs) != 3 || !slices.Equal(cs[0].Shape(), []int{2}) {
+			t.Fatalf("chunk3 count %d shape %v", len(cs), cs[0].Shape())
+		}
+		for i, want := range [][]float64{{1, 2}, {3, 4}, {5, 6}} {
+			if !approxF(logical(cs[i]), want, 0) {
+				t.Fatalf("chunk3[%d] %v want %v", i, logical(cs[i]), want)
+			}
+		}
+	})
+	t.Run("chunk remainder to front", func(t *testing.T) {
+		// torch.chunk([0..6], 3)：ceil(7/3)=3 → [0,1,2][3,4,5][6]。
+		x := f64T(t, []float64{0, 1, 2, 3, 4, 5, 6}, 7)
+		cs, err := x.Chunk(3, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := [][]float64{{0, 1, 2}, {3, 4, 5}, {6}}
+		if len(cs) != len(want) {
+			t.Fatalf("chunk7x3 count %d", len(cs))
+		}
+		for i := range want {
+			if !approxF(logical(cs[i]), want[i], 0) {
+				t.Fatalf("chunk7x3[%d] %v want %v", i, logical(cs[i]), want[i])
+			}
+		}
+	})
+	t.Run("chunk drops empty", func(t *testing.T) {
+		// torch.chunk(x of 2, 4) → 每块 ceil(2/4)=1，只有 2 块。
+		x := f64T(t, []float64{5, 6}, 2)
+		cs, err := x.Chunk(4, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cs) != 2 {
+			t.Fatalf("chunk2x4 count %d want 2", len(cs))
+		}
+	})
+	t.Run("chunk 2d dim1", func(t *testing.T) {
+		x := f64T(t, []float64{1, 2, 3, 4, 5, 6, 7, 8}, 2, 4)
+		cs, err := x.Chunk(2, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cs) != 2 || !slices.Equal(cs[0].Shape(), []int{2, 2}) {
+			t.Fatalf("chunk2d shapes %v", cs[0].Shape())
+		}
+		if !approxF(logical(cs[1]), []float64{3, 4, 7, 8}, 0) {
+			t.Fatalf("chunk2d part1 %v", logical(cs[1]))
+		}
+	})
+	t.Run("tensorSplit first r bigger", func(t *testing.T) {
+		// torch.tensor_split(7, 3)：前 7%3=1 段大 1 → [0,1,2][3,4][5,6]。
+		x := f64T(t, []float64{0, 1, 2, 3, 4, 5, 6}, 7)
+		ps, err := x.TensorSplit(3, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := [][]float64{{0, 1, 2}, {3, 4}, {5, 6}}
+		if len(ps) != 3 {
+			t.Fatalf("split count %d", len(ps))
+		}
+		for i := range want {
+			if !approxF(logical(ps[i]), want[i], 0) {
+				t.Fatalf("split[%d] %v want %v", i, logical(ps[i]), want[i])
+			}
+		}
+		// 余量为 0：等分。
+		y := f64T(t, []float64{1, 2, 3, 4}, 4)
+		ps4, _ := y.TensorSplit(2, 0)
+		if !slices.Equal(ps4[0].Shape(), []int{2}) || !slices.Equal(ps4[1].Shape(), []int{2}) {
+			t.Fatalf("split even shapes %v %v", ps4[0].Shape(), ps4[1].Shape())
+		}
+	})
+	t.Run("split fd", func(t *testing.T) {
+		// 两张叶子：chunk 与 tensorSplit 各自独立 backward，避免 grad 累积串扰。
+		a := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, -0.4, 0.9}, 2, 4)
+		b := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, -0.4, 0.9}, 2, 4)
+		runFDAll(t, "chunk", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			parts, err := ls[0].Chunk(3, 1)
+			if err != nil {
+				return nil, err
+			}
+			total, err := parts[0].Sum()
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range parts[1:] {
+				s, err := p.Sum()
+				if err != nil {
+					return nil, err
+				}
+				if total, err = total.Add(s); err != nil {
+					return nil, err
+				}
+			}
+			return total, nil
+		})
+		runFDAll(t, "tensorSplit", []*Tensor[float64]{b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			parts, err := ls[0].TensorSplit(3, 1)
+			if err != nil {
+				return nil, err
+			}
+			total, err := parts[0].Sum()
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range parts[1:] {
+				s, err := p.Sum()
+				if err != nil {
+					return nil, err
+				}
+				if total, err = total.Add(s); err != nil {
+					return nil, err
+				}
+			}
+			return total, nil
+		})
+	})
+	t.Run("errors", func(t *testing.T) {
+		x := f64T(t, []float64{1, 2, 3}, 3)
+		if _, err := x.Chunk(0, 0); !errors.Is(err, ErrDimInvalid) {
+			t.Fatalf("chunk n=0 must error, got %v", err)
+		}
+		if _, err := x.Chunk(-1, 0); !errors.Is(err, ErrDimInvalid) {
+			t.Fatalf("chunk n<0 must error, got %v", err)
+		}
+		if _, err := x.Chunk(2, 7); !errors.Is(err, ErrDimInvalid) {
+			t.Fatalf("chunk bad dim must error, got %v", err)
+		}
+		if _, err := x.TensorSplit(0, 0); !errors.Is(err, ErrDimInvalid) {
+			t.Fatalf("split sections=0 must error, got %v", err)
+		}
+		if _, err := x.TensorSplit(5, 0); !errors.Is(err, ErrShapeMismatch) {
+			t.Fatalf("split sections>size must error, got %v", err)
 		}
 	})
 }

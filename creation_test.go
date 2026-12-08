@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -140,6 +141,67 @@ func TestRNG(t *testing.T) {
 		}
 		if _, err := RandPerm(-1); err == nil {
 			t.Fatal("negative randperm must error")
+		}
+	})
+}
+
+// TestBatch10Creation linspace/logspace with boundary cases.
+func TestBatch10Creation(t *testing.T) {
+	t.Run("linspace", func(t *testing.T) {
+		x, err := Linspace[float64](0, 1, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(x.Data(), []float64{0, 0.25, 0.5, 0.75, 1}, 1e-12) {
+			t.Fatalf("linspace %v", x.Data())
+		}
+		one, _ := Linspace[float64](2, 9, 1)
+		if !approxF(one.Data(), []float64{2}, 0) {
+			t.Fatalf("linspace steps=1 %v want [2]", one.Data())
+		}
+		same, _ := Linspace[float64](3, 3, 4)
+		if !approxF(same.Data(), []float64{3, 3, 3, 3}, 0) {
+			t.Fatalf("linspace start==stop %v", same.Data())
+		}
+	})
+	t.Run("logspace", func(t *testing.T) {
+		x, err := Logspace[float64](0, 2, 3, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(x.Data(), []float64{1, 10, 100}, 1e-9) {
+			t.Fatalf("logspace %v", x.Data())
+		}
+		one, _ := Logspace[float64](0, 5, 1, 2)
+		if !approxF(one.Data(), []float64{1}, 1e-12) {
+			t.Fatalf("logspace steps=1 %v want [1]", one.Data())
+		}
+		b2, _ := Logspace[float64](1, 3, 3, 2)
+		if !approxF(b2.Data(), []float64{2, 4, 8}, 1e-12) {
+			t.Fatalf("logspace base2 %v", b2.Data())
+		}
+	})
+	t.Run("f32", func(t *testing.T) {
+		x, err := Linspace[float32](0, 4, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(x.Data(), []float32{0, 2, 4}, 1e-6) {
+			t.Fatalf("linspace f32 %v", x.Data())
+		}
+	})
+	t.Run("errors", func(t *testing.T) {
+		if _, err := Linspace[float64](0, 1, 0); !errors.Is(err, ErrShapeMismatch) {
+			t.Fatalf("linspace steps=0 must error, got %v", err)
+		}
+		if _, err := Linspace[float64](0, 1, -2); !errors.Is(err, ErrShapeMismatch) {
+			t.Fatalf("linspace steps<0 must error, got %v", err)
+		}
+		if _, err := Logspace[float64](0, 1, 2, 0); !errors.Is(err, ErrShapeMismatch) {
+			t.Fatalf("logspace base=0 must error, got %v", err)
+		}
+		if _, err := Logspace[float64](0, 1, 2, -10); !errors.Is(err, ErrShapeMismatch) {
+			t.Fatalf("logspace base<0 must error, got %v", err)
 		}
 	})
 }

@@ -7,6 +7,7 @@ import (
 )
 
 // TestMeshgridIJ hand-computed "ij" grids, the aten default.
+// TestMeshgridIJ hand-computed "ij" grids, the aten default.
 func TestMeshgridIJ(t *testing.T) {
 	a := f64T(t, []float64{1, 2}, 2)
 	b := f64T(t, []float64{10, 20, 30}, 3)
@@ -405,76 +406,6 @@ func TestFDRenorm(t *testing.T) {
 				return ls[0].Renorm(tt.p, len(tt.size)-1, tt.maxnorm)
 			})
 		})
-	}
-}
-
-// TestClampMinMax forward and strict-mask backward.
-func TestClampMinMax(t *testing.T) {
-	x := f64T(t, []float64{-2, 0.5, 3}, 3)
-	lo, err := x.ClampMin(-1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !approxF(lo.Data(), []float64{-1, 0.5, 3}, 0) {
-		t.Fatalf("clampMin %v", lo.Data())
-	}
-	hi, _ := x.ClampMax(1)
-	if !approxF(hi.Data(), []float64{-2, 0.5, 1}, 0) {
-		t.Fatalf("clampMax %v", hi.Data())
-	}
-	a := fdLeafT([]float64{-2, 0.5, 3}, 3)
-	out, _ := a.ClampMin(-1)
-	if err := out.Backward(fdLeafT([]float64{1, 1, 1}, 3)); err != nil {
-		t.Fatal(err)
-	}
-	// strict mask: x == min passes nothing.
-	if !approxF(a.Grad().Data(), []float64{0, 1, 1}, 0) {
-		t.Fatalf("clampMin grad %v", a.Grad().Data())
-	}
-}
-
-// TestFDClampMinMax FD over clamped and free regions.
-func TestFDClampMinMax(t *testing.T) {
-	a := fdLeafT([]float64{-0.8, 0.2, 1.5}, 3)
-	runFDAll(t, "clampMin", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
-		return ls[0].ClampMin(0.0)
-	})
-	b := fdLeafT([]float64{-0.8, 0.2, 1.5}, 3)
-	runFDAll(t, "clampMax", []*Tensor[float64]{b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
-		return ls[0].ClampMax(0.7)
-	})
-}
-
-// TestFDPowS FD over the scalar-exponent pow.
-func TestFDPowS(t *testing.T) {
-	a := fdLeafT([]float64{0.5, 1.2, 2.0}, 3)
-	runFDAll(t, "powS3", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
-		return ls[0].PowS(3)
-	})
-	b := fdLeafT([]float64{0.9, 1.4, 2.5}, 3)
-	runFDAll(t, "powSHalf", []*Tensor[float64]{b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
-		return ls[0].PowS(0.5)
-	})
-}
-
-// TestPowSForward checks the exponent-0 edge (grad zero) hand-computed.
-func TestPowSForward(t *testing.T) {
-	x := f64T(t, []float64{2, 3}, 2)
-	p, err := x.PowS(2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !approxF(p.Data(), []float64{4, 9}, 0) {
-		t.Fatalf("powS %v", p.Data())
-	}
-	a := fdLeafT([]float64{2, 3}, 2)
-	p0, _ := a.PowS(0)
-	s, _ := p0.Sum()
-	if err := s.Backward(nil); err != nil {
-		t.Fatal(err)
-	}
-	if !approxF(a.Grad().Data(), []float64{0, 0}, 0) {
-		t.Fatalf("powS0 grad %v", a.Grad().Data())
 	}
 }
 

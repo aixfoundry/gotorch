@@ -1,6 +1,9 @@
 package gotorch
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // Add returns a+b elementwise with broadcasting.
 // derivatives.yaml add.Tensor: self: grad; other: grad (sum_to_shape each).
@@ -282,4 +285,931 @@ func unary[T DType](t *Tensor[T], f func(T) T) (*Tensor[T], error) {
 	// setSizesAndStrides 不会失败：sizes 复制自合法源。
 	_ = out.impl.setSizesAndStrides(t.impl.sizes, nil)
 	return out, nil
+}
+
+// asFloat64 decodes a numeric value to float64.
+func asFloat64[T DType](v T) float64 {
+	switch x := any(v).(type) {
+	case float32:
+		return float64(x)
+	case float64:
+		return x
+	case int64:
+		return float64(x)
+	default:
+		return 0
+	}
+}
+
+// fromFloat64 encodes a float64 back into T.
+func fromFloat64[T DType](f float64) T {
+	switch any(zeroTyped[T]()).(type) {
+	case float32:
+		return any(float32(f)).(T)
+	case float64:
+		return any(f).(T)
+	case int64:
+		return any(int64(f)).(T)
+	default:
+		return zeroTyped[T]()
+	}
+}
+
+// scaleFloat multiplies a numeric value by a float64 factor.
+func scaleFloat[T DType](v T, s float64) T {
+	switch x := any(v).(type) {
+	case float32:
+		return any(float32(float64(x) * s)).(T)
+	case float64:
+		return any(x * s).(T)
+	case int64:
+		return any(int64(float64(x) * s)).(T)
+	default:
+		return v
+	}
+}
+
+// subOne returns v-1 for numeric types (pow's b-1 exponent).
+func subOne[T DType](v T) T {
+	switch x := any(v).(type) {
+	case float32:
+		return any(x - 1).(T)
+	case float64:
+		return any(x - 1).(T)
+	case int64:
+		return any(x - 1).(T)
+	default:
+		return v
+	}
+}
+
+// fnPow returns a^b; float uses math.Pow, int64 integer exponentiation
+// (negative exponents yield 0, where PyTorch would raise).
+func fnPow[T DType](a, b T) T {
+	switch x := any(a).(type) {
+	case float32:
+		return any(float32(math.Pow(float64(x), float64(any(b).(float32))))).(T)
+	case float64:
+		return any(math.Pow(x, any(b).(float64))).(T)
+	case int64:
+		return any(ipow(x, any(b).(int64))).(T)
+	default:
+		return zeroTyped[T]()
+	}
+}
+
+// ipow is integer exponentiation by squaring.
+func ipow(base, exp int64) int64 {
+	if exp < 0 {
+		return 0
+	}
+	r := int64(1)
+	for exp > 0 {
+		if exp&1 == 1 {
+			r *= base
+		}
+		base *= base
+		exp >>= 1
+	}
+	return r
+}
+
+// Pow returns a^b elementwise with broadcasting (aten::pow.Tensor_Tensor).
+// derivatives.yaml pow.Tensor_Tensor: self: grad*other*self^(other-1);
+// other: grad*result*ln(self).
+func (t *Tensor[T]) Pow(b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := t.impl.sizes, b.impl.sizes
+	return record("Pow", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnPow[T]) },
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			p, err := binaryOp(nil, t, b, func(a, e T) T { return fnPow(a, subOne(e)) })
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, g, b, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, ga, p, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = sumToShape(ga, as)
+			if err != nil {
+				return nil, err
+			}
+			la, err := unary(t, func(v T) T { return floatKernel(v, math.Log) })
+			if err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, g, out, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = binaryOp(nil, gb, la, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = sumToShape(gb, bs)
+			return []*Tensor[T]{ga, gb}, err
+		})
+}
+
+// Reciprocal returns 1/t elementwise (aten::reciprocal).
+// derivatives.yaml reciprocal: self: -grad/(self*self) = -grad*out².
+func (t *Tensor[T]) Reciprocal() (*Tensor[T], error) {
+	return record("Reciprocal", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T { return floatKernel(v, func(f float64) float64 { return 1 / f }) })
+		},
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, out, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, ga, out, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = unary(ga, fnNeg[T])
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Clamp clamps elements to [min, max] (aten::clamp, scalar bounds).
+// Backward passes grad where min <= x <= max and zero outside.
+func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
+	return record("Clamp", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				switch {
+				case gtAny(any(min), any(v)):
+					return min
+				case gtAny(any(v), any(max)):
+					return max
+				default:
+					return v
+				}
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(a, x T) T {
+				if !gtAny(any(min), any(x)) && !gtAny(any(x), any(max)) {
+					return a
+				}
+				return zeroTyped[T]()
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Sign returns -1, 0 or 1 elementwise (aten::sign). Backward is zero.
+func (t *Tensor[T]) Sign() (*Tensor[T], error) {
+	return record("Sign", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, signVal[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			zero, err := Zeros[T](g.impl.sizes...)
+			return []*Tensor[T]{zero}, err
+		})
+}
+
+// signVal returns -1/0/1 for numeric v.
+func signVal[T DType](v T) T {
+	var zero T
+	switch {
+	case gtAny(any(v), any(zero)):
+		return oneTyped[T]()
+	case gtAny(any(zero), any(v)):
+		return fnNeg(oneTyped[T]())
+	default:
+		return zero
+	}
+}
+
+// Floor returns floor(t) elementwise (aten::floor). Backward is zero.
+func (t *Tensor[T]) Floor() (*Tensor[T], error) {
+	return record("Floor", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return intSafe(v, math.Floor) }) },
+		zeroGradOf[T])
+}
+
+// Ceil returns ceil(t) elementwise (aten::ceil). Backward is zero.
+func (t *Tensor[T]) Ceil() (*Tensor[T], error) {
+	return record("Ceil", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return intSafe(v, math.Ceil) }) },
+		zeroGradOf[T])
+}
+
+// Round returns the nearest integer, halves to even, like torch.round
+// (aten::round). Backward is zero.
+func (t *Tensor[T]) Round() (*Tensor[T], error) {
+	return record("Round", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return intSafe(v, math.RoundToEven) }) },
+		zeroGradOf[T])
+}
+
+// intSafe applies a float rounding kernel but leaves int64 unchanged.
+func intSafe[T DType](v T, f func(float64) float64) T {
+	switch x := any(v).(type) {
+	case float32:
+		return any(float32(f(float64(x)))).(T)
+	case float64:
+		return any(f(x)).(T)
+	default:
+		return v
+	}
+}
+
+// zeroGradOf is the shared backward for rounding ops: all-zero gradient.
+func zeroGradOf[T DType](g, _ *Tensor[T]) ([]*Tensor[T], error) {
+	zero, err := Zeros[T](g.impl.sizes...)
+	return []*Tensor[T]{zero}, err
+}
+
+// Log2 returns log base 2 (aten::log2). derivatives: self: grad/(self*ln2).
+func (t *Tensor[T]) Log2() (*Tensor[T], error) {
+	return record("Log2", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Log2) }) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return logBaseGrad(g, t, math.Ln2) })
+}
+
+// Log10 returns log base 10 (aten::log10). derivatives: self: grad/(self*ln10).
+func (t *Tensor[T]) Log10() (*Tensor[T], error) {
+	return record("Log10", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Log10) }) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return logBaseGrad(g, t, math.Ln10) })
+}
+
+// logBaseGrad computes grad/(x*lnBase).
+func logBaseGrad[T DType](g, x *Tensor[T], lnBase float64) ([]*Tensor[T], error) {
+	denom, err := unary(x, func(v T) T { return floatKernel(v, func(f float64) float64 { return f * lnBase }) })
+	if err != nil {
+		return nil, err
+	}
+	ga, err := binaryOp(nil, g, denom, arith[T]().div)
+	return []*Tensor[T]{ga}, err
+}
+
+// floatKernel2 applies a float64 two-arg kernel to numeric values (int64
+// yields zero, like floatKernel).
+func floatKernel2[T DType](a, b T, f func(float64, float64) float64) T {
+	switch x := any(a).(type) {
+	case float32:
+		return any(float32(f(float64(x), float64(any(b).(float32))))).(T)
+	case float64:
+		return any(f(x, any(b).(float64))).(T)
+	default:
+		var zero T
+		return zero
+	}
+}
+
+// maskedGrad2 keeps g where keep(a, b) holds over the broadcast shape of
+// (a, b); used by Maximum/Minimum whose backward is a comparison mask.
+func maskedGrad2[T DType](g, a, b *Tensor[T], keep func(any, any) bool) *Tensor[T] {
+	shape := g.impl.sizes
+	ia := broadcastImpls(shape, a)
+	ib := broadcastImpls(shape, b)
+	ig := broadcastImpls(shape, g)
+	data := make([]T, product(shape))
+	for i := range data {
+		if keep(any(ia.data[broadcastIndex(ia, shape, i)]), any(ib.data[broadcastIndex(ib, shape, i)])) {
+			data[i] = ig.data[broadcastIndex(ig, shape, i)]
+		}
+	}
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = out.impl.setSizesAndStrides(shape, nil)
+	return out
+}
+
+// Maximum returns the elementwise maximum of t and b with broadcasting
+// (aten::maximum). Backward sends the gradient to a where a > b, to b where
+// b > a, and on ties to BOTH inputs in full (PyTorch maximum semantics:
+// grad == (self == result) resp. (other == result)).
+func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := t.impl.sizes, b.impl.sizes
+	return record("Maximum", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) {
+			return binaryOp(nil, t, b, func(x, y T) T { return maxRed(x, y) })
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := sumToShape(maskedGrad2(g, t, b, geAny), as)
+			if err != nil {
+				return nil, err
+			}
+			gb, err := sumToShape(maskedGrad2(g, t, b, leAny), bs)
+			return []*Tensor[T]{ga, gb}, err
+		})
+}
+
+// Minimum returns the elementwise minimum of t and b with broadcasting
+// (aten::minimum). Ties give both inputs the full gradient, like Maximum.
+func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := t.impl.sizes, b.impl.sizes
+	return record("Minimum", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) {
+			return binaryOp(nil, t, b, func(x, y T) T { return minRed(x, y) })
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := sumToShape(maskedGrad2(g, t, b, leAny), as)
+			if err != nil {
+				return nil, err
+			}
+			gb, err := sumToShape(maskedGrad2(g, t, b, geAny), bs)
+			return []*Tensor[T]{ga, gb}, err
+		})
+}
+
+// Atan2 returns atan2(a, b) elementwise with broadcasting (aten::atan2).
+// Backward: da = g*b/(a²+b²), db = -g*a/(a²+b²).
+func Atan2[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := a.impl.sizes, b.impl.sizes
+	return record("Atan2", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) {
+			return binaryOp(nil, a, b, func(x, y T) T { return floatKernel2(x, y, math.Atan2) })
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			den, err := atan2Denom(a, b)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, g, b, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, ga, den, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = sumToShape(ga, as)
+			if err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, g, a, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = binaryOp(nil, gb, den, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = unary(gb, fnNeg[T])
+			if err != nil {
+				return nil, err
+			}
+			gb, err = sumToShape(gb, bs)
+			return []*Tensor[T]{ga, gb}, err
+		})
+}
+
+// atan2Denom returns a²+b² over the broadcast shape.
+func atan2Denom[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	a2, err := binaryOp(nil, a, a, arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	b2, err := binaryOp(nil, b, b, arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	return binaryOp(nil, a2, b2, arith[T]().add)
+}
+
+// Lerp returns start + weight*(end-start) with three-way broadcasting
+// (aten::lerp.Tensor). Backward: dstart = g*(1-w), dend = g*w,
+// dweight = g*(end-start), each summed back to its input shape.
+func Lerp[T DType](start, end, weight *Tensor[T]) (*Tensor[T], error) {
+	ss, es, ws := start.impl.sizes, end.impl.sizes, weight.impl.sizes
+	return record("Lerp", []*Tensor[T]{start, end, weight},
+		func() (*Tensor[T], error) {
+			diff, err := binaryOp(nil, end, start, arith[T]().sub)
+			if err != nil {
+				return nil, err
+			}
+			prod, err := binaryOp(nil, weight, diff, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			return binaryOp(nil, start, prod, arith[T]().add)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			diff, err := binaryOp(nil, end, start, arith[T]().sub)
+			if err != nil {
+				return nil, err
+			}
+			omw, err := unary(weight, func(v T) T { return fromFloat64[T](1 - asFloat64(v)) })
+			if err != nil {
+				return nil, err
+			}
+			gs, err := binaryOp(nil, g, omw, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ge, err := binaryOp(nil, g, weight, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gw, err := binaryOp(nil, g, diff, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			if gs, err = sumToShape(gs, ss); err != nil {
+				return nil, err
+			}
+			if ge, err = sumToShape(ge, es); err != nil {
+				return nil, err
+			}
+			if gw, err = sumToShape(gw, ws); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gs, ge, gw}, nil
+		})
+}
+
+// scaleByValue multiplies every element by scalar v.
+func scaleByValue[T DType](x *Tensor[T], v T) (*Tensor[T], error) {
+	return unary(x, func(e T) T { return scaleFloat(e, asFloat64(v)) })
+}
+
+// AddCMul returns input + value*t1*t2 with broadcasting
+// (aten::addcmul). Backward: dinput = g, dt1 = g*value*t2,
+// dt2 = g*value*t1.
+func AddCMul[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	is, as, bs := input.impl.sizes, t1.impl.sizes, t2.impl.sizes
+	return record("AddCMul", []*Tensor[T]{input, t1, t2},
+		func() (*Tensor[T], error) {
+			p, err := binaryOp(nil, t1, t2, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			p, err = scaleByValue(p, value)
+			if err != nil {
+				return nil, err
+			}
+			return binaryOp(nil, input, p, arith[T]().add)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gv, err := scaleByValue(g, value)
+			if err != nil {
+				return nil, err
+			}
+			gi, err := sumToShape(g, is)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, gv, t2, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			if ga, err = sumToShape(ga, as); err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, gv, t1, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			if gb, err = sumToShape(gb, bs); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gi, ga, gb}, nil
+		})
+}
+
+// AddCDiv returns input + value*t1/t2 with broadcasting (aten::addcdiv).
+// Backward: dinput = g, dt1 = g*value/t2, dt2 = -g*value*t1/t2².
+func AddCDiv[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	is, as, bs := input.impl.sizes, t1.impl.sizes, t2.impl.sizes
+	return record("AddCDiv", []*Tensor[T]{input, t1, t2},
+		func() (*Tensor[T], error) {
+			q, err := binaryOp(nil, t1, t2, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			q, err = scaleByValue(q, value)
+			if err != nil {
+				return nil, err
+			}
+			return binaryOp(nil, input, q, arith[T]().add)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gv, err := scaleByValue(g, value)
+			if err != nil {
+				return nil, err
+			}
+			gi, err := sumToShape(g, is)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, gv, t2, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			if ga, err = sumToShape(ga, as); err != nil {
+				return nil, err
+			}
+			t2sq, err := binaryOp(nil, t2, t2, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			num, err := binaryOp(nil, gv, t1, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, num, t2sq, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = unary(gb, fnNeg[T])
+			if err != nil {
+				return nil, err
+			}
+			if gb, err = sumToShape(gb, bs); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gi, ga, gb}, nil
+		})
+}
+
+// fnFmod returns the C-style remainder a - trunc(a/b)*b (math.Mod for floats,
+// % for int64 which truncates like fmod).
+func fnFmod[T DType](a, b T) T {
+	if x, ok := any(a).(int64); ok {
+		return any(x % any(b).(int64)).(T)
+	}
+	return floatKernel2(a, b, math.Mod)
+}
+
+// Fmod returns the elementwise truncated remainder with broadcasting
+// (aten::fmod.Tensor). Backward: only the dividend gets g; the divisor is
+// treated as non-differentiable, like PyTorch fmod (which leaves other's grad
+// unset).
+//
+// shortcut: d/db is mathematically -trunc(a/b) but PyTorch zeroes it; we
+// return nil to match. Use Remainder when the divisor gradient is needed.
+func (t *Tensor[T]) Fmod(b *Tensor[T]) (*Tensor[T], error) {
+	as := t.impl.sizes
+	return record("Fmod", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnFmod[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := sumToShape(g, as)
+			return []*Tensor[T]{ga, nil}, err
+		})
+}
+
+// fnRemainder returns Python-style floor remainder a - floor(a/b)*b.
+func fnRemainder[T DType](a, b T) T {
+	af, bf := asFloat64(a), asFloat64(b)
+	return fromFloat64[T](af - math.Floor(af/bf)*bf)
+}
+
+// Remainder returns the elementwise floor remainder with broadcasting
+// (aten::remainder.Tensor). Backward: da = g, db = -g*floor(a/b).
+func (t *Tensor[T]) Remainder(b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := t.impl.sizes, b.impl.sizes
+	return record("Remainder", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnRemainder[T]) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := sumToShape(g, as)
+			if err != nil {
+				return nil, err
+			}
+			q, err := binaryOp(nil, t, b, func(x, y T) T {
+				return floatKernel2(x, y, func(p, s float64) float64 { return math.Floor(p / s) })
+			})
+			if err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, g, q, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = unary(gb, fnNeg[T])
+			if err != nil {
+				return nil, err
+			}
+			if gb, err = sumToShape(gb, bs); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{ga, gb}, nil
+		})
+}
+
+// Exp2 returns 2^t elementwise (aten::exp2). Backward: g*ln2*out.
+func (t *Tensor[T]) Exp2() (*Tensor[T], error) {
+	return record("Exp2", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Exp2) }) },
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, out, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = unary(ga, func(v T) T { return scaleFloat(v, math.Ln2) })
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Log1p returns ln(1+t) elementwise (aten::log1p). Backward: g/(1+t).
+func (t *Tensor[T]) Log1p() (*Tensor[T], error) {
+	return record("Log1p", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Log1p) }) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			den, err := addOneTensor(t)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, g, den, arith[T]().div)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Expm1 returns e^t - 1 elementwise (aten::expm1). Backward: g*(out+1).
+func (t *Tensor[T]) Expm1() (*Tensor[T], error) {
+	return record("Expm1", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Expm1) }) },
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			den, err := addOneTensor(out)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, g, den, arith[T]().mul)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// addOneTensor returns t+1 elementwise.
+func addOneTensor[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return unary(t, func(v T) T { return floatKernel(v, func(f float64) float64 { return f + 1 }) })
+}
+
+// Hypot returns sqrt(a²+b²) elementwise with broadcasting (aten::hypot).
+// Backward: da = g*a/out, db = g*b/out.
+func Hypot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := a.impl.sizes, b.impl.sizes
+	return record("Hypot", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) {
+			return binaryOp(nil, a, b, func(x, y T) T { return floatKernel2(x, y, math.Hypot) })
+		},
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, a, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, ga, out, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			if ga, err = sumToShape(ga, as); err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, g, b, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = binaryOp(nil, gb, out, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			if gb, err = sumToShape(gb, bs); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{ga, gb}, nil
+		})
+}
+
+func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
+	return record("ClampMin", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				if gtAny(any(min), any(v)) {
+					return min
+				}
+				return v
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(a, x T) T {
+				if gtAny(any(x), any(min)) {
+					return a
+				}
+				return zeroTyped[T]()
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// ClampMax clamps to at most max (aten::clamp_max). Backward passes the
+// gradient only where self < max (strict, per torch).
+
+func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
+	return record("ClampMax", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				if gtAny(any(v), any(max)) {
+					return max
+				}
+				return v
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(a, x T) T {
+				if ltAny(any(x), any(max)) {
+					return a
+				}
+				return zeroTyped[T]()
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// PowS raises self to a scalar exponent (aten::pow.Scalar) by broadcasting
+// the scalar to a constant 0-dim tensor and reusing the tensor Pow node,
+// so the gradient flows only to self.
+
+func (t *Tensor[T]) PowS(exponent T) (*Tensor[T], error) {
+	return t.Pow(scalarTensor(exponent))
+}
+
+// LogAddExp returns log(exp(a)+exp(b)) elementwise with broadcasting
+// (aten::logaddexp), computed stably as max+log1p(exp(-|a-b|)).
+// Backward: da = g*σ(a-b), db = g*σ(b-a).
+func LogAddExp[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	as, bs := a.impl.sizes, b.impl.sizes
+	return record("LogAddExp", []*Tensor[T]{a, b},
+		func() (*Tensor[T], error) {
+			return binaryOp(nil, a, b, func(x, y T) T {
+				return floatKernel2(x, y, func(p, q float64) float64 {
+					return max(p, q) + math.Log1p(math.Exp(-math.Abs(p-q)))
+				})
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// d/da = σ(a-b)、d/db = σ(b-a)：g 只作缩放。
+			ga, err := binaryOp(nil, g, a, func(gv, _ T) T { return gv })
+			if err != nil {
+				return nil, err
+			}
+			da, err := binaryOp(nil, a, b, func(x, y T) T {
+				return floatKernel(x, func(f float64) float64 { return sigmoidF(f - asFloat64(y)) })
+			})
+			if err != nil {
+				return nil, err
+			}
+			if ga, err = binaryOp(nil, ga, da, arith[T]().mul); err != nil {
+				return nil, err
+			}
+			if ga, err = sumToShape(ga, as); err != nil {
+				return nil, err
+			}
+			db, err := binaryOp(nil, b, a, func(x, y T) T {
+				return floatKernel(x, func(f float64) float64 { return sigmoidF(f - asFloat64(y)) })
+			})
+			if err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, g, db, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			if gb, err = sumToShape(gb, bs); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{ga, gb}, nil
+		})
+}
+
+// sigmoidF is the logistic function.
+func sigmoidF(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
+
+// Softplus returns log(1+exp(x)) elementwise (aten::softplus, β=1,
+// threshold=20): above the threshold it switches to x to keep the gradient
+// exact and the value finite (aten softplus convention). Backward: g*σ(x),
+// 1 above the threshold.
+func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
+	return record("Softplus", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					if x > 20 {
+						return x
+					}
+					return math.Log1p(math.Exp(x))
+				})
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel(gv, func(l float64) float64 {
+					xf := asFloat64(x)
+					if xf > 20 {
+						return l
+					}
+					return l * sigmoidF(xf)
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Asinh returns arcsinh(t) (aten::asinh). Backward: g/√(x²+1).
+func (t *Tensor[T]) Asinh() (*Tensor[T], error) {
+	return record("Asinh", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Asinh)) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel(gv, func(l float64) float64 {
+					xf := asFloat64(x)
+					return l / math.Hypot(xf, 1)
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Acosh returns arccosh(t) for t ≥ 1 (aten::acosh). Backward: g/√(x²−1);
+// the domain is validated on forward.
+func (t *Tensor[T]) Acosh() (*Tensor[T], error) {
+	if err := checkDomain(t, "acosh", func(x float64) bool { return x >= 1 }); err != nil {
+		return nil, err
+	}
+	return record("Acosh", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Acosh)) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel(gv, func(l float64) float64 {
+					xf := asFloat64(x)
+					return l / math.Sqrt(xf*xf-1)
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Atanh returns arctanh(t) for |t| < 1 (aten::atanh). Backward: g/(1−x²).
+func (t *Tensor[T]) Atanh() (*Tensor[T], error) {
+	if err := checkDomain(t, "atanh", func(x float64) bool { return math.Abs(x) < 1 }); err != nil {
+		return nil, err
+	}
+	return record("Atanh", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Atanh)) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel(gv, func(l float64) float64 {
+					xf := asFloat64(x)
+					return l / (1 - xf*xf)
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// checkDomain validates every element against an inverse-trig domain.
+func checkDomain[T DType](t *Tensor[T], name string, ok func(float64) bool) error {
+	for v := range t.iterSeq() {
+		if !ok(asFloat64(v)) {
+			return fmt.Errorf("%w: %s value %v outside domain", ErrDimInvalid, name, v)
+		}
+	}
+	return nil
+}
+
+// floatFn1 lifts a float64 kernel to a generic kernel.
+func floatFn1[T DType](f func(float64) float64) func(T) T {
+	return func(v T) T { return floatKernel(v, f) }
+}
+
+// FloorDivide returns ⌊a/b⌋ elementwise with broadcasting
+// (aten::floor_divide). Go's integer division truncates toward zero, so the
+// int64 kernel corrects to floor semantics to match torch.floor_divide
+// (floats use math.Floor of the true quotient; backward is undefined in
+// torch for ints and zeroed here, matching the div-rounding convention).
+func (t *Tensor[T]) FloorDivide(b *Tensor[T]) (*Tensor[T], error) {
+	as := t.impl.sizes
+	// 除零是硬错误（torch 抛错），在进入 graph 前统一校验。
+	for v := range b.iterSeq() {
+		if asFloat64(v) == 0 {
+			return nil, fmt.Errorf("%w: floor_divide divisor 0", ErrDimInvalid)
+		}
+	}
+	return record("FloorDivide", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) {
+			return binaryOp(nil, t, b, func(x, y T) T {
+				switch xv := any(x).(type) {
+				case int64:
+					xf, yf := xv, any(y).(int64)
+					q := xf / yf
+					if (xf%yf != 0) && ((xf < 0) != (yf < 0)) {
+						q-- // Go 截断 → floor 语义（torch 一致）
+					}
+					return any(q).(T)
+				default:
+					return floatKernel2(x, y, func(p, q float64) float64 { return math.Floor(p / q) })
+				}
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// 导数处处为 0（阶梯函数）；torch 对 float floor_divide 标记
+			// undefined，这里与 rounding 系算子一样回零。
+			zero, err := Zeros[T](as...)
+			return []*Tensor[T]{zero, nil}, err
+		})
 }

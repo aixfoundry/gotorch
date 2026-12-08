@@ -133,3 +133,111 @@ func TestFDIndexOps(t *testing.T) {
 		})
 	})
 }
+
+// TestIndexFill: 手算 forward + backward（含 dup 索引：写同值无歧义，
+// backward 的 index 位置恒 0，dup 不叠加）。
+func TestIndexFill(t *testing.T) {
+	x := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	idx, _ := New([]int64{0, 2}, 2)
+	out, err := x.IndexFill(1, idx, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(out.Data(), []float64{9, 2, 9, 9, 5, 9}, 0) {
+		t.Fatalf("index_fill %v", out.Data())
+	}
+	// dup 索引 forward：同值重复写，结果一致。
+	idxDup, _ := New([]int64{1, 1}, 2)
+	outDup, err := x.IndexFill(1, idxDup, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(outDup.Data(), []float64{1, 5, 3, 4, 5, 6}, 0) {
+		t.Fatalf("index_fill dup %v", outDup.Data())
+	}
+	// backward：leaf 上建图，seed 全 1；index 位置 0，其余 1。
+	a := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	g, err := a.IndexFill(1, idx, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := Ones[float64](2, 3)
+	if err := g.Backward(seed); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(a.Grad().Data(), []float64{0, 1, 0, 0, 1, 0}, 0) {
+		t.Fatalf("index_fill grad %v", a.Grad().Data())
+	}
+	// dup 索引 backward：同预期（index 位置 0，无歧义叠加）。新 leaf，
+	// 避免与上一个 backward 的梯度累加。
+	b := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	g2, err := b.IndexFill(1, idxDup, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g2.Backward(seed); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(b.Grad().Data(), []float64{1, 0, 1, 1, 0, 1}, 0) {
+		t.Fatalf("index_fill dup grad %v", b.Grad().Data())
+	}
+	// dim=0 与负 dim。
+	idx0, _ := New([]int64{1}, 1)
+	out0, err := x.IndexFill(-2, idx0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(out0.Data(), []float64{1, 2, 3, -1, -1, -1}, 0) {
+		t.Fatalf("index_fill dim0 %v", out0.Data())
+	}
+	// 越界报错。
+	idxBad, _ := New([]int64{3}, 1)
+	if _, err := x.IndexFill(1, idxBad, 0); err == nil {
+		t.Fatal("out-of-range index must error")
+	}
+}
+
+// TestTakeAlongDim: 对照 aten take_along_dim 手算 + dup 索引 scatter-add。
+func TestTakeAlongDim(t *testing.T) {
+	x := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	idx, _ := New([]int64{0, 2, 1, 1}, 2, 2)
+	out, err := TakeAlongDim[float64](x, idx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// row0: [x00,x02]=[1,3]; row1: [x11,x11]=[5,5]。
+	if !approxF(out.Data(), []float64{1, 3, 5, 5}, 0) {
+		t.Fatalf("take_along_dim %v", out.Data())
+	}
+	// dim=0，index (2,1) 形状 [2,1]（非 d 维广播为 stride-0，输出 (2,3)）。
+	idx0, _ := New([]int64{1, 0}, 2, 1)
+	out0, err := TakeAlongDim[float64](x, idx0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out0.Shape(), []int{2, 3}) {
+		t.Fatalf("take_along_dim dim0 shape %v", out0.Shape())
+	}
+	if !approxF(out0.Data(), []float64{4, 5, 6, 1, 2, 3}, 0) {
+		t.Fatalf("take_along_dim dim0 %v", out0.Data())
+	}
+	// backward + dup 索引：g 全 1，dup 位置 scatter-add 累加 2。
+	a := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	idxDup, _ := New([]int64{0, 0, 2, 2}, 2, 2)
+	g, err := TakeAlongDim[float64](a, idxDup, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := Ones[float64](2, 2)
+	if err := g.Backward(seed); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(a.Grad().Data(), []float64{2, 0, 0, 2, 0, 0}, 0) {
+		t.Fatalf("take dup grad %v", a.Grad().Data())
+	}
+	// 越界报错。
+	idxBad, _ := New([]int64{0, 3}, 2, 1)
+	if _, err := TakeAlongDim[float64](x, idxBad, 1); err == nil {
+		t.Fatal("out-of-range index must error")
+	}
+}

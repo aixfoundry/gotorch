@@ -6,6 +6,223 @@ import (
 	"testing"
 )
 
+// matching torch/nn/functional.py definitions.
+func TestBatch10Forward(t *testing.T) {
+	x := f64T(t, []float64{-3.5, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.5}, 8)
+	tests := []struct {
+		name string
+		got  func() ([]float64, error)
+		want []float64
+	}{
+		{"silu", func() ([]float64, error) {
+			y, err := x.SiLU()
+			return y.Data(), err
+		}, []float64{
+			-3.5 * (1 / (1 + math.Exp(3.5))), -2.0 * (1 / (1 + math.Exp(2))),
+			-1.0 * (1 / (1 + math.Exp(1))), -0.5 * (1 / (1 + math.Exp(0.5))),
+			0.5 * (1 / (1 + math.Exp(-0.5))), 1.0 * (1 / (1 + math.Exp(-1))),
+			2.0 * (1 / (1 + math.Exp(-2))), 3.5 * (1 / (1 + math.Exp(-3.5))),
+		}},
+		{"mish", func() ([]float64, error) {
+			y, err := x.Mish()
+			return y.Data(), err
+		}, func() []float64 {
+			out := make([]float64, 8)
+			for i, v := range x.Data() {
+				out[i] = v * math.Tanh(math.Log1p(math.Exp(v)))
+			}
+			return out
+		}()},
+		{"hardswish", func() ([]float64, error) {
+			y, err := x.Hardswish()
+			return y.Data(), err
+		}, func() []float64 {
+			out := make([]float64, 8)
+			for i, v := range x.Data() {
+				out[i] = v * min(max(v+3, 0), 6) / 6
+			}
+			return out
+		}()},
+		{"softsign", func() ([]float64, error) {
+			y, err := x.Softsign()
+			return y.Data(), err
+		}, func() []float64 {
+			out := make([]float64, 8)
+			for i, v := range x.Data() {
+				out[i] = v / (1 + math.Abs(v))
+			}
+			return out
+		}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.got()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !approxF(got, tt.want, 1e-12) {
+				t.Fatalf("%s %v want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+	t.Run("hardtanh", func(t *testing.T) {
+		h, err := x.Hardtanh(-1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(h.Data(), []float64{-1, -1, -1, -0.5, 0.5, 1, 1, 1}, 0) {
+			t.Fatalf("hardtanh %v", h.Data())
+		}
+	})
+	t.Run("leakyRelu", func(t *testing.T) {
+		l, err := x.LeakyReLU(0.1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{-0.35, -0.2, -0.1, -0.05, 0.5, 1, 2, 3.5}
+		if !approxF(l.Data(), want, 1e-12) {
+			t.Fatalf("leaky %v want %v", l.Data(), want)
+		}
+	})
+	t.Run("elu", func(t *testing.T) {
+		e, err := x.ELU(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{math.Expm1(-3.5), math.Expm1(-2), math.Expm1(-1), math.Expm1(-0.5), 0.5, 1, 2, 3.5}
+		if !approxF(e.Data(), want, 1e-12) {
+			t.Fatalf("elu %v want %v", e.Data(), want)
+		}
+	})
+	t.Run("eluAlpha2", func(t *testing.T) {
+		e, err := f64T(t, []float64{-1, 0, 2}, 3).ELU(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(e.Data(), []float64{2 * math.Expm1(-1), 0, 2}, 1e-12) {
+			t.Fatalf("elu a=2 %v", e.Data())
+		}
+	})
+	t.Run("erf erfc match stdlib", func(t *testing.T) {
+		e, err := x.Erf()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range x.Data() {
+			if math.Abs(e.Data()[i]-math.Erf(v)) > 1e-15 {
+				t.Fatalf("erf[%d] %v want %v", i, e.Data()[i], math.Erf(v))
+			}
+		}
+		c, err := x.Erfc()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range x.Data() {
+			if math.Abs(c.Data()[i]-math.Erfc(v)) > 1e-15 {
+				t.Fatalf("erfc[%d] %v want %v", i, c.Data()[i], math.Erfc(v))
+			}
+		}
+	})
+	t.Run("f32 activation", func(t *testing.T) {
+		x32, _ := New([]float32{-1.5, 0.5, 2.5}, 3)
+		y, err := x32.SiLU()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := float64(-1.5)
+		want := float32(f * (1 / (1 + math.Exp(-f))))
+		if absF32F(y.Data()[0], want) > 1e-6 {
+			t.Fatalf("f32 silu %v want %v", y.Data()[0], want)
+		}
+	})
+}
+
+// absF32F compares two float32 values with a tolerance.
+func absF32F(a, b float32) float64 { return math.Abs(float64(a - b)) }
+
+// TestFDBatch10Activations FD coverage over positive and negative inputs plus
+// near-kink band points. The spec's ±1-ulp-off-the-kink points are not FD
+// checkable — the central difference straddles the branch and averages the
+// two one-sided derivatives — so kink branch selection is asserted directly in
+// TestBatch10KinkBranches below.
+func TestFDBatch10Activations(t *testing.T) {
+	cases := []struct {
+		name string
+		data []float64
+		expr func(a *Tensor[float64]) (*Tensor[float64], error)
+	}{
+		{"silu", []float64{-2.5, -0.8, 0.3, 1.9}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.SiLU() }},
+		{"mish", []float64{-2.5, -0.8, 0.3, 1.9}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Mish() }},
+		{"hardswish", []float64{-3.2, -1.4, 0.6, 2.4, 3.4}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardswish() }},
+		{"hardswishBandEdges", []float64{-2.5, 2.5}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardswish() }},
+		{"hardtanh", []float64{-0.7, -0.2, 0.3, 0.85}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardtanh(-1, 1) }},
+		{"hardtanhBandEdges", []float64{-0.995, 0.995}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardtanh(-1, 1) }},
+		{"leakyRelu", []float64{-1.7, -0.2, 0.4, 2.1}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.LeakyReLU(0.1) }},
+		{"elu", []float64{-1.9, -0.4, 0.2, 1.6}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.ELU(1) }},
+		{"eluAlpha", []float64{2.2, -2.2}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.ELU(1.5) }},
+		{"softsign", []float64{-2.3, -0.9, 0.4, 1.8}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Softsign() }},
+		{"erf", []float64{-1.5, -0.3, 0.4, 1.7}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Erf() }},
+		{"erfc", []float64{-1.5, -0.3, 0.4, 1.7}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Erfc() }},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			a := fdLeafT(tt.data, len(tt.data))
+			runFDAll(t, tt.name, []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+				return tt.expr(ls[0])
+			})
+		})
+	}
+}
+
+// TestBatch10KinkBranches asserts the analytic gradient at points ±1 ulp off
+// the piecewise kinks against the exact one-sided derivative (central FD is
+// meaningless across a discontinuous derivative).
+func TestBatch10KinkBranches(t *testing.T) {
+	run := func(name string, x []float64, expr func(*Tensor[float64]) (*Tensor[float64], error), want []float64) {
+		t.Run(name, func(t *testing.T) {
+			a := fdLeafT(x, len(x))
+			out, err := expr(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := out.Sum()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Backward(nil); err != nil {
+				t.Fatal(err)
+			}
+			if !approxF(a.Grad().Data(), want, 1e-12) {
+				t.Fatalf("%s grad %v want %v", name, a.Grad().Data(), want)
+			}
+		})
+	}
+	// Hardtanh ±1 ulp 外（出区间）→ 0；±1 ulp 内 → 1。同样用 nextafter 取邻点。
+	run("hardtanh just outside", []float64{math.Nextafter(-1, -2), math.Nextafter(1, 2)},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardtanh(-1, 1) }, []float64{0, 0})
+	run("hardtanh just inside", []float64{math.Nextafter(-1, 0), math.Nextafter(1, 0)},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardtanh(-1, 1) }, []float64{1, 1})
+	// kink ±1 ulp 用 nextafter 取精确邻点（3 附近的 ulp 比 1 附近大一倍，
+	// 3.0+nextafter(1,2) 会舍回 3.0）。
+	lo := math.Nextafter(-3, -4) // -3 下一 ulp：出带
+	hi := math.Nextafter(-3, -2) // -3 上一 ulp：入带
+	h3 := math.Nextafter(3, 4)   // 3 上一 ulp：出带
+	b3 := math.Nextafter(3, 2)   // 3 下一 ulp：带内
+	run("hardswish just below -3", []float64{lo},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardswish() }, []float64{0})
+	run("hardswish just above -3", []float64{hi},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardswish() }, []float64{hi/3 + 0.5})
+	run("hardswish just below 3", []float64{b3},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardswish() }, []float64{b3/3 + 0.5})
+	run("hardswish just above 3", []float64{h3},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Hardswish() }, []float64{1})
+	// ELU 0±1 ulp：x>0 → 1；x<0 → alpha·eˣ。
+	run("elu just below 0", []float64{math.Nextafter(0, -1)},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.ELU(1.5) }, []float64{1.5})
+	run("elu just above 0", []float64{math.Nextafter(0, 1)},
+		func(a *Tensor[float64]) (*Tensor[float64], error) { return a.ELU(1.5) }, []float64{1})
+}
+
 // Batch-11 activations + spatial rearrange ops. Forward values hand-computed;
 // FD coverage f64 tol 1e-5 (fdTol). Boundary branch semantics verified against
 // torch 2.12.1: softshrink/hardshrink map |x|==lambd to 0 with grad 0;
@@ -394,5 +611,51 @@ func TestBatch11Errors(t *testing.T) {
 	}
 	if _, err := x.Hardshrink(-1); !errors.Is(err, ErrDimInvalid) {
 		t.Fatalf("hardshrink lambd<0: %v", err)
+	}
+}
+
+func TestActivationForward(t *testing.T) {
+	x, _ := New([]float64{0, 1}, 2)
+	th, err := x.Tanh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(th.Data()[0]) > 1e-15 || math.Abs(th.Data()[1]-math.Tanh(1)) > 1e-15 {
+		t.Fatalf("tanh %v", th.Data())
+	}
+	g, _ := x.GELU()
+	if math.Abs(g.Data()[0]) > 1e-15 || math.Abs(g.Data()[1]-0.8413447460685429) > 1e-12 {
+		t.Fatalf("gelu %v", g.Data())
+	}
+	r, _ := New([]float64{4}, 1)
+	rs, _ := r.Rsqrt()
+	if math.Abs(rs.Data()[0]-0.5) > 1e-15 {
+		t.Fatalf("rsqrt %v", rs.Data())
+	}
+	rc, _ := New([]float64{2}, 1)
+	re, _ := rc.Reciprocal()
+	if math.Abs(re.Data()[0]-0.5) > 1e-15 {
+		t.Fatalf("reciprocal %v", re.Data())
+	}
+}
+
+func TestFDActivations(t *testing.T) {
+	cases := []struct {
+		name string
+		data []float64
+		expr func(a *Tensor[float64]) (*Tensor[float64], error)
+	}{
+		{"tanh", []float64{-1.2, 0.4, 0.9}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Tanh() }},
+		{"gelu", []float64{-1.1, 0.3, 1.7}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.GELU() }},
+		{"rsqrt", []float64{0.5, 1.5, 4}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Rsqrt() }},
+		{"reciprocal", []float64{0.5, -1.5, 2}, func(a *Tensor[float64]) (*Tensor[float64], error) { return a.Reciprocal() }},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			a := fdLeafT(tt.data, len(tt.data))
+			runFDAll(t, tt.name, []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+				return tt.expr(ls[0])
+			})
+		})
 	}
 }
