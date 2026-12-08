@@ -38,7 +38,7 @@ func BenchmarkConv2dBackward(b *testing.B) {
 
 // BenchmarkConvTranspose2d guards the transposed-conv forward GEMM path.
 func BenchmarkConvTranspose2d(b *testing.B) {
-	c, _ := NewConvTranspose2d(8, 16, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, true)
+	c, _ := NewConvTranspose2d(8, 16, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, true)
 	x, _ := gotorch.New(make([]float32, 2*8*16*16), 2, 8, 16, 16)
 	for b.Loop() {
 		if _, err := c.Forward(x); err != nil {

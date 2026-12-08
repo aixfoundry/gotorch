@@ -55,7 +55,11 @@ func TestLgammaValues(t *testing.T) {
 	}
 }
 
-// TestDigammaValues: ψ(1) = −γ, ψ(2) = 1 − γ, ψ(0.5) = −γ − 2ln2 (f64+f32).
+// TestDigammaTrigammaValues: ψ(1) = −γ, ψ(2) = 1 − γ, ψ(0.5) = −γ − 2ln2
+// （f64+f32）；ψ' 表值（torch.special.polygamma(1), PyTorch 2.12.1）：
+// ψ'(1)=1.6449340668482264 (=π²/6), ψ'(2)=0.6449340668482264,
+// ψ'(0.5)=4.934802200544679 (=π²/2), ψ'(10)=0.1051663356816857（手算
+// π²/6 − Σ_{k=1..9} 1/k²）。
 func TestDigammaValues(t *testing.T) {
 	const gamma = 0.5772156649015328606
 	cases := []struct {
@@ -81,6 +85,102 @@ func TestDigammaValues(t *testing.T) {
 			})
 			if gi, _ := out.Item(); math.Abs(gi-tc.want) > tc.tol {
 				t.Fatalf("Digamma(%v) = %v, want %v (tol %v)", tc.x, gi, tc.want, tc.tol)
+			}
+		}
+	}
+}
+
+// TestTrigammaValues: ψ' 对照 π²/6、π²/2 精确值与 torch 表值（f64+f32）。
+func TestTrigammaValues(t *testing.T) {
+	cases := []struct {
+		x, want, tol float64
+	}{
+		{1, math.Pi * math.Pi / 6, 1e-9},
+		{2, math.Pi*math.Pi/6 - 1, 1e-9},
+		{0.5, math.Pi * math.Pi / 2, 1e-9},
+		// torch 2.12.1 polygamma(1, 10) = 0.1051663356816857
+		{10, 0.1051663356816857, 1e-10},
+	}
+	for _, tc := range cases {
+		for _, mk := range []func(float64) float64{
+			func(v float64) float64 { return float64(float32(v)) },
+			func(v float64) float64 { return v },
+		} {
+			x, _ := New([]float64{mk(tc.x)}, 1)
+			out, err := NoGradErr(x.Trigamma)
+			if err != nil {
+				t.Fatalf("Trigamma(%v): %v", tc.x, err)
+			}
+			if gi, _ := out.Item(); math.Abs(gi-tc.want) > tc.tol {
+				t.Fatalf("Trigamma(%v) = %v, want %v (tol %v)", tc.x, gi, tc.want, tc.tol)
+			}
+		}
+	}
+}
+
+// TestFDDigamma: d/dx ψ(x) = ψ'(x) against FD（Digamma 升级为可微后）。
+func TestFDDigamma(t *testing.T) {
+	x := fdLeafT([]float64{0.3, 0.7, 1.2, 2.5, 4.1}, 5)
+	runFD(t, "digamma", []*Tensor[float64]{x}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].Digamma()
+	})
+}
+
+// TestFDSinc: d/dx sinc(x) = (πx·cos(πx) − sin(πx))/(πx²) against FD（避开 0）。
+func TestFDSinc(t *testing.T) {
+	x := fdLeafT([]float64{0.25, 0.5, 1.3, -0.7, 2.1}, 5)
+	runFD(t, "sinc", []*Tensor[float64]{x}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].Sinc()
+	})
+	// x=0 处 backward 恒 0（单侧断言：FD 不落在 0）。
+	z, _ := New([]float64{0.0}, 1)
+	_ = z.SetRequiresGrad(true)
+	out, err := z.Sinc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := out.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	if gi, _ := z.Grad().Item(); gi != 0 {
+		t.Fatalf("Sinc backward at 0 = %v, want 0", gi)
+	}
+	// forward x=0 → 1
+	v, err := NoGradErr(z.Sinc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gi, _ := v.Item(); gi != 1 {
+		t.Fatalf("Sinc(0) = %v, want 1", gi)
+	}
+}
+
+// TestSincValues: sinc(0)=1、sinc(0.5)=2/π、sinc(1)=0（torch.special.sinc）。
+func TestSincValues(t *testing.T) {
+	cases := []struct {
+		x, want, tol float64
+	}{
+		{0, 1, 0},
+		{0.5, 2 / math.Pi, 1e-12},
+		{1, 0, 1e-12},
+		{-0.25, math.Sin(-math.Pi/4) / (-math.Pi / 4), 1e-12},
+	}
+	for _, tc := range cases {
+		for _, mk := range []func(float64) float64{
+			func(v float64) float64 { return float64(float32(v)) },
+			func(v float64) float64 { return v },
+		} {
+			x, _ := New([]float64{mk(tc.x)}, 1)
+			out, err := NoGradErr(x.Sinc)
+			if err != nil {
+				t.Fatalf("Sinc(%v): %v", tc.x, err)
+			}
+			if gi, _ := out.Item(); math.Abs(gi-tc.want) > tc.tol {
+				t.Fatalf("Sinc(%v) = %v, want %v", tc.x, gi, tc.want)
 			}
 		}
 	}
@@ -173,28 +273,69 @@ func TestLogitDomain(t *testing.T) {
 	}
 }
 
-// TestForwardOnlyNoGraph: Digamma/I0/I0e/I1e 是 forward-only——梯度恒零，
-// 不把 trigamma/I1 之类拖进图（注释见 special.go）。
+// TestForwardOnlyNoGraph: I0/I0e/I1/I1e 是 forward-only——梯度恒零，不把
+// I0±I2 之类拖进图（注释见 special.go）。Digamma 已升级可微（Trigamma）。
 func TestForwardOnlyNoGraph(t *testing.T) {
 	x, _ := New([]float64{1.0}, 1)
 	_ = x.SetRequiresGrad(true)
-	out, err := x.Digamma()
+	out, err := x.I1()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.impl.gradFn == nil {
-		t.Fatal("grad-on Digamma should build a (zero-grad) node")
+		t.Fatal("grad-on I1 should build a (zero-grad) node")
 	}
 	sum, err := out.Sum()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := sum.Backward(nil); err != nil {
-		t.Fatalf("backward over forward-only Digamma: %v", err)
+		t.Fatalf("backward over forward-only I1: %v", err)
 	}
 	if g := x.Grad(); g == nil {
 		t.Fatal("expected zero grad tensor")
 	} else if gi, _ := g.Item(); gi != 0 {
 		t.Fatalf("forward-only grad = %v, want 0", gi)
+	}
+}
+
+// TestFDI1eFD: I1 的 forward 与 I1e 一致性（I1 = I1e·exp(|x|)）+ 已知表值
+// （scipy special.i1 / torch 无直接 i1，来源 scipy 0.5.6+；torch 2.12.1
+// special.i1e 交叉验证 I1 = I1e·e^|x|）。
+func TestI1Values(t *testing.T) {
+	cases := []struct {
+		x      float64
+		want   float64
+		tolF64 float64
+		tolF32 float64
+	}{
+		// scipy.special.i1 / I1 = i1e·e^x（torch 2.12.1 special.i1e(1)=0.2079104153
+		// → I1(1) = 0.2079104153·e = 0.5651591034）
+		{0, 0, 1e-12, 1e-7},
+		{1, 0.5651591039924851, 1e-7, 1e-6},
+		{2, 1.5906368546373295, 1e-6, 1e-5},
+		{5, 24.335642142450524, 1e-4, 1e-3},
+		{10, 2670.988303701255, 1, 10},
+		{0.5, 0.25789430539089636, 1e-7, 1e-6},
+		{-1, -0.5651591039924851, 1e-7, 1e-6}, // I1 奇函数
+	}
+	for _, tc := range cases {
+		for _, width := range []struct {
+			name string
+			mk   func(float64) float64
+			tol  float64
+		}{
+			{"f32", func(v float64) float64 { return float64(float32(v)) }, tc.tolF32},
+			{"f64", func(v float64) float64 { return v }, tc.tolF64},
+		} {
+			x, _ := New([]float64{width.mk(tc.x)}, 1)
+			out, err := NoGradErr(x.I1)
+			if err != nil {
+				t.Fatalf("I1(%v): %v", tc.x, err)
+			}
+			if gi, _ := out.Item(); math.Abs(gi-tc.want) > width.tol*max(1, math.Abs(tc.want)) {
+				t.Fatalf("I1(%v)/%s = %v, want %v (tol %v)", tc.x, width.name, gi, tc.want, width.tol)
+			}
+		}
 	}
 }
