@@ -12,7 +12,7 @@
 
 ## 状态
 
-**可用**：张量/autograd/NN（CNN、RNN/LSTM/GRU、Transformer、Embedding、LayerNorm）/优化器（SGD/Adam/AdamW + 5 种调度器）/序列化/可选 SIMD（`GOEXPERIMENT=simd`）。详见 [docs/](docs/) 与 [examples/](examples/)（端到端训练示例）。算子支持清单见 [docs/reference/ops.md](docs/reference/ops.md)。
+**可用**：张量/autograd/NN（CNN、RNN/LSTM/GRU、Transformer、Embedding、LayerNorm）/优化器（SGD/Adam/AdamW/Adadelta/Adagrad/Adamax/ASGD/LBFGS/NAdam/RAdam/RMSProp/Rprop + 5 种调度器）/序列化/可选 SIMD（`GOEXPERIMENT=simd`）。详见 [docs/](docs/) 与 [examples/](examples/)（端到端训练示例）。算子支持清单见 [docs/reference/ops.md](docs/reference/ops.md)。
 
 ## 使用
 

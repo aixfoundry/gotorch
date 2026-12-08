@@ -132,6 +132,9 @@ p, _ := gotorch.Randn[float32](4, 3) // 任意可训练参数
 sgd := optim.NewSGD([]*gotorch.Tensor[float32]{p},
 	optim.WithLR(0.1), optim.WithMomentum(0.9))
 adam := optim.NewAdam(params, optim.WithLR(1e-3)) // 同款 GroupOption
+// 其余同构：NewSGD/NewAdamW/NewAdadelta/NewAdagrad/NewAdamax/NewASGD/
+// NewNAdam/NewRAdam/NewRMSProp/NewRprop（全部接受 GroupOption）；
+// LBFGS 见下（闭包式 Step）。
 
 // LBFGS 不走 ZeroGrad 范式：Step 收一个闭包，内部按线搜索反复求值
 // （闭包必须完成 Backward 并返回 loss）。
