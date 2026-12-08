@@ -12,13 +12,13 @@
 - [ ] `aten::absolute`
 - [ ] `aten::absolute.out`
 - [ ] `aten::absolute_`
-- [ ] `aten::acos`
+- [x] `aten::acos`
 - [ ] `aten::acos.out`
 - [ ] `aten::acos_`
 - [x] `aten::acosh`
 - [ ] `aten::acosh.out`
 - [ ] `aten::acosh_`
-- [ ] `aten::add.Scalar`
+- [x] `aten::add.Scalar`
 - [x] `aten::add.Tensor`
 - [x] `aten::add.out`
 - [ ] `aten::add_.Scalar`
@@ -71,14 +71,14 @@
 - [ ] `aten::arctanh`
 - [ ] `aten::arctanh.out`
 - [ ] `aten::arctanh_`
-- [ ] `aten::argwhere`
-- [ ] `aten::asin`
+- [x] `aten::argwhere`
+- [x] `aten::asin`
 - [ ] `aten::asin.out`
 - [ ] `aten::asin_`
 - [x] `aten::asinh`
 - [ ] `aten::asinh.out`
 - [ ] `aten::asinh_`
-- [ ] `aten::atan`
+- [x] `aten::atan`
 - [ ] `aten::atan.out`
 - [x] `aten::atan2`
 - [ ] `aten::atan2.out`
@@ -166,7 +166,7 @@
 - [ ] `aten::col2im.out`
 - [ ] `aten::col_indices`
 - [ ] `aten::col_indices_copy`
-- [ ] `aten::column_stack`
+- [x] `aten::column_stack`
 - [ ] `aten::column_stack.out`
 - [ ] `aten::combinations`
 - [ ] `aten::conj`
@@ -174,15 +174,15 @@
 - [ ] `aten::conj_physical.out`
 - [ ] `aten::conj_physical_`
 - [x] `aten::constant_pad_nd`
-- [ ] `aten::corrcoef`
-- [ ] `aten::cos`
+- [x] `aten::corrcoef`
+- [x] `aten::cos`
 - [ ] `aten::cos.out`
 - [ ] `aten::cos_`
-- [ ] `aten::cosh`
+- [x] `aten::cosh`
 - [ ] `aten::cosh.out`
 - [ ] `aten::cosh_`
 - [x] `aten::cosine_similarity`
-- [ ] `aten::cov`
+- [x] `aten::cov`
 - [x] `aten::cross`
 - [ ] `aten::cross.out`
 - [ ] `aten::crow_indices`
@@ -203,7 +203,7 @@
 - [ ] `aten::cumulative_trapezoid.dx`
 - [ ] `aten::cumulative_trapezoid.x`
 - [ ] `aten::data`
-- [ ] `aten::deg2rad`
+- [x] `aten::deg2rad`
 - [ ] `aten::deg2rad.out`
 - [ ] `aten::deg2rad_`
 - [ ] `aten::dense_dim`
@@ -217,7 +217,7 @@
 - [ ] `aten::digamma_`
 - [ ] `aten::dim`
 - [x] `aten::dist`
-- [ ] `aten::div.Scalar`
+- [x] `aten::div.Scalar`
 - [ ] `aten::div.Scalar_mode`
 - [x] `aten::div.Tensor`
 - [ ] `aten::div.Tensor_mode`
@@ -316,7 +316,7 @@
 - [ ] `aten::fmod.Tensor_out`
 - [ ] `aten::fmod_.Scalar`
 - [ ] `aten::fmod_.Tensor`
-- [ ] `aten::frac`
+- [x] `aten::frac`
 - [ ] `aten::frac.out`
 - [ ] `aten::frac_`
 - [x] `aten::fractional_max_pool2d`
@@ -382,7 +382,7 @@
 - [ ] `aten::hardtanh_backward.grad_input`
 - [ ] `aten::hash_tensor`
 - [ ] `aten::hash_tensor.out`
-- [ ] `aten::heaviside`
+- [x] `aten::heaviside`
 - [ ] `aten::heaviside.out`
 - [ ] `aten::heaviside_`
 - [ ] `aten::hsplit.array`
@@ -413,9 +413,9 @@
 - [ ] `aten::inverse.out`
 - [x] `aten::isfinite`
 - [x] `aten::isnan`
-- [ ] `aten::isneginf`
+- [x] `aten::isneginf`
 - [ ] `aten::isneginf.out`
-- [ ] `aten::isposinf`
+- [x] `aten::isposinf`
 - [ ] `aten::isposinf.out`
 - [ ] `aten::isreal`
 - [ ] `aten::kaiser_window`
@@ -455,7 +455,7 @@
 - [ ] `aten::log_sigmoid_forward.output`
 - [x] `aten::logaddexp`
 - [ ] `aten::logaddexp.out`
-- [ ] `aten::logaddexp2`
+- [x] `aten::logaddexp2`
 - [ ] `aten::logaddexp2.out`
 - [ ] `aten::logdet`
 - [x] `aten::logit`
@@ -505,7 +505,7 @@
 - [ ] `aten::movedim.intlist`
 - [ ] `aten::mps_convolution_backward`
 - [ ] `aten::mps_convolution_transpose_backward`
-- [ ] `aten::mul.Scalar`
+- [x] `aten::mul.Scalar`
 - [x] `aten::mul.Tensor`
 - [x] `aten::mul.out`
 - [ ] `aten::mul_.Scalar`
@@ -520,7 +520,7 @@
 - [ ] `aten::mvlgamma`
 - [ ] `aten::mvlgamma.out`
 - [ ] `aten::mvlgamma_`
-- [ ] `aten::nan_to_num`
+- [x] `aten::nan_to_num`
 - [ ] `aten::nan_to_num.out`
 - [ ] `aten::nan_to_num_`
 - [ ] `aten::nanmean`
@@ -532,7 +532,7 @@
 - [ ] `aten::nanquantile.out`
 - [ ] `aten::nanquantile.scalar`
 - [ ] `aten::nanquantile.scalar_out`
-- [ ] `aten::nansum`
+- [x] `aten::nansum`
 - [ ] `aten::nansum.out`
 - [ ] `aten::native_batch_norm`
 - [ ] `aten::native_batch_norm.out`
@@ -581,7 +581,7 @@
 - [ ] `aten::q_scale`
 - [ ] `aten::q_zero_point`
 - [ ] `aten::qscheme`
-- [ ] `aten::quantile`
+- [x] `aten::quantile`
 - [ ] `aten::quantile.out`
 - [ ] `aten::quantile.scalar`
 - [ ] `aten::quantile.scalar_out`
@@ -590,7 +590,7 @@
 - [ ] `aten::quantize_per_tensor.tensor_qparams`
 - [ ] `aten::quantize_per_tensor.tensors`
 - [ ] `aten::quantize_per_tensor_dynamic`
-- [ ] `aten::rad2deg`
+- [x] `aten::rad2deg`
 - [ ] `aten::rad2deg.out`
 - [ ] `aten::rad2deg_`
 - [ ] `aten::ravel`
@@ -648,7 +648,7 @@
 - [ ] `aten::round_.decimals`
 - [ ] `aten::row_indices`
 - [ ] `aten::row_indices_copy`
-- [ ] `aten::row_stack`
+- [x] `aten::row_stack`
 - [ ] `aten::row_stack.out`
 - [ ] `aten::rrelu`
 - [ ] `aten::rrelu_`
@@ -659,7 +659,7 @@
 - [x] `aten::rsqrt`
 - [ ] `aten::rsqrt.out`
 - [ ] `aten::rsqrt_`
-- [ ] `aten::rsub.Scalar`
+- [x] `aten::rsub.Scalar`
 - [ ] `aten::rsub.Tensor`
 - [ ] `aten::searchsorted.Scalar`
 - [ ] `aten::searchsorted.Scalar_out`
@@ -672,17 +672,17 @@
 - [x] `aten::sign`
 - [ ] `aten::sign.out`
 - [ ] `aten::sign_`
-- [ ] `aten::sin`
+- [x] `aten::sin`
 - [ ] `aten::sin.out`
 - [ ] `aten::sin_`
 - [x] `aten::sinc`
 - [ ] `aten::sinc.out`
 - [ ] `aten::sinc_`
-- [ ] `aten::sinh`
+- [x] `aten::sinh`
 - [ ] `aten::sinh.out`
 - [ ] `aten::sinh_`
 - [ ] `aten::size.int`
-- [ ] `aten::slogdet`
+- [x] `aten::slogdet`
 - [ ] `aten::slogdet.out`
 - [ ] `aten::slow_conv3d`
 - [ ] `aten::slow_conv3d.out`
@@ -698,14 +698,14 @@
 - [x] `aten::sqrt`
 - [x] `aten::sqrt.out`
 - [ ] `aten::sqrt_`
-- [ ] `aten::square`
+- [x] `aten::square`
 - [ ] `aten::square.out`
 - [ ] `aten::square_`
 - [ ] `aten::sspaddmm`
 - [ ] `aten::sspaddmm.out`
 - [ ] `aten::storage_offset`
 - [ ] `aten::stride.int`
-- [ ] `aten::sub.Scalar`
+- [x] `aten::sub.Scalar`
 - [x] `aten::sub.Tensor`
 - [x] `aten::sub.out`
 - [ ] `aten::sub_.Scalar`
@@ -725,7 +725,7 @@
 - [x] `aten::t`
 - [ ] `aten::t_`
 - [ ] `aten::t_copy`
-- [ ] `aten::tan`
+- [x] `aten::tan`
 - [ ] `aten::tan.out`
 - [ ] `aten::tan_`
 - [x] `aten::tanh`
@@ -751,7 +751,7 @@
 - [ ] `aten::true_divide.out`
 - [ ] `aten::true_divide_.Scalar`
 - [ ] `aten::true_divide_.Tensor`
-- [ ] `aten::trunc`
+- [x] `aten::trunc`
 - [ ] `aten::trunc.out`
 - [ ] `aten::trunc_`
 - [ ] `aten::type_as`
@@ -761,7 +761,7 @@
 - [ ] `aten::value_selecting_reduction_backward`
 - [ ] `aten::values`
 - [ ] `aten::values_copy`
-- [ ] `aten::vander`
+- [x] `aten::vander`
 - [ ] `aten::vdot`
 - [ ] `aten::vdot.out`
 - [ ] `aten::vsplit.array`
@@ -954,14 +954,14 @@
 - [x] `aten::contiguous`
 - [x] `aten::diag`
 - [ ] `aten::diag.out`
-- [ ] `aten::diag_embed`
-- [ ] `aten::diagflat`
+- [x] `aten::diag_embed`
+- [x] `aten::diagflat`
 - [x] `aten::diagonal`
 - [ ] `aten::diagonal_backward`
 - [ ] `aten::diagonal_copy`
 - [ ] `aten::diagonal_scatter`
 - [x] `aten::expand`
-- [ ] `aten::expand_as`
+- [x] `aten::expand_as`
 - [ ] `aten::expand_copy`
 - [x] `aten::flatten.using_ints`
 - [ ] `aten::flatten_dense_tensors`
@@ -1004,7 +1004,7 @@
 - [ ] `aten::repeat_interleave.self_Tensor`
 - [x] `aten::repeat_interleave.self_int`
 - [x] `aten::reshape`
-- [ ] `aten::reshape_as`
+- [x] `aten::reshape_as`
 - [ ] `aten::resize_`
 - [ ] `aten::resize_as_`
 - [ ] `aten::resize_as_sparse_`
@@ -1061,11 +1061,11 @@
 - [ ] `aten::squeeze_copy`
 - [ ] `aten::squeeze_copy.dim`
 - [ ] `aten::squeeze_copy.dims`
-- [ ] `aten::swapaxes`
+- [x] `aten::swapaxes`
 - [ ] `aten::swapaxes_`
-- [ ] `aten::swapdims`
+- [x] `aten::swapdims`
 - [ ] `aten::swapdims_`
-- [ ] `aten::take`
+- [x] `aten::take`
 - [ ] `aten::take.out`
 - [x] `aten::take_along_dim`
 - [ ] `aten::take_along_dim.out`
@@ -1076,11 +1076,11 @@
 - [x] `aten::tril`
 - [ ] `aten::tril.out`
 - [ ] `aten::tril_`
-- [ ] `aten::tril_indices`
+- [x] `aten::tril_indices`
 - [x] `aten::triu`
 - [ ] `aten::triu.out`
 - [ ] `aten::triu_`
-- [ ] `aten::triu_indices`
+- [x] `aten::triu_indices`
 - [ ] `aten::unbind.int`
 - [ ] `aten::unbind_copy.int`
 - [ ] `aten::unbind_copy.int_out`
@@ -1091,7 +1091,7 @@
 - [ ] `aten::unsqueeze_copy`
 - [x] `aten::view`
 - [ ] `aten::view.dtype`
-- [ ] `aten::view_as`
+- [x] `aten::view_as`
 - [ ] `aten::view_as_complex`
 - [ ] `aten::view_as_complex_copy`
 - [ ] `aten::view_as_real`
@@ -1135,7 +1135,7 @@
 - [x] `aten::cumsum`
 - [ ] `aten::cumsum.out`
 - [ ] `aten::cumsum_`
-- [ ] `aten::histc`
+- [x] `aten::histc`
 - [ ] `aten::histc.out`
 - [ ] `aten::histogram.bin_ct`
 - [ ] `aten::histogram.bin_ct_out`
@@ -1188,7 +1188,7 @@
 - [ ] `aten::min.unary_out`
 - [x] `aten::minimum`
 - [ ] `aten::minimum.out`
-- [ ] `aten::mode`
+- [x] `aten::mode`
 - [ ] `aten::mode.values`
 - [ ] `aten::msort`
 - [ ] `aten::msort.out`
@@ -1232,11 +1232,11 @@
 
 ## 比较/逻辑/掩码（182）
 
-- [ ] `aten::allclose`
+- [x] `aten::allclose`
 - [ ] `aten::argsort`
 - [ ] `aten::argsort.stable`
 - [ ] `aten::argsort.stable_out`
-- [ ] `aten::bitwise_and.Scalar`
+- [x] `aten::bitwise_and.Scalar`
 - [ ] `aten::bitwise_and.Scalar_Tensor`
 - [ ] `aten::bitwise_and.Scalar_out`
 - [x] `aten::bitwise_and.Tensor`
@@ -1250,10 +1250,10 @@
 - [ ] `aten::bitwise_left_shift.Tensor_out`
 - [ ] `aten::bitwise_left_shift_.Tensor`
 - [ ] `aten::bitwise_left_shift_.Tensor_Scalar`
-- [ ] `aten::bitwise_not`
+- [x] `aten::bitwise_not`
 - [ ] `aten::bitwise_not.out`
 - [ ] `aten::bitwise_not_`
-- [ ] `aten::bitwise_or.Scalar`
+- [x] `aten::bitwise_or.Scalar`
 - [ ] `aten::bitwise_or.Scalar_Tensor`
 - [ ] `aten::bitwise_or.Scalar_out`
 - [x] `aten::bitwise_or.Tensor`
@@ -1267,7 +1267,7 @@
 - [ ] `aten::bitwise_right_shift.Tensor_out`
 - [ ] `aten::bitwise_right_shift_.Tensor`
 - [ ] `aten::bitwise_right_shift_.Tensor_Scalar`
-- [ ] `aten::bitwise_xor.Scalar`
+- [x] `aten::bitwise_xor.Scalar`
 - [ ] `aten::bitwise_xor.Scalar_Tensor`
 - [ ] `aten::bitwise_xor.Scalar_out`
 - [x] `aten::bitwise_xor.Tensor`
@@ -1276,14 +1276,14 @@
 - [ ] `aten::bitwise_xor_.Tensor`
 - [x] `aten::count_nonzero`
 - [x] `aten::count_nonzero.dim_IntList`
-- [ ] `aten::eq.Scalar`
+- [x] `aten::eq.Scalar`
 - [ ] `aten::eq.Scalar_out`
 - [x] `aten::eq.Tensor`
 - [ ] `aten::eq.Tensor_out`
 - [ ] `aten::eq_.Scalar`
 - [ ] `aten::eq_.Tensor`
-- [ ] `aten::equal`
-- [ ] `aten::ge.Scalar`
+- [x] `aten::equal`
+- [x] `aten::ge.Scalar`
 - [ ] `aten::ge.Scalar_out`
 - [x] `aten::ge.Tensor`
 - [ ] `aten::ge.Tensor_out`
@@ -1292,7 +1292,7 @@
 - [ ] `aten::ger`
 - [ ] `aten::ger.out`
 - [ ] `aten::get_device`
-- [ ] `aten::gt.Scalar`
+- [x] `aten::gt.Scalar`
 - [ ] `aten::gt.Scalar_out`
 - [x] `aten::gt.Tensor`
 - [ ] `aten::gt.Tensor_out`
@@ -1322,7 +1322,7 @@
 - [ ] `aten::isin.Tensor_Tensor`
 - [ ] `aten::isin.Tensor_Tensor_out`
 - [x] `aten::isinf`
-- [ ] `aten::le.Scalar`
+- [x] `aten::le.Scalar`
 - [ ] `aten::le.Scalar_out`
 - [x] `aten::le.Tensor`
 - [ ] `aten::le.Tensor_out`
@@ -1351,19 +1351,19 @@
 - [ ] `aten::less_equal.Tensor_out`
 - [ ] `aten::less_equal_.Scalar`
 - [ ] `aten::less_equal_.Tensor`
-- [ ] `aten::logical_and`
+- [x] `aten::logical_and`
 - [ ] `aten::logical_and.out`
 - [ ] `aten::logical_and_`
-- [ ] `aten::logical_not`
+- [x] `aten::logical_not`
 - [ ] `aten::logical_not.out`
 - [ ] `aten::logical_not_`
-- [ ] `aten::logical_or`
+- [x] `aten::logical_or`
 - [ ] `aten::logical_or.out`
 - [ ] `aten::logical_or_`
-- [ ] `aten::logical_xor`
+- [x] `aten::logical_xor`
 - [ ] `aten::logical_xor.out`
 - [ ] `aten::logical_xor_`
-- [ ] `aten::lt.Scalar`
+- [x] `aten::lt.Scalar`
 - [ ] `aten::lt.Scalar_out`
 - [x] `aten::lt.Tensor`
 - [ ] `aten::lt.Tensor_out`
@@ -1373,13 +1373,13 @@
 - [ ] `aten::masked_fill.Tensor`
 - [ ] `aten::masked_fill_.Scalar`
 - [ ] `aten::masked_fill_.Tensor`
-- [ ] `aten::masked_scatter`
+- [x] `aten::masked_scatter`
 - [ ] `aten::masked_scatter_`
 - [ ] `aten::masked_scatter_backward`
 - [x] `aten::masked_select`
 - [ ] `aten::masked_select.out`
 - [ ] `aten::masked_select_backward`
-- [ ] `aten::ne.Scalar`
+- [x] `aten::ne.Scalar`
 - [ ] `aten::ne.Scalar_out`
 - [x] `aten::ne.Tensor`
 - [ ] `aten::ne.Tensor_out`
@@ -1392,7 +1392,7 @@
 - [ ] `aten::negative.out`
 - [ ] `aten::negative_`
 - [ ] `aten::nested_to_padded_tensor`
-- [ ] `aten::nextafter`
+- [x] `aten::nextafter`
 - [ ] `aten::nextafter.out`
 - [ ] `aten::nextafter_`
 - [x] `aten::nonzero`
@@ -1406,7 +1406,7 @@
 - [ ] `aten::not_equal.Tensor_out`
 - [ ] `aten::not_equal_.Scalar`
 - [ ] `aten::not_equal_.Tensor`
-- [ ] `aten::signbit`
+- [x] `aten::signbit`
 - [ ] `aten::signbit.out`
 - [ ] `aten::where`
 - [ ] `aten::where.Scalar`
@@ -1444,7 +1444,7 @@
 - [ ] `aten::detach`
 - [ ] `aten::detach_`
 - [ ] `aten::detach_copy`
-- [ ] `aten::dstack`
+- [x] `aten::dstack`
 - [ ] `aten::dstack.out`
 - [ ] `aten::empty.memory_format`
 - [ ] `aten::empty.out`
@@ -1527,16 +1527,16 @@
 
 ## 随机数生成（56）
 
-- [ ] `aten::bernoulli`
+- [x] `aten::bernoulli`
 - [ ] `aten::bernoulli.out`
-- [ ] `aten::bernoulli.p`
+- [x] `aten::bernoulli.p`
 - [ ] `aten::bernoulli_.Tensor`
 - [ ] `aten::bernoulli_.float`
 - [ ] `aten::cauchy_`
 - [ ] `aten::exponential_`
 - [ ] `aten::geometric_`
 - [ ] `aten::log_normal_`
-- [ ] `aten::multinomial`
+- [x] `aten::multinomial`
 - [ ] `aten::multinomial.out`
 - [ ] `aten::normal.Tensor_Tensor`
 - [ ] `aten::normal.Tensor_Tensor_out`
@@ -1587,7 +1587,7 @@
 ## 分布式（不做，仅清单）（2）
 
 - [ ] `aten::broadcast_tensors`
-- [ ] `aten::broadcast_to`
+- [x] `aten::broadcast_to`
 
 ## 线性代数（128）
 
