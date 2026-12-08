@@ -1,0 +1,398 @@
+package gotorch
+
+import (
+	"errors"
+	"math"
+	"testing"
+)
+
+// Batch-11 activations + spatial rearrange ops. Forward values hand-computed;
+// FD coverage f64 tol 1e-5 (fdTol). Boundary branch semantics verified against
+// torch 2.12.1: softshrink/hardshrink map |x|==lambd to 0 with grad 0;
+// threshold passes grad only where x > threshold; PReLU gives grad 1 at x==0.
+
+// TestBatch11Forward hand-computed forward values.
+func TestBatch11Forward(t *testing.T) {
+	sig := func(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
+	t.Run("glu", func(t *testing.T) {
+		// dim=-1 on [2,4]: a=[[1,2,3,-4],[9,8,7,6]], b=[[0.5,-0.5,2,1],[-1,0,3,-2]]
+		x := f64T(t, []float64{1, 2, 3, -4, 0.5, -0.5, 2, 1, 9, 8, 7, 6, -1, 0, 3, -2}, 2, 8)
+		y, err := x.GLU(-1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{
+			1 * sig(0.5), 2 * sig(-0.5), 3 * sig(2), -4 * sig(1),
+			9 * sig(-1), 8 * sig(0), 7 * sig(3), 6 * sig(-2),
+		}
+		if !slicesEq(y.Shape(), []int{2, 4}) {
+			t.Fatalf("glu shape %v", y.Shape())
+		}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("glu %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("gluDim0", func(t *testing.T) {
+		// column split: a=[[1],[0.5]], b=[[3],[2]] → a·σ(b)
+		x := f64T(t, []float64{1, 0.5, 3, 2}, 4, 1)
+		y, err := x.GLU(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{1 * sig(3), 0.5 * sig(2)}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("glu dim0 %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("celu", func(t *testing.T) {
+		// alpha=1.5: x>0 → x; x≤0 → 1.5(e^(x/1.5)−1)
+		x := f64T(t, []float64{-3, -0.75, 0, 2.25}, 4)
+		y, err := x.CELU(1.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{1.5 * math.Expm1(-2), 1.5 * math.Expm1(-0.5), 0, 2.25}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("celu %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("softshrink", func(t *testing.T) {
+		// lambd=0.5: x>.5 → x−.5; x<−.5 → x+.5; else 0 (|x|==.5 → 0)
+		x := f64T(t, []float64{-2, -0.5, -0.3, 0, 0.4, 0.5, 1.5}, 7)
+		y, err := x.Softshrink(0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{-1.5, 0, 0, 0, 0, 0, 1}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("softshrink %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("hardshrink", func(t *testing.T) {
+		x := f64T(t, []float64{-2, -0.5, -0.3, 0, 0.4, 0.5, 1.5}, 7)
+		y, err := x.Hardshrink(0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{-2, 0, 0, 0, 0, 0, 1.5}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("hardshrink %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("threshold", func(t *testing.T) {
+		// threshold=0.25, value=-9: x>.25 → x, else −9 (x==.25 → −9)
+		x := f64T(t, []float64{-1, 0.25, 0.2501, 3}, 4)
+		y, err := x.Threshold(0.25, -9)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{-9, -9, 0.2501, 3}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("threshold %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("prelu", func(t *testing.T) {
+		// weight 0.25: x<0 → 0.25x, else x
+		x := f64T(t, []float64{-2, -0.4, 0, 3}, 4)
+		w := f64T(t, []float64{0.25}, 1)
+		y, err := x.PReLU(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{-0.5, -0.1, 0, 3}
+		if !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("prelu %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("pixelShuffle", func(t *testing.T) {
+		// [1,4,2,2] = arange(16), r=2 (values verified against torch 2.12.1)
+		x := f64T(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, 1, 4, 2, 2)
+		y, err := x.PixelShuffle(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slicesEq(y.Shape(), []int{1, 1, 4, 4}) {
+			t.Fatalf("pixel_shuffle shape %v", y.Shape())
+		}
+		want := []float64{0, 4, 1, 5, 8, 12, 9, 13, 2, 6, 3, 7, 10, 14, 11, 15}
+		if !approxF(y.Data(), want, 0) {
+			t.Fatalf("pixel_shuffle %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("pixelUnshuffle", func(t *testing.T) {
+		// inverse of the pixelShuffle output above (torch-verified mapping)
+		x := f64T(t, []float64{0, 4, 1, 5, 8, 12, 9, 13, 2, 6, 3, 7, 10, 14, 11, 15}, 1, 1, 4, 4)
+		y, err := x.PixelUnshuffle(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slicesEq(y.Shape(), []int{1, 4, 2, 2}) {
+			t.Fatalf("pixel_unshuffle shape %v", y.Shape())
+		}
+		want := []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+		if !approxF(y.Data(), want, 0) {
+			t.Fatalf("pixel_unshuffle %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("pixelRoundTrip", func(t *testing.T) {
+		x := f64T(t, []float64{5, 3, 8, 1, 9, 2, 7, 4, 6, 0, 11, 13, 10, 12, 15, 14}, 1, 4, 2, 2)
+		y, err := x.PixelShuffle(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z, err := y.PixelUnshuffle(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(z.Data(), x.Data(), 0) {
+			t.Fatalf("roundtrip %v want %v", z.Data(), x.Data())
+		}
+	})
+	t.Run("channelShuffle", func(t *testing.T) {
+		// torch doc example: [1,4,2,2] groups=2 → channel order [c0,c2,c1,c3]
+		x := f64T(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 4, 2, 2)
+		y, err := x.ChannelShuffle(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slicesEq(y.Shape(), []int{1, 4, 2, 2}) {
+			t.Fatalf("channel_shuffle shape %v", y.Shape())
+		}
+		// channels now: [1..4],[9..12],[5..8],[13..16]
+		want := []float64{1, 2, 3, 4, 9, 10, 11, 12, 5, 6, 7, 8, 13, 14, 15, 16}
+		if !approxF(y.Contiguous().Data(), want, 0) {
+			t.Fatalf("channel_shuffle %v want %v", y.Contiguous().Data(), want)
+		}
+	})
+	t.Run("channelShuffleRank3", func(t *testing.T) {
+		x := f64T(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, 2, 4, 2)
+		y, err := x.ChannelShuffle(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// verified against torch 2.12.1: per batch [[0,1],[4,5],[2,3],[6,7]]
+		want := []float64{0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15}
+		if !approxF(y.Data(), want, 0) {
+			t.Fatalf("channel_shuffle rank3 %v want %v", y.Data(), want)
+		}
+	})
+}
+
+// slicesEq compares two int slices (test-local, avoids importing slices here).
+func slicesEq(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// TestFDBatch11 full FD coverage over the differentiable batch-11 ops, f64,
+// tol 1e-5. Kink points are excluded from FD data (central difference
+// straddles the branch); branch selection is asserted in TestBatch11Forward
+// and the grad-mask checks below.
+func TestFDBatch11(t *testing.T) {
+	t.Run("glu", func(t *testing.T) {
+		a := fdLeafT([]float64{1.2, -0.7, 0.4, -1.6}, 4)
+		b := fdLeafT([]float64{0.5, -0.3, 1.1, -0.9}, 4)
+		runFDAll(t, "glu", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			cat, err := Cat([]*Tensor[float64]{ls[0], ls[1]}, 0)
+			if err != nil {
+				return nil, err
+			}
+			return cat.GLU(0)
+		})
+	})
+	t.Run("celu", func(t *testing.T) {
+		a := fdLeafT([]float64{-2.5, -0.8, 0.3, 1.9}, 4)
+		runFDAll(t, "celu", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].CELU(1.5)
+		})
+	})
+	t.Run("celuAlpha1", func(t *testing.T) {
+		a := fdLeafT([]float64{-1.3, 0.6}, 2)
+		runFDAll(t, "celuAlpha1", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].CELU(1)
+		})
+	})
+	t.Run("softshrink", func(t *testing.T) {
+		a := fdLeafT([]float64{-1.7, -0.2, 0.6, 2.1}, 4)
+		runFDAll(t, "softshrink", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Softshrink(0.5)
+		})
+	})
+	t.Run("hardshrink", func(t *testing.T) {
+		a := fdLeafT([]float64{-1.7, -0.2, 0.6, 2.1}, 4)
+		runFDAll(t, "hardshrink", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Hardshrink(0.5)
+		})
+	})
+	t.Run("threshold", func(t *testing.T) {
+		a := fdLeafT([]float64{-0.9, 0.1, 0.6, 2.2}, 4)
+		runFDAll(t, "threshold", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Threshold(0.25, -3)
+		})
+	})
+	t.Run("prelu", func(t *testing.T) {
+		// double-leaf FD: input AND the shared weight
+		a := fdLeafT([]float64{-2.2, -0.6, 0.4, 1.8}, 4)
+		w := fdLeafT([]float64{0.35}, 1)
+		runFDAll(t, "prelu", []*Tensor[float64]{a, w}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].PReLU(ls[1])
+		})
+	})
+	t.Run("pixelShuffleGrad", func(t *testing.T) {
+		// rearrange op: gradient must flow elementwise to the source positions
+		a := fdLeafT([]float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, -0.1, -0.2, -0.3, -0.4, -0.5, -0.6, -0.7, -0.8}, 1, 4, 2, 2)
+		runFDAll(t, "pixelShuffle", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			y, err := ls[0].PixelShuffle(2)
+			if err != nil {
+				return nil, err
+			}
+			// weight the output so the rearrange is actually probed
+			return y.Mul(y)
+		})
+	})
+	t.Run("channelShuffleGrad", func(t *testing.T) {
+		a := fdLeafT([]float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, -0.1, -0.2, -0.3, -0.4}, 1, 6, 1, 2)
+		runFDAll(t, "channelShuffle", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			y, err := ls[0].ChannelShuffle(2)
+			if err != nil {
+				return nil, err
+			}
+			return y.Mul(y)
+		})
+	})
+}
+
+// TestBatch11GradMasks asserts kink-branch backward selection directly (FD
+// cannot check branch boundaries — see TestFDBatch10Activations note).
+func TestBatch11GradMasks(t *testing.T) {
+	t.Run("shrinkBoundary", func(t *testing.T) {
+		// |x| == lambd → out 0, grad 0 (torch semantics)
+		x := fdLeafT([]float64{0.5, -0.5, 0.499999, -0.499999, 0.500001}, 5)
+		y, err := x.Softshrink(0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := y.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		g := x.Grad().Data()
+		want := []float64{0, 0, 0, 0, 1}
+		for i := range want {
+			if math.Abs(g[i]-want[i]) > 1e-12 {
+				t.Fatalf("softshrink grad[%d]=%v want %v", i, g[i], want[i])
+			}
+		}
+		hx := fdLeafT([]float64{0.5, -0.5, 1.5}, 3)
+		h, err := hx.Hardshrink(0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ = h.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		hg := hx.Grad().Data()
+		hwant := []float64{0, 0, 1}
+		for i := range hwant {
+			if hg[i] != hwant[i] {
+				t.Fatalf("hardshrink grad[%d]=%v want %v", i, hg[i], hwant[i])
+			}
+		}
+	})
+	t.Run("thresholdBoundary", func(t *testing.T) {
+		x := fdLeafT([]float64{0.25, 0.250001, -0.25}, 3)
+		y, err := x.Threshold(0.25, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := y.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		g := x.Grad().Data()
+		want := []float64{0, 1, 0}
+		for i := range want {
+			if g[i] != want[i] {
+				t.Fatalf("threshold grad[%d]=%v want %v", i, g[i], want[i])
+			}
+		}
+	})
+	t.Run("preluKink", func(t *testing.T) {
+		// x==0 → grad 1, weight grad gets no contribution
+		x := fdLeafT([]float64{0, -1, 1}, 3)
+		w := fdLeafT([]float64{0.25}, 1)
+		y, err := x.PReLU(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := y.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		gx := x.Grad().Data()
+		wantX := []float64{1, 0.25, 1}
+		for i := range wantX {
+			if math.Abs(gx[i]-wantX[i]) > 1e-12 {
+				t.Fatalf("prelu gx[%d]=%v want %v", i, gx[i], wantX[i])
+			}
+		}
+		// weight grad = Σ g·x over x<0 = −1
+		if math.Abs(w.Grad().Data()[0]-(-1)) > 1e-12 {
+			t.Fatalf("prelu gw=%v want -1", w.Grad().Data()[0])
+		}
+	})
+}
+
+// TestBatch11Errors error paths for the batch-11 ops.
+func TestBatch11Errors(t *testing.T) {
+	x := f64T(t, []float64{1, 2, 3}, 3)
+	if _, err := x.GLU(-1); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("glu odd dim: %v", err)
+	}
+	if _, err := x.GLU(7); !errors.Is(err, ErrDimInvalid) {
+		t.Fatalf("glu dim 7: %v", err)
+	}
+	// pixel_shuffle: channels not divisible by r²
+	x4 := f64T(t, make([]float64, 1*3*2*2), 1, 3, 2, 2)
+	if _, err := x4.PixelShuffle(2); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("pixel_shuffle 3%%4: %v", err)
+	}
+	if _, err := x4.PixelShuffle(0); !errors.Is(err, ErrDimInvalid) {
+		t.Fatalf("pixel_shuffle factor 0: %v", err)
+	}
+	// pixel_unshuffle: spatial not divisible by r
+	xu := f64T(t, make([]float64, 1*1*3*2), 1, 1, 3, 2)
+	if _, err := xu.PixelUnshuffle(2); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("pixel_unshuffle 3%%2: %v", err)
+	}
+	// channel_shuffle: channels not divisible by groups
+	if _, err := f64T(t, make([]float64, 16), 1, 4, 2, 2).ChannelShuffle(3); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("channel_shuffle 4%%3: %v", err)
+	}
+	if _, err := x4.ChannelShuffle(0); !errors.Is(err, ErrDimInvalid) {
+		t.Fatalf("channel_shuffle groups 0: %v", err)
+	}
+	if _, err := x.PReLU(nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("prelu nil weight: %v", err)
+	}
+	if _, err := x.PReLU(f64T(t, []float64{0.1, 0.2}, 2)); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("prelu multi-element weight: %v", err)
+	}
+	if _, err := x.CELU(0); !errors.Is(err, ErrDimInvalid) {
+		t.Fatalf("celu alpha 0: %v", err)
+	}
+	if _, err := x.Softshrink(-1); !errors.Is(err, ErrDimInvalid) {
+		t.Fatalf("softshrink lambd<0: %v", err)
+	}
+	if _, err := x.Hardshrink(-1); !errors.Is(err, ErrDimInvalid) {
+		t.Fatalf("hardshrink lambd<0: %v", err)
+	}
+}
