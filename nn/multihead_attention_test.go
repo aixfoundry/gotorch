@@ -132,7 +132,7 @@ func TestMHASingleHeadIdentity(t *testing.T) {
 	for _, x := range []*gotorch.Tensor[float32]{q, k, v} {
 		_ = x.SetRequiresGrad(true)
 	}
-	out, wts, err := m.Forward(q, k, v, nil, nil)
+	out, wts, err := m.Forward(q, k, v, nil, nil, true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestMHAHandTwoHeads(t *testing.T) {
 	q, _ := gotorch.New([]float32{1, 0, 1, 0, 0, 1, 0, 1}, L, N, E)
 	k, _ := gotorch.New([]float32{1, 0, 0, 1, 0, 1, 1, 0}, S, N, E)
 	v, _ := gotorch.New([]float32{1, 0, 1, 0, 0, 1, 0, 1}, S, N, E)
-	out, wts, err := m.Forward(q, k, v, nil, nil)
+	out, wts, err := m.Forward(q, k, v, nil, nil, true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestMHAKeyPaddingMask(t *testing.T) {
 	pat(vt)
 	// batch 0 masks key positions 2,3; batch 1 masks key position 3.
 	kpm, _ := gotorch.New([]bool{false, false, true, true, false, false, false, true}, N, S)
-	out, wts, err := m.Forward(qt, kt, vt, kpm, nil)
+	out, wts, err := m.Forward(qt, kt, vt, kpm, nil, true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestMHAFD(t *testing.T) {
 	am := mk([]float32{0, -0.1, 0.2, 0.1, 0, -0.2, -0.3, 0.2, 0}, L, S)
 
 	forward := func() float32 {
-		out, _, err := m.Forward(q, k, v, nil, am)
+		out, _, err := m.Forward(q, k, v, nil, am, true, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,7 +333,7 @@ func TestMHAFD(t *testing.T) {
 		}
 		return float32(x / float64(len(d)))
 	}
-	out, _, err := m.Forward(q, k, v, nil, am)
+	out, _, err := m.Forward(q, k, v, nil, am, true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
