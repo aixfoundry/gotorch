@@ -41,6 +41,11 @@ func Where[T DType](cond *Tensor[bool], x, y *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Where is the method form of Where (torch Tensor.where(cond, other); the receiver is x).
+func (x *Tensor[T]) Where(cond *Tensor[bool], y *Tensor[T]) (*Tensor[T], error) {
+	return Where(cond, x, y)
+}
+
 // maskedGrad keeps g where cond broadcasts to want, zeroing elsewhere.
 func maskedGrad[T DType](g *Tensor[T], cond *Tensor[bool], shape []int, want bool) *Tensor[T] {
 	ic := broadcastImpls(shape, cond)

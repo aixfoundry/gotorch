@@ -8,17 +8,26 @@ func BitwiseAnd[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	return bitwiseOp(a, b, andBits[T])
 }
 
+// BitwiseAnd is the method form of BitwiseAnd.
+func (a *Tensor[T]) BitwiseAnd(b *Tensor[T]) (*Tensor[T], error) { return BitwiseAnd(a, b) }
+
 // BitwiseOr returns a|b elementwise with broadcasting for int64 and bool
 // (aten::bitwise_or.Tensor). Non-differentiable: never recorded.
 func BitwiseOr[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	return bitwiseOp(a, b, orBits[T])
 }
 
+// BitwiseOr is the method form of BitwiseOr.
+func (a *Tensor[T]) BitwiseOr(b *Tensor[T]) (*Tensor[T], error) { return BitwiseOr(a, b) }
+
 // BitwiseXor returns a^b elementwise with broadcasting for int64 and bool
 // (aten::bitwise_xor.Tensor). Non-differentiable: never recorded.
 func BitwiseXor[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	return bitwiseOp(a, b, xorBits[T])
 }
+
+// BitwiseXor is the method form of BitwiseXor.
+func (a *Tensor[T]) BitwiseXor(b *Tensor[T]) (*Tensor[T], error) { return BitwiseXor(a, b) }
 
 // bitwiseOp broadcasts a and b and applies a bitwise kernel; floats error
 // (torch rejects them the same way).

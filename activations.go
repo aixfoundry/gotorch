@@ -24,6 +24,9 @@ func (t *Tensor[T]) Tanh() (*Tensor[T], error) {
 		})
 }
 
+// Tanh is the function form of (*Tensor[T]).Tanh.
+func Tanh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Tanh() }
+
 // GELU returns the exact (erf) Gaussian error linear unit elementwise:
 // 0.5*x*(1+erf(x/√2)) (aten::gelu). Backward is the closed-form derivative.
 func (t *Tensor[T]) GELU() (*Tensor[T], error) {
@@ -36,6 +39,9 @@ func (t *Tensor[T]) GELU() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// GELU is the function form of (*Tensor[T]).GELU.
+func GELU[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.GELU() }
 
 // geluF is the exact GELU.
 func geluF[T DType](v T) T {
@@ -76,6 +82,9 @@ func (t *Tensor[T]) Sigmoid() (*Tensor[T], error) {
 		})
 }
 
+// Sigmoid is the function form of (*Tensor[T]).Sigmoid.
+func Sigmoid[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sigmoid() }
+
 // Rsqrt returns the reciprocal square root elementwise (aten::rsqrt).
 // Backward: -0.5*grad/x^(3/2) = -0.5*grad*out³.
 func (t *Tensor[T]) Rsqrt() (*Tensor[T], error) {
@@ -101,6 +110,9 @@ func (t *Tensor[T]) Rsqrt() (*Tensor[T], error) {
 		})
 }
 
+// Rsqrt is the function form of (*Tensor[T]).Rsqrt.
+func Rsqrt[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Rsqrt() }
+
 // Batch-10 activation completion plus the error functions. All are f32/f64
 // differentiable with closed-form backward (formulas per
 // torch/nn/functional.py). Go has no default arguments, so the scalar
@@ -125,6 +137,9 @@ func (t *Tensor[T]) SiLU() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// SiLU is the function form of (*Tensor[T]).SiLU.
+func SiLU[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.SiLU() }
 
 // softplusStable computes log(1+exp(x)) without overflow (switches to x above
 // the threshold 20, the aten softplus convention used by Softplus).
@@ -152,6 +167,9 @@ func (t *Tensor[T]) Mish() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Mish is the function form of (*Tensor[T]).Mish.
+func Mish[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Mish() }
 
 // Hardswish returns x·clamp(x+3,0,6)/6 elementwise (aten::hardswish).
 // Backward is piecewise: 0 below −3, x/3+1/2 in the band, 1 above 3 (torch
@@ -181,6 +199,9 @@ func (t *Tensor[T]) Hardswish() (*Tensor[T], error) {
 		})
 }
 
+// Hardswish is the function form of (*Tensor[T]).Hardswish.
+func Hardswish[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Hardswish() }
+
 // Hardtanh clamps elements to [minVal, maxVal] (aten::hardtanh; torch
 // defaults are −1 and 1). Backward passes grad inside the closed interval,
 // zero outside — the Clamp mask.
@@ -209,6 +230,11 @@ func (t *Tensor[T]) Hardtanh(minVal, maxVal T) (*Tensor[T], error) {
 		})
 }
 
+// Hardtanh is the function form of (*Tensor[T]).Hardtanh.
+func Hardtanh[T DType](t *Tensor[T], minVal, maxVal T) (*Tensor[T], error) {
+	return t.Hardtanh(minVal, maxVal)
+}
+
 // LeakyReLU returns x for x ≥ 0 and negativeSlope·x otherwise
 // (aten::leaky_relu; torch default slope 0.01). Backward follows the same
 // split.
@@ -232,6 +258,11 @@ func (t *Tensor[T]) LeakyReLU(negativeSlope T) (*Tensor[T], error) {
 			})
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// LeakyReLU is the function form of (*Tensor[T]).LeakyReLU.
+func LeakyReLU[T DType](t *Tensor[T], negativeSlope T) (*Tensor[T], error) {
+	return t.LeakyReLU(negativeSlope)
 }
 
 // ELU returns x for x > 0 and alpha·(eˣ−1) otherwise (aten::elu; torch
@@ -261,6 +292,9 @@ func (t *Tensor[T]) ELU(alpha T) (*Tensor[T], error) {
 		})
 }
 
+// ELU is the function form of (*Tensor[T]).ELU.
+func ELU[T DType](t *Tensor[T], alpha T) (*Tensor[T], error) { return t.ELU(alpha) }
+
 // Softsign returns x/(1+|x|) elementwise (aten::softsign). Backward:
 // g/(1+|x|)².
 func (t *Tensor[T]) Softsign() (*Tensor[T], error) {
@@ -279,6 +313,9 @@ func (t *Tensor[T]) Softsign() (*Tensor[T], error) {
 		})
 }
 
+// Softsign is the function form of (*Tensor[T]).Softsign.
+func Softsign[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Softsign() }
+
 // erfDeriv is d/dx erf(x) = 2/√π·e^{−x²}.
 func erfDeriv(x float64) float64 { return 2 / math.SqrtPi * math.Exp(-x*x) }
 
@@ -295,6 +332,9 @@ func (t *Tensor[T]) Erf() (*Tensor[T], error) {
 		})
 }
 
+// Erf is the function form of (*Tensor[T]).Erf.
+func Erf[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erf() }
+
 // Erfc returns the complementary error function elementwise (aten::erfc,
 // math.Erfc). Backward is the negated erf derivative.
 func (t *Tensor[T]) Erfc() (*Tensor[T], error) {
@@ -307,6 +347,9 @@ func (t *Tensor[T]) Erfc() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Erfc is the function form of (*Tensor[T]).Erfc.
+func Erfc[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfc() }
 
 // Batch-11 activations plus the spatial rearrange ops, transcribed from
 // torch/nn/functional.py: glu:1737, celu:1868, softshrink:2273,
@@ -373,6 +416,9 @@ func (t *Tensor[T]) GLU(dim int) (*Tensor[T], error) {
 		})
 }
 
+// GLU is the function form of (*Tensor[T]).GLU.
+func GLU[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.GLU(dim) }
+
 // CELU returns max(0,x) + min(0, α(e^(x/α)−1)) elementwise
 // (functional.py:1868, formula line 1876). The branch derivative is
 // continuous at 0 (1 = e^0), so backward is g for x ≥ 0 and g·e^(x/α) below.
@@ -402,6 +448,9 @@ func (t *Tensor[T]) CELU(alpha T) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// CELU is the function form of (*Tensor[T]).CELU.
+func CELU[T DType](t *Tensor[T], alpha T) (*Tensor[T], error) { return t.CELU(alpha) }
 
 // Softshrink is x−lambd for x > lambd, x+lambd for x < −lambd, 0 otherwise
 // (functional.py:2273; the |x| == lambd boundary maps to 0). Backward keeps
@@ -437,6 +486,9 @@ func (t *Tensor[T]) Softshrink(lambd T) (*Tensor[T], error) {
 		})
 }
 
+// Softshrink is the function form of (*Tensor[T]).Softshrink.
+func Softshrink[T DType](t *Tensor[T], lambd T) (*Tensor[T], error) { return t.Softshrink(lambd) }
+
 // Hardshrink is x where |x| > lambd, 0 otherwise (functional.py:2025; the
 // |x| == lambd boundary maps to 0). Backward keeps grad on the same mask.
 func (t *Tensor[T]) Hardshrink(lambd T) (*Tensor[T], error) {
@@ -466,6 +518,9 @@ func (t *Tensor[T]) Hardshrink(lambd T) (*Tensor[T], error) {
 		})
 }
 
+// Hardshrink is the function form of (*Tensor[T]).Hardshrink.
+func Hardshrink[T DType](t *Tensor[T], lambd T) (*Tensor[T], error) { return t.Hardshrink(lambd) }
+
 // Threshold is x for x > threshold, value otherwise (functional.py:1660
 // _threshold). Backward is piecewise: grad passes only above the threshold
 // (strict, matching ClampMin/Relu conventions).
@@ -489,6 +544,11 @@ func (t *Tensor[T]) Threshold(threshold, value T) (*Tensor[T], error) {
 			})
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// Threshold is the function form of (*Tensor[T]).Threshold.
+func Threshold[T DType](t *Tensor[T], threshold, value T) (*Tensor[T], error) {
+	return t.Threshold(threshold, value)
 }
 
 // PReLU is max(0,x) + weight·min(0,x) (functional.py:1935) in the single
@@ -542,6 +602,9 @@ func (t *Tensor[T]) PReLU(weight *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// PReLU is the function form of (*Tensor[T]).PReLU.
+func PReLU[T DType](t *Tensor[T], weight *Tensor[T]) (*Tensor[T], error) { return t.PReLU(weight) }
+
 // PixelShuffle rearranges (…, C·r², H, W) to (…, C, rH, rW)
 // (functional.py:4313). Pure view algebra — Reshape → Permute → Reshape — so
 // the gradient comes free from the view backwards:
@@ -578,6 +641,11 @@ func (t *Tensor[T]) PixelShuffle(upscaleFactor int) (*Tensor[T], error) {
 	return p.Reshape(append(append([]int(nil), lead...), c/(r*r), h*r, w*r)...)
 }
 
+// PixelShuffle is the function form of (*Tensor[T]).PixelShuffle.
+func PixelShuffle[T DType](t *Tensor[T], upscaleFactor int) (*Tensor[T], error) {
+	return t.PixelShuffle(upscaleFactor)
+}
+
 // PixelUnshuffle reverses PixelShuffle: (…, C, rH, rW) → (…, C·r², H, W)
 // (functional.py:4336). Same view algebra, the inverse permutation:
 // out[n,c0·r²+r1·r+r2,h,w] = in[n,c0,h·r+r1,w·r+r2].
@@ -612,6 +680,11 @@ func (t *Tensor[T]) PixelUnshuffle(downscaleFactor int) (*Tensor[T], error) {
 	return p.Reshape(append(append([]int(nil), lead...), c*r*r, h/r, w/r)...)
 }
 
+// PixelUnshuffle is the function form of (*Tensor[T]).PixelUnshuffle.
+func PixelUnshuffle[T DType](t *Tensor[T], downscaleFactor int) (*Tensor[T], error) {
+	return t.PixelUnshuffle(downscaleFactor)
+}
+
 // ChannelShuffle splits the channel dim (dim 1, fixed per ATen) into groups
 // and interleaves them (functional.py:4360): view (N, g, C/g, rest) →
 // transpose(1,2) → flatten. Reshape → Permute → Reshape view algebra,
@@ -643,4 +716,9 @@ func (t *Tensor[T]) ChannelShuffle(groups int) (*Tensor[T], error) {
 	}
 	out := append([]int(nil), t.impl.sizes[0], c)
 	return p.Reshape(append(out, t.impl.sizes[2:]...)...)
+}
+
+// ChannelShuffle is the function form of (*Tensor[T]).ChannelShuffle.
+func ChannelShuffle[T DType](t *Tensor[T], groups int) (*Tensor[T], error) {
+	return t.ChannelShuffle(groups)
 }

@@ -17,6 +17,11 @@ func Embedding[T DType](weight *Tensor[T], indices *Tensor[int64]) (*Tensor[T], 
 		})
 }
 
+// Embedding is the method form of Embedding (the receiver is the weight).
+func (weight *Tensor[T]) Embedding(indices *Tensor[int64]) (*Tensor[T], error) {
+	return Embedding(weight, indices)
+}
+
 // embeddingForward gathers weight rows, validating every index.
 func embeddingForward[T DType](w *Tensor[T], idx *Tensor[int64]) (*Tensor[T], error) {
 	rows, dim := w.impl.sizes[0], w.impl.sizes[1]

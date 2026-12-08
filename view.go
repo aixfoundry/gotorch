@@ -16,6 +16,9 @@ func (t *Tensor[T]) View(sizes ...int) (*Tensor[T], error) {
 		})
 }
 
+// View is the function form of (*Tensor[T]).View.
+func View[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) { return t.View(sizes...) }
+
 // viewBackward reshapes a possibly non-contiguous gradient back to src via
 // a contiguous copy + reshape (PyTorch view backward = reshape(grad)).
 func viewBackward[T DType](g *Tensor[T], src []int) (*Tensor[T], error) {
@@ -81,6 +84,9 @@ func (t *Tensor[T]) Reshape(sizes ...int) (*Tensor[T], error) {
 		})
 }
 
+// Reshape is the function form of (*Tensor[T]).Reshape.
+func Reshape[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) { return t.Reshape(sizes...) }
+
 // reshapeInto is the P1 reshape body, extracted for the record closure.
 func (t *Tensor[T]) reshapeInto(sizes ...int) (*Tensor[T], error) {
 	if v, err := t.View(sizes...); err == nil {
@@ -114,6 +120,11 @@ func (t *Tensor[T]) Transpose(dim0, dim1 int) (*Tensor[T], error) {
 			ga, err := g.Transpose(dim0, dim1)
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// Transpose is the function form of (*Tensor[T]).Transpose.
+func Transpose[T DType](t *Tensor[T], dim0, dim1 int) (*Tensor[T], error) {
+	return t.Transpose(dim0, dim1)
 }
 
 // withDimsSwapped builds the swapped-dims view impl.
@@ -156,6 +167,9 @@ func (t *Tensor[T]) Squeeze(dim ...int) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Squeeze is the function form of (*Tensor[T]).Squeeze.
+func Squeeze[T DType](t *Tensor[T], dim ...int) (*Tensor[T], error) { return t.Squeeze(dim...) }
 
 // squeezeInto is the P1 squeeze body, extracted for the record closure.
 func (t *Tensor[T]) squeezeInto(dim ...int) (*Tensor[T], error) {
@@ -245,6 +259,9 @@ func (t *Tensor[T]) Unsqueeze(dim int) (*Tensor[T], error) {
 		})
 }
 
+// Unsqueeze is the function form of (*Tensor[T]).Unsqueeze.
+func Unsqueeze[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.Unsqueeze(dim) }
+
 // unsqueezeInto is the P1 unsqueeze body, extracted for the record closure.
 func (t *Tensor[T]) unsqueezeInto(dim int) (*Tensor[T], error) {
 	n := len(t.impl.sizes)
@@ -279,6 +296,9 @@ func (t *Tensor[T]) Expand(sizes ...int) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Expand is the function form of (*Tensor[T]).Expand.
+func Expand[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) { return t.Expand(sizes...) }
 
 // expandInto is the P1 expand body, extracted for the record closure.
 func (t *Tensor[T]) expandInto(sizes []int) (*Tensor[T], error) {
@@ -324,6 +344,9 @@ func (t *Tensor[T]) Contiguous() *Tensor[T] {
 	return out
 }
 
+// Contiguous is the function form of (*Tensor[T]).Contiguous.
+func Contiguous[T DType](t *Tensor[T]) *Tensor[T] { return t.Contiguous() }
+
 // contiguousInto is the P1 contiguous body, extracted for the record closure.
 func (t *Tensor[T]) contiguousInto() *Tensor[T] {
 	if t.impl.contig {
@@ -339,3 +362,6 @@ func (t *Tensor[T]) Clone() *Tensor[T] {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return []*Tensor[T]{g}, nil })
 	return out
 }
+
+// Clone is the function form of (*Tensor[T]).Clone.
+func Clone[T DType](t *Tensor[T]) *Tensor[T] { return t.Clone() }

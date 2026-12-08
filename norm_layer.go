@@ -54,6 +54,11 @@ func LayerNorm[T DType](x *Tensor[T], normalizedShape []int, weight, bias *Tenso
 		})
 }
 
+// LayerNorm is the method form of LayerNorm.
+func (x *Tensor[T]) LayerNorm(normalizedShape []int, weight, bias *Tensor[T], eps float64) (*Tensor[T], error) {
+	return LayerNorm(x, normalizedShape, weight, bias, eps)
+}
+
 // layerNormForward computes the normalized affine output plus the saved xhat
 // and per-row std used by backward.
 func layerNormForward[T DType](x *Tensor[T], M, N int, weight, bias *Tensor[T], eps float64) (*Tensor[T], []float64, []float64, error) {

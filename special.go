@@ -50,6 +50,9 @@ func (t *Tensor[T]) Lgamma() (*Tensor[T], error) {
 		})
 }
 
+// Lgamma is the function form of (*Tensor[T]).Lgamma.
+func Lgamma[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Lgamma() }
+
 // trigamma evaluates ψ'(x) (d/dx ψ(x)) for x > 0, the ATen trigamma kernel
 // (aten/src/ATen/native/Math.h trigamma): pull x up to ≥8.5 with the
 // recurrence ψ'(x) = ψ'(x+1) + 1/x², then the asymptotic series
@@ -80,6 +83,9 @@ func (t *Tensor[T]) Digamma() (*Tensor[T], error) {
 		})
 }
 
+// Digamma is the function form of (*Tensor[T]).Digamma.
+func Digamma[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Digamma() }
+
 // Trigamma returns ψ'(t) elementwise (aten::special_polygamma(1),
 // torch.special.polygamma(1)); the ATen trigamma kernel above.
 func (t *Tensor[T]) Trigamma() (*Tensor[T], error) {
@@ -87,6 +93,9 @@ func (t *Tensor[T]) Trigamma() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, trigamma) }) },
 		zeroGradOf[T])
 }
+
+// Trigamma is the function form of (*Tensor[T]).Trigamma.
+func Trigamma[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Trigamma() }
 
 // chbevl evaluates a Chebyshev series (Cephes chbevl, used by the Bessel
 // kernels): coefficients are in reverse order, len is their count.
@@ -179,12 +188,18 @@ func (t *Tensor[T]) I0() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
+// I0 is the function form of (*Tensor[T]).I0.
+func I0[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I0() }
+
 // I0e returns exp(−|t|)·I0(t) elementwise. Forward-only (same I1 reason).
 func (t *Tensor[T]) I0e() (*Tensor[T], error) {
 	return record("I0e", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnI0e[T]) },
 		zeroGradOf[T])
 }
+
+// I0e is the function form of (*Tensor[T]).I0e.
+func I0e[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I0e() }
 
 // I1e returns exp(−|t|)·I1(t) elementwise. Forward-only: the backward is
 // (I0+I2)/2 scaled — trigamma-level scope, not in this batch.
@@ -193,6 +208,9 @@ func (t *Tensor[T]) I1e() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, fnI1e[T]) },
 		zeroGradOf[T])
 }
+
+// I1e is the function form of (*Tensor[T]).I1e.
+func I1e[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I1e() }
 
 // fnI1 computes I1(x) (modified Bessel of the first kind, order 1; scipy
 // special.i1 / torch.nn.functional 没有, torch.special.i1e 的未缩放形),
@@ -216,6 +234,9 @@ func (t *Tensor[T]) I1() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, fnI1[T]) },
 		zeroGradOf[T])
 }
+
+// I1 is the function form of (*Tensor[T]).I1.
+func I1[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I1() }
 
 // fnSinc computes sin(πx)/(πx), torch 归一化 sinc；x=0 → 1。
 // backward（derivatives.yaml sinc）：(cos(πx)/x − sin(πx)/(πx²))…展开即
@@ -253,6 +274,9 @@ func (t *Tensor[T]) Sinc() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Sinc is the function form of (*Tensor[T]).Sinc.
+func Sinc[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sinc() }
 
 // fnLogit computes log(x/(1−x)); torch.special.logit errors outside (0,1),
 // so the kernel also branches on the domain (NaN in, NaN out — torch uses
@@ -302,6 +326,9 @@ func (t *Tensor[T]) Logit() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Logit is the function form of (*Tensor[T]).Logit.
+func Logit[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Logit() }
 
 // special_extra：special/杂项补充 —— Erfinv（牛顿法）、IndexFill、
 // MaskedFill 广播升级。
@@ -378,6 +405,9 @@ func (t *Tensor[T]) Erfinv() (*Tensor[T], error) {
 		})
 }
 
+// Erfinv is the function form of (*Tensor[T]).Erfinv.
+func Erfinv[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfinv() }
+
 // IndexFill fills x's dim-d slices at index with a scalar value
 // (aten::index_fill_.Scalar). index is 1-D with in-range entries; duplicate
 // indices write the same value, so the result is unambiguous. Backward
@@ -435,6 +465,11 @@ func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T
 		})
 }
 
+// IndexFill is the function form of (*Tensor[T]).IndexFill.
+func IndexFill[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return t.IndexFill(dim, index, value)
+}
+
 // MaskedFill replaces elements where mask is true with value
 // (aten::masked_fill.Scalar), broadcasting mask against t's shape. Backward
 // is zero at broadcast-masked positions and the incoming gradient elsewhere.
@@ -466,4 +501,9 @@ func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) 
 			ga, err := tensorFrom(maskedGrad(g, mask, t.impl.sizes, false).impl.data, t.impl.sizes)
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// MaskedFill is the function form of (*Tensor[T]).MaskedFill.
+func MaskedFill[T DType](t *Tensor[T], mask *Tensor[bool], value T) (*Tensor[T], error) {
+	return t.MaskedFill(mask, value)
 }

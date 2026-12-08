@@ -59,3 +59,8 @@ func (t *Tensor[T]) Unfold(dim, size, step int) (*Tensor[T], error) {
 			return []*Tensor[T]{out}, nil
 		})
 }
+
+// Unfold is the function form of (*Tensor[T]).Unfold.
+func Unfold[T DType](t *Tensor[T], dim, size, step int) (*Tensor[T], error) {
+	return t.Unfold(dim, size, step)
+}

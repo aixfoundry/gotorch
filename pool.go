@@ -95,6 +95,11 @@ func MaxPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 	return out, err
 }
 
+// MaxPool2d is the method form of MaxPool2d.
+func (x *Tensor[T]) MaxPool2d(kernel, stride []int, padding, dilation int) (*Tensor[T], error) {
+	return MaxPool2d(x, kernel, stride, padding, dilation)
+}
+
 // MaxPool2dWithIndices is MaxPool2d additionally returning the per-output
 // argmax (aten::max_pool2d_with_indices). Indices are int64 flat positions
 // within each [n,c] plane (in [0,H*W)), first-seen on ties, and are plain
@@ -133,6 +138,11 @@ func MaxPool2dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 		return nil, nil, err
 	}
 	return out, idx, nil
+}
+
+// MaxPool2dWithIndices is the method form of MaxPool2dWithIndices.
+func (x *Tensor[T]) MaxPool2dWithIndices(kernel, stride []int, padding, dilation int) (*Tensor[T], *Tensor[int64], error) {
+	return MaxPool2dWithIndices(x, kernel, stride, padding, dilation)
 }
 
 // maxPoolForward returns the pooled values and per-output argmax logical flat
@@ -201,6 +211,11 @@ func AvgPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{avgPoolBackward(g, pm, divs, src)}, nil
 		})
+}
+
+// AvgPool2d is the method form of AvgPool2d.
+func (x *Tensor[T]) AvgPool2d(kernel, stride []int, padding, dilation int, countIncludePad bool) (*Tensor[T], error) {
+	return AvgPool2d(x, kernel, stride, padding, dilation, countIncludePad)
 }
 
 // avgPoolForward returns the averaged output and per-output divisor.
@@ -288,6 +303,11 @@ func AdaptiveAvgPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 		})
 }
 
+// AdaptiveAvgPool2d is the method form of AdaptiveAvgPool2d.
+func (x *Tensor[T]) AdaptiveAvgPool2d(oH, oW int) (*Tensor[T], error) {
+	return AdaptiveAvgPool2d(x, oH, oW)
+}
+
 // adaptiveAvgPoolForward averages each adaptive region.
 func adaptiveAvgPoolForward[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
@@ -372,6 +392,11 @@ func AdaptiveMaxPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
 		})
+}
+
+// AdaptiveMaxPool2d is the method form of AdaptiveMaxPool2d.
+func (x *Tensor[T]) AdaptiveMaxPool2d(oH, oW int) (*Tensor[T], error) {
+	return AdaptiveMaxPool2d(x, oH, oW)
 }
 
 // adaptiveMaxPoolForward returns the max pooled output and argmax indices.
@@ -478,6 +503,11 @@ func LPPool1d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T
 	return out, err
 }
 
+// LPPool1d is the method form of LPPool1d.
+func (x *Tensor[T]) LPPool1d(p float64, kernel, stride []int) (*Tensor[T], error) {
+	return LPPool1d(x, p, kernel, stride)
+}
+
 // LPPool2d is 2-D L_p norm pooling over [N,C,H,W] (aten::lp_pool2d),
 // with the same norm convention as LPPool1d. stride=nil means stride=kernel.
 func LPPool2d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T], error) {
@@ -500,6 +530,11 @@ func LPPool2d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T
 			return []*Tensor[T]{lpBackward(g, saved, x.impl.sizes, p, keep)}, nil
 		})
 	return out, err
+}
+
+// LPPool2d is the method form of LPPool2d.
+func (x *Tensor[T]) LPPool2d(p float64, kernel, stride []int) (*Tensor[T], error) {
+	return LPPool2d(x, p, kernel, stride)
 }
 
 // lpOutSizes returns the pooling output shape (floor((in-k)/s)+1 per axis).
@@ -637,6 +672,11 @@ func MaxUnpool1d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize [
 	return out, err
 }
 
+// MaxUnpool1d is the method form of MaxUnpool1d.
+func (input *Tensor[T]) MaxUnpool1d(indices *Tensor[int64], outputSize []int) (*Tensor[T], error) {
+	return MaxUnpool1d(input, indices, outputSize)
+}
+
 // MaxUnpool2d inverse of max_pool2d over [N,C,H,W] (aten::max_unpool2d),
 // with the same scatter/gather convention as MaxUnpool1d.
 func MaxUnpool2d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize []int) (*Tensor[T], error) {
@@ -659,6 +699,11 @@ func MaxUnpool2d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize [
 			return []*Tensor[T]{unpoolBackward(g, arg, input.impl.sizes)}, nil
 		})
 	return out, err
+}
+
+// MaxUnpool2d is the method form of MaxUnpool2d.
+func (input *Tensor[T]) MaxUnpool2d(indices *Tensor[int64], outputSize []int) (*Tensor[T], error) {
+	return MaxUnpool2d(input, indices, outputSize)
 }
 
 // unpoolPlan validates input/indices/outputSize for an unpool call and
