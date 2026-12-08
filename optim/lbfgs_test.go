@@ -1,6 +1,7 @@
 package optim
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
@@ -190,5 +191,95 @@ func TestLBFGSToleranceGradEarlyExit(t *testing.T) {
 	}
 	if wv := float64(w.Data()[0]); wv != 3 {
 		t.Errorf("w moved to %v, want 3", wv)
+	}
+}
+
+// TestLBFGSStateDictRoundTrip saves the full LBFGS state (counters, d/t and
+// the L-BFGS memory) after a warm-up Step, restores it into a fresh optimizer
+// at the same parameters, and requires the resumed arm to reproduce the
+// uninterrupted trajectory bitwise (state semantics from lbfgs.py:521-528).
+func TestLBFGSStateDictRoundTrip(t *testing.T) {
+	closure := func(w, b *gotorch.Tensor[float32]) func() float64 {
+		return func() float64 {
+			wv, bv := float64(w.Data()[0]), float64(b.Data()[0])
+			loss := (wv-3)*(wv-3) + 4*(bv+1)*(bv+1)
+			setGradAnalytic(t, w, []float32{float32(2 * (wv - 3))})
+			setGradAnalytic(t, b, []float32{float32(8 * (bv + 1))})
+			return loss
+		}
+	}
+	const warm = 3
+	for _, ls := range [][]LBFGSOption{
+		{LBFGSLineSearchFn("strong_wolfe"), LBFGSHistorySize(4), LBFGSToleranceGrad(1e-12), LBFGSToleranceChange(1e-16)},
+		{LBFGSLR(0.5), LBFGSHistorySize(4), LBFGSToleranceGrad(1e-12), LBFGSToleranceChange(1e-16)}, // fixed step
+	} {
+		wRef, bRef := newParam(t, []float32{0}), newParam(t, []float32{5})
+		ref := NewLBFGS([]*gotorch.Tensor[float32]{wRef, bRef}, ls...)
+		for range warm {
+			ref.Step(closure(wRef, bRef))
+		}
+
+		wRes, bRes := newParam(t, []float32{0}), newParam(t, []float32{5})
+		copy(wRes.Data(), wRef.Data())
+		copy(bRes.Data(), bRef.Data())
+		resumed := NewLBFGS([]*gotorch.Tensor[float32]{wRes, bRes}, ls...)
+
+		var buf bytes.Buffer
+		if err := gotorch.SaveTensors(&buf, ref.StateDict()); err != nil {
+			t.Fatalf("SaveTensors: %v", err)
+		}
+		loaded, err := gotorch.LoadTensors(&buf)
+		if err != nil {
+			t.Fatalf("LoadTensors: %v", err)
+		}
+		if err := resumed.LoadStateDict(loaded); err != nil {
+			t.Fatalf("LoadStateDict: %v", err)
+		}
+		if resumed.State.NIter != ref.State.NIter || resumed.State.FuncEvals != ref.State.FuncEvals {
+			t.Fatalf("counters n_iter %d/func_evals %d, want %d/%d",
+				resumed.State.NIter, resumed.State.FuncEvals, ref.State.NIter, ref.State.FuncEvals)
+		}
+		if !sameF32(resumed.State.D, ref.State.D) || resumed.State.T != ref.State.T {
+			t.Fatalf("d/t did not round-trip")
+		}
+		for i := range ref.State.OldDirs {
+			if !sameF32(resumed.State.OldDirs[i], ref.State.OldDirs[i]) ||
+				!sameF32(resumed.State.OldStps[i], ref.State.OldStps[i]) ||
+				resumed.State.Ro[i] != ref.State.Ro[i] {
+				t.Fatalf("memory pair %d did not round-trip", i)
+			}
+		}
+
+		// resumed arm continues the trajectory bitwise
+		for range warm {
+			ref.Step(closure(wRef, bRef))
+			resumed.Step(closure(wRes, bRes))
+		}
+		if !sameF32(wRef.Data(), wRes.Data()) || !sameF32(bRef.Data(), bRes.Data()) {
+			t.Fatalf("resumed trajectory diverged: w %v want %v, b %v want %v",
+				wRes.Data(), wRef.Data(), bRes.Data(), bRef.Data())
+		}
+	}
+}
+
+// TestLBFGSStateDictEmptyBeforeStep: torch materializes LBFGS state only
+// during step, so a fresh optimizer serializes an empty dict.
+func TestLBFGSStateDictEmptyBeforeStep(t *testing.T) {
+	p := newParam(t, []float32{1})
+	o := NewLBFGS([]*gotorch.Tensor[float32]{p})
+	if got := len(o.StateDict()); got != 0 {
+		t.Fatalf("fresh StateDict holds %d entries, want 0", got)
+	}
+}
+
+// TestLBFGSStateDictErrors: strict field names and shapes.
+func TestLBFGSStateDictErrors(t *testing.T) {
+	p := newParam(t, []float32{1})
+	o := NewLBFGS([]*gotorch.Tensor[float32]{p})
+	if err := o.LoadStateDict(StateDict{"0.bogus": zerosLike(p)}); err == nil {
+		t.Fatal("foreign key must error")
+	}
+	if err := o.LoadStateDict(StateDict{"d": mustTensor([]float32{1, 2}, []int{2})}); err == nil {
+		t.Fatal("wrong-size d must error")
 	}
 }

@@ -19,7 +19,7 @@ type rmspropState struct {
 // RMSprop is root mean square propagation, transcribed from
 // torch/optim/rmsprop.py (_single_tensor_rmsprop, rmsprop.py:266-340).
 type RMSProp struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]rmspropState
 }
 
@@ -45,9 +45,9 @@ func NewRMSPropGroups(defaults ParamGroup, groups []ParamGroup) *RMSProp {
 		if rg.Alpha < 0 || rg.Alpha > 1 {               // rmsprop.py:56-57
 			panic("optim: invalid alpha value")
 		}
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -57,6 +57,9 @@ func rmspropDefaults() ParamGroup {
 	return ParamGroup{LR: 1e-2, Alpha: 0.99, Eps: 1e-8}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *RMSProp) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss
 // (rmsprop.py:155-158).
 func (o *RMSProp) Step(closure func() float64) float64 {
@@ -64,7 +67,7 @@ func (o *RMSProp) Step(closure func() float64) float64 {
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -73,7 +76,7 @@ func (o *RMSProp) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *RMSProp) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *RMSProp) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_rmsprop update to p. Params without a
 // grad are skipped (rmsprop.py:106-107).

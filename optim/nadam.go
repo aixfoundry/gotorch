@@ -18,7 +18,7 @@ type nadamState struct {
 // NAdam is Adam with Nesterov momentum folded into the update, transcribed
 // from torch/optim/nadam.py (_single_tensor_nadam, nadam.py:282-381).
 type NAdam struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]nadamState
 }
 
@@ -44,9 +44,9 @@ func NewNAdamGroups(defaults ParamGroup, groups []ParamGroup) *NAdam {
 		if rg.Betas[0] < 0 || rg.Betas[0] >= 1 || rg.Betas[1] < 0 || rg.Betas[1] >= 1 {
 			panic("optim: betas must be in [0, 1)") // nadam.py:55-58
 		}
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -55,13 +55,16 @@ func nadamDefaults() ParamGroup {
 	return ParamGroup{LR: 2e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8, MomentumDecay: 4e-3}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *NAdam) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss.
 func (o *NAdam) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -70,7 +73,7 @@ func (o *NAdam) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *NAdam) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *NAdam) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_nadam update to p. Params without a
 // grad are skipped (nadam.py grad collection filters on p.grad is None).

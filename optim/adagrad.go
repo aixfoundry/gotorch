@@ -16,7 +16,7 @@ type adagradState struct {
 // Adagrad is adaptive subgradient descent, transcribed from
 // torch/optim/adagrad.py (_single_tensor_adagrad, adagrad.py:364-430).
 type Adagrad struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]adagradState
 }
 
@@ -40,9 +40,9 @@ func NewAdagradGroups(defaults ParamGroup, groups []ParamGroup) *Adagrad {
 		checkRate("weight_decay value", rg.WeightDecay)               // adagrad.py:50-51
 		checkRate("initial_accumulator_value value", rg.InitialAccum) // adagrad.py:52-55
 		checkRate("epsilon value", rg.Eps)                            // adagrad.py:56-57
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -51,6 +51,9 @@ func adagradDefaults() ParamGroup {
 	return ParamGroup{LR: 1e-2, Eps: 1e-10}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *Adagrad) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss
 // (adagrad.py:197-202).
 func (o *Adagrad) Step(closure func() float64) float64 {
@@ -58,7 +61,7 @@ func (o *Adagrad) Step(closure func() float64) float64 {
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -67,7 +70,7 @@ func (o *Adagrad) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adagrad) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *Adagrad) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adagrad update to p. Params without a
 // grad are skipped (adagrad.py:146).

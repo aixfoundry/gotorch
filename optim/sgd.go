@@ -10,7 +10,7 @@ type sgdState struct {
 // SGD is stochastic gradient descent with optional momentum, transcribed from
 // torch/optim/sgd.py (single-tensor path, _single_tensor_sgd).
 type SGD struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]sgdState
 }
 
@@ -41,14 +41,17 @@ func NewSGDGroups(defaults ParamGroup, groups []ParamGroup) *SGD {
 		if rg.Nesterov && (rg.Momentum <= 0 || rg.Dampening != 0) {
 			panic("optim: Nesterov momentum requires a momentum and zero dampening")
 		}
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
 // sgdDefaults returns the sgd.py constructor defaults (sgd.py:55-65).
 func sgdDefaults() ParamGroup { return ParamGroup{LR: 1e-3} }
+
+// Groups exposes the live groups (Optimizer interface).
+func (o *SGD) Groups() []ParamGroup { return o.groups }
 
 // Step performs one update per param and returns the closure's loss. closure
 // re-evaluates the model before the step (sgd.py:116-119) and may be nil.
@@ -57,7 +60,7 @@ func (o *SGD) Step(closure func() float64) float64 {
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -66,7 +69,7 @@ func (o *SGD) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *SGD) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *SGD) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_sgd update to p. Params without a grad
 // are skipped (p.grad is None filters them out, sgd.py:91).

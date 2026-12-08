@@ -17,7 +17,7 @@ type adamaxState struct {
 // Adamax is Adam with the infinity norm, transcribed from
 // torch/optim/adamax.py (_single_tensor_adamax, adamax.py:227-305).
 type Adamax struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]adamaxState
 }
 
@@ -42,9 +42,9 @@ func NewAdamaxGroups(defaults ParamGroup, groups []ParamGroup) *Adamax {
 		if rg.Betas[0] < 0 || rg.Betas[0] >= 1 || rg.Betas[1] < 0 || rg.Betas[1] >= 1 {
 			panic("optim: betas must be in [0, 1)") // adamax.py:50-53
 		}
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -54,6 +54,9 @@ func adamaxDefaults() ParamGroup {
 	return ParamGroup{LR: 2e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *Adamax) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss
 // (adamax.py step).
 func (o *Adamax) Step(closure func() float64) float64 {
@@ -61,7 +64,7 @@ func (o *Adamax) Step(closure func() float64) float64 {
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -70,7 +73,7 @@ func (o *Adamax) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adamax) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *Adamax) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adamax update to p. Params without a
 // grad are skipped (adamax.py:93-94).

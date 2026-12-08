@@ -18,7 +18,7 @@ type adamState struct {
 
 // Adam is Adam (adam.py). AdamW reuses it with decoupled weight decay.
 type Adam struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]adamState
 	// decoupled selects AdamW's weight decay (adam.py:418-429).
 	decoupled bool
@@ -67,9 +67,9 @@ func newAdam(defaults ParamGroup, groups []ParamGroup, decoupled bool) *Adam {
 		if rg.Betas[0] < 0 || rg.Betas[0] >= 1 || rg.Betas[1] < 0 || rg.Betas[1] >= 1 {
 			panic("optim: betas must be in [0, 1)")
 		}
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -78,6 +78,9 @@ func adamDefaults() ParamGroup {
 	return ParamGroup{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *Adam) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss, or 0 when
 // closure is nil (adam.py:216-228).
 func (o *Adam) Step(closure func() float64) float64 {
@@ -85,7 +88,7 @@ func (o *Adam) Step(closure func() float64) float64 {
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -94,7 +97,7 @@ func (o *Adam) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adam) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *Adam) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adam update to p. Params without a grad
 // are skipped (p.grad is None filters them out, adam.py:151-152).

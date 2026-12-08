@@ -201,7 +201,7 @@ func TestNewOptimsParamGroupsRoundTrip(t *testing.T) {
 	if err := dst.LoadStateDictWithGroups(StateDict{}, groups); err != nil {
 		t.Fatalf("LoadStateDictWithGroups: %v", err)
 	}
-	g := dst.Groups[0]
+	g := dst.groups[0]
 	if g.LR != 0.07 || g.Alpha != 0.7 || g.Momentum != 0.5 || !g.Centered || g.WeightDecay != 0.1 {
 		t.Fatalf("rmsprop group %v", g)
 	}
@@ -212,8 +212,8 @@ func TestNewOptimsParamGroupsRoundTrip(t *testing.T) {
 	if err := dstA.LoadStateDictWithGroups(StateDict{}, groupsA); err != nil {
 		t.Fatalf("adagrad load: %v", err)
 	}
-	if dstA.Groups[0].LRDecay != 0.3 || dstA.Groups[0].InitialAccum != 0.5 {
-		t.Fatalf("adagrad group %v", dstA.Groups[0])
+	if dstA.groups[0].LRDecay != 0.3 || dstA.groups[0].InitialAccum != 0.5 {
+		t.Fatalf("adagrad group %v", dstA.groups[0])
 	}
 
 	srcS := NewASGD([]*gotorch.Tensor[float32]{p}, WithLambd(0.4), WithT0(9), WithAlpha(0.6))
@@ -222,8 +222,8 @@ func TestNewOptimsParamGroupsRoundTrip(t *testing.T) {
 	if err := dstS.LoadStateDictWithGroups(StateDict{}, groupsS); err != nil {
 		t.Fatalf("asgd load: %v", err)
 	}
-	if dstS.Groups[0].Lambd != 0.4 || dstS.Groups[0].T0 != 9 || dstS.Groups[0].Alpha != 0.6 {
-		t.Fatalf("asgd group %v", dstS.Groups[0])
+	if dstS.groups[0].Lambd != 0.4 || dstS.groups[0].T0 != 9 || dstS.groups[0].Alpha != 0.6 {
+		t.Fatalf("asgd group %v", dstS.groups[0])
 	}
 
 	srcN := NewNAdam([]*gotorch.Tensor[float32]{p}, WithMomentumDecay(0.02), WithDecoupledWD(true))
@@ -232,8 +232,8 @@ func TestNewOptimsParamGroupsRoundTrip(t *testing.T) {
 	if err := dstN.LoadStateDictWithGroups(StateDict{}, groupsN); err != nil {
 		t.Fatalf("nadam load: %v", err)
 	}
-	if dstN.Groups[0].MomentumDecay != 0.02 || !dstN.Groups[0].DecoupledWD {
-		t.Fatalf("nadam group %v", dstN.Groups[0])
+	if dstN.groups[0].MomentumDecay != 0.02 || !dstN.groups[0].DecoupledWD {
+		t.Fatalf("nadam group %v", dstN.groups[0])
 	}
 }
 

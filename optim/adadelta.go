@@ -17,7 +17,7 @@ type adadeltaState struct {
 // Adadelta is the Adadelta algorithm, transcribed from
 // torch/optim/adadelta.py (_single_tensor_adadelta, adadelta.py:246-303).
 type Adadelta struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]adadeltaState
 }
 
@@ -42,9 +42,9 @@ func NewAdadeltaGroups(defaults ParamGroup, groups []ParamGroup) *Adadelta {
 		if rg.Rho < 0 || rg.Rho > 1 {                   // adadelta.py:47-48
 			panic("optim: invalid rho value")
 		}
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -54,6 +54,9 @@ func adadeltaDefaults() ParamGroup {
 	return ParamGroup{LR: 1.0, Rho: 0.9, Eps: 1e-6}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *Adadelta) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss
 // (adadelta.py step delegates to _single_tensor_adadelta).
 func (o *Adadelta) Step(closure func() float64) float64 {
@@ -61,7 +64,7 @@ func (o *Adadelta) Step(closure func() float64) float64 {
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -70,7 +73,7 @@ func (o *Adadelta) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adadelta) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *Adadelta) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adadelta update to p. Params without a
 // grad are skipped (adadelta.py:97-98).

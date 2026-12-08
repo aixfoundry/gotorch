@@ -17,7 +17,7 @@ type asgdState struct {
 // ASGD is averaged stochastic gradient descent, transcribed from
 // torch/optim/asgd.py (_single_tensor_asgd, asgd.py:202-280).
 type ASGD struct {
-	Groups []ParamGroup
+	groups []ParamGroup
 	State  map[*gotorch.Tensor[float32]]asgdState
 }
 
@@ -39,9 +39,9 @@ func NewASGDGroups(defaults ParamGroup, groups []ParamGroup) *ASGD {
 		checkRate("lambd value", rg.Lambd)              // asgd.py:48-49
 		checkRate("alpha value", rg.Alpha)              // asgd.py:50-51
 		checkRate("weight_decay value", rg.WeightDecay) // asgd.py:52-53
-		o.Groups = append(o.Groups, rg)
+		o.groups = append(o.groups, rg)
 	}
-	checkGroups(o.Groups)
+	checkGroups(o.groups)
 	return o
 }
 
@@ -50,13 +50,16 @@ func asgdDefaults() ParamGroup {
 	return ParamGroup{LR: 1e-2, Lambd: 1e-4, Alpha: 0.75, T0: 1e6}
 }
 
+// Groups exposes the live groups (Optimizer interface).
+func (o *ASGD) Groups() []ParamGroup { return o.groups }
+
 // Step performs one update per param and returns the closure's loss.
 func (o *ASGD) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
-	for _, g := range o.Groups {
+	for _, g := range o.groups {
 		for _, p := range g.Params {
 			o.stepParam(p, g)
 		}
@@ -65,7 +68,7 @@ func (o *ASGD) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *ASGD) ZeroGrad() { zeroGrad(o.Groups) }
+func (o *ASGD) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_asgd update to p. Params without a
 // grad are skipped (asgd.py:95).

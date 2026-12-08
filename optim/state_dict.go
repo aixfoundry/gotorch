@@ -203,7 +203,7 @@ func scalarInt64(v int64) *gotorch.Tensor[int64] {
 // StateDict returns "<i>.momentum_buffer" for every param with momentum state.
 func (o *SGD) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		if st, ok := o.State[p]; ok && st.MomentumBuffer != nil {
 			sd[fmt.Sprintf("%d.momentum_buffer", i)] = st.MomentumBuffer
 		}
@@ -213,7 +213,7 @@ func (o *SGD) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *SGD) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, false) }
+func (o *SGD) ParamGroupsDict() []map[string]any { return packGroups(o.groups, false) }
 
 // LoadStateDict replaces SGD state from sd (strict field names and shapes),
 // leaving group hyperparameters untouched. Params are addressed by flattened
@@ -225,11 +225,11 @@ func (o *SGD) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGrou
 // optimizer's group/param structure and is written onto the live groups.
 func (o *SGD) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]sgdState, len(ps))
 	for name, v := range sd {
 		i, field, err := splitStateName(name)
@@ -256,7 +256,7 @@ func (o *SGD) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) err
 // with state, plus "<i>.max_exp_avg_sq" under AMSGrad.
 func (o *Adam) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -277,7 +277,7 @@ func (o *Adam) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *Adam) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *Adam) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces Adam state from sd, leaving group hyperparameters
 // untouched. Every parameter touched by sd must carry the full
@@ -290,11 +290,11 @@ func (o *Adam) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGro
 // optimizer's group/param structure and is written onto the live groups.
 func (o *Adam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]adamState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -346,7 +346,7 @@ func (o *Adam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) er
 // state (adagrad.py state: step, sum).
 func (o *Adagrad) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -361,7 +361,7 @@ func (o *Adagrad) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *Adagrad) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *Adagrad) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces Adagrad state from sd; a param touched by sd must
 // carry both step and sum.
@@ -371,11 +371,11 @@ func (o *Adagrad) LoadStateDict(sd StateDict) error { return o.LoadStateDictWith
 // from ParamGroupsDict output.
 func (o *Adagrad) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]adagradState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -417,7 +417,7 @@ func (o *Adagrad) LoadStateDictWithGroups(sd StateDict, groups []map[string]any)
 // / "<i>.grad_avg" when those branches are enabled (rmsprop.py:118-134).
 func (o *RMSProp) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -438,7 +438,7 @@ func (o *RMSProp) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *RMSProp) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *RMSProp) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces RMSprop state from sd; a param touched by sd must
 // carry step and square_avg (momentum_buffer/grad_avg when in use).
@@ -448,11 +448,11 @@ func (o *RMSProp) LoadStateDict(sd StateDict) error { return o.LoadStateDictWith
 // from ParamGroupsDict output.
 func (o *RMSProp) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]rmspropState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -502,7 +502,7 @@ func (o *RMSProp) LoadStateDictWithGroups(sd StateDict, groups []map[string]any)
 // (adadelta.py:108-120).
 func (o *Adadelta) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -520,7 +520,7 @@ func (o *Adadelta) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *Adadelta) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *Adadelta) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces Adadelta state from sd; a param touched by sd must
 // carry step, square_avg and acc_delta.
@@ -530,11 +530,11 @@ func (o *Adadelta) LoadStateDict(sd StateDict) error { return o.LoadStateDictWit
 // from ParamGroupsDict output.
 func (o *Adadelta) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]adadeltaState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -580,7 +580,7 @@ func (o *Adadelta) LoadStateDictWithGroups(sd StateDict, groups []map[string]any
 // (adamax.py:105-114).
 func (o *Adamax) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -598,7 +598,7 @@ func (o *Adamax) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *Adamax) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *Adamax) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces Adamax state from sd; a param touched by sd must
 // carry step, exp_avg and exp_inf.
@@ -608,11 +608,11 @@ func (o *Adamax) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithG
 // from ParamGroupsDict output.
 func (o *Adamax) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]adamaxState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -659,7 +659,7 @@ func (o *Adamax) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) 
 // scalar state.
 func (o *ASGD) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -701,7 +701,7 @@ func storedFloat64(name string, v any) (float64, error) {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *ASGD) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *ASGD) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces ASGD state from sd; a param touched by sd must
 // carry step, eta, mu and ax.
@@ -711,11 +711,11 @@ func (o *ASGD) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGro
 // from ParamGroupsDict output.
 func (o *ASGD) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]asgdState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -766,7 +766,7 @@ func (o *ASGD) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) er
 // like torch's scalar state.
 func (o *NAdam) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -785,7 +785,7 @@ func (o *NAdam) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *NAdam) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *NAdam) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces NAdam state from sd; a param touched by sd must
 // carry step, mu_product, exp_avg and exp_avg_sq.
@@ -795,11 +795,11 @@ func (o *NAdam) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGr
 // from ParamGroupsDict output.
 func (o *NAdam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]nadamState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	hasMuProduct := make(map[*gotorch.Tensor[float32]]bool, len(ps))
@@ -851,7 +851,7 @@ func (o *NAdam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) e
 // (radam.py:105-125).
 func (o *RAdam) StateDict() StateDict {
 	sd := StateDict{}
-	for i, p := range flatParams(o.Groups) {
+	for i, p := range flatParams(o.groups) {
 		st, ok := o.State[p]
 		if !ok {
 			continue
@@ -869,7 +869,7 @@ func (o *RAdam) StateDict() StateDict {
 
 // ParamGroupsDict serializes the group hyperparameters and layout
 // (optimizer.py:753-802 pack_group).
-func (o *RAdam) ParamGroupsDict() []map[string]any { return packGroups(o.Groups, true) }
+func (o *RAdam) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
 
 // LoadStateDict replaces RAdam state from sd; a param touched by sd must
 // carry step, exp_avg and exp_avg_sq.
@@ -879,11 +879,11 @@ func (o *RAdam) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGr
 // from ParamGroupsDict output.
 func (o *RAdam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
 	if groups != nil {
-		if err := loadGroups(o.Groups, groups); err != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
 			return err
 		}
 	}
-	ps := flatParams(o.Groups)
+	ps := flatParams(o.groups)
 	next := make(map[*gotorch.Tensor[float32]]radamState, len(ps))
 	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
 	for name, v := range sd {
@@ -922,5 +922,186 @@ func (o *RAdam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) e
 		}
 	}
 	o.State = next
+	return nil
+}
+
+// LBFGS state keys mirror torch lbfgs.py:329-336 + :521-528: the whole
+// optimizer state is global and registered on the first param, so LBFGS uses
+// bare names ("<field>") instead of "<param index>.<field>". Counters are
+// 0-dim int64, scalars 0-dim float64, flat vectors [numel] float32, and the
+// L-BFGS memory stacks old_dirs/old_stps into [history, numel] float32 with
+// ro as [history] float64. historySize stays a constructor option like
+// torch's group hyperparameter; StateDict is empty before the first Step
+// (torch only materializes state during step).
+const (
+	lbfgsFuncEvals    = "func_evals"
+	lbfgsNIter        = "n_iter"
+	lbfgsD            = "d"
+	lbfgsT            = "t"
+	lbfgsOldDirs      = "old_dirs"
+	lbfgsOldStps      = "old_stps"
+	lbfgsRo           = "ro"
+	lbfgsHDiag        = "H_diag"
+	lbfgsPrevFlatGrad = "prev_flat_grad"
+	lbfgsPrevLoss     = "prev_loss"
+)
+
+// StateDict serializes the LBFGS global state (lbfgs.py:521-528). All entries
+// appear only after a Step populated the memory.
+func (o *LBFGS) StateDict() StateDict {
+	sd := StateDict{}
+	if o.State.PrevFlatGrad == nil {
+		return sd
+	}
+	sd[lbfgsFuncEvals] = scalarInt64(int64(o.State.FuncEvals))
+	sd[lbfgsNIter] = scalarInt64(int64(o.State.NIter))
+	if o.State.D != nil {
+		sd[lbfgsD] = mustTensor(o.State.D, []int{len(o.State.D)})
+	}
+	if o.State.T != 0 || o.State.NIter > 0 {
+		sd[lbfgsT] = scalarF64(o.State.T)
+	}
+	if n := len(o.State.OldDirs); n > 0 {
+		numel := len(o.State.OldDirs[0])
+		dirs := make([]float32, 0, n*numel)
+		for _, y := range o.State.OldDirs {
+			dirs = append(dirs, y...)
+		}
+		sd[lbfgsOldDirs] = mustTensor(dirs, []int{n, numel})
+		stps := make([]float32, 0, n*numel)
+		for _, s := range o.State.OldStps {
+			stps = append(stps, s...)
+		}
+		sd[lbfgsOldStps] = mustTensor(stps, []int{n, numel})
+		sd[lbfgsRo] = mustTensorF64(o.State.Ro, []int{n})
+	}
+	if o.State.HDiag != 0 {
+		sd[lbfgsHDiag] = scalarF64(o.State.HDiag)
+	}
+	sd[lbfgsPrevFlatGrad] = mustTensor(o.State.PrevFlatGrad, []int{len(o.State.PrevFlatGrad)})
+	sd[lbfgsPrevLoss] = scalarF64(o.State.PrevLoss)
+	return sd
+}
+
+// mustTensorF64 wraps float64 slice data into a tensor (length-bug panic only).
+func mustTensorF64(data []float64, shape []int) *gotorch.Tensor[float64] {
+	t, err := gotorch.New(data, shape...)
+	if err != nil {
+		panic("optim: " + err.Error())
+	}
+	return t
+}
+
+// storedF32Slice type-checks a float32 tensor of any shape and returns a copy.
+func storedF32Slice(name string, v any) ([]float32, error) {
+	t, ok := v.(*gotorch.Tensor[float32])
+	if !ok || t == nil {
+		return nil, fmt.Errorf("optim: state %q has type %T, want *gotorch.Tensor[float32]", name, v)
+	}
+	return t.Clone().Data(), nil
+}
+
+// storedF64Slice type-checks a 1-dim float64 tensor and returns a copy.
+func storedF64Slice(name string, v any) ([]float64, error) {
+	t, ok := v.(*gotorch.Tensor[float64])
+	if !ok || t == nil {
+		return nil, fmt.Errorf("optim: state %q has type %T, want *gotorch.Tensor[float64]", name, v)
+	}
+	if len(t.Shape()) != 1 {
+		return nil, fmt.Errorf("optim: state %q has shape %v, want 1-dim", name, t.Shape())
+	}
+	return t.Clone().Data(), nil
+}
+
+// LoadStateDict replaces the LBFGS global state from sd. Field names are
+// strict; flat vectors must match the total parameter count. prev_flat_grad
+// restores the have-prev-loss flag (both are written together in Step,
+// lbfgs.go Step lines around :423-426 semantics).
+func (o *LBFGS) LoadStateDict(sd StateDict) error {
+	numel := 0
+	for _, p := range o.Params {
+		numel += len(p.Data())
+	}
+	var st lbfgsState
+	for name, v := range sd {
+		switch name {
+		case lbfgsFuncEvals, lbfgsNIter:
+			n, err := storedStep(name, v)
+			if err != nil {
+				return err
+			}
+			if name == lbfgsFuncEvals {
+				st.FuncEvals = n
+			} else {
+				st.NIter = n
+			}
+		case lbfgsT, lbfgsHDiag, lbfgsPrevLoss:
+			f, err := storedFloat64(name, v)
+			if err != nil {
+				return err
+			}
+			switch name {
+			case lbfgsT:
+				st.T = f
+			case lbfgsHDiag:
+				st.HDiag = f
+			case lbfgsPrevLoss:
+				st.PrevLoss = f
+			}
+		case lbfgsD, lbfgsPrevFlatGrad:
+			g, err := storedF32Slice(name, v)
+			if err != nil {
+				return err
+			}
+			if len(g) != numel {
+				return fmt.Errorf("optim: state %q has %d elements, want %d", name, len(g), numel)
+			}
+			if name == lbfgsD {
+				st.D = g
+			} else {
+				st.PrevFlatGrad = g
+			}
+		case lbfgsOldDirs, lbfgsOldStps:
+			g, err := storedF32Slice(name, v)
+			if err != nil {
+				return err
+			}
+			if numel == 0 || len(g)%numel != 0 {
+				return fmt.Errorf("optim: state %q holds %d elements, want a multiple of %d", name, len(g), numel)
+			}
+			n := len(g) / numel
+			rows := make([][]float32, n)
+			for i := range rows {
+				rows[i] = g[i*numel : (i+1)*numel]
+			}
+			if name == lbfgsOldDirs {
+				st.OldDirs = rows
+			} else {
+				st.OldStps = rows
+			}
+		case lbfgsRo:
+			ro, err := storedF64Slice(name, v)
+			if err != nil {
+				return err
+			}
+			st.Ro = ro
+		default:
+			return fmt.Errorf("optim: unknown LBFGS state field %q", name)
+		}
+	}
+	// Cross-checks (strict, like the other optimizers' completeness rules).
+	if len(st.OldDirs) != len(st.OldStps) || len(st.OldDirs) != len(st.Ro) {
+		return fmt.Errorf("optim: incomplete LBFGS memory (old_dirs %d, old_stps %d, ro %d)",
+			len(st.OldDirs), len(st.OldStps), len(st.Ro))
+	}
+	if st.PrevFlatGrad == nil && (st.NIter > 0 || st.FuncEvals > 0) {
+		// counters written without the gradient snapshot cannot happen from
+		// our StateDict output; reject foreign dicts missing it.
+		return fmt.Errorf("optim: incomplete LBFGS state (missing prev_flat_grad)")
+	}
+	if st.PrevFlatGrad != nil {
+		st.havePrevLoss = true
+	}
+	o.State = st
 	return nil
 }
