@@ -16,15 +16,15 @@
 - [ ] `AvgPool1d`
 - [x] `AvgPool2d`
 - [ ] `AvgPool3d`
-- [ x `BCELoss`
+- [x] `BCELoss`
 - [ ] `BCEWithLogitsLoss`
 - [ ] `BatchNorm1d`
 - [x] `BatchNorm2d`
 - [ ] `BatchNorm3d`
 - [ ] `Bilinear`
-- [ xCELU
+- [x] `CELU`
 - [ ] `CTCLoss`
-- [ xChannelShuffle
+- [x] `ChannelShuffle`
 - [ ] `CircularPad1d`
 - [ ] `CircularPad2d`
 - [ ] `CircularPad3d`
@@ -38,8 +38,8 @@
 - [ ] `ConvTranspose1d`
 - [x] `ConvTranspose2d`
 - [ ] `ConvTranspose3d`
-- [ x `CosineEmbeddingLoss`
-- [ xCosineSimilarity
+- [x] `CosineEmbeddingLoss`
+- [x] `CosineSimilarity`
 - [ ] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
 - [x] `Dropout`
@@ -55,25 +55,25 @@
 - [ ] `FractionalMaxPool2d`
 - [ ] `FractionalMaxPool3d`
 - [x] `GELU`
-- [ xGLU
+- [x] `GLU`
 - [x] `GRU`
 - [x] `GRUCell`
-- [ x `GaussianNLLLoss`
+- [x] `GaussianNLLLoss`
 - [ ] `GroupNorm`
-- [ xHardshrink
+- [x] `Hardshrink`
 - [ ] `Hardsigmoid`
 - [ ] `Hardswish`
 - [ ] `Hardtanh`
-- [ x `HingeEmbeddingLoss`
-- [ x `HuberLoss`
+- [x] `HingeEmbeddingLoss`
+- [x] `HuberLoss`
 - [ ] `Identity`
 - [ ] `InstanceNorm1d`
 - [ ] `InstanceNorm2d`
 - [ ] `InstanceNorm3d`
-- [ x `KLDivLoss`
+- [x] `KLDivLoss`
 - [ ] `L1Loss`
-- [ xLPPool1d
-- [ xLPPool2d
+- [x] `LPPool1d`
+- [x] `LPPool2d`
 - [ ] `LPPool3d`
 - [x] `LSTM`
 - [x] `LSTMCell`
@@ -98,31 +98,31 @@
 - [ ] `LogSigmoid`
 - [x] `LogSoftmax`
 - [ ] `MSELoss`
-- [ x `MarginRankingLoss`
+- [x] `MarginRankingLoss`
 - [ ] `MaxPool1d`
 - [x] `MaxPool2d`
 - [ ] `MaxPool3d`
-- [ xMaxUnpool1d
-- [ xMaxUnpool2d
+- [x] `MaxUnpool1d`
+- [x] `MaxUnpool2d`
 - [ ] `MaxUnpool3d`
 - [ ] `Mish`
 - [ ] `Module`
 - [x] `ModuleDict`
 - [x] `ModuleList`
-- [ x `MultiLabelMarginLoss`
-- [ x `MultiLabelSoftMarginLoss`
-- [ x `MultiMarginLoss`
+- [x] `MultiLabelMarginLoss`
+- [x] `MultiLabelSoftMarginLoss`
+- [x] `MultiMarginLoss`
 - [x] `MultiheadAttention`
-- [ x `NLLLoss`
+- [x] `NLLLoss`
 - [ ] `NLLLoss2d`
-- [ xPReLU
-- [ xPairwiseDistance
+- [x] `PReLU`
+- [x] `PairwiseDistance`
 - [x] `ParameterDict`
 - [x] `ParameterList`
-- [ xPixelShuffle
-- [ xPixelUnshuffle
+- [x] `PixelShuffle`
+- [x] `PixelUnshuffle`
 - [ ] `Please`
-- [ x `PoissonNLLLoss`
+- [x] `PoissonNLLLoss`
 - [ ] `RMSNorm`
 - [x] `RNN`
 - [ ] `RNNBase`
@@ -141,25 +141,25 @@
 - [x] `Sequential`
 - [x] `SiLU`
 - [x] `Sigmoid`
-- [ x `SmoothL1Loss`
-- [ x `SoftMarginLoss`
+- [x] `SmoothL1Loss`
+- [x] `SoftMarginLoss`
 - [x] `Softmax`
 - [ ] `Softmax2d`
 - [ ] `Softmin`
 - [ ] `Softplus`
-- [ xSoftshrink
+- [x] `Softshrink`
 - [ ] `Softsign`
 - [ ] `SyncBatchNorm`
 - [x] `Tanh`
 - [ ] `Tanhshrink`
-- [ xThreshold
+- [x] `Threshold`
 - [x] `Transformer`
 - [x] `TransformerDecoder`
 - [x] `TransformerDecoderLayer`
 - [x] `TransformerEncoder`
 - [x] `TransformerEncoderLayer`
-- [ x `TripletMarginLoss`
-- [ x `TripletMarginWithDistanceLoss`
+- [x] `TripletMarginLoss`
+- [x] `TripletMarginWithDistanceLoss`
 - [x] `Unflatten`
 - [ ] `Unfold`
 - [ ] `Upsample`
@@ -268,15 +268,15 @@
 
 ## 优化器（13）
 
-- [ x `optim.ASGD`
-- [ x `optim.Adadelta`
-- [ x `optim.Adagrad`
+- [x] `optim.ASGD`
+- [x] `optim.Adadelta`
+- [x] `optim.Adagrad`
 - [ ] `optim.Adam`
 - [ ] `optim.AdamW`
-- [ x `optim.Adamax`
-- [ x `optim.LBFGS`
-- [ x `optim.NAdam`
-- [ x `optim.RAdam`
+- [x] `optim.Adamax`
+- [x] `optim.LBFGS`
+- [x] `optim.NAdam`
+- [x] `optim.RAdam`
 - [ ] `optim.RMSprop`
 - [ ] `optim.Rprop`
 - [ ] `optim.SGD`
