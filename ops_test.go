@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
