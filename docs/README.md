@@ -12,7 +12,25 @@
 6. [优化器](architecture/05-optim.md)——param_groups/SGD/Adam 公式
 7. [转录映射与路线图](architecture/06-transcription.md)——概念映射总表、P1-P5 阶段
 
-规划中的其他文档：使用教程、op 支持清单、与 PyTorch 数值对照报告。
+规划中的其他文档：与 PyTorch 数值对照报告。
+
+## 当前状态（对照 reference/ 清单，逐项 grep 核实）
+
+- **算子**：ops.md 勾选 **247** 个（全量 2599，见 [reference/ops.md](reference/ops.md)）
+- **优化器**：13 类全齐——SGD/Adam/AdamW/Adadelta/Adagrad/Adamax/ASGD/
+  NAdam/RAdam/RMSProp/Rprop/LBFGS（SparseAdam 不做）
+- **学习率调度器**：5 个——StepLR/ExponentialLR/CosineAnnealingLR/
+  MultiStepLR/LambdaLR
+- **nn 模块**：features.md 勾选 98/163 个 Module 类（含 22 个损失函数，
+  见 [reference/features.md](reference/features.md) 与 [usage.md](usage.md)
+  速查表）；覆盖 Linear/Sequential/Conv(1d/2d/3d/转置)/池化(2d/3d/自适应/
+  LP/分数)/BatchNorm/LayerNorm/RNN 系/Transformer/MHA/Embedding(含
+  EmbeddingBag)/Dropout/容器/初始化
+- **近期新增能力**：3D 卷积与池化（Conv3d/ConvTranspose3d/MaxPool3d/
+  AvgPool3d/自适应 3d/MaxUnpool3d）、变长序列 PackedSequence（pack/pad +
+  RNN/LSTM/GRU 单向打包）、分数池化 FractionalMaxPool2d、局部响应归一化
+  LocalResponseNorm、CTC 损失、PixelShuffle/ChannelShuffle、EmbeddingBag、
+  上采样（nearest/bilinear，align_corners 可选）、反射/复制/常数 3 维填充
 
 ## 对照清单（reference/）
 
@@ -21,6 +39,8 @@
 
 ## 使用
 
-- [快速上手](usage.md)——建张量/算子/autograd/训练循环/保存加载，配套 [examples/](../examples/) 两个可运行程序
+- [快速上手](usage.md)——建张量/算子/autograd/训练循环/保存加载/3D 与
+  高维/分数池化/变长序列，配套 [examples/](../examples/) 三个可运行程序
 - [基准报告](benchmarks.md)——根包/nn 核心算子基准快照（默认 vs GOEXPERIMENT=simd 对照）
+
 

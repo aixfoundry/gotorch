@@ -196,6 +196,69 @@ fresh.LoadStateDict(loaded)                        // 恢复后轨迹逐位一�
 `reduction` 取 `nn.ReduceMean`/`nn.ReduceSum`/`nn.ReduceNone`（KLDivLoss 用
 字符串）。
 
+## 3D 与高维
+
+3D 卷积/池化走 [N,C,D,H,W] 五维张量，几何参数用 [3]int 数组：
+
+```go
+conv, _ := nn.NewConv3d(1, 8, [3]int{3, 3, 3}, [3]int{1, 1, 1},
+	[3]int{1, 1, 1}, [3]int{1, 1, 1}, true) // kernel/stride/pad/dilation
+pool, _ := nn.NewMaxPool3d([3]int{2, 2, 2}, [3]int{2, 2, 2}, 0)
+
+x, _ := gotorch.Randn[float32](2, 1, 8, 8, 8) // [N,C,D,H,W]
+h, _ := conv.Forward(x)  // [2, 8, 8, 8, 8]
+p, _ := pool.Forward(h)  // [2, 8, 4, 4, 4]
+```
+
+同构还有 `nn.NewAvgPool3d`、`nn.NewMaxPool3dWithIndices`、
+`nn.NewMaxUnpool3d` 与自适应版 `nn.NewAdaptiveMaxPool3d` /
+`nn.NewAdaptiveAvgPool3d`（outputSize [3]int）。根包算子侧对应
+`gotorch.MaxPool3d`/`AvgPool3d`/`AdaptiveAvgPool3d` 等函数与同名张量方法。
+
+## 分数池化与 LRN
+
+分数池化的窗口位置由每平面 U[0,1) 随机样本决定（torch `_random_samples`，
+不传则由根 RNG 抽取，`Seed` 可复现）；LRN 是跨通道局部响应归一化：
+
+```go
+fpool, _ := nn.NewFractionalMaxPool2d([2]int{3, 3}, [2]int{4, 4})
+// 可选：固定随机样本 [N,C,2]∈[0,1)，逐位复现
+// fpool.SetRandomSamples(samples)
+
+lrn, _ := nn.NewLocalResponseNorm(5, 1e-4, 0.75, 1) // torch 默认超参
+
+x, _ := gotorch.Randn[float32](1, 4, 16, 16) // [N,C,H,W]
+y, _ := fpool.Forward(x) // [1, 4, 4, 4]
+z, _ := lrn.Forward(y)   // b = a / (k + α/size·Σa²)^β
+```
+
+根包同款算子：`FractionalMaxPool2d(x, kernel, outputSize, randomSamples)`、
+`LocalResponseNorm(x, size, alpha, beta, k)`（均有张量方法形态）。
+
+## 变长序列 PackedSequence
+
+变长 batch 先打包成 time-major 紧凑格式再喂 RNN/LSTM/GRU（单向），省去
+padding 的无效计算；打包前按长度降序稳定排序（`enforceSorted=false` 时）：
+
+```go
+nn.SetSeed(0)
+lstm, _ := nn.NewLSTM(8, 16, 1, true, true, 0, false, 0)
+x, _ := gotorch.Randn[float32](4, 10, 8) // [N, T, in] batch_first
+
+packed, err := nn.PackPaddedSequence(x, []int64{10, 7, 4, 2}, true, false)
+out, hN, _, _ := lstm.Forward(packed, nil, nil) // x 传 *PackedSequence 时
+// out 也是打包格式——重建后再展开：
+packedOut, _ := nn.NewPackedSequence(out, packed.BatchSizes,
+	packed.SortedIndices, packed.UnsortedIndices)
+padded, lengths, _ := nn.PadPackedSequence(packedOut, 0)
+// padded [10,4,16]（totalLength=0 即补到最长），lengths 还原原始顺序 [10 7 4 2]
+```
+
+`PackedSequence` 字段：`Data [ΣTᵢ,*]`、`BatchSizes`（每时间步活跃条数）、
+`SortedIndices`/`UnsortedIndices`（打包排序置换及其逆）。双向 LSTM/GRU +
+packed 报错（torch 支持但本移植止步单向打包管线）；`lengths` 必须 ≥1。
+
+
 ## 完整示例
 
 - [examples/train_mlp](../examples/train_mlp)——三团簇高斯数据，MLP + Adam，

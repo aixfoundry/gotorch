@@ -17,13 +17,13 @@
 - [x] `AvgPool2d`
 - [ xAvgPool3d
 - [x] `BCELoss`
-- [ ] `BCEWithLogitsLoss`
+- [x] `BCEWithLogitsLoss`
 - [ ] `BatchNorm1d`
 - [x] `BatchNorm2d`
 - [ ] `BatchNorm3d`
 - [ ] `Bilinear`
 - [x] `CELU`
-- [ ] `CTCLoss`
+- [x] `CTCLoss`
 - [x] `ChannelShuffle`
 - [ ] `CircularPad1d`
 - [ ] `CircularPad2d`
@@ -40,7 +40,7 @@
 - [ xConvTranspose3d
 - [x] `CosineEmbeddingLoss`
 - [x] `CosineSimilarity`
-- [ ] `CrossEntropyLoss`
+- [x] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
 - [x] `Dropout`
 - [ ] `Dropout1d`
@@ -71,7 +71,7 @@
 - [ ] `InstanceNorm2d`
 - [ ] `InstanceNorm3d`
 - [x] `KLDivLoss`
-- [ ] `L1Loss`
+- [x] `L1Loss`
 - [x] `LPPool1d`
 - [x] `LPPool2d`
 - [ ] `LPPool3d`
@@ -97,7 +97,7 @@
 - [ xLocalResponseNorm
 - [ ] `LogSigmoid`
 - [x] `LogSoftmax`
-- [ ] `MSELoss`
+- [x] `MSELoss`
 - [x] `MarginRankingLoss`
 - [ ] `MaxPool1d`
 - [x] `MaxPool2d`
