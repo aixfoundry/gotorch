@@ -543,7 +543,8 @@ func TestBatch11GradMasks(t *testing.T) {
 		}
 	})
 	t.Run("preluKink", func(t *testing.T) {
-		// x==0 → grad 1, weight grad gets no contribution
+		// x==0 kink：torch 2.12.1 实测 gx = w（0.25）；x<0 处 gx=w 且
+		// weight grad 累加 g·x；x>0 处 gx=1。
 		x := fdLeafT([]float64{0, -1, 1}, 3)
 		w := fdLeafT([]float64{0.25}, 1)
 		y, err := x.PReLU(w)
@@ -555,7 +556,7 @@ func TestBatch11GradMasks(t *testing.T) {
 			t.Fatal(err)
 		}
 		gx := x.Grad().Data()
-		wantX := []float64{1, 0.25, 1}
+		wantX := []float64{0.25, 0.25, 1}
 		for i := range wantX {
 			if math.Abs(gx[i]-wantX[i]) > 1e-12 {
 				t.Fatalf("prelu gx[%d]=%v want %v", i, gx[i], wantX[i])

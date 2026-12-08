@@ -198,19 +198,20 @@ func (t *Threshold) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32
 	return x.Threshold(t.Threshold, t.Value)
 }
 
-// PReLU is max(0,x) + w·min(0,x) with one shared learnable weight
-// (torch num_parameters=1), registered under "weight".
+// PReLU is max(0,x) + w·min(0,x) (torch num_parameters=1 or C), registered
+// under "weight". C > 1 时输入需 [N, C, *] 且按通道应用 a_c；C=1 为共享形。
 type PReLU struct {
 	Module
 	weight *gotorch.Tensor[float32]
 }
 
-// NewPReLU builds the module; numParameters must be 1 (single shared form).
+// NewPReLU builds the module; numParameters must be ≥ 1 (1 = shared form,
+// C = channel form with weight [C], torch/nn/modules/activation.py).
 func NewPReLU(numParameters int) (*PReLU, error) {
-	if numParameters != 1 {
-		return nil, fmt.Errorf("nn: prelu numParameters %d (only the single shared form, 1, is supported)", numParameters)
+	if numParameters < 1 {
+		return nil, fmt.Errorf("nn: prelu numParameters %d (must be ≥ 1)", numParameters)
 	}
-	w, err := gotorch.New([]float32{0.25}, 1) // torch default a=0.25
+	w, err := gotorch.Full[float32](0.25, numParameters) // torch default a=0.25
 	if err != nil {
 		return nil, err
 	}

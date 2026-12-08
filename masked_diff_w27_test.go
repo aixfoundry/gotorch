@@ -1,0 +1,247 @@
+package gotorch
+
+import (
+	"math"
+	"testing"
+)
+
+// W27 批次 FD + torch 钉值（真 PyTorch 2.12.1，wrapper gotorch-py3）：
+// MaskedSelect 可微散射、Entr backward、PReLU 多通道、MaskedFill 广播。
+
+// TestFDMaskedSelect: 同形、广播 mask（[2,1]→[2,3]）、空选择。
+// torch 钉值：x=[1,2,3,4](f64, rg), m=[T,F,T,T], g=[10,20,30] →
+// gx=[10,0,20,30]；广播 m=[[T],[F]] → gx=[[5,6],[0,0]]。
+func TestFDMaskedSelect(t *testing.T) {
+	t.Run("sameShape", func(t *testing.T) {
+		m, _ := New([]bool{true, false, true, true}, 2, 2)
+		runFDAll(t, "maskedSelect", []*Tensor[float64]{fdLeafT([]float64{0.1, -0.7, 0.5, 1.2}, 2, 2)},
+			func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].MaskedSelect(m) })
+		// torch 钉值：seed [10,20,30] → gx [10,0,20,30]。
+		x := fdLeafT([]float64{1, 2, 3, 4}, 2, 2)
+		y, err := x.MaskedSelect(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed, _ := New([]float64{10, 20, 30}, 3)
+		if err := y.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{10, 0, 20, 30}
+		for i, w := range want {
+			if x.Grad().Data()[i] != w {
+				t.Fatalf("masked_select pin gx[%d]=%v want %v (torch 2.12.1)", i, x.Grad().Data()[i], w)
+			}
+		}
+	})
+	t.Run("broadcastMask", func(t *testing.T) {
+		// mask [2,1] 沿 dim1 广播：整行选/不选；FD 逐位验证。
+		m, _ := New([]bool{true, false}, 2, 1)
+		runFDAll(t, "maskedSelectBcast", []*Tensor[float64]{fdLeafT([]float64{0.3, -0.4, 0.8, 0.2, -0.9, 0.6}, 2, 3)},
+			func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].MaskedSelect(m) })
+		// torch 钉值：m=[[T],[F]]，seed [5,6] → gx=[[5,6],[0,0]]。
+		x := fdLeafT([]float64{1, 2, 3, 4}, 2, 2)
+		y, err := x.MaskedSelect(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed, _ := New([]float64{5, 6}, 2)
+		if err := y.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{5, 6, 0, 0}
+		for i, w := range want {
+			if x.Grad().Data()[i] != w {
+				t.Fatalf("masked_select bcast pin gx[%d]=%v want %v (torch 2.12.1)", i, x.Grad().Data()[i], w)
+			}
+		}
+		// dim0 广播 [1,3]（列掩码展开索引同样要正确）。
+		mc, _ := New([]bool{true, false, true}, 1, 3)
+		runFDAll(t, "maskedSelectBcastCols", []*Tensor[float64]{fdLeafT([]float64{0.3, -0.4, 0.8, 0.2, -0.9, 0.6}, 2, 3)},
+			func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].MaskedSelect(mc) })
+	})
+	t.Run("emptySelection", func(t *testing.T) {
+		// 空选择：backward 梯度全 0、形状 [2,2]，无 panic。
+		x := fdLeafT([]float64{1, 2, 3, 4}, 2, 2)
+		fm, _ := New([]bool{false, false, false, false}, 2, 2)
+		y, err := x.MaskedSelect(fm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !equalShapes(y.Shape(), []int{0}) {
+			t.Fatalf("empty select shape %v want [0]", y.Shape())
+		}
+		seed, _ := New([]float64{}, 0)
+		if err := y.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		g := x.Grad()
+		if g == nil || !equalShapes(g.Shape(), []int{2, 2}) {
+			t.Fatalf("empty select grad shape %v want [2,2]", g.Shape())
+		}
+		for i, v := range g.Data() {
+			if v != 0 {
+				t.Fatalf("empty select gx[%d]=%v want 0", i, v)
+			}
+		}
+	})
+}
+
+// TestEntrGradPins: torch entr backward 钉值（f64）：x=[0.5,0.7,1,2.5,e] →
+// gx=−(ln x+1)=[−0.3068528194400547, −0.6433250560612676, −1,
+// −1.916290731874155, −2]；x≤0 梯度 0（gotorch 约定，torch 非正处为 NaN/Inf
+// 无法训练）。FD 覆盖 x>0 区；前向 x<0 = −Inf（torch entr(−0.5) 实测）。
+func TestEntrGradPins(t *testing.T) {
+	pins := []struct {
+		x, gx float64
+	}{
+		{0.5, -0.3068528194400547},
+		{0.7, -0.6433250560612676},
+		{1.0, -1},
+		{2.5, -1.916290731874155},
+		{math.E, -2},
+	}
+	// FD（x>0 区，全正数据避非正梯度 0 位）。
+	xs := make([]float64, len(pins))
+	for i, p := range pins {
+		xs[i] = p.x
+	}
+	runFDAll(t, "entr", []*Tensor[float64]{fdLeafT(xs, len(xs))},
+		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].Entr() })
+	// torch 钉值。
+	x := fdLeafT(xs, len(xs))
+	y, err := x.Entr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ones, _ := Ones[float64](y.Shape()...)
+	if err := y.Backward(ones); err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range pins {
+		if got := x.Grad().Data()[i]; math.Abs(got-p.gx) > 1e-12 {
+			t.Fatalf("entr gx[%d]=%v want %v (torch 2.12.1)", i, got, p.gx)
+		}
+	}
+	// 前向 −Inf 语义 + 非正处梯度 0。
+	xn, _ := New([]float64{0, -0.5, 1.5}, 3)
+	xn.SetRequiresGrad(true)
+	yn, err := xn.Entr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := yn.Data()
+	if d[0] != 0 || !math.IsInf(d[1], -1) || math.Abs(d[2]-(-1.5*math.Log(1.5))) > 1e-12 {
+		t.Fatalf("entr nonpos forward %v want [0, -Inf, -0.6082]", d)
+	}
+	onesN, _ := Ones[float64](yn.Shape()...)
+	if err := yn.Backward(onesN); err != nil {
+		t.Fatal(err)
+	}
+	gn := xn.Grad().Data()
+	for i := range 2 {
+		if gn[i] != 0 {
+			t.Fatalf("entr gx[%d]=%v want 0 (x≤0)", i, gn[i])
+		}
+	}
+	if math.Abs(gn[2]-(-(math.Log(1.5) + 1))) > 1e-12 {
+		t.Fatalf("entr gx[2]=%v want %v", gn[2], -(math.Log(1.5) + 1))
+	}
+}
+
+// TestPReLUChannel: torch nn.functional.prelu 多通道钉值（f64）：
+// x=[[-1,0.5,-2],[3,-0.4,0]], w=[-0.5,0.8,1.5], seed ones →
+// gx=[[-0.5,1,1.5],[1,0.8,1.5]], gw=[-1,-0.4,-2]（torch 2.12.1 实测）。
+// FD 双叶（x 与 weight 各通道）。
+func TestPReLUChannel(t *testing.T) {
+	t.Run("forwardAndPins", func(t *testing.T) {
+		x := fdLeafT([]float64{-1, 0.5, -2, 3, -0.4, 0}, 2, 3)
+		w := fdLeafT([]float64{-0.5, 0.8, 1.5}, 3)
+		y, err := x.PReLU(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantY := []float64{0.5, 0.5, -3, 3, -0.32, 0}
+		for i, wv := range wantY {
+			if math.Abs(y.Data()[i]-wv) > 1e-12 {
+				t.Fatalf("prelu out[%d]=%v want %v (torch 2.12.1)", i, y.Data()[i], wv)
+			}
+		}
+		ones, _ := Ones[float64](y.Shape()...)
+		if err := y.Backward(ones); err != nil {
+			t.Fatal(err)
+		}
+		wantGX := []float64{-0.5, 1, 1.5, 1, 0.8, 1.5}
+		for i, wv := range wantGX {
+			if math.Abs(x.Grad().Data()[i]-wv) > 1e-12 {
+				t.Fatalf("prelu gx[%d]=%v want %v (torch 2.12.1)", i, x.Grad().Data()[i], wv)
+			}
+		}
+		wantGW := []float64{-1, -0.4, -2}
+		for i, wv := range wantGW {
+			if math.Abs(w.Grad().Data()[i]-wv) > 1e-12 {
+				t.Fatalf("prelu gw[%d]=%v want %v (torch 2.12.1)", i, w.Grad().Data()[i], wv)
+			}
+		}
+	})
+	t.Run("fdDoubleLeaf", func(t *testing.T) {
+		x := fdLeafT([]float64{-1.2, 0.4, -0.3, 0.8, -1.5, 0.2}, 2, 3)
+		w := fdLeafT([]float64{0.35, -0.6, 1.1}, 3)
+		runFDAll(t, "preluChannel", []*Tensor[float64]{x, w},
+			func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].PReLU(ls[1]) })
+	})
+	t.Run("rank4NCHW", func(t *testing.T) {
+		// torch 钉值（f64）：x=[1,[[-1]],[[2]]] w=[-2,0.3] → out [[2],[2]]，
+		// gx=[-2,1]，gw=[-1,0]。
+		x := fdLeafT([]float64{-1, 2}, 1, 2, 1, 1)
+		w := fdLeafT([]float64{-2, 0.3}, 2)
+		y, err := x.PReLU(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ones4, _ := Ones[float64](y.Shape()...)
+		if err := y.Backward(ones4); err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(x.Grad().Data()[0]-(-2)) > 1e-12 || math.Abs(x.Grad().Data()[1]-1) > 1e-12 {
+			t.Fatalf("prelu rank4 gx %v want [-2 1]", x.Grad().Data())
+		}
+		if w.Grad().Data()[0] != -1 || w.Grad().Data()[1] != 0 {
+			t.Fatalf("prelu rank4 gw %v want [-1 0]", w.Grad().Data())
+		}
+	})
+	t.Run("shapeMismatch", func(t *testing.T) {
+		// torch: "Mismatch of parameter numbers and input channel size.
+		// Found parameter numbers = 2 and channel size = 3."
+		x := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+		w := f64T(t, []float64{1, 2}, 2)
+		if _, err := x.PReLU(w); err == nil {
+			t.Fatal("prelu channel mismatch must error")
+		}
+		// rank-1 输入配 C>1 同样报错（torch 同）。
+		x1 := f64T(t, []float64{1, 2, 3}, 3)
+		if _, err := x1.PReLU(w); err == nil {
+			t.Fatal("prelu rank-1 with C>1 must error")
+		}
+	})
+}
+
+// TestFDMaskedFillBcastExtra: 广播 mask 下梯度只回传到 x 的未被覆盖格
+// （已有实现复查，dim1 广播 [1,3] 用例补齐；dim0 版本在 special_test.go）。
+func TestFDMaskedFillBcastExtra(t *testing.T) {
+	mask, _ := New([]bool{true, false, false}, 1, 3)
+	runFDAll(t, "maskedFillBcastCols", []*Tensor[float64]{fdLeafT([]float64{0.1, 0.9, 0.3, 0.4, 0.2, 0.8}, 2, 3)},
+		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].MaskedFill(mask, 5) })
+}
+
+// equalShapes compares two shape slices (test helper for this file).
+func equalShapes(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

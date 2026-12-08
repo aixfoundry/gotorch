@@ -40,18 +40,29 @@ func TestMaskedSelectHand(t *testing.T) {
 	}
 }
 
-// TestMaskedSelectNoGrad: 输出不带 grad_fn（变长输出不支持反向，torch
-// masked_select 同为 no-grad 语义；要梯度用 Where+Sum）。
+// TestMaskedSelectNoGrad: GradMode 关闭时 output 不带 grad_fn（零图开销
+// 兼容路径）；requiresGrad 开启时正常建图（torch masked_select 同样可微）。
 func TestMaskedSelectNoGrad(t *testing.T) {
 	x, _ := New([]float64{1, 2}, 2)
 	x.SetRequiresGrad(true)
 	m, _ := New([]bool{true, true}, 2)
-	out, err := x.MaskedSelect(m)
+	out, err := NoGradErr(func() (*Tensor[float64], error) { return x.MaskedSelect(m) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.impl.gradFn != nil {
-		t.Fatalf("masked_select built a graph node %v", out.impl.gradFn.Name)
+		t.Fatalf("masked_select built a graph node %v under NoGrad", out.impl.gradFn.Name)
+	}
+	// 有图路径前向值不变。
+	out2, err := x.MaskedSelect(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out2.impl.gradFn == nil {
+		t.Fatal("masked_select missing grad_fn with grad enabled")
+	}
+	if !slices.Equal(out2.Data(), out.Data()) {
+		t.Fatalf("masked_select grad-path data %v vs no-grad %v", out2.Data(), out.Data())
 	}
 }
 

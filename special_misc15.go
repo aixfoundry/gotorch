@@ -38,8 +38,10 @@ func zetaKernel(x, q float64) float64 {
 }
 
 // Zeta returns the Hurwitz zeta ζ(t, q) elementwise (aten::special_zeta,
-// torch.special.zeta), q shared as a tensor. Forward-only: ATen 没有现成
-// backward（解析式含 −x·ζ(x+1,q)，留给后续批次）。x ∈ (1,∞)、q > 0，
+// torch.special.zeta), q shared as a tensor. Forward-only：torch 2.12.1
+// 实测 backward 报 "the derivative for 'zeta' is not implemented"——解析式
+// ∂/∂x = −x·ζ(x+1,q) 对 x 的收敛方向有定义但 torch 自己未实现，gotorch
+// 保持前向-only（zeroGradOf），不臆造反向。x ∈ (1,∞)、q > 0，
 // 出域报 torch 风格错误；x→1⁺ 本来发散。
 func (t *Tensor[T]) Zeta(q *Tensor[T]) (*Tensor[T], error) {
 	if !slices.Equal(t.impl.sizes, q.impl.sizes) {
@@ -68,22 +70,41 @@ func (t *Tensor[T]) Zeta(q *Tensor[T]) (*Tensor[T], error) {
 func Zeta[T DType](t, q *Tensor[T]) (*Tensor[T], error) { return t.Zeta(q) }
 
 // Entr returns −x·ln(x) elementwise (aten::special_entr,
-// torch.special.entr): x > 0 正常，x = 0 → 0，x < 0/NaN → NaN，+Inf → +Inf，
-// 全部由 math 自然得出（ln 负数 = NaN）。Forward-only（ATen 无 entr
-// backward，导数 −ln(x)−1 域受限）。
+// torch.special.entr): x > 0 正常，x = 0 → 0，x < 0 → −Inf（torch 2.12.1
+// 实测 entr(−0.5)=−inf；x=+Inf → −Inf 由 −x·ln x 自然得出），NaN → NaN。
+// 可微：backward = −(ln x + 1)（derivatives.yaml entr），x ≤ 0 处梯度 0
+// （torch 在非正处的 autograd 产出 NaN/Inf，无法参与训练；gotorch 选
+// 确定的 0，FD 验证只覆盖 x > 0 区）。
 func (t *Tensor[T]) Entr() (*Tensor[T], error) {
 	return record("Entr", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {
 				return floatKernel(v, func(x float64) float64 {
-					if x == 0 {
+					switch {
+					case x == 0:
 						return 0
+					case x < 0:
+						return math.Inf(-1) // torch entr 负域语义，−x·ln x 在此处为 NaN
 					}
 					return -x * math.Log(x)
 				})
 			})
 		},
-		zeroGradOf[T])
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					if x <= 0 || math.IsNaN(x) {
+						return 0
+					}
+					return -(math.Log(x) + 1)
+				})
+			})
+			if err != nil {
+				return nil, err
+			}
+			gm, err := binaryOp(nil, g, ga, arith[T]().mul)
+			return []*Tensor[T]{gm}, err
+		})
 }
 
 // Entr is the function form of (*Tensor[T]).Entr.
