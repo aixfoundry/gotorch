@@ -101,22 +101,49 @@ func bilinearTable(in, out int) (i0, i1 []int, w0, w1 []float64) {
 	return i0, i1, w0, w1
 }
 
+// cornerTable precomputes the upsampling weight tables for one dim with
+// alignCorners=true: src = dst·(in−1)/(out−1) (exact corner identity: the
+// first and last output positions read the first and last input positions;
+// out=1 maps to src 0). Weights on floor(src) and floor(src)+1.
+func cornerTable(in, out int) (i0, i1 []int, w0, w1 []float64) {
+	scale := 0.0
+	if out > 1 {
+		scale = float64(in-1) / float64(out-1)
+	}
+	i0 = make([]int, out)
+	i1 = make([]int, out)
+	w0 = make([]float64, out)
+	w1 = make([]float64, out)
+	for d := range out {
+		s := float64(d) * scale
+		f := int(s)
+		i0[d] = f
+		i1[d] = min(f+1, in-1)
+		w0[d] = 1 - (s - float64(f))
+		w1[d] = s - float64(f)
+	}
+	return i0, i1, w0, w1
+}
+
 // UpsampleBilinear2d resizes the last two dims of [N,C,H,W] to (oH,oW) by
-// bilinear interpolation with alignCorners=false semantics
-// (aten::upsample_bilinear2d). The per-dim weight tables are computed once
+// bilinear interpolation (aten::upsample_bilinear2d). alignCorners=false
+// uses the half-pixel mapping src=(dst+0.5)·in/out−0.5 clamped to [0,in−1];
+// alignCorners=true uses src=dst·(in−1)/(out−1) so the input corners appear
+// exactly at the output corners. The per-dim weight tables are computed once
 // and shared by forward and backward; backward scatter-adds with the same
 // four-point weights.
 func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*Tensor[T], error) {
-	if alignCorners {
-		return nil, fmt.Errorf("%w: upsample_bilinear2d alignCorners not supported (false only)", ErrDimInvalid)
-	}
 	if err := checkUpsampleShape(x, oH, oW); err != nil {
 		return nil, err
 	}
+	table := bilinearTable
+	if alignCorners {
+		table = cornerTable
+	}
 	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
 	src := append([]int(nil), x.impl.sizes...)
-	h0, h1, hw0, hw1 := bilinearTable(h, oH)
-	w0, w1, ww0, ww1 := bilinearTable(w, oW)
+	h0, h1, hw0, hw1 := table(h, oH)
+	w0, w1, ww0, ww1 := table(w, oW)
 	return record("UpsampleBilinear2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, n*c*oH*oW)
