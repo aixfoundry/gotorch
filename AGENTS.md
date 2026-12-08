@@ -12,6 +12,7 @@
 
 - 遵循 Effective Go、Go Code Review Comments；提交前 `gofmt -l .` 必须为空。
 - 文件名全小写，单词用下划线：`tensor.go`、`linear.go`、`matmul_amd64.go`。
+- **禁止批次/序号/日期后缀**（`_batch11`、`_w27`、`_extra`、`_v2` 等）——文件名=领域名；新算子并入既有领域文件，无对应领域才以领域名新建；交付前 `ls *.go` 自查。
 - 导出标识符用 PascalCase 并附 doc comment；非导出用 camelCase。
 - 缩写词保持一致大小写：`URL`、`ID`、`API`（不是 `Url`/`Id`）。
 - 单方法接口用 `-er` 后缀（如 `Optimizer` 例外按语义命名）。
