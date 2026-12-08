@@ -52,7 +52,7 @@ func TestLRSchedulerSequences(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// reset the shared optimizer's group LR for the next scheduler
-			o.Groups[0].LR = 0.1
+			o.groups[0].LR = 0.1
 			for e, want := range tc.want {
 				tc.s.Step()
 				if got := tc.s.LR(); math.Abs(got-want) > 1e-12 {
@@ -94,14 +94,14 @@ func TestSchedulerSGDEndToEnd(t *testing.T) {
 	setGrad(t, p, []float32{1})
 	o.Step(nil)
 	s.Step()
-	if got := o.Groups[0].LR; got != 0.1 {
+	if got := o.groups[0].LR; got != 0.1 {
 		t.Fatalf("epoch 1 lr = %v, want 0.1", got)
 	}
 	// epoch 2: still lr 0.1 → p = 0.9 − 0.1 = 0.8; the ×0.5 lands for epoch 3.
 	setGrad(t, p, []float32{1})
 	o.Step(nil)
 	s.Step()
-	if got := o.Groups[0].LR; got != 0.05 {
+	if got := o.groups[0].LR; got != 0.05 {
 		t.Fatalf("epoch 2 lr (after decay) = %v, want 0.05", got)
 	}
 	checkData(t, p, []float32{0.8}, 1e-6)

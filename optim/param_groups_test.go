@@ -46,14 +46,14 @@ func TestParamGroupsRoundTrip(t *testing.T) {
 	if err := dst.LoadStateDictWithGroups(loaded, groups); err != nil {
 		t.Fatalf("LoadStateDictWithGroups: %v", err)
 	}
-	g0, g1 := &dst.Groups[0], &dst.Groups[1]
+	g0, g1 := &dst.groups[0], &dst.groups[1]
 	if g0.LR != 0.1 || g1.LR != 0.02 {
 		t.Fatalf("lrs %v %v want 0.1 0.02", g0.LR, g1.LR)
 	}
 	if g0.Momentum != 0.9 || g0.Dampening != 0 || g0.WeightDecay != 1e-4 {
 		t.Fatalf("group0 %v", *g0)
 	}
-	if g1.Momentum != 0.8 || g1.Dampening != 0.1 || g1.Dampening != src.Groups[1].Dampening {
+	if g1.Momentum != 0.8 || g1.Dampening != 0.1 || g1.Dampening != src.groups[1].Dampening {
 		t.Fatalf("group1 %v", *g1)
 	}
 	if !sameF32(src.State[p0].MomentumBuffer.Data(), dst.State[q0].MomentumBuffer.Data()) {
@@ -94,11 +94,11 @@ func TestParamGroupsAdamRoundTrip(t *testing.T) {
 		Group([]*gotorch.Tensor[float32]{newParam(t, []float32{1})}),
 		Group([]*gotorch.Tensor[float32]{newParam(t, []float32{2})}),
 	})
-	q0, q1 := dst.Groups[0].Params[0], dst.Groups[1].Params[0]
+	q0, q1 := dst.groups[0].Params[0], dst.groups[1].Params[0]
 	if err := dst.LoadStateDictWithGroups(loaded, groups); err != nil {
 		t.Fatalf("LoadStateDictWithGroups: %v", err)
 	}
-	g0, g1 := &dst.Groups[0], &dst.Groups[1]
+	g0, g1 := &dst.groups[0], &dst.groups[1]
 	if g0.LR != 0.07 || g0.Betas != [2]float64{0.8, 0.9} || g0.Eps != 1e-6 || g0.Amsgrad {
 		t.Fatalf("adam group0 %v", *g0)
 	}
@@ -127,7 +127,7 @@ func TestParamGroupsAfterScheduler(t *testing.T) {
 	for range 3 {
 		s.Step()
 	}
-	if got := o.Groups[0].LR; got != 0.0125 {
+	if got := o.groups[0].LR; got != 0.0125 {
 		t.Fatalf("lr after 3 steps %v, want 0.0125", got)
 	}
 	groups := o.ParamGroupsDict()
@@ -140,8 +140,8 @@ func TestParamGroupsAfterScheduler(t *testing.T) {
 	if err := dst.LoadStateDictWithGroups(StateDict{}, groups); err != nil {
 		t.Fatalf("LoadStateDictWithGroups: %v", err)
 	}
-	if dst.Groups[0].LR != 0.0125 {
-		t.Fatalf("restored lr %v, want 0.0125", dst.Groups[0].LR)
+	if dst.groups[0].LR != 0.0125 {
+		t.Fatalf("restored lr %v, want 0.0125", dst.groups[0].LR)
 	}
 }
 
@@ -166,7 +166,7 @@ func TestParamGroupsMismatchErrors(t *testing.T) {
 		t.Fatal("param count mismatch must error")
 	}
 	// failed group load leaves LR untouched
-	if bigger.Groups[0].LR != 0.1 && bigger.Groups[0].LR == sgdDefaults().LR {
-		t.Fatalf("failed load mutated group LR: %v", bigger.Groups[0].LR)
+	if bigger.groups[0].LR != 0.1 && bigger.groups[0].LR == sgdDefaults().LR {
+		t.Fatalf("failed load mutated group LR: %v", bigger.groups[0].LR)
 	}
 }

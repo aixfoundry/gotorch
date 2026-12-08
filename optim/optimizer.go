@@ -6,6 +6,29 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
+// Optimizer is the uniform surface over the ten group-based optimizers
+// (optimizer.py Optimizer: step/zero_grad/state_dict/load_state_dict, plus a
+// Groups accessor for schedulers and introspection). LBFGS deliberately does
+// not implement it: its Step requires a closure (lbfgs.py:348-355 — closure
+// is a positional, mandatory argument; lbfgs.go panics on nil), so the
+// interface's "closure may be nil, loss 0" convention (sgd.py:116-119,
+// adam.py:216-228) does not hold for it. Drive LBFGS through its concrete
+// type.
+type Optimizer interface {
+	// Step performs one update and returns the closure's loss, or 0 when
+	// closure is nil.
+	Step(closure func() float64) float64
+	// ZeroGrad resets every optimized param's grad to nil.
+	ZeroGrad()
+	// Groups exposes the live parameter groups (schedulers write LR here).
+	Groups() []ParamGroup
+	// StateDict serializes the optimizer state (tensor entries only).
+	StateDict() StateDict
+	// LoadStateDict replaces state from sd, strictly validating names,
+	// types and shapes.
+	LoadStateDict(StateDict) error
+}
+
 // ParamGroup is one optimizer parameter group (optimizer.py add_param_group).
 // Hyperparameters the caller leaves unset inherit the optimizer defaults, as in
 // Python's dict.setdefault (optimizer.py:1242-1248). The set mask records which
@@ -274,3 +297,18 @@ func checkRate(what string, v float64) {
 		panic(fmt.Sprintf("optim: invalid %s: %v", what, v))
 	}
 }
+
+// Interface conformance for the ten group-based optimizers. LBFGS is
+// intentionally absent — see the Optimizer doc comment.
+var (
+	_ Optimizer = (*SGD)(nil)
+	_ Optimizer = (*Adam)(nil)
+	_ Optimizer = (*AdamW)(nil)
+	_ Optimizer = (*Adagrad)(nil)
+	_ Optimizer = (*RMSProp)(nil)
+	_ Optimizer = (*Adadelta)(nil)
+	_ Optimizer = (*Adamax)(nil)
+	_ Optimizer = (*ASGD)(nil)
+	_ Optimizer = (*NAdam)(nil)
+	_ Optimizer = (*RAdam)(nil)
+)
