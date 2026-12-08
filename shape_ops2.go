@@ -1,0 +1,541 @@
+package gotorch
+
+import (
+	"fmt"
+)
+
+// Batch-33 shape/combine/index family. 形状类算子直接组合既有可微基元
+//（Expand/Reshape/Permute/Narrow/Cat），梯度经其 backward 免费获得；
+// Take/MaskedScatter 按 aten 语义自带 record backward。索引生成器
+//（TriuIndices/TrilIndices）与无 record 构造器（Vander）按 torch 标注可微性。
+
+// BroadcastTo broadcasts t to sizes, right-aligned; -1 keeps the dim
+// (aten::broadcast_to, expand 的显式形). 梯度经既有 Expand backward
+// sum-to-shape 免费获得。
+func (t *Tensor[T]) BroadcastTo(sizes ...int) (*Tensor[T], error) {
+	return t.Expand(sizes...)
+}
+
+// BroadcastTo is the function form of (*Tensor[T]).BroadcastTo.
+func BroadcastTo[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) {
+	return t.BroadcastTo(sizes...)
+}
+
+// ExpandAs broadcasts t to other's shape (aten::expand_as = Expand(other)).
+func (t *Tensor[T]) ExpandAs(other *Tensor[T]) (*Tensor[T], error) {
+	return t.Expand(other.impl.sizes...)
+}
+
+// ExpandAs is the function form of (*Tensor[T]).ExpandAs.
+func ExpandAs[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.ExpandAs(other) }
+
+// ViewAs views t with other's shape (aten::view_as; t 必须连续).
+func (t *Tensor[T]) ViewAs(other *Tensor[T]) (*Tensor[T], error) {
+	return t.View(other.impl.sizes...)
+}
+
+// ViewAs is the function form of (*Tensor[T]).ViewAs.
+func ViewAs[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.ViewAs(other) }
+
+// ReshapeAs reshapes t to other's shape (aten::reshape_as).
+func (t *Tensor[T]) ReshapeAs(other *Tensor[T]) (*Tensor[T], error) {
+	return t.Reshape(other.impl.sizes...)
+}
+
+// ReshapeAs is the function form of (*Tensor[T]).ReshapeAs.
+func ReshapeAs[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.ReshapeAs(other) }
+
+// Movedim moves the dim at source to destination, other dims keep order
+// (aten::movedim). Backward 是逆 move（Permute 的逆变换）。
+func (t *Tensor[T]) Movedim(source, destination int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	s, d := normDim(source, n), normDim(destination, n)
+	if s < 0 || d < 0 {
+		return nil, fmt.Errorf("%w: movedim source %d dest %d of rank %d", ErrDimInvalid, source, destination, n)
+	}
+	perm := make([]int, 0, n)
+	for i := range n {
+		if i != s {
+			perm = append(perm, i)
+		}
+	}
+	perm = append(perm[:d], append([]int{s}, perm[d:]...)...)
+	return t.Permute(perm...)
+}
+
+// Movedim is the function form of (*Tensor[T]).Movedim.
+func Movedim[T DType](t *Tensor[T], source, destination int) (*Tensor[T], error) {
+	return t.Movedim(source, destination)
+}
+
+// MoveAxis is the torch.moveaxis alias of Movedim.
+func (t *Tensor[T]) MoveAxis(source, destination int) (*Tensor[T], error) {
+	return t.Movedim(source, destination)
+}
+
+// MoveAxis is the function form of (*Tensor[T]).MoveAxis.
+func MoveAxis[T DType](t *Tensor[T], source, destination int) (*Tensor[T], error) {
+	return t.MoveAxis(source, destination)
+}
+
+// Swapdims swaps two dims (aten::swapdims), alias of Transpose.
+func (t *Tensor[T]) Swapdims(dim0, dim1 int) (*Tensor[T], error) {
+	return t.Transpose(dim0, dim1)
+}
+
+// Swapdims is the function form of (*Tensor[T]).Swapdims.
+func Swapdims[T DType](t *Tensor[T], dim0, dim1 int) (*Tensor[T], error) {
+	return t.Swapdims(dim0, dim1)
+}
+
+// Swapaxes swaps two dims (aten::swapaxes), alias of Transpose.
+func (t *Tensor[T]) Swapaxes(dim0, dim1 int) (*Tensor[T], error) {
+	return t.Transpose(dim0, dim1)
+}
+
+// Swapaxes is the function form of (*Tensor[T]).Swapaxes.
+func Swapaxes[T DType](t *Tensor[T], dim0, dim1 int) (*Tensor[T], error) {
+	return t.Swapaxes(dim0, dim1)
+}
+
+// Unbind removes dim, returning a slice of views (aten::unbind): 分片后去掉
+// size-1 维（torch 输出 rank-1），backward 经 Squeeze/Narrow 链免费。
+func (t *Tensor[T]) Unbind(dim int) ([]*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: unbind dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	parts, err := t.TensorSplit(t.impl.sizes[d], d)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Tensor[T], len(parts))
+	for i, p := range parts {
+		sq, err := p.Squeeze(d)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = sq
+	}
+	return out, nil
+}
+
+// Unbind is the function form of (*Tensor[T]).Unbind.
+func Unbind[T DType](t *Tensor[T], dim int) ([]*Tensor[T], error) { return t.Unbind(dim) }
+
+// DStack stacks depth-wise (aten::dstack)：各输入尾部补 1 维（0-D→[1,1,1]、
+// 1-D→[1,N,1]、2-D→[R,C,1]）后沿 dim 2 cat（torch 2.12.1 探针确认）。梯度经
+// Reshape/Cat backward 免费。
+func DStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: dstack of empty tensor list", ErrShapeMismatch)
+	}
+	prom := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		sizes := append(append([]int(nil), t.impl.sizes...), 1)
+		if len(sizes) < 3 {
+			sizes = append([]int{1}, sizes...)
+		}
+		r, err := t.Reshape(sizes...)
+		if err != nil {
+			return nil, err
+		}
+		prom[i] = r
+	}
+	return Cat(prom, 2)
+}
+
+// DStack is the method form of DStack.
+func (t *Tensor[T]) DStack(tensors []*Tensor[T]) (*Tensor[T], error) { return DStack(tensors) }
+
+// HStack stacks horizontally (aten::hstack): 全 1-D 沿 dim 0 cat；否则 1-D 提升
+// 为 [1,N] 后沿 dim 1 cat。
+func HStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: hstack of empty tensor list", ErrShapeMismatch)
+	}
+	all1D := true
+	for _, t := range tensors {
+		if len(t.impl.sizes) != 1 {
+			all1D = false
+		}
+	}
+	if all1D {
+		return Cat(tensors, 0)
+	}
+	prom := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		if len(t.impl.sizes) == 1 {
+			r, err := t.Reshape(1, t.impl.numel)
+			if err != nil {
+				return nil, err
+			}
+			prom[i] = r
+		} else {
+			prom[i] = t
+		}
+	}
+	return Cat(prom, 1)
+}
+
+// HStack is the method form of HStack.
+func (t *Tensor[T]) HStack(tensors []*Tensor[T]) (*Tensor[T], error) { return HStack(tensors) }
+
+// VStack stacks vertically (aten::vstack): 0-D→[1]、1-D→[1,N] 后沿 dim 0 cat。
+func VStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: vstack of empty tensor list", ErrShapeMismatch)
+	}
+	prom := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		switch len(t.impl.sizes) {
+		case 0:
+			r, err := t.Reshape(1, 1)
+			if err != nil {
+				return nil, err
+			}
+			prom[i] = r
+		case 1:
+			r, err := t.Reshape(1, t.impl.numel)
+			if err != nil {
+				return nil, err
+			}
+			prom[i] = r
+		default:
+			prom[i] = t
+		}
+	}
+	return Cat(prom, 0)
+}
+
+// VStack is the method form of VStack.
+func (t *Tensor[T]) VStack(tensors []*Tensor[T]) (*Tensor[T], error) { return VStack(tensors) }
+
+// RowStack is the torch.row_stack alias of VStack (aten::row_stack).
+func RowStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) { return VStack(tensors) }
+
+// RowStack is the method form of RowStack.
+func (t *Tensor[T]) RowStack(tensors []*Tensor[T]) (*Tensor[T], error) { return RowStack(tensors) }
+
+// ColumnStack stacks 1-D tensors as columns (aten::column_stack): 1-D→[N,1]，
+// 其余原样，沿 dim 1 cat。
+func ColumnStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: column_stack of empty tensor list", ErrShapeMismatch)
+	}
+	prom := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		if len(t.impl.sizes) == 1 {
+			r, err := t.Reshape(t.impl.numel, 1)
+			if err != nil {
+				return nil, err
+			}
+			prom[i] = r
+		} else if len(t.impl.sizes) == 0 {
+			r, err := t.Reshape(1, 1)
+			if err != nil {
+				return nil, err
+			}
+			prom[i] = r
+		} else {
+			prom[i] = t
+		}
+	}
+	return Cat(prom, 1)
+}
+
+// ColumnStack is the method form of ColumnStack.
+func (t *Tensor[T]) ColumnStack(tensors []*Tensor[T]) (*Tensor[T], error) {
+	return ColumnStack(tensors)
+}
+
+// Diagflat flattens t and places it on the diagonal of a square matrix at the
+// given offset (aten::diagflat). 可微：经 1-D Diag 的 backward 免费获得。
+func (t *Tensor[T]) Diagflat(diagonal int) (*Tensor[T], error) {
+	flat, err := t.Reshape(t.impl.numel)
+	if err != nil {
+		return nil, err
+	}
+	return flat.Diag(diagonal)
+}
+
+// Diagflat is the function form of (*Tensor[T]).Diagflat.
+func Diagflat[T DType](t *Tensor[T], diagonal int) (*Tensor[T], error) { return t.Diagflat(diagonal) }
+
+// TriuIndices returns the upper-triangle indices of a rows×cols matrix at
+// offset in a [2, N] int64 tensor, rows before cols (aten::triu_indices).
+// Index bookkeeping: no gradient.
+func TriuIndices(rows, cols, offset int) (*Tensor[int64], error) {
+	if rows < 0 || cols < 0 {
+		return nil, fmt.Errorf("%w: triu_indices rows %d cols %d", ErrShapeMismatch, rows, cols)
+	}
+	rowOff, colOff := 0, 0
+	if offset >= 0 {
+		colOff = offset
+	} else {
+		rowOff = -offset
+	}
+	var ri, ci []int64
+	for i := range rows {
+		lo := max(i-(rowOff-colOff), 0)
+		for j := lo; j < cols; j++ {
+			ri = append(ri, int64(i))
+			ci = append(ci, int64(j))
+		}
+	}
+	return indexPairTensor(ri, ci)
+}
+
+// TrilIndices returns the lower-triangle indices in a [2, N] int64 tensor,
+// same layout as TriuIndices (aten::tril_indices). No gradient.
+func TrilIndices(rows, cols, offset int) (*Tensor[int64], error) {
+	if rows < 0 || cols < 0 {
+		return nil, fmt.Errorf("%w: tril_indices rows %d cols %d", ErrShapeMismatch, rows, cols)
+	}
+	var ri, ci []int64
+	for i := range rows {
+		hi := min(i+1+offset, cols)
+		for j := range hi {
+			ri = append(ri, int64(i))
+			ci = append(ci, int64(j))
+		}
+	}
+	return indexPairTensor(ri, ci)
+}
+
+// indexPairTensor wraps (rowIdx, colIdx) lists as a [2, N] int64 tensor.
+func indexPairTensor(ri, ci []int64) (*Tensor[int64], error) {
+	data := make([]int64, 0, 2*len(ri))
+	data = append(data, ri...)
+	data = append(data, ci...)
+	return tensorFrom(data, []int{2, len(ri)})
+}
+
+// Vander builds the Vandermonde matrix (aten::vander): column j holds
+// x^(N-1-j), N<0 defaults N to len(x) (torch 常用默认). N=0 → [n,0]。
+// 幂用连乘避免 pow 精度损失；torch 2.12.1 vander autograd 自身断链
+// （inplace buffer），故无 record backward（torch 同不可微）。
+func Vander[T Float](x *Tensor[T], N int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 1 {
+		return nil, fmt.Errorf("%w: vander expects 1-D input, rank %d", ErrShapeMismatch, len(x.impl.sizes))
+	}
+	n := x.impl.numel
+	if N < 0 {
+		N = n
+	}
+	if N == 0 {
+		return tensorFrom([]T(nil), []int{n, 0})
+	}
+	data := make([]T, n*N)
+	for i := range n {
+		p := oneTyped[T]()
+		// torch 列序：第 j 列 = x^(N-1-j)（幂从高到低），连乘方向反着走。
+		for j := N - 1; j >= 0; j-- {
+			data[i*N+j] = p
+			p = arith[T]().mul(p, flatValue(x, i))
+		}
+	}
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	// setSizesAndStrides 不会失败：sizes 合法。
+	_ = res.impl.setSizesAndStrides([]int{n, N}, nil)
+	return res, nil
+}
+
+// Take gathers elements of x at flat (row-major logical) positions named by
+// index, output shaped like index (aten::take). 重复索引 backward scatter-add
+// 累加（derivatives.yaml take: self: scatter_add 摊平语义）。
+func (x *Tensor[T]) Take(index *Tensor[int64]) (*Tensor[T], error) {
+	n := x.impl.numel
+	iv := indexInts(index)
+	for _, v := range iv {
+		if v < 0 || int(v) >= n {
+			return nil, fmt.Errorf("%w: take index %d out of range %d", ErrDimInvalid, v, n)
+		}
+	}
+	idxSizes := append([]int(nil), index.impl.sizes...)
+	return record("Take", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			data := make([]T, len(iv))
+			for k, v := range iv {
+				data[k] = flatValue(x, int(v))
+			}
+			return tensorFrom(data, idxSizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gc := g.contiguousInto()
+			out := &Tensor[T]{impl: contigImpl(make([]T, x.impl.numel), x.impl.sizes)}
+			add := arith[T]().add
+			for k, v := range iv {
+				out.impl.data[v] = add(out.impl.data[v], gc.impl.data[k])
+			}
+			return []*Tensor[T]{out}, nil
+		})
+}
+
+// Take is the function form of (*Tensor[T]).Take.
+func Take[T DType](x *Tensor[T], index *Tensor[int64]) (*Tensor[T], error) { return x.Take(index) }
+
+// MaskedScatter fills mask-true positions of t with source values in
+// row-major order (aten::masked_scatter). mask broadcasts to t's shape;
+// source 须有至少与 true 位等数的元素（多余忽略，不足错误，torch 同）。
+// Backward：t 的梯度恒等（填充位归零）；source 的梯度按填充顺序 gather。
+func (t *Tensor[T]) MaskedScatter(mask *Tensor[bool], source *Tensor[T]) (*Tensor[T], error) {
+	shape, err := broadcastShapes(mask.impl.sizes, t.impl.sizes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: masked_scatter mask %v for %v", ErrShapeMismatch, mask.impl.sizes, t.impl.sizes)
+	}
+	mc := broadcastImpls(shape, mask)
+	// t 的 row-major 逻辑步幅（t 可能是 strided 视图；填充按逻辑序）。
+	ts := make([]int, len(t.impl.sizes))
+	mul := 1
+	for j := len(ts) - 1; j >= 0; j-- {
+		ts[j] = mul
+		mul *= t.impl.sizes[j]
+	}
+	rankT := len(t.impl.sizes)
+	var fillFlat []int // 每个 true 位在 t 逻辑坐标下的扁平位
+	idx := make([]int, len(shape))
+	for i := range product(shape) {
+		if mc.data[broadcastIndex(mc, shape, i)] {
+			// 广播维（jw<0 或 t 对应维 size 1）折 0；size-1 折 0 与
+			// MaskedSelect 的映射一致（多个 true 命中同一逻辑位时 torch
+			// 仍按输出序逐个填 source，backward 只散一次到该位）。
+			f := 0
+			for j, d := range idx {
+				jw := j - (len(shape) - rankT)
+				if jw < 0 || t.impl.sizes[jw] == 1 {
+					continue
+				}
+				f += d * ts[jw]
+			}
+			fillFlat = append(fillFlat, f)
+		}
+		increment(idx, shape)
+	}
+	if len(fillFlat) > source.impl.numel {
+		return nil, fmt.Errorf("%w: masked_scatter needs %d source elements for %d true mask entries, have %d", ErrShapeMismatch, len(fillFlat), len(fillFlat), source.impl.numel)
+	}
+	fillVals := make([]T, len(fillFlat))
+	for k := range fillVals {
+		fillVals[k] = flatValue(source, k)
+	}
+	return record("MaskedScatter", []*Tensor[T]{t, source},
+		func() (*Tensor[T], error) {
+			data := make([]T, t.impl.numel)
+			for i := range t.impl.numel {
+				data[i] = flatValue(t, i)
+			}
+			for k, f := range fillFlat {
+				data[f] = fillVals[k]
+			}
+			return contigLike(t, data), nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gc := g.contiguousInto()
+			gs := make([]T, source.impl.numel)
+			for k, f := range fillFlat {
+				gs[k] = gc.impl.data[f]
+			}
+			gt := make([]T, t.impl.numel)
+			for i := range gt {
+				gt[i] = gc.impl.data[i]
+			}
+			for _, f := range fillFlat {
+				gt[f] = zeroTyped[T]()
+			}
+			gst, err := tensorFrom(gs, source.impl.sizes)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{contigLike(t, gt), gst}, nil
+		})
+}
+
+// MaskedScatter is the function form of (*Tensor[T]).MaskedScatter.
+func MaskedScatter[T DType](t *Tensor[T], mask *Tensor[bool], source *Tensor[T]) (*Tensor[T], error) {
+	return t.MaskedScatter(mask, source)
+}
+
+// DiagEmbed embeds t on the diagonal of a square matrix (aten::diag_embed):
+// 输出 rank = 输入 rank+1，输入的 matPos=min(dim1,dim2) 维被 (size,size) 矩阵
+// 维替换，size = 该维长度 + |offset|（torch 2.12.1 实测同）。默认坐标
+// dim1=-2, dim2=-1 即输出末两维。Backward：梯度散射回对角位置。
+func (t *Tensor[T]) DiagEmbed(offset, dim1, dim2 int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	outRank := n + 1
+	d1, d2 := normDim(dim1, outRank), normDim(dim2, outRank)
+	if d1 < 0 || d2 < 0 || d1 == d2 {
+		return nil, fmt.Errorf("%w: diag_embed dims %d,%d of out rank %d", ErrDimInvalid, dim1, dim2, outRank)
+	}
+	matPos := min(d1, d2)
+	diagLen := t.impl.sizes[matPos]
+	size := diagLen + max(offset, -offset)
+	outSizes := make([]int, 0, outRank)
+	for i, s := range t.impl.sizes {
+		if i == matPos {
+			outSizes = append(outSizes, size, size)
+		} else {
+			outSizes = append(outSizes, s)
+		}
+	}
+	rowOff, colOff := 0, 0
+	if offset >= 0 {
+		colOff = offset
+	} else {
+		rowOff = -offset
+	}
+	inCoords := func(outIdx []int) (int, bool) {
+		r, c := outIdx[matPos], outIdx[matPos+1]
+		i := r - rowOff
+		if c-colOff != i {
+			return 0, false
+		}
+		if i < 0 || i >= diagLen {
+			return 0, false
+		}
+		f := i
+		mul := diagLen
+		for j := n - 1; j >= 0; j-- {
+			// 输入维 j < matPos → 输出维 j；j >= matPos → 输出维 j+1。
+			od := j
+			if j >= matPos {
+				od = j + 1
+			}
+			if j == matPos {
+				continue // 已计入 i
+			}
+			f += outIdx[od] * mul
+			mul *= t.impl.sizes[j]
+		}
+		return f, true
+	}
+	return record("DiagEmbed", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			data := make([]T, product(outSizes))
+			idx := make([]int, outRank)
+			for flat := range data {
+				if f, on := inCoords(idx); on {
+					data[flat] = flatValue(t, f)
+				}
+				increment(idx, outSizes)
+			}
+			return tensorFrom(data, outSizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			data := make([]T, t.impl.numel)
+			idx := make([]int, outRank)
+			for v := range g.iterSeq() {
+				if f, on := inCoords(idx); on {
+					data[f] = v
+				}
+				increment(idx, outSizes)
+			}
+			return []*Tensor[T]{contigLike(t, data)}, nil
+		})
+}
+
+// DiagEmbed is the function form of (*Tensor[T]).DiagEmbed.
+func DiagEmbed[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
+	return t.DiagEmbed(offset, dim1, dim2)
+}
