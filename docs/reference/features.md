@@ -7,15 +7,15 @@
 
 - [ ] `AdaptiveAvgPool1d`
 - [x] `AdaptiveAvgPool2d`
-- [ ] `AdaptiveAvgPool3d`
+- [ xAdaptiveAvgPool3d
 - [ ] `AdaptiveLogSoftmaxWithLoss`
 - [ ] `AdaptiveMaxPool1d`
 - [ ] `AdaptiveMaxPool2d`
-- [ ] `AdaptiveMaxPool3d`
+- [ xAdaptiveMaxPool3d
 - [ ] `AlphaDropout`
 - [ ] `AvgPool1d`
 - [x] `AvgPool2d`
-- [ ] `AvgPool3d`
+- [ xAvgPool3d
 - [x] `BCELoss`
 - [ ] `BCEWithLogitsLoss`
 - [ ] `BatchNorm1d`
@@ -48,7 +48,7 @@
 - [ ] `Dropout3d`
 - [ ] `ELU`
 - [x] `Embedding`
-- [ ] `EmbeddingBag`
+- [ xEmbeddingBag
 - [ ] `FeatureAlphaDropout`
 - [x] `Flatten`
 - [ ] `Fold`
@@ -101,10 +101,10 @@
 - [x] `MarginRankingLoss`
 - [ ] `MaxPool1d`
 - [x] `MaxPool2d`
-- [ ] `MaxPool3d`
+- [ xMaxPool3d
 - [x] `MaxUnpool1d`
 - [x] `MaxUnpool2d`
-- [ ] `MaxUnpool3d`
+- [ xMaxUnpool3d
 - [ ] `Mish`
 - [ ] `Module`
 - [x] `ModuleDict`
@@ -131,12 +131,12 @@
 - [ ] `RReLU`
 - [x] `ReLU`
 - [x] `ReLU6`
-- [ ] `ReflectionPad1d`
-- [ ] `ReflectionPad2d`
+- [ xReflectionPad1d
+- [ xReflectionPad2d
 - [ ] `ReflectionPad3d`
-- [ ] `ReplicationPad1d`
-- [ ] `ReplicationPad2d`
-- [ ] `ReplicationPad3d`
+- [ xReplicationPad1d
+- [ xReplicationPad2d
+- [ xReplicationPad3d
 - [ ] `SELU`
 - [x] `Sequential`
 - [x] `SiLU`

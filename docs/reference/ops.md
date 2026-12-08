@@ -98,7 +98,7 @@
 - [ ] `aten::avg_pool2d.out`
 - [ ] `aten::avg_pool2d_backward`
 - [ ] `aten::avg_pool2d_backward.grad_input`
-- [ ] `aten::avg_pool3d`
+- [x] `aten::avg_pool3d`
 - [ ] `aten::avg_pool3d.out`
 - [ ] `aten::avg_pool3d_backward`
 - [ ] `aten::avg_pool3d_backward.grad_input`
@@ -559,7 +559,7 @@
 - [ ] `aten::pdist`
 - [ ] `aten::pin_memory`
 - [ ] `aten::pinverse`
-- [ ] `aten::polygamma`
+- [x] `aten::polygamma`
 - [ ] `aten::polygamma.out`
 - [ ] `aten::polygamma_`
 - [ ] `aten::positive`
@@ -598,11 +598,11 @@
 - [ ] `aten::reciprocal.out`
 - [ ] `aten::reciprocal_`
 - [ ] `aten::record_stream`
-- [ ] `aten::reflection_pad1d`
+- [x] `aten::reflection_pad1d`
 - [ ] `aten::reflection_pad1d.out`
 - [ ] `aten::reflection_pad1d_backward`
 - [ ] `aten::reflection_pad1d_backward.grad_input`
-- [ ] `aten::reflection_pad2d`
+- [x] `aten::reflection_pad2d`
 - [ ] `aten::reflection_pad2d.out`
 - [ ] `aten::reflection_pad2d_backward`
 - [ ] `aten::reflection_pad2d_backward.grad_input`
@@ -620,15 +620,15 @@
 - [x] `aten::renorm`
 - [ ] `aten::renorm.out`
 - [ ] `aten::renorm_`
-- [ ] `aten::replication_pad1d`
+- [x] `aten::replication_pad1d`
 - [ ] `aten::replication_pad1d.out`
 - [ ] `aten::replication_pad1d_backward`
 - [ ] `aten::replication_pad1d_backward.grad_input`
-- [ ] `aten::replication_pad2d`
+- [x] `aten::replication_pad2d`
 - [ ] `aten::replication_pad2d.out`
 - [ ] `aten::replication_pad2d_backward`
 - [ ] `aten::replication_pad2d_backward.grad_input`
-- [ ] `aten::replication_pad3d`
+- [x] `aten::replication_pad3d`
 - [ ] `aten::replication_pad3d.out`
 - [ ] `aten::replication_pad3d_backward`
 - [ ] `aten::replication_pad3d_backward.grad_input`
@@ -781,7 +781,7 @@
 - [ ] `aten::adaptive_avg_pool1d`
 - [x] `aten::adaptive_avg_pool2d`
 - [ ] `aten::adaptive_avg_pool2d.out`
-- [ ] `aten::adaptive_avg_pool3d`
+- [x] `aten::adaptive_avg_pool3d`
 - [ ] `aten::adaptive_avg_pool3d.out`
 - [ ] `aten::adaptive_avg_pool3d_backward.grad_input`
 - [ ] `aten::adaptive_max_pool1d`
@@ -789,7 +789,7 @@
 - [ ] `aten::adaptive_max_pool2d.out`
 - [ ] `aten::adaptive_max_pool2d_backward`
 - [ ] `aten::adaptive_max_pool2d_backward.grad_input`
-- [ ] `aten::adaptive_max_pool3d`
+- [x] `aten::adaptive_max_pool3d`
 - [ ] `aten::adaptive_max_pool3d.out`
 - [ ] `aten::adaptive_max_pool3d_backward`
 - [ ] `aten::adaptive_max_pool3d_backward.grad_input`
@@ -824,8 +824,8 @@
 - [ ] `aten::dropout_`
 - [x] `aten::embedding`
 - [ ] `aten::embedding_backward`
-- [ ] `aten::embedding_bag`
-- [ ] `aten::embedding_bag.padding_idx`
+- [x] `aten::embedding_bag`
+- [x] `aten::embedding_bag.padding_idx`
 - [ ] `aten::embedding_dense_backward`
 - [ ] `aten::embedding_renorm_`
 - [ ] `aten::embedding_sparse_backward`
@@ -1162,14 +1162,14 @@
 - [ ] `aten::max_pool2d_with_indices.out`
 - [ ] `aten::max_pool2d_with_indices_backward`
 - [ ] `aten::max_pool2d_with_indices_backward.grad_input`
-- [ ] `aten::max_pool3d`
-- [ ] `aten::max_pool3d_with_indices`
+- [x] `aten::max_pool3d`
+- [x] `aten::max_pool3d_with_indices`
 - [ ] `aten::max_pool3d_with_indices.out`
 - [ ] `aten::max_pool3d_with_indices_backward`
 - [ ] `aten::max_pool3d_with_indices_backward.grad_input`
 - [x] `aten::max_unpool2d`
 - [ ] `aten::max_unpool2d.out`
-- [ ] `aten::max_unpool3d`
+- [x] `aten::max_unpool3d`
 - [ ] `aten::max_unpool3d.out`
 - [x] `aten::maximum`
 - [ ] `aten::maximum.out`
@@ -1376,7 +1376,7 @@
 - [ ] `aten::masked_scatter`
 - [ ] `aten::masked_scatter_`
 - [ ] `aten::masked_scatter_backward`
-- [ ] `aten::masked_select`
+- [x] `aten::masked_select`
 - [ ] `aten::masked_select.out`
 - [ ] `aten::masked_select_backward`
 - [ ] `aten::ne.Scalar`
@@ -1395,7 +1395,7 @@
 - [ ] `aten::nextafter`
 - [ ] `aten::nextafter.out`
 - [ ] `aten::nextafter_`
-- [ ] `aten::nonzero`
+- [x] `aten::nonzero`
 - [ ] `aten::nonzero.out`
 - [ ] `aten::nonzero_numpy`
 - [ ] `aten::nonzero_static`
