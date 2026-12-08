@@ -22,9 +22,9 @@
 - [x] `BatchNorm2d`
 - [ ] `BatchNorm3d`
 - [ ] `Bilinear`
-- [ ] `CELU`
+- [ xCELU
 - [ ] `CTCLoss`
-- [ ] `ChannelShuffle`
+- [ xChannelShuffle
 - [ ] `CircularPad1d`
 - [ ] `CircularPad2d`
 - [ ] `CircularPad3d`
@@ -39,7 +39,7 @@
 - [x] `ConvTranspose2d`
 - [ ] `ConvTranspose3d`
 - [ x `CosineEmbeddingLoss`
-- [ ] `CosineSimilarity`
+- [ xCosineSimilarity
 - [ ] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
 - [x] `Dropout`
@@ -55,12 +55,12 @@
 - [ ] `FractionalMaxPool2d`
 - [ ] `FractionalMaxPool3d`
 - [x] `GELU`
-- [ ] `GLU`
+- [ xGLU
 - [x] `GRU`
 - [x] `GRUCell`
 - [ x `GaussianNLLLoss`
 - [ ] `GroupNorm`
-- [ ] `Hardshrink`
+- [ xHardshrink
 - [ ] `Hardsigmoid`
 - [ ] `Hardswish`
 - [ ] `Hardtanh`
@@ -72,8 +72,8 @@
 - [ ] `InstanceNorm3d`
 - [ x `KLDivLoss`
 - [ ] `L1Loss`
-- [ ] `LPPool1d`
-- [ ] `LPPool2d`
+- [ xLPPool1d
+- [ xLPPool2d
 - [ ] `LPPool3d`
 - [x] `LSTM`
 - [x] `LSTMCell`
@@ -102,8 +102,8 @@
 - [ ] `MaxPool1d`
 - [x] `MaxPool2d`
 - [ ] `MaxPool3d`
-- [ ] `MaxUnpool1d`
-- [ ] `MaxUnpool2d`
+- [ xMaxUnpool1d
+- [ xMaxUnpool2d
 - [ ] `MaxUnpool3d`
 - [ ] `Mish`
 - [ ] `Module`
@@ -115,12 +115,12 @@
 - [x] `MultiheadAttention`
 - [ x `NLLLoss`
 - [ ] `NLLLoss2d`
-- [ ] `PReLU`
-- [ ] `PairwiseDistance`
+- [ xPReLU
+- [ xPairwiseDistance
 - [x] `ParameterDict`
 - [x] `ParameterList`
-- [ ] `PixelShuffle`
-- [ ] `PixelUnshuffle`
+- [ xPixelShuffle
+- [ xPixelUnshuffle
 - [ ] `Please`
 - [ x `PoissonNLLLoss`
 - [ ] `RMSNorm`
@@ -147,12 +147,12 @@
 - [ ] `Softmax2d`
 - [ ] `Softmin`
 - [ ] `Softplus`
-- [ ] `Softshrink`
+- [ xSoftshrink
 - [ ] `Softsign`
 - [ ] `SyncBatchNorm`
 - [x] `Tanh`
 - [ ] `Tanhshrink`
-- [ ] `Threshold`
+- [ xThreshold
 - [x] `Transformer`
 - [x] `TransformerDecoder`
 - [x] `TransformerDecoderLayer`

@@ -130,12 +130,12 @@
 - [x] `aten::ceil`
 - [ ] `aten::ceil.out`
 - [ ] `aten::ceil_`
-- [ ] `aten::celu`
+- [x] `aten::celu`
 - [ ] `aten::celu_`
 - [ ] `aten::chain_matmul`
 - [ ] `aten::chain_matmul.out`
 - [ ] `aten::chalf`
-- [ ] `aten::channel_shuffle`
+- [x] `aten::channel_shuffle`
 - [ ] `aten::choose_qparams_optimized`
 - [x] `aten::clamp`
 - [ ] `aten::clamp.Tensor`
@@ -181,7 +181,7 @@
 - [ ] `aten::cosh`
 - [ ] `aten::cosh.out`
 - [ ] `aten::cosh_`
-- [ ] `aten::cosine_similarity`
+- [x] `aten::cosine_similarity`
 - [ ] `aten::cov`
 - [x] `aten::cross`
 - [ ] `aten::cross.out`
@@ -335,7 +335,7 @@
 - [ ] `aten::gcd`
 - [ ] `aten::gcd.out`
 - [ ] `aten::gcd_`
-- [ ] `aten::glu`
+- [x] `aten::glu`
 - [ ] `aten::glu.out`
 - [ ] `aten::glu_backward`
 - [ ] `aten::glu_backward.grad_input`
@@ -555,7 +555,7 @@
 - [x] `aten::outer`
 - [ ] `aten::outer.out`
 - [ ] `aten::output_nr`
-- [ ] `aten::pairwise_distance`
+- [x] `aten::pairwise_distance`
 - [ ] `aten::pdist`
 - [ ] `aten::pin_memory`
 - [ ] `aten::pinverse`
@@ -571,7 +571,7 @@
 - [ ] `aten::pow.Tensor_Tensor_out`
 - [ ] `aten::pow_.Scalar`
 - [ ] `aten::pow_.Tensor`
-- [ ] `aten::prelu`
+- [x] `aten::prelu`
 - [ ] `aten::promote_types`
 - [ ] `aten::put`
 - [ ] `aten::put_`
@@ -675,7 +675,7 @@
 - [ ] `aten::sin`
 - [ ] `aten::sin.out`
 - [ ] `aten::sin_`
-- [ ] `aten::sinc`
+- [x] `aten::sinc`
 - [ ] `aten::sinc.out`
 - [ ] `aten::sinc_`
 - [ ] `aten::sinh`
@@ -735,7 +735,7 @@
 - [ ] `aten::tanh_backward.grad_input`
 - [ ] `aten::thnn_conv2d`
 - [ ] `aten::thnn_conv2d.out`
-- [ ] `aten::threshold`
+- [x] `aten::threshold`
 - [ ] `aten::threshold.out`
 - [ ] `aten::threshold_`
 - [ ] `aten::threshold_backward`
@@ -840,7 +840,7 @@
 - [ ] `aten::gru.data`
 - [ ] `aten::gru.input`
 - [ ] `aten::gru_cell`
-- [ ] `aten::hardshrink`
+- [x] `aten::hardshrink`
 - [ ] `aten::hardshrink.out`
 - [ ] `aten::hardshrink_backward`
 - [ ] `aten::hardshrink_backward.grad_input`
@@ -867,8 +867,8 @@
 - [x] `aten::one_hot`
 - [ ] `aten::pad`
 - [ ] `aten::pad_sequence`
-- [ ] `aten::pixel_shuffle`
-- [ ] `aten::pixel_unshuffle`
+- [x] `aten::pixel_shuffle`
+- [x] `aten::pixel_unshuffle`
 - [x] `aten::relu`
 - [x] `aten::relu6`
 - [ ] `aten::relu6_`
@@ -898,7 +898,7 @@
 - [ ] `aten::softplus.out`
 - [ ] `aten::softplus_backward`
 - [ ] `aten::softplus_backward.grad_input`
-- [ ] `aten::softshrink`
+- [x] `aten::softshrink`
 - [ ] `aten::softshrink.out`
 - [ ] `aten::softshrink_backward`
 - [ ] `aten::softshrink_backward.grad_input`
@@ -1158,7 +1158,7 @@
 - [ ] `aten::max_pool1d_with_indices`
 - [x] `aten::max_pool2d`
 - [ ] `aten::max_pool2d_backward`
-- [ ] `aten::max_pool2d_with_indices`
+- [x] `aten::max_pool2d_with_indices`
 - [ ] `aten::max_pool2d_with_indices.out`
 - [ ] `aten::max_pool2d_with_indices_backward`
 - [ ] `aten::max_pool2d_with_indices_backward.grad_input`
@@ -1167,7 +1167,7 @@
 - [ ] `aten::max_pool3d_with_indices.out`
 - [ ] `aten::max_pool3d_with_indices_backward`
 - [ ] `aten::max_pool3d_with_indices_backward.grad_input`
-- [ ] `aten::max_unpool2d`
+- [x] `aten::max_unpool2d`
 - [ ] `aten::max_unpool2d.out`
 - [ ] `aten::max_unpool3d`
 - [ ] `aten::max_unpool3d.out`
@@ -1934,7 +1934,7 @@
 - [ ] `aten::special_i0.out`
 - [x] `aten::special_i0e`
 - [ ] `aten::special_i0e.out`
-- [ ] `aten::special_i1`
+- [x] `aten::special_i1`
 - [ ] `aten::special_i1.out`
 - [ ] `aten::special_i1e`
 - [ ] `aten::special_i1e.out`
