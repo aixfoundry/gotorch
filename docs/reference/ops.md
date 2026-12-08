@@ -253,7 +253,7 @@
 - [x] `aten::erfc`
 - [ ] `aten::erfc.out`
 - [ ] `aten::erfc_`
-- [ ] `aten::erfinv`
+- [x] `aten::erfinv`
 - [ ] `aten::erfinv.out`
 - [ ] `aten::erfinv_`
 - [x] `aten::exp`
@@ -979,8 +979,8 @@
 - [ ] `aten::index_copy`
 - [ ] `aten::index_copy.out`
 - [ ] `aten::index_copy_`
-- [ ] `aten::index_fill.int_Scalar`
-- [ ] `aten::index_fill.int_Tensor`
+- [x] `aten::index_fill.int_Scalar`
+- [x] `aten::index_fill.int_Tensor`
 - [ ] `aten::index_fill_.int_Scalar`
 - [ ] `aten::index_fill_.int_Tensor`
 - [ ] `aten::index_put`
@@ -1067,7 +1067,7 @@
 - [ ] `aten::swapdims_`
 - [ ] `aten::take`
 - [ ] `aten::take.out`
-- [ ] `aten::take_along_dim`
+- [x] `aten::take_along_dim`
 - [ ] `aten::take_along_dim.out`
 - [ ] `aten::tile`
 - [x] `aten::transpose.int`
@@ -1146,7 +1146,7 @@
 - [ ] `aten::histogramdd.int_bins`
 - [ ] `aten::kthvalue`
 - [ ] `aten::kthvalue.values`
-- [ ] `aten::logcumsumexp`
+- [x] `aten::logcumsumexp`
 - [ ] `aten::logcumsumexp.out`
 - [x] `aten::max`
 - [ ] `aten::max.dim`
@@ -1274,8 +1274,8 @@
 - [ ] `aten::bitwise_xor.Tensor_out`
 - [ ] `aten::bitwise_xor_.Scalar`
 - [ ] `aten::bitwise_xor_.Tensor`
-- [ ] `aten::count_nonzero`
-- [ ] `aten::count_nonzero.dim_IntList`
+- [x] `aten::count_nonzero`
+- [x] `aten::count_nonzero.dim_IntList`
 - [ ] `aten::eq.Scalar`
 - [ ] `aten::eq.Scalar_out`
 - [x] `aten::eq.Tensor`
