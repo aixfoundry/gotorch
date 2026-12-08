@@ -1435,42 +1435,6 @@ func (t *Tensor[T]) Histogram(edges *Tensor[float64]) (*Tensor[float64], *Tensor
 	return Histogram(t, edges)
 }
 
-// ArgWhere returns the [K, rank] int64 coordinates of non-zero elements
-// (aten::argwhere) — the coordinate-pair rows of NonZero generalized to any
-// rank. An empty selection yields shape [K, rank] with K = 0. For a scalar
-// tensor the shape is [1, 0] (torch pins (1,0) for scalar, [0,2] for 2-D).
-// Non-differentiable: discrete indices.
-func ArgWhere[T DType](t *Tensor[T]) (*Tensor[int64], error) {
-	rank := len(t.impl.sizes)
-	if rank == 0 {
-		// 标量：torch 返回 [1,0]（无坐标轴）。
-		if v := t.impl.data[t.impl.offset]; v != zeroTyped[T]() {
-			return tensorFrom([]int64{}, []int{1, 0})
-		}
-		return tensorFrom([]int64{}, []int{1, 0})
-	}
-	coords := make([]int64, 0, rank*t.impl.numel)
-	k := 0
-	idx := make([]int, rank)
-	for v := range t.iterSeq() {
-		if v != zeroTyped[T]() {
-			for _, c := range idx {
-				coords = append(coords, int64(c))
-			}
-			k++
-		}
-		increment(idx, t.impl.sizes)
-	}
-	out, err := tensorFrom(coords, []int{k, rank})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// ArgWhere is the method form of ArgWhere.
-func (t *Tensor[T]) ArgWhere() (*Tensor[int64], error) { return ArgWhere(t) }
-
 // Multinomial draws numSamples indices from the categorical distribution
 // given by the 1-D non-negative weights (aten::multinomial) using the root
 // package RNG; replacement controls with/without replacement. Without
