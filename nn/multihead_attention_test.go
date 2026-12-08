@@ -89,7 +89,7 @@ func plainAttention(t *testing.T, q, k, v *gotorch.Tensor[float32]) *gotorch.Ten
 // after overwriting in_proj_weight with I₃E ⊕ ... — per-chunk identity rows).
 func TestMHASingleHeadIdentity(t *testing.T) {
 	const E, N, L, S = 4, 2, 3, 3
-	m, err := NewMultiheadAttention(E, 1, 0, false)
+	m, err := NewMultiheadAttention[float32](E, 1, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestMHASingleHeadIdentity(t *testing.T) {
 // dims 0-1, head1 = dims 2-3, scale 1/√2 per head).
 func TestMHAHandTwoHeads(t *testing.T) {
 	const E, H, N, L, S = 4, 2, 1, 2, 2
-	m, err := NewMultiheadAttention(E, H, 0, false)
+	m, err := NewMultiheadAttention[float32](E, H, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestMHAHandTwoHeads(t *testing.T) {
 // TestMHAKeyPaddingMask: masked key columns must get zero attention weight.
 func TestMHAKeyPaddingMask(t *testing.T) {
 	const E, H, N, L, S = 4, 2, 2, 3, 4
-	m, err := NewMultiheadAttention(E, H, 0, true)
+	m, err := NewMultiheadAttention[float32](E, H, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestMHAKeyPaddingMask(t *testing.T) {
 func TestMHAFD(t *testing.T) {
 	const E, H, N, L, S = 4, 2, 2, 3, 3
 	SetSeed(41)
-	m, err := NewMultiheadAttention(E, H, 0, true)
+	m, err := NewMultiheadAttention[float32](E, H, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestMHAFD(t *testing.T) {
 func TestTransformerEncoderLayerFD(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 5, 2, 3
 	SetSeed(42)
-	l, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu", false, false)
+	l, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestTransformerEncoderLayerFD(t *testing.T) {
 func TestTransformerDecoderLayerFD(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 5, 2, 3, 2
 	SetSeed(43)
-	l, err := NewTransformerDecoderLayer(D, H, FF, 0.1, "gelu", false, false)
+	l, err := NewTransformerDecoderLayer[float32](D, H, FF, 0.1, "gelu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,11 +460,11 @@ func TestTransformerDecoderLayerFD(t *testing.T) {
 func TestTransformerStacks(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 6, 2, 3, 2
 	SetSeed(44)
-	enc, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu", false, false)
+	enc, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewTransformerEncoder(enc, 2)
+	e, err := NewTransformerEncoder[float32](enc, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,11 +490,11 @@ func TestTransformerStacks(t *testing.T) {
 		}
 	}
 
-	dec, err := NewTransformerDecoderLayer(D, H, FF, 0.1, "relu", false, false)
+	dec, err := NewTransformerDecoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewTransformerDecoder(dec, 2)
+	d, err := NewTransformerDecoder[float32](dec, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestTransformerStacks(t *testing.T) {
 	}
 
 	// full model: causal tgt_mask, gradient reaches every parameter.
-	tf, err := NewTransformer(D, H, 2, 2, FF, false, false)
+	tf, err := NewTransformer[float32](D, H, 2, 2, FF, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,16 +560,16 @@ func TestTransformerStacks(t *testing.T) {
 // TestTransformerScopeChecks: constructor validation of the restricted
 // surface.
 func TestTransformerScopeChecks(t *testing.T) {
-	if _, err := NewMultiheadAttention(4, 3, 0, true); err == nil {
+	if _, err := NewMultiheadAttention[float32](4, 3, 0, true); err == nil {
 		t.Fatal("embed_dim%num_heads accepted")
 	}
-	if _, err := NewMultiheadAttention(0, 1, 0, true); err == nil {
+	if _, err := NewMultiheadAttention[float32](0, 1, 0, true); err == nil {
 		t.Fatal("embed_dim=0 accepted")
 	}
-	if _, err := NewTransformerEncoderLayer(4, 2, 8, 0.1, "swish", false, false); err == nil {
+	if _, err := NewTransformerEncoderLayer[float32](4, 2, 8, 0.1, "swish", false, false); err == nil {
 		t.Fatal("unknown activation accepted")
 	}
-	if _, err := NewTransformerEncoder(nil, 0); err == nil {
+	if _, err := NewTransformerEncoder[float32](nil, 0); err == nil {
 		t.Fatal("num_layers=0 accepted")
 	}
 }

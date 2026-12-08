@@ -26,15 +26,15 @@ func sameF32Bits(a, b []float32) bool {
 
 // TestStateDictKeys checks params+buffers keys and the prefix naming rule.
 func TestStateDictKeys(t *testing.T) {
-	fc, err := NewLinear(4, 3, true)
+	fc, err := NewLinear[float32](4, 3, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bn, err := NewBatchNorm2d(3, 0, 0)
+	bn, err := NewBatchNorm2d[float32](3, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, err := NewSequential(fc, bn)
+	seq, err := NewSequential[float32](fc, bn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestStateDictKeys(t *testing.T) {
 // TestLoadStateDictStrict covers strict=True failures and the non-contiguous
 // source path.
 func TestLoadStateDictStrict(t *testing.T) {
-	m, err := NewLinear(3, 2, true)
+	m, err := NewLinear[float32](3, 2, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestLoadStateDictStrict(t *testing.T) {
 // forward outputs.
 func TestSaveLoadEndToEnd(t *testing.T) {
 	SetSeed(7)
-	m1, err := NewLinear(2, 1, true)
+	m1, err := NewLinear[float32](2, 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestSaveLoadEndToEnd(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	m2, err := NewLinear(2, 1, true) // different random init, overwritten below
+	m2, err := NewLinear[float32](2, 1, true) // different random init, overwritten below
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestSaveLoadEndToEnd(t *testing.T) {
 
 // TestSaveLoadBuffers round-trips a BatchNorm's running statistics.
 func TestSaveLoadBuffers(t *testing.T) {
-	bn1, err := NewBatchNorm2d(2, 0, 0)
+	bn1, err := NewBatchNorm2d[float32](2, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestSaveLoadBuffers(t *testing.T) {
 	if err := bn1.Save(&buf); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	bn2, err := NewBatchNorm2d(2, 0, 0)
+	bn2, err := NewBatchNorm2d[float32](2, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

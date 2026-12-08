@@ -13,8 +13,8 @@ import (
 // broadcast Add afterwards, so its gradient uses the root AccumulateGrad.
 // groups>1 splits channels into groups: per-group im2col+MatMul on the
 // inC/groups-channel slice, outputs concatenated along the channel dim.
-type Conv2d struct {
-	Module
+type Conv2d[T gotorch.DType] struct {
+	Module[T]
 	InChannels, OutChannels int
 	Groups                  int
 	KernelSize              [2]int // [kH, kW]
@@ -22,8 +22,8 @@ type Conv2d struct {
 	Padding                 [2]int
 	Dilation                [2]int
 
-	weight *gotorch.Tensor[float32]
-	bias   *gotorch.Tensor[float32]
+	weight *gotorch.Tensor[T]
+	bias   *gotorch.Tensor[T]
 }
 
 // validateGroups enforces torch's groups constraint: 0 < groups, and groups
@@ -39,16 +39,16 @@ func validateGroups(kind string, groups, inC, outC int) error {
 // padding/dilation; padding is zero-padded). Init matches PyTorch
 // reset_parameters: kaiming_uniform_(weight, a=√5), bias U(±1/√fan_in),
 // fan_in counted on inC/groups.
-func NewConv2d(inChannels, outChannels int, kernel, stride, padding, dilation [2]int, bias bool, groups int) (*Conv2d, error) {
+func NewConv2d[T gotorch.DType](inChannels, outChannels int, kernel, stride, padding, dilation [2]int, bias bool, groups int) (*Conv2d[T], error) {
 	if err := validateGroups("conv2d", groups, inChannels, outChannels); err != nil {
 		return nil, err
 	}
 	icg := inChannels / groups
-	c := &Conv2d{
+	c := &Conv2d[T]{
 		InChannels: inChannels, OutChannels: outChannels, Groups: groups,
 		KernelSize: kernel, Stride: stride, Padding: padding, Dilation: dilation,
 	}
-	wd := make([]float32, outChannels*icg*kernel[0]*kernel[1])
+	wd := make([]T, outChannels*icg*kernel[0]*kernel[1])
 	w, err := gotorch.New(wd, outChannels, icg, kernel[0], kernel[1])
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv2d weight: %w", err)
@@ -65,13 +65,13 @@ func NewConv2d(inChannels, outChannels int, kernel, stride, padding, dilation [2
 	}
 	if bias {
 		fanIn := icg * kernel[0] * kernel[1]
-		bd := make([]float32, outChannels)
+		bd := make([]T, outChannels)
 		b, err := gotorch.New(bd, outChannels)
 		if err != nil {
 			return nil, fmt.Errorf("nn: conv2d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, float32(-bound), float32(bound))
+		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -84,16 +84,16 @@ func NewConv2d(inChannels, outChannels int, kernel, stride, padding, dilation [2
 }
 
 // Weight/Bias expose the parameters.
-func (c *Conv2d) Weight() *gotorch.Tensor[float32] { return c.weight }
-func (c *Conv2d) Bias() *gotorch.Tensor[float32]   { return c.bias }
+func (c *Conv2d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
+func (c *Conv2d[T]) Bias() *gotorch.Tensor[T]   { return c.bias }
 
 // outDim computes one output spatial dim.
-func (c *Conv2d) outDim(in, k, s, p, d int) int {
+func (c *Conv2d[T]) outDim(in, k, s, p, d int) int {
 	return (in+2*p-d*(k-1)-1)/s + 1
 }
 
 // convGeometry validates the input and computes the output shape.
-func (c *Conv2d) convGeometry(x *gotorch.Tensor[float32]) ([]int, error) {
+func (c *Conv2d[T]) convGeometry(x *gotorch.Tensor[T]) ([]int, error) {
 	s := x.Shape()
 	if len(s) != 4 || s[1] != c.InChannels {
 		return nil, fmt.Errorf("nn: conv2d expects [N,%d,H,W], got %v", c.InChannels, s)
@@ -114,7 +114,7 @@ func (c *Conv2d) convGeometry(x *gotorch.Tensor[float32]) ([]int, error) {
 // Bias rides the same Custom node (inputs [x, w, b]) so one backward pass
 // yields all three gradients; the matmul body runs under NoGrad because the
 // Custom node replaces whatever the body records.
-func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (c *Conv2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	outShape, err := c.convGeometry(x)
 	if err != nil {
 		return nil, err
@@ -128,14 +128,14 @@ func (c *Conv2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], 
 // outC/groups) per group, concatenated along channels). Both directions
 // reuse the groups=1 kernels — im2col/convWeightGrad/convGradInput from
 // conv_fast.go — on per-group channel slices.
-func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) (*gotorch.Tensor[float32], error) {
-	inputs := []*gotorch.Tensor[float32]{x, w}
+func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, c *Conv2d[T]) (*gotorch.Tensor[T], error) {
+	inputs := []*gotorch.Tensor[T]{x, w}
 	if b != nil {
 		inputs = append(inputs, b)
 	}
 	return gotorch.Custom("nn.Conv2d", inputs,
-		func() (*gotorch.Tensor[float32], error) {
-			var out *gotorch.Tensor[float32]
+		func() (*gotorch.Tensor[T], error) {
+			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
 				g := c.Groups
 				icg, ocg := c.InChannels/g, c.OutChannels/g
@@ -148,10 +148,10 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 				wd := w.Data()
 				// out flat [n, oc, oh·ow] (the graph contract; interleave
 				// MatMul's [ocg, n·pp] blocks back to n-major below).
-				full := make([]float32, n*oc*pp)
+				full := make([]T, n*oc*pp)
 				for gi := range g {
 					// x group slice [n, icg, inH, inW] contiguous
-					xg := make([]float32, n*icg*inH*inW)
+					xg := make([]T, n*icg*inH*inW)
 					for nI := range n {
 						for icI := range icg {
 							src := x.Data()[(nI*c.InChannels+gi*icg+icI)*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inH*inW]
@@ -162,7 +162,7 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 					if err != nil {
 						return err
 					}
-					wg := make([]float32, ocg*icg*kk)
+					wg := make([]T, ocg*icg*kk)
 					copy(wg, wd[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk])
 					wm, err := gotorch.New(wg, ocg, icg*kk)
 					if err != nil {
@@ -187,7 +187,7 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 						for ocI := range oc {
 							dst := full[(nI*oc+ocI)*pp : (nI*oc+ocI+1)*pp]
 							for p := range dst {
-								dst[p] += bd[ocI]
+								dst[p] = tAdd(dst[p], bd[ocI])
 							}
 						}
 					}
@@ -200,7 +200,7 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 			}
 			return out, nil
 		},
-		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gs := g.Shape()
 			n, oh, ow := gs[0], gs[2], gs[3]
 			gd := g.Data()
@@ -212,23 +212,23 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 			pp := oh * ow
 			kk := c.KernelSize[0] * c.KernelSize[1]
 			// per-group geometry (icg→ocg) for the shared kernels
-			geo := &Conv2d{InChannels: icg, OutChannels: ocg, Groups: 1,
+			geo := &Conv2d[T]{InChannels: icg, OutChannels: ocg, Groups: 1,
 				KernelSize: c.KernelSize, Stride: c.Stride,
 				Padding: c.Padding, Dilation: c.Dilation}
-			gw := make([]float32, w.Numel())
-			gx := make([]float32, x.Numel())
+			gw := make([]T, w.Numel())
+			gx := make([]T, x.Numel())
 			wd := w.Data()
 			for gi := range grps {
-				xg := make([]float32, n*icg*inH*inW)
+				xg := make([]T, n*icg*inH*inW)
 				for nI := range n {
 					for icI := range icg {
 						src := x.Data()[(nI*c.InChannels+gi*icg+icI)*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inH*inW]
 						copy(xg[(nI*icg+icI)*inH*inW:(nI*icg+icI+1)*inH*inW], src)
 					}
 				}
-				wg := make([]float32, ocg*icg*kk)
+				wg := make([]T, ocg*icg*kk)
 				copy(wg, wd[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk])
-				gg := make([]float32, n*ocg*pp)
+				gg := make([]T, n*ocg*pp)
 				for nI := range n {
 					for o := range ocg {
 						src := gd[(nI*oc+ocg*gi+o)*pp : (nI*oc+ocg*gi+o+1)*pp]
@@ -260,30 +260,30 @@ func conv2dForward(x, w, b *gotorch.Tensor[float32], outShape []int, c *Conv2d) 
 			if err != nil {
 				return nil, err
 			}
-			var gb []float32
+			var gb []T
 			if b != nil {
-				gb = make([]float32, oc)
+				gb = make([]T, oc)
 				for nI := range n {
 					for ocI := range oc {
 						base := (nI*oc + ocI) * oh * ow
 						for k := range oh * ow {
-							gb[ocI] += gd[base+k]
+							gb[ocI] = tAdd(gb[ocI], gd[base+k])
 						}
 					}
 				}
 			}
 			if gb == nil {
-				return []*gotorch.Tensor[float32]{gxt, gwt, nil}, nil
+				return []*gotorch.Tensor[T]{gxt, gwt, nil}, nil
 			}
 			gbt, err := gotorch.New(gb, oc)
-			return []*gotorch.Tensor[float32]{gxt, gwt, gbt}, err
+			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
 		})
 }
 
 // im2col unfolds x [N,C,H,W] into columns [C·kH·kW, N·oH·oW]: one column per
 // receptive field (all samples concatenated along dim 1); zero padding
 // contributes explicit zeros.
-func im2col(x *gotorch.Tensor[float32], c *Conv2d) *gotorch.Tensor[float32] {
+func im2col[T gotorch.DType](x *gotorch.Tensor[T], c *Conv2d[T]) *gotorch.Tensor[T] {
 	s := x.Shape()
 	n, ic, inH, inW := s[0], s[1], s[2], s[3]
 	kh, kw := c.KernelSize[0], c.KernelSize[1]
@@ -294,7 +294,7 @@ func im2col(x *gotorch.Tensor[float32], c *Conv2d) *gotorch.Tensor[float32] {
 	xd := x.Data()
 	rows := ic * kh * kw
 	colsPerSample := oh * ow
-	cols := make([]float32, rows*n*colsPerSample)
+	cols := make([]T, rows*n*colsPerSample)
 	for nI := range n {
 		for i := range oh {
 			for j := range ow {

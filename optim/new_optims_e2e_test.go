@@ -65,7 +65,7 @@ func TestNewOptimsLinearRegressionConverges(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			nn.SetSeed(42)
-			lin, err := nn.NewLinear(1, 1, true)
+			lin, err := nn.NewLinear[float32](1, 1, true)
 			if err != nil {
 				t.Fatalf("NewLinear: %v", err)
 			}
@@ -84,7 +84,7 @@ func TestNewOptimsLinearRegressionConverges(t *testing.T) {
 				if err != nil {
 					t.Fatalf("step %d Forward: %v", step, err)
 				}
-				loss, err := nn.MSELoss(out, tgt, nn.ReduceMean)
+				loss, err := nn.MSELoss[float32](out, tgt, nn.ReduceMean)
 				if err != nil {
 					t.Fatalf("step %d MSELoss: %v", step, err)
 				}

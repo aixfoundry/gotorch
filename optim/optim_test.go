@@ -173,7 +173,7 @@ func runLinearConvergence(t *testing.T, name string, newOpt func(params []*gotor
 }, reboundTol float64) {
 	t.Helper()
 	nn.SetSeed(42)
-	lin, err := nn.NewLinear(1, 1, true)
+	lin, err := nn.NewLinear[float32](1, 1, true)
 	if err != nil {
 		t.Fatalf("NewLinear: %v", err)
 	}
@@ -194,7 +194,7 @@ func runLinearConvergence(t *testing.T, name string, newOpt func(params []*gotor
 		if err != nil {
 			t.Fatalf("step %d Forward: %v", step, err)
 		}
-		loss, err := nn.MSELoss(out, tgt, nn.ReduceMean)
+		loss, err := nn.MSELoss[float32](out, tgt, nn.ReduceMean)
 		if err != nil {
 			t.Fatalf("step %d MSELoss: %v", step, err)
 		}

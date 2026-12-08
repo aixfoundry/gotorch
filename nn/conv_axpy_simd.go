@@ -4,11 +4,13 @@ package nn
 
 import "simd"
 
-// colAxpyF32 is convGradInput's contraction row-axpy (crow[p] += wv·srow[p])
-// on the simd build: the plain loop compiles to scalar FMA here and was the
-// ConvTranspose2d forward regression (~1.35× vs default; the root MatMul
-// fast path is not usable because mmLoop strides over the Wᵀ view on
-// default builds, ~1.8× there). fma.MulAdd keeps crow in registers.
+// colAxpyF32 is the float32 specialization of the convGradInput contraction
+// row-axpy (crow[p] += wv·srow[p]) on the simd build: the plain loop
+// compiles to scalar FMA here and was the ConvTranspose2d forward regression
+// (~1.35× vs default; the root MatMul fast path is not usable because mmLoop
+// strides over the Wᵀ view on default builds, ~1.8× there). fma.MulAdd keeps
+// crow in registers. Generic callers reach this through axpyT's float32
+// branch, keeping the benchmarked f32 GEMM path unchanged.
 func colAxpyF32(crow, srow []float32, wv float32) {
 	var z simd.Float32s
 	vl := z.Len()

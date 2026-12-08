@@ -13,18 +13,18 @@ import (
 // UpsamplingNearest2d resizes [N,C,H,W] to Size×Size or by ScaleFactor with
 // nearest-neighbor replication (upsampling.py Upsample mode="nearest").
 // Exactly one of size/scaleFactor must be set.
-type UpsamplingNearest2d struct {
-	Module
+type UpsamplingNearest2d[T gotorch.DType] struct {
+	Module[T]
 	Size        int     // target H=W (size=None when 0)
 	ScaleFactor float64 // scale (unused when Size != 0)
 }
 
 // NewUpsamplingNearest2d builds the module; exactly one of size/scaleFactor.
-func NewUpsamplingNearest2d(size int, scaleFactor float64) (*UpsamplingNearest2d, error) {
+func NewUpsamplingNearest2d[T gotorch.DType](size int, scaleFactor float64) (*UpsamplingNearest2d[T], error) {
 	if (size <= 0) == (scaleFactor <= 0) {
 		return nil, fmt.Errorf("nn: upsampling: exactly one of size (%d) / scaleFactor (%v)", size, scaleFactor)
 	}
-	return &UpsamplingNearest2d{Size: size, ScaleFactor: scaleFactor}, nil
+	return &UpsamplingNearest2d[T]{Size: size, ScaleFactor: scaleFactor}, nil
 }
 
 // outSize converts size/scaleFactor to target (oH,oW); scaleFactor must
@@ -42,7 +42,7 @@ func outSize(size int, scale float64, h, w int) (int, int, error) {
 }
 
 // Forward upsamples x with nearest-neighbor semantics.
-func (u *UpsamplingNearest2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (u *UpsamplingNearest2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	oH, oW, err := outSize(u.Size, u.ScaleFactor, s[2], s[3])
 	if err != nil {
@@ -54,22 +54,22 @@ func (u *UpsamplingNearest2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tens
 // UpsamplingBilinear2d resizes [N,C,H,W] to Size×Size or by ScaleFactor with
 // bilinear interpolation, alignCorners=false only (upsampling.py
 // Upsample mode="bilinear"; root UpsampleBilinear2d rejects alignCorners=true).
-type UpsamplingBilinear2d struct {
-	Module
+type UpsamplingBilinear2d[T gotorch.DType] struct {
+	Module[T]
 	Size        int
 	ScaleFactor float64
 }
 
 // NewUpsamplingBilinear2d builds the module; exactly one of size/scaleFactor.
-func NewUpsamplingBilinear2d(size int, scaleFactor float64) (*UpsamplingBilinear2d, error) {
+func NewUpsamplingBilinear2d[T gotorch.DType](size int, scaleFactor float64) (*UpsamplingBilinear2d[T], error) {
 	if (size <= 0) == (scaleFactor <= 0) {
 		return nil, fmt.Errorf("nn: upsampling: exactly one of size (%d) / scaleFactor (%v)", size, scaleFactor)
 	}
-	return &UpsamplingBilinear2d{Size: size, ScaleFactor: scaleFactor}, nil
+	return &UpsamplingBilinear2d[T]{Size: size, ScaleFactor: scaleFactor}, nil
 }
 
 // Forward upsamples x with bilinear semantics (alignCorners=false).
-func (u *UpsamplingBilinear2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (u *UpsamplingBilinear2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	oH, oW, err := outSize(u.Size, u.ScaleFactor, s[2], s[3])
 	if err != nil {
@@ -82,8 +82,8 @@ func (u *UpsamplingBilinear2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Ten
 // Upsample): mode "nearest" or "bilinear", and exactly one of size
 // (target H=W) / scaleFactor, with alignCorners passed through to the
 // bilinear root op (nearest ignores it, as in torch).
-type Upsample struct {
-	Module
+type Upsample[T gotorch.DType] struct {
+	Module[T]
 	Mode         string  // "nearest" or "bilinear"
 	Size         int     // target H=W (inactive when 0)
 	ScaleFactor  float64 // scale (inactive when Size != 0)
@@ -92,18 +92,18 @@ type Upsample struct {
 
 // NewUpsample builds the module; mode must be nearest/bilinear and exactly
 // one of size/scaleFactor must be set (upsampling.py checks).
-func NewUpsample(mode string, size int, scaleFactor float64, alignCorners bool) (*Upsample, error) {
+func NewUpsample[T gotorch.DType](mode string, size int, scaleFactor float64, alignCorners bool) (*Upsample[T], error) {
 	if mode != "nearest" && mode != "bilinear" {
 		return nil, fmt.Errorf("nn: upsample mode %q (want nearest|bilinear)", mode)
 	}
 	if (size <= 0) == (scaleFactor <= 0) {
 		return nil, fmt.Errorf("nn: upsample: exactly one of size (%d) / scaleFactor (%v)", size, scaleFactor)
 	}
-	return &Upsample{Mode: mode, Size: size, ScaleFactor: scaleFactor, AlignCorners: alignCorners}, nil
+	return &Upsample[T]{Mode: mode, Size: size, ScaleFactor: scaleFactor, AlignCorners: alignCorners}, nil
 }
 
 // Forward upsamples x with the configured mode.
-func (u *Upsample) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (u *Upsample[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	oH, oW, err := outSize(u.Size, u.ScaleFactor, s[2], s[3])
 	if err != nil {

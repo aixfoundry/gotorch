@@ -12,7 +12,7 @@ import (
 // and the Sequential end-to-end already covered in TestSequentialWithContainers.
 func TestZeroPadNd(t *testing.T) {
 	t.Run("pad1d", func(t *testing.T) {
-		z, _ := NewZeroPad1d([2]int{1, 2})
+		z, _ := NewZeroPad1d[float32]([2]int{1, 2})
 		x, _ := gotorch.New([]float32{1, 2, 3}, 1, 3)
 		out, err := z.Forward(x)
 		if err != nil {
@@ -29,8 +29,8 @@ func TestZeroPadNd(t *testing.T) {
 	t.Run("pad2dRoundTrip", func(t *testing.T) {
 		// pad (1,1,2,0) then crop (−1,−1,−2,0) restores x; note pairs go
 		// last-dim-first: [0],[1] pad W, [2],[3] pad H
-		pad, _ := NewZeroPad2d([4]int{1, 1, 2, 0})
-		crop, _ := NewZeroPad2d([4]int{-1, -1, -2, 0})
+		pad, _ := NewZeroPad2d[float32]([4]int{1, 1, 2, 0})
+		crop, _ := NewZeroPad2d[float32]([4]int{-1, -1, -2, 0})
 		x, _ := gotorch.New([]float32{
 			1, 2, 3,
 			4, 5, 6,
@@ -62,7 +62,7 @@ func TestZeroPadNd(t *testing.T) {
 	})
 
 	t.Run("pad3d", func(t *testing.T) {
-		z, _ := NewZeroPad3d([6]int{1, 1, 0, 0, 0, 0})
+		z, _ := NewZeroPad3d[float32]([6]int{1, 1, 0, 0, 0, 0})
 		x, _ := gotorch.New([]float32{7}, 1, 1, 1, 1)
 		out, err := z.Forward(x)
 		if err != nil {
@@ -76,8 +76,8 @@ func TestZeroPadNd(t *testing.T) {
 			t.Fatalf("data %v", out.Data())
 		}
 		// rank-5 input pads all three target dims then crops back
-		pad, _ := NewZeroPad3d([6]int{1, 1, 1, 1, 1, 1})
-		crop, _ := NewZeroPad3d([6]int{-1, -1, -1, -1, -1, -1})
+		pad, _ := NewZeroPad3d[float32]([6]int{1, 1, 1, 1, 1, 1})
+		crop, _ := NewZeroPad3d[float32]([6]int{-1, -1, -1, -1, -1, -1})
 		x5, _ := gotorch.New([]float32{9}, 1, 1, 1, 1, 1)
 		p, err := pad.Forward(x5)
 		if err != nil {
@@ -94,7 +94,7 @@ func TestZeroPadNd(t *testing.T) {
 			t.Fatalf("round trip %v want %v", back.Data(), x5.Data())
 		}
 		// an all-negative pair that would empty a dim errors at forward
-		kill, _ := NewZeroPad3d([6]int{-2, -2, 0, 0, 0, 0})
+		kill, _ := NewZeroPad3d[float32]([6]int{-2, -2, 0, 0, 0, 0})
 		if _, err := kill.Forward(x5); err == nil {
 			t.Fatal("pad emptying a dim must error at forward")
 		}
@@ -103,7 +103,7 @@ func TestZeroPadNd(t *testing.T) {
 	t.Run("emptyDimReject", func(t *testing.T) {
 		// zero pad accepts negative (crop) pairs; a pair emptying a dim
 		// errors inside ConstantPadNd at forward
-		z, _ := NewZeroPad1d([2]int{-2, -2})
+		z, _ := NewZeroPad1d[float32]([2]int{-2, -2})
 		x, _ := gotorch.New([]float32{1}, 1, 1)
 		if _, err := z.Forward(x); err == nil {
 			t.Fatal("pad emptying the dim must error at forward")
@@ -115,7 +115,7 @@ func TestConstantPadNdModule(t *testing.T) {
 	t.Run("values", func(t *testing.T) {
 		// value=-1, tuple (1,0,0,1) is last-dim-first: W pads (1 before, 0
 		// after), H pads (0 before, 1 after) → [2,2] becomes [3,3]
-		c, err := NewConstantPadNd([]int{1, 0, 0, 1}, -1)
+		c, err := NewConstantPadNd[float32]([]int{1, 0, 0, 1}, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,8 +138,8 @@ func TestConstantPadNdModule(t *testing.T) {
 	})
 
 	t.Run("roundTripAndNestedPrefix", func(t *testing.T) {
-		pad, _ := NewConstantPadNd([]int{1, -1}, 3) // shift last dim by one
-		crop, _ := NewConstantPadNd([]int{-1, 1}, 3)
+		pad, _ := NewConstantPadNd[float32]([]int{1, -1}, 3) // shift last dim by one
+		crop, _ := NewConstantPadNd[float32]([]int{-1, 1}, 3)
 		x, _ := gotorch.New([]float32{1, 2, 3}, 3)
 		p, err := pad.Forward(x)
 		if err != nil {
@@ -157,7 +157,7 @@ func TestConstantPadNdModule(t *testing.T) {
 			t.Fatalf("round trip %v want %v", back.Data(), x.Data())
 		}
 		// nested traversal prefix through Sequential
-		seq, err := NewSequential(pad)
+		seq, err := NewSequential[float32](pad)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,10 +171,10 @@ func TestConstantPadNdModule(t *testing.T) {
 	})
 
 	t.Run("badPadding", func(t *testing.T) {
-		if _, err := NewConstantPadNd([]int{1}, 0); err == nil {
+		if _, err := NewConstantPadNd[float32]([]int{1}, 0); err == nil {
 			t.Fatal("odd-length padding must reject")
 		}
-		if _, err := NewConstantPadNd(nil, 0); err == nil {
+		if _, err := NewConstantPadNd[float32](nil, 0); err == nil {
 			t.Fatal("empty padding must reject")
 		}
 	})
@@ -187,7 +187,7 @@ func TestUpsamplingModules(t *testing.T) {
 		3, 4,
 	}
 	t.Run("nearestBySize", func(t *testing.T) {
-		u, err := NewUpsamplingNearest2d(4, 0)
+		u, err := NewUpsamplingNearest2d[float32](4, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +211,7 @@ func TestUpsamplingModules(t *testing.T) {
 	})
 
 	t.Run("nearestByScaleFactor", func(t *testing.T) {
-		u, err := NewUpsamplingNearest2d(0, 2)
+		u, err := NewUpsamplingNearest2d[float32](0, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +226,7 @@ func TestUpsamplingModules(t *testing.T) {
 	})
 
 	t.Run("bilinearBySize", func(t *testing.T) {
-		u, err := NewUpsamplingBilinear2d(4, 0)
+		u, err := NewUpsamplingBilinear2d[float32](4, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -251,19 +251,19 @@ func TestUpsamplingModules(t *testing.T) {
 	})
 
 	t.Run("mutuallyExclusive", func(t *testing.T) {
-		if _, err := NewUpsamplingNearest2d(4, 2); err == nil {
+		if _, err := NewUpsamplingNearest2d[float32](4, 2); err == nil {
 			t.Fatal("size and scaleFactor together must reject")
 		}
-		if _, err := NewUpsamplingNearest2d(0, 0); err == nil {
+		if _, err := NewUpsamplingNearest2d[float32](0, 0); err == nil {
 			t.Fatal("neither size nor scaleFactor must reject")
 		}
-		if _, err := NewUpsamplingBilinear2d(4, 1.5); err == nil {
+		if _, err := NewUpsamplingBilinear2d[float32](4, 1.5); err == nil {
 			t.Fatal("bilinear must also enforce exclusivity")
 		}
 	})
 
 	t.Run("nonIntegerScaleReject", func(t *testing.T) {
-		u, _ := NewUpsamplingNearest2d(0, 1.3)
+		u, _ := NewUpsamplingNearest2d[float32](0, 1.3)
 		x, _ := gotorch.New(src, 1, 1, 2, 2)
 		if _, err := u.Forward(x); err == nil {
 			t.Fatal("non-integer scale output must reject")

@@ -64,26 +64,26 @@ func main() {
 // Module so Parameters/ZeroGrad cover everything, like Sequential in
 // train_cnn. Forward signatures differ, so Sequential itself does not fit.
 type seqModel struct {
-	nn.Module
-	embed *nn.Embedding
-	tf    *nn.Transformer
-	head  *nn.Linear
+	nn.Module[float32]
+	embed *nn.Embedding[float32]
+	tf    *nn.Transformer[float32]
+	head  *nn.Linear[float32]
 }
 
 // newModel builds the model; a fresh init is reproducible via nn.SetSeed.
 func newModel() (*seqModel, error) {
 	m := &seqModel{}
 	var err error
-	if m.embed, err = nn.NewEmbedding(vocabSize, dModel, 0); err != nil { // 0 = <bos>
+	if m.embed, err = nn.NewEmbedding[float32](vocabSize, dModel, 0); err != nil { // 0 = <bos>
 		return nil, err
 	}
-	if m.tf, err = nn.NewTransformer(dModel, nhead, 1, 1, dimFF, false, false); err != nil {
+	if m.tf, err = nn.NewTransformer[float32](dModel, nhead, 1, 1, dimFF, false, false); err != nil {
 		return nil, err
 	}
-	if m.head, err = nn.NewLinear(dModel, vocabSize, true); err != nil {
+	if m.head, err = nn.NewLinear[float32](dModel, vocabSize, true); err != nil {
 		return nil, err
 	}
-	for name, child := range map[string]*nn.Module{
+	for name, child := range map[string]*nn.Module[float32]{
 		"embed": &m.embed.Module, "transformer": &m.tf.Module, "head": &m.head.Module,
 	} {
 		if err := m.RegisterModule(name, child); err != nil {
@@ -195,7 +195,7 @@ func runTraining(epochCount int) (float64, float32, error) {
 		if err != nil {
 			return 0, 0, err
 		}
-		loss, err := nn.CrossEntropyLoss(logits2d, target.Data(), nn.ReduceMean)
+		loss, err := nn.CrossEntropyLoss[float32](logits2d, target.Data(), nn.ReduceMean)
 		if err != nil {
 			return 0, 0, err
 		}

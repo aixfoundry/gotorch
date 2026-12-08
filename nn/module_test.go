@@ -12,10 +12,10 @@ import (
 // ZeroGrad, duplicate registration errors, train/eval branches of Dropout
 // and BatchNorm running-stat updates (hand-checked, float32 tol 1e-5).
 func TestModuleRegistry(t *testing.T) {
-	fc1, _ := NewLinear(4, 3, true)
-	fc2, _ := NewLinear(3, 2, false)
-	relu := NewReLU()
-	seq, err := NewSequential(fc1, relu, fc2)
+	fc1, _ := NewLinear[float32](4, 3, true)
+	fc2, _ := NewLinear[float32](3, 2, false)
+	relu := NewReLU[float32]()
+	seq, err := NewSequential[float32](fc1, relu, fc2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestModuleRegistry(t *testing.T) {
 	})
 
 	t.Run("duplicateRegistration", func(t *testing.T) {
-		var m Module
+		var m Module[float32]
 		p, _ := gotorch.Zeros[float32](1)
 		if err := m.RegisterParameter("w", p); err != nil {
 			t.Fatal(err)
@@ -104,11 +104,11 @@ func TestModuleRegistry(t *testing.T) {
 		if err := m.RegisterBuffer("w", p); err != nil {
 			t.Fatal("buffer and parameter namespaces are separate maps: same name allowed")
 		}
-		var c Module
-		if err := c.RegisterModule("sub", &Module{}); err != nil {
+		var c Module[float32]
+		if err := c.RegisterModule("sub", &Module[float32]{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.RegisterModule("sub", &Module{}); err == nil {
+		if err := c.RegisterModule("sub", &Module[float32]{}); err == nil {
 			t.Fatal("duplicate child must error")
 		}
 	})
@@ -116,9 +116,9 @@ func TestModuleRegistry(t *testing.T) {
 
 // TestModuleNesting: BatchNorm buffers get dotted names through Sequential.
 func TestModuleNesting(t *testing.T) {
-	fc, _ := NewLinear(4, 3, true)
-	bn, _ := NewBatchNorm2d(3, 0.1, 1e-5)
-	seq, err := NewSequential(fc, bn)
+	fc, _ := NewLinear[float32](4, 3, true)
+	bn, _ := NewBatchNorm2d[float32](3, 0.1, 1e-5)
+	seq, err := NewSequential[float32](fc, bn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestModuleNesting(t *testing.T) {
 
 func TestDropout(t *testing.T) {
 	t.Run("evalIdentity", func(t *testing.T) {
-		d, _ := NewDropout(0.5)
+		d, _ := NewDropout[float32](0.5)
 		d.Train(false)
 		x, _ := gotorch.New([]float32{1, -2, 3, -4}, 2, 2)
 		out, err := d.Forward(x)
@@ -156,7 +156,7 @@ func TestDropout(t *testing.T) {
 
 	t.Run("trainScaledZero", func(t *testing.T) {
 		SetSeed(3)
-		d, _ := NewDropout(0.5)
+		d, _ := NewDropout[float32](0.5)
 		d.Train(true)
 		x, _ := gotorch.Ones[float32](100)
 		out, err := d.Forward(x)
@@ -179,7 +179,7 @@ func TestDropout(t *testing.T) {
 	})
 
 	t.Run("pZeroIdentity", func(t *testing.T) {
-		d, _ := NewDropout(0)
+		d, _ := NewDropout[float32](0)
 		d.Train(true)
 		x, _ := gotorch.New([]float32{1, 2}, 2)
 		out, err := d.Forward(x)
@@ -194,7 +194,7 @@ func TestDropout(t *testing.T) {
 
 func TestBatchNormRunning(t *testing.T) {
 	SetSeed(11)
-	bn, _ := NewBatchNorm2d(2, 0.1, 1e-5)
+	bn, _ := NewBatchNorm2d[float32](2, 0.1, 1e-5)
 	bn.Train(true)
 	// batch [1,2,1,2]: ch0 = {1, 3}, ch1 = {5, 7} → means 2, 6; vars 1, 1.
 	x, _ := gotorch.New([]float32{1, 3, 5, 7}, 1, 2, 1, 2)

@@ -13,7 +13,7 @@ import (
 // in=4, out=4, groups=2, 1×1 kernel: out[n,oc] = Σ_ic x[n,ic]·w[oc,ic],
 // with w[oc,ic]=0 for ic outside oc's group.
 func TestConv2dGroupsHand(t *testing.T) {
-	c, err := NewConv2d(4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 2)
+	c, err := NewConv2d[float32](4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestConv2dGroupsHand(t *testing.T) {
 // (exact per-element reference) instead of FD.
 func TestConv2dGroupsFD(t *testing.T) {
 	SetSeed(11)
-	c, _ := NewConv2d(4, 6, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 2)
+	c, _ := NewConv2d[float32](4, 6, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 2)
 	c.Train(true)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1, 0.5, 0.3, -0.6, 1.7,
@@ -86,7 +86,7 @@ func TestConv2dGroupsFD(t *testing.T) {
 // against regressions without tripping on f32 noise.
 func TestConv1dGroupsFD(t *testing.T) {
 	SetSeed(12)
-	c, _ := NewConv1d(4, 6, 3, 2, 1, 1, true, 2)
+	c, _ := NewConv1d[float32](4, 6, 3, 2, 1, 1, true, 2)
 	c.Train(true)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1,
@@ -123,7 +123,7 @@ func TestConv1dGroupsFD(t *testing.T) {
 // closed forms hold because the sum loss makes dout ≡ 1.
 func TestConv1dGroupsRef64(t *testing.T) {
 	SetSeed(12)
-	c, _ := NewConv1d(4, 6, 3, 2, 1, 1, true, 2)
+	c, _ := NewConv1d[float32](4, 6, 3, 2, 1, 1, true, 2)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1,
 		0.5, 0.3, -0.6, 1.7, -1.2, 0.8, 2.1, -0.4,
@@ -196,19 +196,19 @@ func absF64Rel(a, b float64) float64 {
 // TestConvGroupsValidate: torch's constraint — groups must be positive and
 // divide both inC and outC.
 func TestConvGroupsValidate(t *testing.T) {
-	if _, err := NewConv2d(4, 6, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 4); err == nil {
+	if _, err := NewConv2d[float32](4, 6, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 4); err == nil {
 		t.Fatal("conv2d: groups=4 must not divide out=6")
 	}
-	if _, err := NewConv2d(4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 3); err == nil {
+	if _, err := NewConv2d[float32](4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 3); err == nil {
 		t.Fatal("conv2d: groups=3 must not divide in=4")
 	}
-	if _, err := NewConv2d(4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 0); err == nil {
+	if _, err := NewConv2d[float32](4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 0); err == nil {
 		t.Fatal("conv2d: groups=0 rejected")
 	}
-	if _, err := NewConv1d(4, 4, 3, 1, 0, 1, false, 3); err == nil {
+	if _, err := NewConv1d[float32](4, 4, 3, 1, 0, 1, false, 3); err == nil {
 		t.Fatal("conv1d: groups=3 must not divide in=4")
 	}
-	if _, err := NewConv2d(4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 2); err != nil {
+	if _, err := NewConv2d[float32](4, 4, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 2); err != nil {
 		t.Fatalf("valid groups=2 rejected: %v", err)
 	}
 }
@@ -219,7 +219,7 @@ func TestConvGroupsValidate(t *testing.T) {
 // per-sample interleaving of the grouped MatMul blocks).
 func TestConv2dGroupsEqualsSplitConvs(t *testing.T) {
 	SetSeed(13)
-	gc, _ := NewConv2d(4, 6, [2]int{3, 2}, [2]int{2, 1}, [2]int{1, 0}, [2]int{1, 1}, true, 2)
+	gc, _ := NewConv2d[float32](4, 6, [2]int{3, 2}, [2]int{2, 1}, [2]int{1, 0}, [2]int{1, 1}, true, 2)
 	x, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1, 0.5, 0.3, -0.6, 1.7, -1.2, 0.8, 2.1, -0.4,
 		1.1, -1.6, 0.9, 0.2, -0.3, 1.4, -2.2, 0.6, 0.1, 0.9, -0.5, 1.3, -0.7, 0.4, 1.8, -0.2,
@@ -282,7 +282,7 @@ func TestConv2dGroupsEqualsSplitConvs(t *testing.T) {
 // BenchmarkConv2dGroups guards the grouped path: groups=2, per-group 4→8
 // channels, same 8×16×16 input scale as BenchmarkConv2d.
 func BenchmarkConv2dGroups(b *testing.B) {
-	c, _ := NewConv2d(8, 16, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 2)
+	c, _ := NewConv2d[float32](8, 16, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 2)
 	x, _ := gotorch.New(make([]float32, 8*8*16*16), 8, 8, 16, 16)
 	for b.Loop() {
 		if _, err := c.Forward(x); err != nil {

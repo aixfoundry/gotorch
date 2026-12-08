@@ -13,10 +13,10 @@ import (
 
 // mhaPatternModule builds an E=4 H=2 MHA with pattern-filled weights so
 // outputs are non-degenerate, and the matching [L,N,E] inputs.
-func mhaPatternModule(t *testing.T, dropout float64) (*MultiheadAttention, *gotorch.Tensor[float32], *gotorch.Tensor[float32], *gotorch.Tensor[float32]) {
+func mhaPatternModule(t *testing.T, dropout float64) (*MultiheadAttention[float32], *gotorch.Tensor[float32], *gotorch.Tensor[float32], *gotorch.Tensor[float32]) {
 	t.Helper()
 	const E, N, L, S = 4, 2, 3, 3
-	m, err := NewMultiheadAttention(E, 2, dropout, true)
+	m, err := NewMultiheadAttention[float32](E, 2, dropout, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestMHADropoutTrainEval(t *testing.T) {
 	}
 
 	m.Train(false)
-	m2, err := NewMultiheadAttention(4, 2, 0.5, true)
+	m2, err := NewMultiheadAttention[float32](4, 2, 0.5, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestMHADropoutTrainEval(t *testing.T) {
 func TestMHAFDEnhanced(t *testing.T) {
 	const E, H, N, L, S = 4, 2, 2, 3, 3
 	SetSeed(45)
-	m, err := NewMultiheadAttention(E, H, 0, true)
+	m, err := NewMultiheadAttention[float32](E, H, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}

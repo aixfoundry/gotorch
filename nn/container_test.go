@@ -11,7 +11,7 @@ import (
 // Container modules (container.py): forward values, registry traversal with
 // named prefixes, insert renumbering, and a Sequential end-to-end path.
 func TestModuleList(t *testing.T) {
-	l, err := NewModuleList(NewReLU(), NewSigmoid(), NewReLU())
+	l, err := NewModuleList[float32](NewReLU[float32](), NewSigmoid[float32](), NewReLU[float32]())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestModuleList(t *testing.T) {
 	})
 
 	t.Run("insertRenumbers", func(t *testing.T) {
-		if err := l.Insert(1, NewSigmoid()); err != nil {
+		if err := l.Insert(1, NewSigmoid[float32]()); err != nil {
 			t.Fatal(err)
 		}
 		if l.Len() != 4 {
@@ -73,7 +73,7 @@ func TestModuleList(t *testing.T) {
 			}
 		}
 		// insert at 0: keys renumber again, all five present
-		if err := l.Insert(0, NewReLU()); err != nil {
+		if err := l.Insert(0, NewReLU[float32]()); err != nil {
 			t.Fatal(err)
 		}
 		if l.Len() != 5 {
@@ -87,16 +87,16 @@ func TestModuleList(t *testing.T) {
 	})
 
 	t.Run("nonModuleStage", func(t *testing.T) {
-		if _, err := NewModuleList(nil); err == nil {
+		if _, err := NewModuleList[float32](nil); err == nil {
 			t.Fatal("nil stage must error")
 		}
 	})
 }
 
 func TestModuleDict(t *testing.T) {
-	d, err := NewModuleDict(map[string]FloatForwarder{
-		"act":    NewReLU(),
-		"squash": NewSigmoid(),
+	d, err := NewModuleDict[float32](map[string]Forwarder[float32]{
+		"act":    NewReLU[float32](),
+		"squash": NewSigmoid[float32](),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestModuleDict(t *testing.T) {
 	})
 
 	t.Run("duplicateName", func(t *testing.T) {
-		if err := d.Put("act", NewReLU()); err == nil {
+		if err := d.Put("act", NewReLU[float32]()); err == nil {
 			t.Fatal("duplicate name must error")
 		}
 	})
@@ -150,7 +150,7 @@ func TestParameterListDict(t *testing.T) {
 	t.Run("listNamedPrefix", func(t *testing.T) {
 		p0, _ := gotorch.Zeros[float32](2)
 		p1, _ := gotorch.Zeros[float32](3)
-		l := NewParameterList()
+		l := NewParameterList[float32]()
 		if err := l.Append(p0); err != nil {
 			t.Fatal(err)
 		}
@@ -182,7 +182,7 @@ func TestParameterListDict(t *testing.T) {
 			t.Fatalf("Iter yielded %d", itered)
 		}
 		// nested in a parent: prefix "plist." (the named-prefix contract)
-		var parent Module
+		var parent Module[float32]
 		if err := parent.RegisterModule("plist", l.modulePtr()); err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +197,7 @@ func TestParameterListDict(t *testing.T) {
 	})
 
 	t.Run("dictNamedPrefix", func(t *testing.T) {
-		d := NewParameterDict()
+		d := NewParameterDict[float32]()
 		pa, _ := gotorch.Zeros[float32](2)
 		pb, _ := gotorch.Zeros[float32](4)
 		if err := d.Put("alpha", pa); err != nil {
@@ -216,7 +216,7 @@ func TestParameterListDict(t *testing.T) {
 			t.Fatalf("Get(beta) got %v %v", got, ok)
 		}
 		// nested prefix through a parent
-		var parent Module
+		var parent Module[float32]
 		if err := parent.RegisterModule("pd", d.modulePtr()); err != nil {
 			t.Fatal(err)
 		}
@@ -231,10 +231,10 @@ func TestParameterListDict(t *testing.T) {
 
 	t.Run("noForward", func(t *testing.T) {
 		x, _ := gotorch.Zeros[float32](1)
-		if _, err := NewParameterList().Forward(x); err == nil {
+		if _, err := NewParameterList[float32]().Forward(x); err == nil {
 			t.Fatal("ParameterList.Forward must error")
 		}
-		if _, err := NewParameterDict().Forward(x); err == nil {
+		if _, err := NewParameterDict[float32]().Forward(x); err == nil {
 			t.Fatal("ParameterDict.Forward must error")
 		}
 	})
@@ -243,17 +243,17 @@ func TestParameterListDict(t *testing.T) {
 // TestSequentialWithContainers: end-to-end Sequential path through a
 // ModuleList stage with named traversal across both containers.
 func TestSequentialWithContainers(t *testing.T) {
-	inner, _ := NewModuleList(NewReLU(), NewSigmoid())
-	pl := NewParameterList()
+	inner, _ := NewModuleList[float32](NewReLU[float32](), NewSigmoid[float32]())
+	pl := NewParameterList[float32]()
 	pw, _ := gotorch.Zeros[float32](1)
 	if err := pl.Append(pw); err != nil {
 		t.Fatal(err)
 	}
-	zp, _ := NewZeroPad2d([4]int{1, 1, 1, 1})
-	fl, _ := NewFlatten(1, -1)
+	zp, _ := NewZeroPad2d[float32]([4]int{1, 1, 1, 1})
+	fl, _ := NewFlatten[float32](1, -1)
 	// ParameterList is a container, not a stage: registered as a child under
 	// "params" (Python composes containers the same way)
-	seq, err := NewSequential(inner, zp, fl)
+	seq, err := NewSequential[float32](inner, zp, fl)
 	if err != nil {
 		t.Fatal(err)
 	}

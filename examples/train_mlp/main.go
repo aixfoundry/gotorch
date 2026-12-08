@@ -64,15 +64,15 @@ func runTraining(epochs int) (float64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("make data: %w", err)
 	}
-	l1, err := nn.NewLinear(2, 32, true)
+	l1, err := nn.NewLinear[float32](2, 32, true)
 	if err != nil {
 		return 0, err
 	}
-	l2, err := nn.NewLinear(32, 3, true)
+	l2, err := nn.NewLinear[float32](32, 3, true)
 	if err != nil {
 		return 0, err
 	}
-	model, err := nn.NewSequential(l1, nn.NewGELU(), l2)
+	model, err := nn.NewSequential[float32](l1, nn.NewGELU[float32](), l2)
 	if err != nil {
 		return 0, err
 	}
@@ -89,7 +89,7 @@ func runTraining(epochs int) (float64, error) {
 		if err != nil {
 			return 0, err
 		}
-		loss, err := nn.CrossEntropyLoss(logits, targets, nn.ReduceMean)
+		loss, err := nn.CrossEntropyLoss[float32](logits, targets, nn.ReduceMean)
 		if err != nil {
 			return 0, err
 		}

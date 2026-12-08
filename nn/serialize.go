@@ -12,14 +12,14 @@ import (
 // path ("weight", "0.weight", "block1.running_mean"), the same naming rule as
 // Parameters/Buffers (torch Module.state_dict; docs/architecture/04-nn.md).
 // Parameter and buffer names must be distinct within a module, as in PyTorch.
-func (m *Module) StateDict() map[string]*gotorch.Tensor[float32] {
-	out := map[string]*gotorch.Tensor[float32]{}
-	m.walkState("", func(k string, t *gotorch.Tensor[float32]) { out[k] = t })
+func (m *Module[T]) StateDict() map[string]*gotorch.Tensor[T] {
+	out := map[string]*gotorch.Tensor[T]{}
+	m.walkState("", func(k string, t *gotorch.Tensor[T]) { out[k] = t })
 	return out
 }
 
 // walkState is params, then buffers, then children with prefix+"key.".
-func (m *Module) walkState(prefix string, yield func(string, *gotorch.Tensor[float32])) {
+func (m *Module[T]) walkState(prefix string, yield func(string, *gotorch.Tensor[T])) {
 	for _, k := range m.paramKeys {
 		yield(prefix+k, m.params[k])
 	}
@@ -35,7 +35,7 @@ func (m *Module) walkState(prefix string, yield func(string, *gotorch.Tensor[flo
 // strict=True semantics: an unexpected key, a missing key or a shape mismatch
 // is an error, reported before any tensor is written. Tensors must be
 // contiguous (the same rule optim already assumes for parameters).
-func (m *Module) LoadStateDict(sd map[string]*gotorch.Tensor[float32]) error {
+func (m *Module[T]) LoadStateDict(sd map[string]*gotorch.Tensor[T]) error {
 	own := m.StateDict()
 	for k, src := range sd {
 		dst, ok := own[k]
@@ -61,7 +61,7 @@ func (m *Module) LoadStateDict(sd map[string]*gotorch.Tensor[float32]) error {
 }
 
 // Save writes the module's StateDict as a GTCH container.
-func (m *Module) Save(w io.Writer) error {
+func (m *Module[T]) Save(w io.Writer) error {
 	sd := m.StateDict()
 	entries := make(map[string]any, len(sd))
 	for k, v := range sd {
@@ -72,8 +72,8 @@ func (m *Module) Save(w io.Writer) error {
 
 // LoadModule reads a container written by Module.Save into m under strict
 // state-dict rules (see LoadStateDict).
-func LoadModule(m *Module, r io.Reader) error {
-	sd, err := gotorch.LoadTensorsAs[float32](r)
+func LoadModule[T gotorch.DType](m *Module[T], r io.Reader) error {
+	sd, err := gotorch.LoadTensorsAs[T](r)
 	if err != nil {
 		return err
 	}

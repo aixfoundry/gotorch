@@ -21,7 +21,7 @@ func TestFlattenUnflatten(t *testing.T) {
 		want []int
 	}{
 		{"flatten defaults", func() ([]int, error) {
-			f, err := NewFlatten(1, -1)
+			f, err := NewFlatten[float32](1, -1)
 			if err != nil {
 				return nil, err
 			}
@@ -29,22 +29,22 @@ func TestFlattenUnflatten(t *testing.T) {
 			return y.Shape(), err
 		}, []int{2, 12}},
 		{"flatten full", func() ([]int, error) {
-			f, _ := NewFlatten(0, -1)
+			f, _ := NewFlatten[float32](0, -1)
 			y, err := f.Forward(xf)
 			return y.Shape(), err
 		}, []int{24}},
 		{"flatten middle", func() ([]int, error) {
-			f, _ := NewFlatten(1, 2)
+			f, _ := NewFlatten[float32](1, 2)
 			y, err := f.Forward(xf)
 			return y.Shape(), err
 		}, []int{2, 12}},
 		{"unflatten", func() ([]int, error) {
-			f, _ := NewFlatten(1, -1)
+			f, _ := NewFlatten[float32](1, -1)
 			y, err := f.Forward(xf)
 			if err != nil {
 				return nil, err
 			}
-			u, err := NewUnflatten(1, []int{3, 4})
+			u, err := NewUnflatten[float32](1, []int{3, 4})
 			if err != nil {
 				return nil, err
 			}
@@ -52,7 +52,7 @@ func TestFlattenUnflatten(t *testing.T) {
 			return z.Shape(), err
 		}, []int{2, 3, 4}},
 		{"unflatten negative dim", func() ([]int, error) {
-			u, _ := NewUnflatten(-1, []int{2, 2})
+			u, _ := NewUnflatten[float32](-1, []int{2, 2})
 			y, err := u.Forward(xf)
 			return y.Shape(), err
 		}, []int{2, 3, 2, 2}},
@@ -70,30 +70,30 @@ func TestFlattenUnflatten(t *testing.T) {
 	}
 
 	t.Run("flatten start>end errors", func(t *testing.T) {
-		f, _ := NewFlatten(2, 1)
+		f, _ := NewFlatten[float32](2, 1)
 		if _, err := f.Forward(xf); err == nil {
 			t.Fatal("start>end must error")
 		}
 	})
 	t.Run("unflatten product mismatch errors", func(t *testing.T) {
-		u, _ := NewUnflatten(1, []int{5, 4})
+		u, _ := NewUnflatten[float32](1, []int{5, 4})
 		if _, err := u.Forward(xf); err == nil {
 			t.Fatal("product mismatch must error")
 		}
 	})
 	t.Run("unflatten empty sizes errors", func(t *testing.T) {
-		if _, err := NewUnflatten(1, nil); err == nil {
+		if _, err := NewUnflatten[float32](1, nil); err == nil {
 			t.Fatal("empty sizes must error")
 		}
 	})
 	t.Run("flatten preserves data and grads flow", func(t *testing.T) {
 		SetSeed(1)
-		f, _ := NewFlatten(1, -1)
-		l, err := NewLinear(12, 2, true)
+		f, _ := NewFlatten[float32](1, -1)
+		l, err := NewLinear[float32](12, 2, true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		seq, err := NewSequential(f, l)
+		seq, err := NewSequential[float32](f, l)
 		if err != nil {
 			t.Fatal(err)
 		}

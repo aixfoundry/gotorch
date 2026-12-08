@@ -13,7 +13,7 @@ import (
 // rounding of the forward); analytic-vs-numeric relative tolerance 5e-4
 // (hardcoded; measured float32 forward noise floor ≈1e-4 on this graph).
 func TestConv2dForwardHand(t *testing.T) {
-	c, err := NewConv2d(1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, true, 1)
+	c, err := NewConv2d[float32](1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, true, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestConv2dForwardHand(t *testing.T) {
 }
 
 func TestConv2dStridePadding(t *testing.T) {
-	c, _ := NewConv2d(1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, false, 1)
+	c, _ := NewConv2d[float32](1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, false, 1)
 	// all-ones kernel; x 2×2 with padding 1, stride 2 → output 2×2
 	for i := range c.weight.Data() {
 		c.weight.Data()[i] = 1
@@ -65,7 +65,7 @@ func TestConv2dStridePadding(t *testing.T) {
 // Forward (loss = sum(out)). eps=1e-2, tol 1e-4 (relative), float32.
 func TestConv2dFD(t *testing.T) {
 	SetSeed(9)
-	c, _ := NewConv2d(2, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
+	c, _ := NewConv2d[float32](2, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
 	c.Train(true)
 	xs := xConvInput()
 	lossFn := func() float32 {
@@ -109,7 +109,7 @@ func xConvInput() *gotorch.Tensor[float32] {
 }
 
 // convForwardSum computes Σ out for FD perturbation runs.
-func convForwardSum(t *testing.T, c *Conv2d, x *gotorch.Tensor[float32]) float64 {
+func convForwardSum(t *testing.T, c *Conv2d[float32], x *gotorch.Tensor[float32]) float64 {
 	t.Helper()
 	out, err := c.Forward(x)
 	if err != nil {
@@ -127,7 +127,7 @@ func convForwardSum(t *testing.T, c *Conv2d, x *gotorch.Tensor[float32]) float64
 }
 
 // mustSum runs forward and returns the scalar sum output (graph attached).
-func mustSum(t *testing.T, c *Conv2d, x *gotorch.Tensor[float32]) *gotorch.Tensor[float32] {
+func mustSum(t *testing.T, c *Conv2d[float32], x *gotorch.Tensor[float32]) *gotorch.Tensor[float32] {
 	t.Helper()
 	out, err := c.Forward(x)
 	if err != nil {

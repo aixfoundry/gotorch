@@ -11,18 +11,18 @@ import (
 // flatten.py, torch.nn.Flatten; defaults 1/-1). Stateless: no parameters or
 // buffers; Forward is a Reshape, so gradients flow through the root reshape
 // backward.
-type Flatten struct {
-	Module
+type Flatten[T gotorch.DType] struct {
+	Module[T]
 	StartDim, EndDim int
 }
 
 // NewFlatten builds the flatten module (torch defaults startDim=1, endDim=-1).
-func NewFlatten(startDim, endDim int) (*Flatten, error) {
-	return &Flatten{StartDim: startDim, EndDim: endDim}, nil
+func NewFlatten[T gotorch.DType](startDim, endDim int) (*Flatten[T], error) {
+	return &Flatten[T]{StartDim: startDim, EndDim: endDim}, nil
 }
 
 // Forward reshapes x with dims StartDim..EndDim merged into one.
-func (f *Flatten) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (f *Flatten[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	out, err := flattenShape(x.Shape(), f.StartDim, f.EndDim)
 	if err != nil {
 		return nil, fmt.Errorf("nn: flatten: %w", err)
@@ -58,15 +58,15 @@ func flattenShape(sizes []int, start, end int) ([]int, error) {
 
 // Unflatten splits dim into Sizes (torch/nn/modules/flatten.py,
 // torch.nn.Unflatten). Stateless like Flatten.
-type Unflatten struct {
-	Module
+type Unflatten[T gotorch.DType] struct {
+	Module[T]
 	Dim   int
 	Sizes []int
 }
 
 // NewUnflatten builds the unflatten module; sizes must be non-empty and
 // positive (flatten.py __init__ checks).
-func NewUnflatten(dim int, sizes []int) (*Unflatten, error) {
+func NewUnflatten[T gotorch.DType](dim int, sizes []int) (*Unflatten[T], error) {
 	if len(sizes) == 0 {
 		return nil, errors.New("nn: unflatten sizes must be non-empty")
 	}
@@ -75,12 +75,12 @@ func NewUnflatten(dim int, sizes []int) (*Unflatten, error) {
 			return nil, fmt.Errorf("nn: unflatten sizes must be positive, got %d", s)
 		}
 	}
-	return &Unflatten{Dim: dim, Sizes: append([]int(nil), sizes...)}, nil
+	return &Unflatten[T]{Dim: dim, Sizes: append([]int(nil), sizes...)}, nil
 }
 
 // Forward reshapes x with dim split into Sizes (the Sizes product must equal
 // the dim's size, as view would enforce).
-func (u *Unflatten) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (u *Unflatten[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	sizes := x.Shape()
 	n := len(sizes)
 	d := u.Dim

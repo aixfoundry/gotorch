@@ -14,7 +14,7 @@ func TestFractionalMaxPool2dModule(t *testing.T) {
 		// torch: F.fractional_max_pool2d(arange(49).view(1,1,7,7), 2,
 		// output_size=(3,3), _random_samples=tensor([[[0.3,0.3]]]))
 		// → [8,11,13,29,32,34,43,46,48]; sample[0]→W, sample[1]→H (ATen CPU).
-		f, err := NewFractionalMaxPool2d([2]int{2, 2}, [2]int{3, 3})
+		f, err := NewFractionalMaxPool2d[float32]([2]int{2, 2}, [2]int{3, 3})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +35,7 @@ func TestFractionalMaxPool2dModule(t *testing.T) {
 
 	t.Run("seedReproducible", func(t *testing.T) {
 		gotorch.Seed(31)
-		f, _ := NewFractionalMaxPool2d([2]int{2, 2}, [2]int{3, 3})
+		f, _ := NewFractionalMaxPool2d[float32]([2]int{2, 2}, [2]int{3, 3})
 		x, _ := gotorch.New(arangeF32(49), 1, 1, 7, 7)
 		a, err := f.Forward(x)
 		if err != nil {
@@ -52,10 +52,10 @@ func TestFractionalMaxPool2dModule(t *testing.T) {
 	})
 
 	t.Run("badArgs", func(t *testing.T) {
-		if _, err := NewFractionalMaxPool2d([2]int{0, 2}, [2]int{1, 1}); err == nil {
+		if _, err := NewFractionalMaxPool2d[float32]([2]int{0, 2}, [2]int{1, 1}); err == nil {
 			t.Fatal("zero kernel must reject")
 		}
-		if _, err := NewFractionalMaxPool2d([2]int{2, 2}, [2]int{0, 1}); err == nil {
+		if _, err := NewFractionalMaxPool2d[float32]([2]int{2, 2}, [2]int{0, 1}); err == nil {
 			t.Fatal("zero output must reject")
 		}
 	})
@@ -73,7 +73,7 @@ func arangeF32(n int) []float32 {
 func TestLocalResponseNormModule(t *testing.T) {
 	t.Run("torchPinned", func(t *testing.T) {
 		// torch: F.local_response_norm([[[[1]],[[2]],…[[5]]]], 3, 0.5, 0.75, 1.0)
-		l, err := NewLocalResponseNorm(3, 0.5, 0.75, 1.0)
+		l, err := NewLocalResponseNorm[float32](3, 0.5, 0.75, 1.0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +91,7 @@ func TestLocalResponseNormModule(t *testing.T) {
 	})
 
 	t.Run("defaultsAndBadArgs", func(t *testing.T) {
-		if _, err := NewLocalResponseNorm(0, 1e-4, 0.75, 1); err == nil {
+		if _, err := NewLocalResponseNorm[float32](0, 1e-4, 0.75, 1); err == nil {
 			t.Fatal("size 0 must reject")
 		}
 	})
@@ -100,7 +100,7 @@ func TestLocalResponseNormModule(t *testing.T) {
 func TestUpsampleModule(t *testing.T) {
 	src := []float32{1, 2, 3, 4} // 1×1×2×2
 	t.Run("nearestBySize", func(t *testing.T) {
-		u, err := NewUpsample("nearest", 4, 0, true) // alignCorners ignored
+		u, err := NewUpsample[float32]("nearest", 4, 0, true) // alignCorners ignored
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestUpsampleModule(t *testing.T) {
 	t.Run("bilinearAlignTrueCorners", func(t *testing.T) {
 		// torch: F.interpolate(x, (3,3), bilinear, align_corners=True)
 		// → corners keep 1,2,3,4
-		u, err := NewUpsample("bilinear", 3, 0, true)
+		u, err := NewUpsample[float32]("bilinear", 3, 0, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,8 +140,8 @@ func TestUpsampleModule(t *testing.T) {
 
 	t.Run("bilinearAlignFalseMatchesLegacy", func(t *testing.T) {
 		// alignCorners=false forwards must equal the legacy module
-		u, _ := NewUpsample("bilinear", 4, 0, false)
-		legacy, _ := NewUpsamplingBilinear2d(4, 0)
+		u, _ := NewUpsample[float32]("bilinear", 4, 0, false)
+		legacy, _ := NewUpsamplingBilinear2d[float32](4, 0)
 		x, _ := gotorch.New(src, 1, 1, 2, 2)
 		a, err := u.Forward(x)
 		if err != nil {
@@ -157,7 +157,7 @@ func TestUpsampleModule(t *testing.T) {
 	})
 
 	t.Run("bilinearByScaleFactor", func(t *testing.T) {
-		u, err := NewUpsample("bilinear", 0, 2, true)
+		u, err := NewUpsample[float32]("bilinear", 0, 2, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,13 +172,13 @@ func TestUpsampleModule(t *testing.T) {
 	})
 
 	t.Run("badArgs", func(t *testing.T) {
-		if _, err := NewUpsample("cubic", 4, 0, false); err == nil {
+		if _, err := NewUpsample[float32]("cubic", 4, 0, false); err == nil {
 			t.Fatal("mode cubic must reject")
 		}
-		if _, err := NewUpsample("nearest", 4, 2, false); err == nil {
+		if _, err := NewUpsample[float32]("nearest", 4, 2, false); err == nil {
 			t.Fatal("size+scaleFactor must reject")
 		}
-		if _, err := NewUpsample("nearest", 0, 0, false); err == nil {
+		if _, err := NewUpsample[float32]("nearest", 0, 0, false); err == nil {
 			t.Fatal("neither must reject")
 		}
 	})
@@ -186,12 +186,12 @@ func TestUpsampleModule(t *testing.T) {
 
 func TestFracLrnUpsampleSequential(t *testing.T) {
 	// Sequential: frac pool → LRN → upsample, all with fixed samples/seed.
-	pool, _ := NewFractionalMaxPool2d([2]int{2, 2}, [2]int{3, 3})
+	pool, _ := NewFractionalMaxPool2d[float32]([2]int{2, 2}, [2]int{3, 3})
 	rs, _ := gotorch.New([]float32{0.3, 0.3}, 1, 1, 2)
 	pool.SetRandomSamples(rs)
-	lrn, _ := NewLocalResponseNorm(3, 0.5, 0.75, 1.0)
-	up, _ := NewUpsample("bilinear", 6, 0, true)
-	seq, err := NewSequential(pool, lrn, up)
+	lrn, _ := NewLocalResponseNorm[float32](3, 0.5, 0.75, 1.0)
+	up, _ := NewUpsample[float32]("bilinear", 6, 0, true)
+	seq, err := NewSequential[float32](pool, lrn, up)
 	if err != nil {
 		t.Fatal(err)
 	}

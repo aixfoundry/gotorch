@@ -30,7 +30,7 @@ import (
 
 // setPackedWeights overwrites the layer-0 cell weights of a sequence module
 // with the deterministic hand values (w(r,c)=0.01*(r*c'... ) pin scheme).
-func setPackedWeights(t *testing.T, m *Module, in, hid, chunks int) {
+func setPackedWeights(t *testing.T, m *Module[float32], in, hid, chunks int) {
 	t.Helper()
 	cell := m.StateDict()
 	setRows(t, cell["weight_ih_l0"], pinRows(chunks*hid, in, 0.01))
@@ -108,7 +108,7 @@ func TestPackPadRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, err := PackPaddedSequence(x, []int64{1, 3, 1, 2}, true, false)
+	ps, err := PackPaddedSequence[float32](x, []int64{1, 3, 1, 2}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestPackPadRoundtrip(t *testing.T) {
 		t.Fatalf("unsorted_indices = %v, want [2 0 3 1]", ps.UnsortedIndices)
 	}
 	// pad back: valid region equals x, pad region zero, lengths [1,3,1,2].
-	padded, lengths, err := PadPackedSequence(ps, 0)
+	padded, lengths, err := PadPackedSequence[float32](ps, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestPackPadRoundtrip(t *testing.T) {
 		}
 	}
 	// total_length extension: shape [5,4,2], torch pins the same valid+zero layout.
-	padded5, lengths5, err := PadPackedSequence(ps, 5)
+	padded5, lengths5, err := PadPackedSequence[float32](ps, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestPackPadRoundtrip(t *testing.T) {
 		}
 	}
 	// already sorted + enforceSorted: no permutation.
-	ps2, err := PackPaddedSequence(x, []int64{3, 2, 1, 1}, true, true)
+	ps2, err := PackPaddedSequence[float32](x, []int64{3, 2, 1, 1}, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,20 +208,20 @@ func TestPackPadRoundtrip(t *testing.T) {
 // (rnn.py:322-323) and lengths outside (0, T].
 func TestPackSortedReject(t *testing.T) {
 	x, _ := gotorch.New(make([]float32, 2*3*2), 2, 3, 2)
-	if _, err := PackPaddedSequence(x, []int64{1, 3}, true, true); err == nil {
+	if _, err := PackPaddedSequence[float32](x, []int64{1, 3}, true, true); err == nil {
 		t.Fatal("unsorted lengths must error with enforce_sorted=true")
 	}
-	if _, err := PackPaddedSequence(x, []int64{0, 2}, true, false); err == nil {
+	if _, err := PackPaddedSequence[float32](x, []int64{0, 2}, true, false); err == nil {
 		t.Fatal("length 0 must error in PackPaddedSequence (torch rejects <=0)")
 	}
-	if _, err := PackPaddedSequence(x, []int64{4, 2}, true, false); err == nil {
+	if _, err := PackPaddedSequence[float32](x, []int64{4, 2}, true, false); err == nil {
 		t.Fatal("length > T must error")
 	}
-	if _, err := PackPaddedSequence(x, []int64{2, 2, 1}, true, false); err == nil {
+	if _, err := PackPaddedSequence[float32](x, []int64{2, 2, 1}, true, false); err == nil {
 		t.Fatal("len(lengths) mismatch must error")
 	}
 	// ties are fine when non-increasing (torch accepts [3,2,2]).
-	if _, err := PackPaddedSequence(x, []int64{2, 2}, true, true); err != nil {
+	if _, err := PackPaddedSequence[float32](x, []int64{2, 2}, true, true); err != nil {
 		t.Fatalf("non-increasing ties must pass enforce_sorted=true: %v", err)
 	}
 }
@@ -229,13 +229,13 @@ func TestPackSortedReject(t *testing.T) {
 // TestRNNPackedPin pins packed RNN output + hN against torch and checks the
 // hN invariant vs the padded run at each sequence's own last valid step.
 func TestRNNPackedPin(t *testing.T) {
-	rnn, err := NewRNN(3, 4, 1, "", true, true, 0, false, 0)
+	rnn, err := NewRNN[float32](3, 4, 1, "", true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setPackedWeights(t, &rnn.rnnCommon.Module, 3, 4, 1)
 	x := packedInput(t)
-	ps, err := PackPaddedSequence(x, []int64{3, 1}, true, false)
+	ps, err := PackPaddedSequence[float32](x, []int64{3, 1}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestRNNPackedPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outPS, err := NewPackedSequence(outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+	outPS, err := NewPackedSequence[float32](outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestRNNPackedPin(t *testing.T) {
 		0.50588495, 0.43548107, 0.35927981, 0.27812001, // t2 n0
 		0, 0, 0, 0, // t2 n1 (padding)
 	}
-	pad, lengths, err := PadPackedSequence(outPS, 0)
+	pad, lengths, err := PadPackedSequence[float32](outPS, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,13 +311,13 @@ func TestRNNPackedPin(t *testing.T) {
 
 // TestGRUPackedPin pins packed GRU against torch.
 func TestGRUPackedPin(t *testing.T) {
-	gru, err := NewGRU(3, 4, 1, true, true, 0, false, 0)
+	gru, err := NewGRU[float32](3, 4, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setPackedWeights(t, &gru.rnnCommon.Module, 3, 4, 3)
 	x := packedInput(t)
-	ps, err := PackPaddedSequence(x, []int64{3, 1}, true, false)
+	ps, err := PackPaddedSequence[float32](x, []int64{3, 1}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestGRUPackedPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outPS, err := NewPackedSequence(outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+	outPS, err := NewPackedSequence[float32](outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestGRUPackedPin(t *testing.T) {
 		-0.19822000, -0.25054000, -0.30125000, -0.34970000,
 	}
 	wantClose(t, "gru hN", hn.Contiguous().Data(), wantHN, 2e-4)
-	pad, lengths, err := PadPackedSequence(outPS, 0)
+	pad, lengths, err := PadPackedSequence[float32](outPS, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,13 +356,13 @@ func TestGRUPackedPin(t *testing.T) {
 
 // TestLSTMPackedPin pins packed LSTM (hN, cN, output) against torch.
 func TestLSTMPackedPin(t *testing.T) {
-	lstm, err := NewLSTM(3, 2, 1, true, true, 0, false, 0)
+	lstm, err := NewLSTM[float32](3, 2, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setPackedWeights(t, &lstm.rnnCommon.Module, 3, 2, 4)
 	x := packedInput(t)
-	ps, err := PackPaddedSequence(x, []int64{3, 1}, true, false)
+	ps, err := PackPaddedSequence[float32](x, []int64{3, 1}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestLSTMPackedPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outPS, err := NewPackedSequence(outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+	outPS, err := NewPackedSequence[float32](outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestLSTMPackedPin(t *testing.T) {
 	wantCN := []float32{-0.30601000, -0.43044000, -0.02903000, -0.11327000}
 	wantClose(t, "lstm hN", hn.Contiguous().Data(), wantHN, 2e-4)
 	wantClose(t, "lstm cN", cn.Contiguous().Data(), wantCN, 2e-4)
-	pad, lengths, err := PadPackedSequence(outPS, 0)
+	pad, lengths, err := PadPackedSequence[float32](outPS, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,13 +402,13 @@ func TestLSTMPackedPin(t *testing.T) {
 // hN in the ORIGINAL batch order (rnn.py:806 permute_hidden(unsorted_indices)).
 // Rows differ enough that a wrong order fails the compare.
 func TestPackedUnsortedHNRestore(t *testing.T) {
-	lstm, err := NewLSTM(3, 2, 1, true, true, 0, false, 0)
+	lstm, err := NewLSTM[float32](3, 2, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setPackedWeights(t, &lstm.rnnCommon.Module, 3, 2, 4)
 	x := packedInput(t)
-	ps, err := PackPaddedSequence(x, []int64{1, 3}, true, false)
+	ps, err := PackPaddedSequence[float32](x, []int64{1, 3}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestPackedUnsortedHNRestore(t *testing.T) {
 // (torch semantics for manual PackedSequence: the row is simply absent from
 // every step; pack_padded_sequence itself rejects length<=0).
 func TestPackedLengthZero(t *testing.T) {
-	lstm, err := NewLSTM(2, 3, 1, true, true, 0, false, 0)
+	lstm, err := NewLSTM[float32](2, 3, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestPackedLengthZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, err := NewPackedSequence(dat, []int64{1}, []int64{0, 1}, []int64{0, 1})
+	ps, err := NewPackedSequence[float32](dat, []int64{1}, []int64{0, 1}, []int64{0, 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,11 +468,11 @@ func TestPackedLengthZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outPS, err := NewPackedSequence(outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+	outPS, err := NewPackedSequence[float32](outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pad, lengths, err := PadPackedSequence(outPS, 2)
+	pad, lengths, err := PadPackedSequence[float32](outPS, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestPackedTimeMajor(t *testing.T) {
 		3, 4, 0, 0, 15, 16, // t1: rows 0,2
 		5, 6, 0, 0, 17, 18, // t2: row 0
 	}, 3, 3, 2)
-	ps, err := PackPaddedSequence(x, []int64{3, 1, 3}, false, false)
+	ps, err := PackPaddedSequence[float32](x, []int64{3, 1, 3}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestPackedTimeMajor(t *testing.T) {
 	}
 	wantClose(t, "time-major pack", ps.Data.Contiguous().Data(), want, 0)
 	// pad restores the original layout exactly.
-	padded, lengths, err := PadPackedSequence(ps, 0)
+	padded, lengths, err := PadPackedSequence[float32](ps, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

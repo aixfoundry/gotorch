@@ -10,26 +10,27 @@ import (
 // [numEmbeddings, embeddingDim] weight (torch/nn/modules/sparse.py):
 // N(0,1) init, optional padding_idx row zeroed and gradient-frozen for that
 // row. Forward calls the root Embedding; the padding-row gradient is zeroed
-// after backward via the Custom wrapper's scatter result.
-type Embedding struct {
-	Module
+// after backward via the Custom wrapper's scatter result. The weight is
+// generic (torch Embedding supports float weights); indices stay int64.
+type Embedding[T gotorch.DType] struct {
+	Module[T]
 	NumEmbeddings int
 	EmbeddingDim  int
 	PadIdx        int // negative means none
 
-	weight *gotorch.Tensor[float32]
+	weight *gotorch.Tensor[T]
 }
 
 // NewEmbedding builds the lookup table; paddingIdx < 0 disables padding.
-func NewEmbedding(numEmbeddings, embeddingDim, paddingIdx int) (*Embedding, error) {
+func NewEmbedding[T gotorch.DType](numEmbeddings, embeddingDim, paddingIdx int) (*Embedding[T], error) {
 	if numEmbeddings <= 0 || embeddingDim <= 0 {
 		return nil, fmt.Errorf("nn: embedding %dx%d", numEmbeddings, embeddingDim)
 	}
 	if paddingIdx >= numEmbeddings {
 		return nil, fmt.Errorf("nn: embedding padding_idx %d ≥ rows %d", paddingIdx, numEmbeddings)
 	}
-	e := &Embedding{NumEmbeddings: numEmbeddings, EmbeddingDim: embeddingDim, PadIdx: paddingIdx}
-	w, err := gotorch.New(make([]float32, numEmbeddings*embeddingDim), numEmbeddings, embeddingDim)
+	e := &Embedding[T]{NumEmbeddings: numEmbeddings, EmbeddingDim: embeddingDim, PadIdx: paddingIdx}
+	w, err := gotorch.New(make([]T, numEmbeddings*embeddingDim), numEmbeddings, embeddingDim)
 	if err != nil {
 		return nil, fmt.Errorf("nn: embedding weight: %w", err)
 	}
@@ -44,8 +45,9 @@ func NewEmbedding(numEmbeddings, embeddingDim, paddingIdx int) (*Embedding, erro
 		// in torch because the padding_idx grad row is zeroed — replicate by
 		// relying on the module's backward wrapper below.
 		wd := w.Data()
+		var zero T
 		for j := range embeddingDim {
-			wd[paddingIdx*embeddingDim+j] = 0
+			wd[paddingIdx*embeddingDim+j] = zero
 		}
 	}
 	e.weight = w
@@ -56,38 +58,39 @@ func NewEmbedding(numEmbeddings, embeddingDim, paddingIdx int) (*Embedding, erro
 }
 
 // Weight exposes the lookup table.
-func (e *Embedding) Weight() *gotorch.Tensor[float32] { return e.weight }
+func (e *Embedding[T]) Weight() *gotorch.Tensor[T] { return e.weight }
 
 // Forward gathers rows for indices (any shape; int64). Backward scatter-adds
 // the output gradient onto the weight and zeroes the padding row, matching
 // sparse.py's padding_idx semantics.
-func (e *Embedding) Forward(indices *gotorch.Tensor[int64]) (*gotorch.Tensor[float32], error) {
+func (e *Embedding[T]) Forward(indices *gotorch.Tensor[int64]) (*gotorch.Tensor[T], error) {
 	w := e.weight
 	rows, dim := e.NumEmbeddings, e.EmbeddingDim
-	return gotorch.Custom("nn.Embedding", []*gotorch.Tensor[float32]{w},
-		func() (*gotorch.Tensor[float32], error) {
+	return gotorch.Custom("nn.Embedding", []*gotorch.Tensor[T]{w},
+		func() (*gotorch.Tensor[T], error) {
 			return gotorch.Embedding(w, indices)
 		},
-		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			// scatter-add g rows onto w rows, then zero the padding row
 			gd := g.Data()
 			idx := indices.Data()
-			gw := make([]float32, rows*dim)
+			gw := make([]T, rows*dim)
 			for r, v := range idx {
 				if v < 0 || int(v) >= rows {
 					return nil, fmt.Errorf("nn: embedding index %d out of range [0,%d)", v, rows)
 				}
 				base := int(v) * dim
 				for j := range dim {
-					gw[base+j] += gd[r*dim+j]
+					gw[base+j] = tAdd(gw[base+j], gd[r*dim+j])
 				}
 			}
 			if e.PadIdx >= 0 {
+				var zero T
 				for j := range dim {
-					gw[e.PadIdx*dim+j] = 0
+					gw[e.PadIdx*dim+j] = zero
 				}
 			}
 			gwt, err := gotorch.New(gw, rows, dim)
-			return []*gotorch.Tensor[float32]{gwt}, err
+			return []*gotorch.Tensor[T]{gwt}, err
 		})
 }

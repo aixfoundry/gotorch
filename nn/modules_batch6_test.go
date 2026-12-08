@@ -12,7 +12,7 @@ import (
 // Sequential end-to-end wiring. float32 tol 1e-5 unless noted.
 
 func TestMaxPool2dModule(t *testing.T) {
-	m, err := NewMaxPool2d([2]int{2, 2}, [2]int{0, 0}, 0)
+	m, err := NewMaxPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestMaxPool2dModule(t *testing.T) {
 
 func TestAvgPool2dModule(t *testing.T) {
 	t.Run("countIncludePad", func(t *testing.T) {
-		m, _ := NewAvgPool2d([2]int{2, 2}, [2]int{0, 0}, 1, true)
+		m, _ := NewAvgPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 1, true)
 		x, _ := gotorch.New([]float32{1, 2, 3, 4}, 1, 1, 2, 2)
 		out, err := m.Forward(x)
 		if err != nil {
@@ -82,7 +82,7 @@ func TestAvgPool2dModule(t *testing.T) {
 		}
 	})
 	t.Run("excludePad", func(t *testing.T) {
-		m, _ := NewAvgPool2d([2]int{2, 2}, [2]int{0, 0}, 1, false)
+		m, _ := NewAvgPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 1, false)
 		x, _ := gotorch.New([]float32{1, 2, 3, 4}, 1, 1, 2, 2)
 		out, err := m.Forward(x)
 		if err != nil {
@@ -99,7 +99,7 @@ func TestAvgPool2dModule(t *testing.T) {
 }
 
 func TestAdaptiveAvgPool2dModule(t *testing.T) {
-	m, err := NewAdaptiveAvgPool2d([2]int{1, 1})
+	m, err := NewAdaptiveAvgPool2d[float32]([2]int{1, 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestAdaptiveAvgPool2dModule(t *testing.T) {
 	// collapses to the last column only, so col2 averages col 1 again —
 	// actually PyTorch adaptive gives widths (1,1,2→clamped)… verified
 	// against the root adaptiveBounds formula below.
-	m2, _ := NewAdaptiveAvgPool2d([2]int{2, 3})
+	m2, _ := NewAdaptiveAvgPool2d[float32]([2]int{2, 3})
 	out2, _ := m2.Forward(x)
 	// adaptiveBounds: d0=(0,1), d1=(1,2), d2=(2,2)→empty guard → PyTorch
 	// uses ceil for end: (0,1),(1,3)? Root formula: start=⌊i·2/3⌋=(0,0,1),
@@ -136,7 +136,7 @@ func TestAdaptiveAvgPool2dModule(t *testing.T) {
 func TestEmbeddingModule(t *testing.T) {
 	SetSeed(21)
 	t.Run("forwardAndTrainable", func(t *testing.T) {
-		e, err := NewEmbedding(4, 3, -1)
+		e, err := NewEmbedding[float32](4, 3, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,7 @@ func TestEmbeddingModule(t *testing.T) {
 		}
 	})
 	t.Run("padIdxRowZeroAndFrozen", func(t *testing.T) {
-		e, err := NewEmbedding(5, 2, 3)
+		e, err := NewEmbedding[float32](5, 2, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,7 +214,7 @@ func TestEmbeddingModule(t *testing.T) {
 	})
 	t.Run("normalInit", func(t *testing.T) {
 		// N(0,1): |values| stay in a sane band for 200 draws
-		e, _ := NewEmbedding(200, 1, -1)
+		e, _ := NewEmbedding[float32](200, 1, -1)
 		for _, v := range e.weight.Data() {
 			if math.Abs(float64(v)) > 6 {
 				t.Fatalf("normal init drew %v", v)
@@ -226,7 +226,7 @@ func TestEmbeddingModule(t *testing.T) {
 func TestActivationModules(t *testing.T) {
 	x, _ := gotorch.New([]float32{-1.5, -0.2, 0.7, 2.0}, 4)
 	t.Run("tanh", func(t *testing.T) {
-		a := NewTanh()
+		a := NewTanh[float32]()
 		out, err := a.Forward(x)
 		if err != nil {
 			t.Fatal(err)
@@ -239,7 +239,7 @@ func TestActivationModules(t *testing.T) {
 		}
 	})
 	t.Run("gelu", func(t *testing.T) {
-		a := NewGELU()
+		a := NewGELU[float32]()
 		out, err := a.Forward(x)
 		if err != nil {
 			t.Fatal(err)
@@ -253,7 +253,7 @@ func TestActivationModules(t *testing.T) {
 		}
 	})
 	t.Run("silu", func(t *testing.T) {
-		a := NewSiLU()
+		a := NewSiLU[float32]()
 		xr, _ := gotorch.New([]float32{-1.5, -0.2, 0.7, 2.0}, 4)
 		_ = xr.SetRequiresGrad(true)
 		out, err := a.Forward(xr)
@@ -287,7 +287,7 @@ func TestActivationModules(t *testing.T) {
 
 func TestLayerNormModule(t *testing.T) {
 	t.Run("affine", func(t *testing.T) {
-		l, err := NewLayerNorm([]int{4}, 1e-5, true)
+		l, err := NewLayerNorm[float32]([]int{4}, 1e-5, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -316,7 +316,7 @@ func TestLayerNormModule(t *testing.T) {
 		}
 	})
 	t.Run("noAffine", func(t *testing.T) {
-		l, err := NewLayerNorm([]int{4}, 1e-5, false)
+		l, err := NewLayerNorm[float32]([]int{4}, 1e-5, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,15 +332,15 @@ func TestLayerNormModule(t *testing.T) {
 // TestSequentialEndToEnd wires Linear→GELU→Conv1d→MaxPool2d→Linear through
 // view stages, runs backward and checks every parameter gradient has the
 // parameter's shape (the wiring acceptance of batch 6 group A). All new
-// modules compose inside Sequential (FloatForwarder).
+// modules compose inside Sequential (Forwarder[float32]).
 func TestSequentialEndToEnd(t *testing.T) {
 	SetSeed(42)
-	fc1, _ := NewLinear(6, 40, true)                       // [N,6] → [N,40]
-	gelu := NewGELU()                                      // [N,40]
-	c1, _ := NewConv1d(8, 4, 3, 1, 1, 1, true, 1)          // [N,8,5] → [N,4,5]
-	pool, _ := NewMaxPool2d([2]int{2, 1}, [2]int{2, 1}, 0) // [N,4,5,1] → [N,4,3,1]
-	fc2, _ := NewLinear(8, 3, true)                        // [N,8] → [N,3]
-	seq, err := NewSequential(fc1, gelu,
+	fc1, _ := NewLinear[float32](6, 40, true)                       // [N,6] → [N,40]
+	gelu := NewGELU[float32]()                                      // [N,40]
+	c1, _ := NewConv1d[float32](8, 4, 3, 1, 1, 1, true, 1)          // [N,8,5] → [N,4,5]
+	pool, _ := NewMaxPool2d[float32]([2]int{2, 1}, [2]int{2, 1}, 0) // [N,4,5,1] → [N,4,3,1]
+	fc2, _ := NewLinear[float32](8, 3, true)                        // [N,8] → [N,3]
+	seq, err := NewSequential[float32](fc1, gelu,
 		newViewStage(8, 5), c1, newViewStage(4, 5, 1), pool,
 		newViewStage(8), fc2)
 	if err != nil {
@@ -380,11 +380,13 @@ func TestSequentialEndToEnd(t *testing.T) {
 // viewStage reshapes to sizes (dim 0 = batch passthrough), giving Sequential
 // a 3-D/4-D bridge between Linear and Conv/Pool stages.
 type viewStage struct {
-	Module
+	Module[float32]
 	sizes []int
 }
 
-func newViewStage(sizes ...int) *viewStage { return &viewStage{sizes: sizes} }
+func newViewStage(sizes ...int) *viewStage {
+	return &viewStage{Module: Module[float32]{}, sizes: sizes}
+}
 
 func (s *viewStage) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	full := append([]int{x.Shape()[0]}, s.sizes...)

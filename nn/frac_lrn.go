@@ -11,39 +11,39 @@ import (
 // stride; the per-output window starts follow the ATen generate_intervals
 // formula driven by _random_samples ∈ [0,1) drawn from the root RNG
 // (gotorch.Seed), or the explicitly provided RandomSamples tensor.
-type FractionalMaxPool2d struct {
-	Module
+type FractionalMaxPool2d[T gotorch.DType] struct {
+	Module[T]
 	KernelSize    [2]int
 	OutputSize    [2]int
-	RandomSamples *gotorch.Tensor[float32] // nil → root RNG
+	RandomSamples *gotorch.Tensor[T] // nil → root RNG
 }
 
 // NewFractionalMaxPool2d builds the module; kernel and outputSize must be
 // positive.
-func NewFractionalMaxPool2d(kernel, outputSize [2]int) (*FractionalMaxPool2d, error) {
+func NewFractionalMaxPool2d[T gotorch.DType](kernel, outputSize [2]int) (*FractionalMaxPool2d[T], error) {
 	if kernel[0] <= 0 || kernel[1] <= 0 || outputSize[0] <= 0 || outputSize[1] <= 0 {
 		return nil, fmt.Errorf("nn: fractionalmaxpool2d kernel %v output %v", kernel, outputSize)
 	}
-	return &FractionalMaxPool2d{KernelSize: kernel, OutputSize: outputSize}, nil
+	return &FractionalMaxPool2d[T]{KernelSize: kernel, OutputSize: outputSize}, nil
 }
 
 // SetRandomSamples wires explicit _random_samples [N,C,2] ∈ [0,1)
 // (chainable helper, mirroring MaxUnpool2d.SetIndices).
-func (f *FractionalMaxPool2d) SetRandomSamples(s *gotorch.Tensor[float32]) *FractionalMaxPool2d {
+func (f *FractionalMaxPool2d[T]) SetRandomSamples(s *gotorch.Tensor[T]) *FractionalMaxPool2d[T] {
 	f.RandomSamples = s
 	return f
 }
 
 // Forward pools x [N,C,H,W] to OutputSize.
-func (f *FractionalMaxPool2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (f *FractionalMaxPool2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return gotorch.FractionalMaxPool2d(x, f.KernelSize[:], f.OutputSize[:], f.RandomSamples)
 }
 
 // LocalResponseNorm is cross-channel local response normalization (root
 // LocalResponseNorm; torch/nn/modules/normalization.py LocalResponseNorm):
 // b = a / (k + α/size·Σ a²)^β over a window of Size consecutive channels.
-type LocalResponseNorm struct {
-	Module
+type LocalResponseNorm[T gotorch.DType] struct {
+	Module[T]
 	Size  int
 	Alpha float64
 	Beta  float64
@@ -53,14 +53,14 @@ type LocalResponseNorm struct {
 // NewLocalResponseNorm builds the module with torch's defaults
 // (alpha=1e-4, beta=0.75, k=1) when the caller passes alpha<=0 etc.; an
 // explicit non-positive size errors.
-func NewLocalResponseNorm(size int, alpha, beta, k float64) (*LocalResponseNorm, error) {
+func NewLocalResponseNorm[T gotorch.DType](size int, alpha, beta, k float64) (*LocalResponseNorm[T], error) {
 	if size < 1 {
 		return nil, fmt.Errorf("nn: localresponsenorm size %d", size)
 	}
-	return &LocalResponseNorm{Size: size, Alpha: alpha, Beta: beta, K: k}, nil
+	return &LocalResponseNorm[T]{Size: size, Alpha: alpha, Beta: beta, K: k}, nil
 }
 
 // Forward normalizes x across dim 1.
-func (l *LocalResponseNorm) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (l *LocalResponseNorm[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return gotorch.LocalResponseNorm(x, l.Size, l.Alpha, l.Beta, l.K)
 }

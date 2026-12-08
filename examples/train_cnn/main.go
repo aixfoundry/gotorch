@@ -71,24 +71,24 @@ func makeStripes() (*gotorch.Tensor[float32], []int64, error) {
 
 // newModel builds the CNN; called twice so the checkpoint round-trip loads
 // into a freshly initialised module of the same structure.
-func newModel() (*nn.Sequential, error) {
-	conv, err := nn.NewConv2d(1, 4, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
+func newModel() (*nn.Sequential[float32], error) {
+	conv, err := nn.NewConv2d[float32](1, 4, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
 	if err != nil {
 		return nil, err
 	}
-	pool, err := nn.NewMaxPool2d([2]int{2, 2}, [2]int{0, 0}, 0)
+	pool, err := nn.NewMaxPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 0)
 	if err != nil {
 		return nil, err
 	}
-	flat, err := nn.NewFlatten(1, -1)
+	flat, err := nn.NewFlatten[float32](1, -1)
 	if err != nil {
 		return nil, err
 	}
-	fc, err := nn.NewLinear(4*4*4, 2, true)
+	fc, err := nn.NewLinear[float32](4*4*4, 2, true)
 	if err != nil {
 		return nil, err
 	}
-	return nn.NewSequential(conv, nn.NewReLU(), pool, flat, fc)
+	return nn.NewSequential[float32](conv, nn.NewReLU[float32](), pool, flat, fc)
 }
 
 // runTraining trains the CNN full-batch with the standard loop
@@ -117,7 +117,7 @@ func runTraining(epochs int) (float64, error) {
 		if err != nil {
 			return 0, err
 		}
-		loss, err := nn.CrossEntropyLoss(logits, targets, nn.ReduceMean)
+		loss, err := nn.CrossEntropyLoss[float32](logits, targets, nn.ReduceMean)
 		if err != nil {
 			return 0, err
 		}
@@ -165,7 +165,7 @@ func runCheckpointRoundTrip(epochs int) error {
 		if err != nil {
 			return err
 		}
-		loss, err := nn.CrossEntropyLoss(logits, targets, nn.ReduceMean)
+		loss, err := nn.CrossEntropyLoss[float32](logits, targets, nn.ReduceMean)
 		if err != nil {
 			return err
 		}
@@ -192,7 +192,7 @@ func runCheckpointRoundTrip(epochs int) error {
 		return err
 	}
 	defer file.Close()
-	if err := nn.LoadModule(&loaded.Module, file); err != nil {
+	if err := nn.LoadModule[float32](&loaded.Module, file); err != nil {
 		return fmt.Errorf("LoadModule: %w", err)
 	}
 
