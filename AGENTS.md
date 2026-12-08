@@ -47,6 +47,7 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 - 性能敏感代码须有基准测试（`go test -bench`）佐证快路径收益。
 - 基准循环用 `b.Loop()`（Go 1.24+），不用 `for i := 0; i < b.N; i++`。
 - 纯计数循环用 range over int（`for i := range n`，Go 1.22+），不用三段式 for。
+- **算子双形态**：每个算子同时提供张量方法与包级函数（对齐 torch 的 `A.add(B)`/`torch.add(A,B)`），共享同一内部实现；新算子落地时两种形态同步提供。
 - 泛型调用实参已携带类型时省略显式类型实参（`record(g, a, b)` 不写 `record[T](...)`）；无 T 实参可推断时（`arith[T]()`、`Zeros[T]`）仍需显式。
 
 ## 测试与验证
