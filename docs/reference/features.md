@@ -34,10 +34,10 @@
 - [ ] `Container`
 - [x] `Conv1d`
 - [x] `Conv2d`
-- [ ] `Conv3d`
+- [ xConv3d
 - [ ] `ConvTranspose1d`
 - [x] `ConvTranspose2d`
-- [ ] `ConvTranspose3d`
+- [ xConvTranspose3d
 - [x] `CosineEmbeddingLoss`
 - [x] `CosineSimilarity`
 - [ ] `CrossEntropyLoss`
@@ -52,7 +52,7 @@
 - [ ] `FeatureAlphaDropout`
 - [x] `Flatten`
 - [ ] `Fold`
-- [ ] `FractionalMaxPool2d`
+- [ xFractionalMaxPool2d
 - [ ] `FractionalMaxPool3d`
 - [x] `GELU`
 - [x] `GLU`
@@ -94,7 +94,7 @@
 - [ ] `LeakyReLU`
 - [x] `Linear`
 - [ ] `LinearCrossEntropyLoss`
-- [ ] `LocalResponseNorm`
+- [ xLocalResponseNorm
 - [ ] `LogSigmoid`
 - [x] `LogSoftmax`
 - [ ] `MSELoss`
@@ -162,7 +162,7 @@
 - [x] `TripletMarginWithDistanceLoss`
 - [x] `Unflatten`
 - [ ] `Unfold`
-- [ ] `Upsample`
+- [ xUpsample
 - [x] `UpsamplingBilinear2d`
 - [x] `UpsamplingNearest2d`
 - [x] `ZeroPad1d`

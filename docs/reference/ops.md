@@ -319,7 +319,7 @@
 - [ ] `aten::frac`
 - [ ] `aten::frac.out`
 - [ ] `aten::frac_`
-- [ ] `aten::fractional_max_pool2d`
+- [x] `aten::fractional_max_pool2d`
 - [ ] `aten::fractional_max_pool2d.output`
 - [ ] `aten::fractional_max_pool2d_backward`
 - [ ] `aten::fractional_max_pool2d_backward.grad_input`
@@ -808,14 +808,14 @@
 - [ ] `aten::conv1d.padding`
 - [x] `aten::conv2d`
 - [ ] `aten::conv2d.padding`
-- [ ] `aten::conv3d`
-- [ ] `aten::conv3d.padding`
+- [x] `aten::conv3d`
+- [x] `aten::conv3d.padding`
 - [ ] `aten::conv_depthwise3d`
 - [ ] `aten::conv_tbc`
 - [ ] `aten::conv_tbc_backward`
 - [ ] `aten::conv_transpose1d`
 - [x] `aten::conv_transpose2d.input`
-- [ ] `aten::conv_transpose3d.input`
+- [x] `aten::conv_transpose3d.input`
 - [ ] `aten::convolution`
 - [ ] `aten::convolution_backward`
 - [ ] `aten::convolution_backward_overrideable`
@@ -1896,7 +1896,7 @@
 - [ ] `aten::special_chebyshev_polynomial_w.x_scalar_out`
 - [ ] `aten::special_digamma`
 - [ ] `aten::special_digamma.out`
-- [ ] `aten::special_entr`
+- [x] `aten::special_entr`
 - [ ] `aten::special_entr.out`
 - [ ] `aten::special_erf`
 - [ ] `aten::special_erf.out`
@@ -1967,7 +1967,7 @@
 - [ ] `aten::special_modified_bessel_k0.out`
 - [ ] `aten::special_modified_bessel_k1`
 - [ ] `aten::special_modified_bessel_k1.out`
-- [ ] `aten::special_multigammaln`
+- [x] `aten::special_multigammaln`
 - [ ] `aten::special_multigammaln.out`
 - [ ] `aten::special_ndtr`
 - [ ] `aten::special_ndtr.out`
@@ -2024,12 +2024,12 @@
 - [ ] `aten::special_xlogy.out`
 - [ ] `aten::special_xlogy.self_scalar`
 - [ ] `aten::special_xlogy.self_scalar_out`
-- [ ] `aten::special_zeta`
-- [ ] `aten::special_zeta.other_scalar`
-- [ ] `aten::special_zeta.other_scalar_out`
+- [x] `aten::special_zeta`
+- [x] `aten::special_zeta.other_scalar`
+- [x] `aten::special_zeta.other_scalar_out`
 - [ ] `aten::special_zeta.out`
-- [ ] `aten::special_zeta.self_scalar`
-- [ ] `aten::special_zeta.self_scalar_out`
+- [x] `aten::special_zeta.self_scalar`
+- [x] `aten::special_zeta.self_scalar_out`
 
 ## 内部/私有（通常不转录）（615）
 
