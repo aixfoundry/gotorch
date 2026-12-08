@@ -36,8 +36,8 @@ import (
 // entry per time step with the count of still-active sequences,
 // SortedIndices maps packed row → original batch row (nil when the input was
 // already sorted), UnsortedIndices is its inverse.
-type PackedSequence struct {
-	Data            *gotorch.Tensor[float32]
+type PackedSequence[T gotorch.DType] struct {
+	Data            *gotorch.Tensor[T]
 	SortedIndices   []int64
 	UnsortedIndices []int64
 	BatchSizes      []int64
@@ -51,7 +51,7 @@ type PackedSequence struct {
 // rnn.py:322-323); otherwise the input is stably sorted by descending length
 // and the permutation recorded in SortedIndices/UnsortedIndices
 // (rnn.py:307-318).
-func PackPaddedSequence(x *gotorch.Tensor[float32], lengths []int64, batchFirst, enforceSorted bool) (*PackedSequence, error) {
+func PackPaddedSequence[T gotorch.DType](x *gotorch.Tensor[T], lengths []int64, batchFirst, enforceSorted bool) (*PackedSequence[T], error) {
 	if len(lengths) == 0 {
 		return nil, fmt.Errorf("nn: pack_padded_sequence: lengths is empty")
 	}
@@ -125,7 +125,7 @@ func PackPaddedSequence(x *gotorch.Tensor[float32], lengths []int64, batchFirst,
 		}
 		bs = append(bs, cnt)
 	}
-	steps := make([]*gotorch.Tensor[float32], 0, tmax)
+	steps := make([]*gotorch.Tensor[T], 0, tmax)
 	for step, cnt := range bs {
 		g, err := tm.Narrow(0, step, 1)
 		if err != nil {
@@ -151,7 +151,7 @@ func PackPaddedSequence(x *gotorch.Tensor[float32], lengths []int64, batchFirst,
 			return nil, err
 		}
 	}
-	return &PackedSequence{Data: data, SortedIndices: sorted,
+	return &PackedSequence[T]{Data: data, SortedIndices: sorted,
 		UnsortedIndices: unsorted, BatchSizes: bs}, nil
 }
 
@@ -161,7 +161,7 @@ func PackPaddedSequence(x *gotorch.Tensor[float32], lengths []int64, batchFirst,
 // totalLength 0 pads to the longest sequence; a smaller value errors
 // (rnn.py:366-370). UnsortedIndices re-orders rows and lengths back to the
 // original batch order (rnn.py:393-396).
-func PadPackedSequence(seq *PackedSequence, totalLength int64) (*gotorch.Tensor[float32], []int64, error) {
+func PadPackedSequence[T gotorch.DType](seq *PackedSequence[T], totalLength int64) (*gotorch.Tensor[T], []int64, error) {
 	bs := seq.BatchSizes
 	if len(bs) == 0 {
 		return nil, nil, fmt.Errorf("nn: pad_packed_sequence: empty batch_sizes")
@@ -186,7 +186,7 @@ func PadPackedSequence(seq *PackedSequence, totalLength int64) (*gotorch.Tensor[
 	}
 	d := seq.Data.Shape()
 	feat := d[1:] // [ΣTᵢ, *] → * (at least the trailing feature dim)
-	padded, err := gotorch.Zeros[float32](append([]int{tmax, n}, feat...)...)
+	padded, err := gotorch.Zeros[T](append([]int{tmax, n}, feat...)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -246,7 +246,7 @@ func PadPackedSequence(seq *PackedSequence, totalLength int64) (*gotorch.Tensor[
 // NewPackedSequence builds a PackedSequence directly from already packed
 // data (PackedSequence.__new__, rnn.py:86-97 + _packed_sequence_init_args
 // :203-213): unsortedIndices defaults to the inverse of sortedIndices.
-func NewPackedSequence(data *gotorch.Tensor[float32], batchSizes, sortedIndices, unsortedIndices []int64) (*PackedSequence, error) {
+func NewPackedSequence[T gotorch.DType](data *gotorch.Tensor[T], batchSizes, sortedIndices, unsortedIndices []int64) (*PackedSequence[T], error) {
 	if len(batchSizes) == 0 {
 		return nil, fmt.Errorf("nn: PackedSequence: batch_sizes must be non-empty")
 	}
@@ -256,7 +256,7 @@ func NewPackedSequence(data *gotorch.Tensor[float32], batchSizes, sortedIndices,
 			return nil, err
 		}
 	}
-	return &PackedSequence{Data: data, SortedIndices: sortedIndices,
+	return &PackedSequence[T]{Data: data, SortedIndices: sortedIndices,
 		UnsortedIndices: unsortedIndices, BatchSizes: batchSizes}, nil
 }
 

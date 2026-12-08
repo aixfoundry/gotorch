@@ -20,8 +20,8 @@ import (
 // norm1(x), norm2(...) ≠ x.
 func TestTransformerLayerPreLN(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 6, 2, 3
-	build := func(normFirst bool) *TransformerEncoderLayer {
-		l, err := NewTransformerEncoderLayer(D, H, FF, 0.0, "relu", false, normFirst)
+	build := func(normFirst bool) *TransformerEncoderLayer[float32] {
+		l, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.0, "relu", false, normFirst)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,12 +65,12 @@ func TestTransformerLayerPreLN(t *testing.T) {
 func TestTransformerBatchFirstLayerEquivalence(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 6, 2, 3
 	SetSeed(101)
-	seqLayer, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu", false, false)
+	seqLayer, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seqLayer.Train(false)
-	bfLayer, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "relu", true, false)
+	bfLayer, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestTransformerBatchFirstLayerEquivalence(t *testing.T) {
 func TestTransformerPreLNBatchFirstFD(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 6, 2, 3
 	SetSeed(102)
-	l, err := NewTransformerEncoderLayer(D, H, FF, 0.1, "gelu", true, true)
+	l, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "gelu", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestTransformerPreLNBatchFirstFD(t *testing.T) {
 func TestTransformerFullPreLNBatchFirst(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 6, 2, 3, 2
 	SetSeed(103)
-	tf, err := NewTransformer(D, H, 2, 2, FF, true, true)
+	tf, err := NewTransformer[float32](D, H, 2, 2, FF, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestTransformerFullPreLNBatchFirst(t *testing.T) {
 		}
 	}
 	// Decoder layer batch-first shape check.
-	dl, err := NewTransformerDecoderLayer(D, H, FF, 0.0, "relu", true, true)
+	dl, err := NewTransformerDecoderLayer[float32](D, H, FF, 0.0, "relu", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestTransformerFullPreLNBatchFirst(t *testing.T) {
 }
 
 // paramName finds a parameter by dotted name (Parameters order).
-func paramName(m *Module, want string) (*gotorch.Tensor[float32], bool) {
+func paramName(m *Module[float32], want string) (*gotorch.Tensor[float32], bool) {
 	for name, p := range m.Parameters() {
 		if name == want {
 			return p, true

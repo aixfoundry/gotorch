@@ -9,7 +9,7 @@ import (
 // Conv1d: hand-checked small example + float32 central-difference FD (the
 // conv2d_test.go style, eps=1e-2 tol 5e-4).
 func TestConv1dHand(t *testing.T) {
-	c, err := NewConv1d(1, 1, 3, 1, 0, 1, false, 1)
+	c, err := NewConv1d[float32](1, 1, 3, 1, 0, 1, false, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestConv1dHand(t *testing.T) {
 // TestConv1dFD: full gx/gw/gb FD through Forward.
 func TestConv1dFD(t *testing.T) {
 	SetSeed(7)
-	c, _ := NewConv1d(2, 3, 3, 2, 1, 1, true, 1)
+	c, _ := NewConv1d[float32](2, 3, 3, 2, 1, 1, true, 1)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25,
 		-0.75, -2, 1, 0.5, 0.3,
@@ -65,7 +65,7 @@ func TestConv1dFD(t *testing.T) {
 
 // TestConvTranspose2dHand: stride-1 no-pad 2×2 example + stride-2 example.
 func TestConvTranspose2dHand(t *testing.T) {
-	c, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
+	c, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestConvTranspose2dHand(t *testing.T) {
 	}
 
 	// stride=2, pad=0, input 2×2 ones → output 4×4 = sum of kernel stamps
-	c2, _ := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
+	c2, _ := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
 	for i := range c2.weight.Data() {
 		c2.weight.Data()[i] = float32(i + 1) // 1..4
 	}
@@ -120,7 +120,7 @@ func TestConvTranspose2dHand(t *testing.T) {
 // TestConvTranspose2dFD: float32 central-difference on x/w/b.
 func TestConvTranspose2dFD(t *testing.T) {
 	SetSeed(5)
-	c, _ := NewConvTranspose2d(2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, true)
+	c, _ := NewConvTranspose2d[float32](2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1,
 		0.25, -0.75,
@@ -162,7 +162,7 @@ func TestConvTranspose2dFD(t *testing.T) {
 // H_out=(1−1)·1−0+2·(2−1)+0+1=3；out[y,x]=5·W[(y,kh),(x,kw)] 落在偶数位。
 // 期望（torch 实测）[5,0,10, 0,0,0, 15,0,20]。
 func TestConvTranspose2dDilationHand(t *testing.T) {
-	c, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{2, 2}, [2]int{0, 0}, false)
+	c, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{2, 2}, [2]int{0, 0}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestConvTranspose2dDilationHand(t *testing.T) {
 // (2−1)·2+2+1=5；额外边带恒 0（无 tap 覆盖）。期望（torch 实测）：
 // [1,2,2,4,0, 3,4,6,8,0, 3,6,4,8,0, 9,12,12,16,0, 0,0,0,0,0]。
 func TestConvTranspose2dOutputPaddingHand(t *testing.T) {
-	c, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, false)
+	c, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestConvTranspose2dOutputPaddingHand(t *testing.T) {
 //
 //	0,0,0,0,0,0, 0,45,0,52,0,32]（weight = arange(9)）。
 func TestConvTranspose2dDilationComboHand(t *testing.T) {
-	c, err := NewConvTranspose2d(1, 1, [2]int{3, 3}, [2]int{2, 2}, [2]int{1, 1}, [2]int{2, 2}, [2]int{1, 1}, false)
+	c, err := NewConvTranspose2d[float32](1, 1, [2]int{3, 3}, [2]int{2, 2}, [2]int{1, 1}, [2]int{2, 2}, [2]int{1, 1}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestConvTranspose2dDilationComboHand(t *testing.T) {
 // TestConvTranspose2dDilationFD: gx/gw/gb FD（dilation=2）。
 func TestConvTranspose2dDilationFD(t *testing.T) {
 	SetSeed(11)
-	c, _ := NewConvTranspose2d(2, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{2, 2}, [2]int{0, 0}, true)
+	c, _ := NewConvTranspose2d[float32](2, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{2, 2}, [2]int{0, 0}, true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1,
 		0.25, -0.75,
@@ -298,7 +298,7 @@ func TestConvTranspose2dDilationFD(t *testing.T) {
 // TestConvTranspose2dOutputPaddingFD: gx/gw/gb FD（stride=2 + op=1）。
 func TestConvTranspose2dOutputPaddingFD(t *testing.T) {
 	SetSeed(13)
-	c, _ := NewConvTranspose2d(2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, true)
+	c, _ := NewConvTranspose2d[float32](2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1,
 		0.25, -0.75,
@@ -338,16 +338,16 @@ func TestConvTranspose2dOutputPaddingFD(t *testing.T) {
 // TestConvTranspose2dOutputPaddingConstraint: op ≥ stride 且 ≥ dilation 报错
 // （torch fwd "output padding must be smaller than either stride or dilation"）。
 func TestConvTranspose2dOutputPaddingConstraint(t *testing.T) {
-	if _, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, false); err == nil {
+	if _, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, false); err == nil {
 		t.Fatal("op=1 stride=1 dilation=1 must error")
 	}
-	if _, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{2, 2}, false); err == nil {
+	if _, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{2, 2}, false); err == nil {
 		t.Fatal("op=2 stride=2 dilation=1 must error")
 	}
-	if _, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, false); err != nil {
+	if _, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, false); err != nil {
 		t.Fatal("op=1 < stride=2 is legal and must pass:", err)
 	}
-	if _, err := NewConvTranspose2d(1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{2, 2}, [2]int{1, 1}, false); err != nil {
+	if _, err := NewConvTranspose2d[float32](1, 1, [2]int{2, 2}, [2]int{1, 1}, [2]int{0, 0}, [2]int{2, 2}, [2]int{1, 1}, false); err != nil {
 		t.Fatal("op=1 < dilation=2 is legal and must pass:", err)
 	}
 }
@@ -357,8 +357,8 @@ func TestConvTranspose2dOutputPaddingConstraint(t *testing.T) {
 // adjoint identity holds when convT carries conv's relaid-out weights.
 func TestConvTransposeCompanion(t *testing.T) {
 	SetSeed(3)
-	conv, _ := NewConv2d(2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
-	tr, _ := NewConvTranspose2d(3, 2, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
+	conv, _ := NewConv2d[float32](2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
+	tr, _ := NewConvTranspose2d[float32](3, 2, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
 	x, err := gotorch.New([]float32{
 		0.5, -1, 2, 1.5,
 		0.25, -0.75, -2, 1,
@@ -389,8 +389,8 @@ func TestConvTransposeCompanion(t *testing.T) {
 	// adjointness: ⟨conv(x), y⟩ == ⟨x, convT(y)⟩ for the transposed-weight
 	// pair (minimal 1×1-kernel case; the 2×2 stride-2 backward is FD-checked
 	// in TestConvTranspose2dFD)
-	conv1, _ := NewConv2d(2, 1, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
-	tr1, _ := NewConvTranspose2d(1, 2, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
+	conv1, _ := NewConv2d[float32](2, 1, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
+	tr1, _ := NewConvTranspose2d[float32](1, 2, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
 	tr1.weight.Data()[0], tr1.weight.Data()[1] = conv1.weight.Data()[0], conv1.weight.Data()[1]
 	x1, _ := gotorch.New([]float32{1, 2, 3, 4, 5, 6, 7, 8}, 1, 2, 2, 2)
 	y1, _ := gotorch.New([]float32{1, -1, 2, 0.5}, 1, 1, 2, 2)

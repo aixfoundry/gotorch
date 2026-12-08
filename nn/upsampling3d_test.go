@@ -16,7 +16,7 @@ import (
 func TestUpsamplingNearest3dModule(t *testing.T) {
 	// torch: nn.Upsample(mode='nearest', size=3) over arange(8).view(1,1,2,2,2)
 	want := []float32{0, 0, 1, 0, 0, 1, 2, 2, 3, 0, 0, 1, 0, 0, 1, 2, 2, 3, 4, 4, 5, 4, 4, 5, 6, 6, 7}
-	u, err := NewUpsamplingNearest3d(3, 0)
+	u, err := NewUpsamplingNearest3d[float32](3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestUpsamplingTrilinear3dModule(t *testing.T) {
 		// torch: nn.Upsample(mode='trilinear', size=3, align_corners=False)
 		// over arange(8).view(1,1,2,2,2)
 		want := []float32{0, 0.5, 1, 1, 1.5, 2, 2, 2.5, 3, 2, 2.5, 3, 3, 3.5, 4, 4, 4.5, 5, 4, 4.5, 5, 5, 5.5, 6, 6, 6.5, 7}
-		u, err := NewUpsamplingTrilinear3d(3, 0)
+		u, err := NewUpsamplingTrilinear3d[float32](3, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestUpsamplingTrilinear3dModule(t *testing.T) {
 	})
 	t.Run("scaleFactor", func(t *testing.T) {
 		// torch: nn.Upsample(mode='trilinear', scale_factor=2) → 4×4×4
-		u, err := NewUpsamplingTrilinear3d(0, 2)
+		u, err := NewUpsamplingTrilinear3d[float32](0, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,10 +66,10 @@ func TestUpsamplingTrilinear3dModule(t *testing.T) {
 		}
 	})
 	t.Run("errors", func(t *testing.T) {
-		if _, err := NewUpsamplingTrilinear3d(0, 0); err == nil {
+		if _, err := NewUpsamplingTrilinear3d[float32](0, 0); err == nil {
 			t.Fatal("size 0 + scale 0 must reject")
 		}
-		if _, err := NewUpsamplingNearest3d(3, 2); err == nil {
+		if _, err := NewUpsamplingNearest3d[float32](3, 2); err == nil {
 			t.Fatal("both size and scale must reject")
 		}
 	})
@@ -80,7 +80,7 @@ func TestUpsampleModule3d(t *testing.T) {
 	t.Run("nearestMode", func(t *testing.T) {
 		// torch: nn.Upsample(mode='nearest', size=3) over 5D input
 		want := []float32{0, 0, 1, 0, 0, 1, 2, 2, 3, 0, 0, 1, 0, 0, 1, 2, 2, 3, 4, 4, 5, 4, 4, 5, 6, 6, 7}
-		u, err := NewUpsample("nearest", 3, 0, true) // alignCorners ignored
+		u, err := NewUpsample[float32]("nearest", 3, 0, true) // alignCorners ignored
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestUpsampleModule3d(t *testing.T) {
 	t.Run("trilinearMode", func(t *testing.T) {
 		// torch: nn.Upsample(mode='trilinear', size=3, align_corners=True)
 		want := []float32{0, 0.5, 1, 1, 1.5, 2, 2, 2.5, 3, 2, 2.5, 3, 3, 3.5, 4, 4, 4.5, 5, 4, 4.5, 5, 5, 5.5, 6, 6, 6.5, 7}
-		u, err := NewUpsample("trilinear", 3, 0, true)
+		u, err := NewUpsample[float32]("trilinear", 3, 0, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,14 +111,14 @@ func TestUpsampleModule3d(t *testing.T) {
 	})
 	t.Run("modeRankError", func(t *testing.T) {
 		// trilinear on 4D input must error (torch: needs 5D)
-		u, _ := NewUpsample("trilinear", 3, 0, true)
+		u, _ := NewUpsample[float32]("trilinear", 3, 0, true)
 		x4, _ := gotorch.New([]float32{1, 2, 3, 4}, 1, 1, 2, 2)
 		if _, err := u.Forward(x4); err == nil {
 			t.Fatal("trilinear mode on rank-4 input must error")
 		}
 	})
 	t.Run("modeReject", func(t *testing.T) {
-		if _, err := NewUpsample("cubic", 3, 0, false); err == nil {
+		if _, err := NewUpsample[float32]("cubic", 3, 0, false); err == nil {
 			t.Fatal("cubic mode must reject")
 		}
 	})

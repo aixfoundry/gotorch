@@ -9,17 +9,19 @@ import (
 
 // Linear is x @ W.T + b (torch/nn/modules/linear.py). W keeps the [out,in]
 // layout; init kaiming_uniform_(W, a=sqrt5), bias U(±1/sqrt(fan_in)).
-type Linear struct {
-	Module
+type Linear[T gotorch.DType] struct {
+	Module[T]
 	InFeatures, OutFeatures int
 	withBias                bool
-	weight, bias            *gotorch.Tensor[float32]
+	weight, bias            *gotorch.Tensor[T]
 }
 
-// NewLinear builds an in_features→out_features affine layer.
-func NewLinear(inFeatures, outFeatures int, bias bool) (*Linear, error) {
-	l := &Linear{InFeatures: inFeatures, OutFeatures: outFeatures, withBias: bias}
-	wd := make([]float32, outFeatures*inFeatures)
+// NewLinear builds an in_features→out_features affine layer. The dtype is
+// explicit: NewLinear[float32](...) for the classic model, NewLinear[float64]
+// for double precision.
+func NewLinear[T gotorch.DType](inFeatures, outFeatures int, bias bool) (*Linear[T], error) {
+	l := &Linear[T]{InFeatures: inFeatures, OutFeatures: outFeatures, withBias: bias}
+	wd := make([]T, outFeatures*inFeatures)
 	w, err := gotorch.New(wd, outFeatures, inFeatures)
 	if err != nil {
 		return nil, fmt.Errorf("nn: linear weight: %w", err)
@@ -35,13 +37,13 @@ func NewLinear(inFeatures, outFeatures int, bias bool) (*Linear, error) {
 		return nil, err
 	}
 	if bias {
-		bd := make([]float32, outFeatures)
+		bd := make([]T, outFeatures)
 		b, err := gotorch.New(bd, outFeatures)
 		if err != nil {
 			return nil, fmt.Errorf("nn: linear bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(inFeatures))
-		fillUniform_(b, float32(-bound), float32(bound))
+		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -54,14 +56,14 @@ func NewLinear(inFeatures, outFeatures int, bias bool) (*Linear, error) {
 }
 
 // Weight exposes the weight tensor ([out,in]).
-func (l *Linear) Weight() *gotorch.Tensor[float32] { return l.weight }
+func (l *Linear[T]) Weight() *gotorch.Tensor[T] { return l.weight }
 
 // Bias exposes the bias tensor (nil when bias=false).
-func (l *Linear) Bias() *gotorch.Tensor[float32] { return l.bias }
+func (l *Linear[T]) Bias() *gotorch.Tensor[T] { return l.bias }
 
 // Forward computes x @ Wᵀ + b. x is [N, in] (or [in]); Wᵀ is the transpose
 // view, so matmul consumes the layout directly.
-func (l *Linear) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (l *Linear[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	wt, err := l.weight.T()
 	if err != nil {
 		return nil, err

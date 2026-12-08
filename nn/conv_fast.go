@@ -18,11 +18,11 @@ import "github.com/aixfoundry/gotorch"
 // Benchmarks: BenchmarkConv2dBackward / BenchmarkConvTranspose2d.
 
 // convGradInput runs the shared GEMM+col2im above.
-func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW, pH, pW, dH, dW int) []float32 {
+func convGradInput[T gotorch.DType](wd, src []T, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW, pH, pW, dH, dW int) []T {
 	kk := kH * kW
 	cols := oh * ow
-	dst := make([]float32, n*C*inH*inW)
-	col := make([]float32, C*kk*cols)
+	dst := make([]T, n*C*inH*inW)
+	col := make([]T, C*kk*cols)
 	for nI := range n {
 		srcRows := src[nI*R*cols : (nI+1)*R*cols]
 		for r := range R {
@@ -31,10 +31,10 @@ func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW,
 				wBase := (r*C + ci) * kk
 				for tap := range kk {
 					wv := wd[wBase+tap]
-					if wv == 0 {
+					if wv == zeroT[T]() {
 						continue
 					}
-					colAxpyF32(col[(ci*kk+tap)*cols:(ci*kk+tap+1)*cols], srow, wv)
+					axpyT(col[(ci*kk+tap)*cols:(ci*kk+tap+1)*cols], srow, wv)
 				}
 			}
 		}
@@ -55,7 +55,7 @@ func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW,
 						if ix < 0 || ix >= inW {
 							continue
 						}
-						dbase[iy*inW+ix] += crow[y*ow+x]
+						dbase[iy*inW+ix] = tAdd(dbase[iy*inW+ix], crow[y*ow+x])
 					}
 				}
 			}
@@ -68,7 +68,7 @@ func convGradInput(wd, src []float32, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW,
 // gw[ocI,icI,tap] = Σ_p g[nI,ocI,p]·xcol[(icI,tap),p] with xcol in the im2col
 // layout [ic·kH·kW, oh·ow]. The oh·ow contraction runs as contiguous dot
 // products instead of the old O(N·oH·oW·oc·ic·k²) 4-strided scatter.
-func convWeightGrad(gd []float32, x *gotorch.Tensor[float32], c *Conv2d) []float32 {
+func convWeightGrad[T gotorch.DType](gd []T, x *gotorch.Tensor[T], c *Conv2d[T]) []T {
 	s := x.Shape()
 	n, ic, inH, inW := s[0], s[1], s[2], s[3]
 	kH, kW := c.KernelSize[0], c.KernelSize[1]
@@ -80,8 +80,8 @@ func convWeightGrad(gd []float32, x *gotorch.Tensor[float32], c *Conv2d) []float
 	kk := kH * kW
 	cols := oh * ow
 	xd := x.Data()
-	xcol := make([]float32, ic*kk*cols)
-	gw := make([]float32, oc*ic*kk)
+	xcol := make([]T, ic*kk*cols)
+	gw := make([]T, oc*ic*kk)
 	for nI := range n {
 		// im2col for this sample: xcol [(ic,tap), p]
 		for i := range oh {
@@ -111,11 +111,7 @@ func convWeightGrad(gd []float32, x *gotorch.Tensor[float32], c *Conv2d) []float
 			for icI := range ic {
 				for tap := range kk {
 					xr := xcol[(icI*kk+tap)*cols : (icI*kk+tap+1)*cols]
-					var d float32
-					for p := range cols {
-						d += grow[p] * xr[p]
-					}
-					gw[(ocI*ic+icI)*kk+tap] += d
+					gw[(ocI*ic+icI)*kk+tap] = tAdd(gw[(ocI*ic+icI)*kk+tap], dotT(grow, xr))
 				}
 			}
 		}

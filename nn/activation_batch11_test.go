@@ -35,7 +35,7 @@ func closeF32(a, b []float32, tol float64) bool {
 
 func TestBatch11ModulesForward(t *testing.T) {
 	t.Run("glu", func(t *testing.T) {
-		m := NewGLU(-1)
+		m := NewGLU[float32](-1)
 		// row split on [2,4]: a=[1,2,3,-4]/[9,8,7,6], b=[0.5,-0.5,2,1]/[-1,0,3,-2]
 		y, err := m.Forward(mustF32(t, []float32{1, 2, 3, -4, 0.5, -0.5, 2, 1, 9, 8, 7, 6, -1, 0, 3, -2}, 2, 8))
 		if err != nil {
@@ -51,7 +51,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("celu", func(t *testing.T) {
-		m := NewCELU(1.5)
+		m := NewCELU[float32](1.5)
 		y, err := m.Forward(mustF32(t, []float32{-3, 0, 2}, 3))
 		if err != nil {
 			t.Fatal(err)
@@ -62,7 +62,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("softshrink", func(t *testing.T) {
-		m := NewSoftshrink(0.5)
+		m := NewSoftshrink[float32](0.5)
 		y, err := m.Forward(mustF32(t, []float32{-2, -0.5, 0.3, 1.5}, 4))
 		if err != nil {
 			t.Fatal(err)
@@ -73,7 +73,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("hardshrink", func(t *testing.T) {
-		m := NewHardshrink(0.5)
+		m := NewHardshrink[float32](0.5)
 		y, err := m.Forward(mustF32(t, []float32{-2, -0.5, 0.3, 1.5}, 4))
 		if err != nil {
 			t.Fatal(err)
@@ -84,7 +84,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("threshold", func(t *testing.T) {
-		m := NewThreshold(0.25, -9)
+		m := NewThreshold[float32](0.25, -9)
 		y, err := m.Forward(mustF32(t, []float32{-1, 0.25, 0.3}, 3))
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("pixelShuffleUnshuffle", func(t *testing.T) {
-		ps := NewPixelShuffle(2)
+		ps := NewPixelShuffle[float32](2)
 		x := mustF32(t, []float32{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, 1, 4, 2, 2)
 		y, err := ps.Forward(x)
 		if err != nil {
@@ -108,7 +108,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		if !closeF32(y.Contiguous().Data(), want, 0) {
 			t.Fatalf("pixel_shuffle %v want %v", y.Contiguous().Data(), want)
 		}
-		pu := NewPixelUnshuffle(2)
+		pu := NewPixelUnshuffle[float32](2)
 		z, err := pu.Forward(y)
 		if err != nil {
 			t.Fatal(err)
@@ -118,7 +118,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("channelShuffle", func(t *testing.T) {
-		m := NewChannelShuffle(2)
+		m := NewChannelShuffle[float32](2)
 		y, err := m.Forward(mustF32(t, []float32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 4, 2, 2))
 		if err != nil {
 			t.Fatal(err)
@@ -129,7 +129,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("cosineSimilarity", func(t *testing.T) {
-		m := NewCosineSimilarity(1, 1e-8)
+		m := NewCosineSimilarity[float32](1, 1e-8)
 		// torch: rows [1,2]·[2,1]/(√5·√5)=0.8; [0,3]·[3,0]=0
 		x1 := mustF32(t, []float32{1, 2, 0, 3}, 2, 2)
 		x2 := mustF32(t, []float32{2, 1, 3, 0}, 2, 2)
@@ -143,7 +143,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 		}
 	})
 	t.Run("pairwiseDistance", func(t *testing.T) {
-		m := NewPairwiseDistance(2)
+		m := NewPairwiseDistance[float32](2)
 		// rows: ‖[1,2]−[4,6]‖=5; ‖[0,3]−[3,-1]‖=5
 		x1 := mustF32(t, []float32{1, 2, 0, 3}, 2, 2)
 		x2 := mustF32(t, []float32{4, 6, 3, -1}, 2, 2)
@@ -162,7 +162,7 @@ func TestBatch11ModulesForward(t *testing.T) {
 // leaves; GLU grad reaches the input.
 func TestBatch11ModuleGrad(t *testing.T) {
 	t.Run("preluRegistrationAndGrad", func(t *testing.T) {
-		p, err := NewPReLU(1)
+		p, err := NewPReLU[float32](1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestBatch11ModuleGrad(t *testing.T) {
 	t.Run("preluMultiChannel", func(t *testing.T) {
 		// C=3：weight [3] 按通道；forward 钉值 torch 2.12.1
 		// x=[[-1,0.5,-2],[3,-0.4,0]], w=[-0.5,0.8,1.5] → [[0.5,0.5,-3],[3,-0.32,0]]。
-		p, err := NewPReLU(3)
+		p, err := NewPReLU[float32](3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestBatch11ModuleGrad(t *testing.T) {
 		}
 	})
 	t.Run("gluGradReachesInput", func(t *testing.T) {
-		m := NewGLU(-1)
+		m := NewGLU[float32](-1)
 		x := mustF32(t, []float32{1, 2, 3, -4, 0.5, -0.5, 2, 1}, 2, 4)
 		if err := x.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
@@ -275,16 +275,16 @@ func TestBatch11ModuleGrad(t *testing.T) {
 // checks every parameter gradient exists (PixelShuffle needs a rank-4 input,
 // which Linear alone does not produce; ChannelShuffle works on [N,C,·]).
 func TestBatch11Sequential(t *testing.T) {
-	fc, err := NewLinear(6, 8, true)
+	fc, err := NewLinear[float32](6, 8, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prelu, err := NewPReLU(1)
+	prelu, err := NewPReLU[float32](1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := NewChannelShuffle(2) // after the reshape bridge: [N,8,1,1] interleaved
-	seq, err := NewSequential(fc, prelu, newViewStage(8, 1, 1), cs)
+	cs := NewChannelShuffle[float32](2) // after the reshape bridge: [N,8,1,1] interleaved
+	seq, err := NewSequential[float32](fc, prelu, newViewStage(8, 1, 1), cs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,18 +317,18 @@ func TestBatch11Sequential(t *testing.T) {
 
 // TestBatch11ModuleErrors module-level error paths.
 func TestBatch11ModuleErrors(t *testing.T) {
-	if _, err := NewPReLU(0); err == nil {
+	if _, err := NewPReLU[float32](0); err == nil {
 		t.Fatal("numParameters 0 must error")
 	}
-	m := NewGLU(-1)
+	m := NewGLU[float32](-1)
 	if _, err := m.Forward(mustF32(t, make([]float32, 6), 2, 3)); err == nil {
 		t.Fatal("GLU odd dim must error")
 	}
-	ps := NewPixelShuffle(2)
+	ps := NewPixelShuffle[float32](2)
 	if _, err := ps.Forward(mustF32(t, make([]float32, 12), 1, 3, 2, 2)); err == nil {
 		t.Fatal("PixelShuffle 3 %% 4 must error")
 	}
-	cs := NewChannelShuffle(3)
+	cs := NewChannelShuffle[float32](3)
 	if _, err := cs.Forward(mustF32(t, make([]float32, 16), 1, 4, 2, 2)); err == nil {
 		t.Fatal("ChannelShuffle 4 %% 3 must error")
 	}

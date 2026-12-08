@@ -48,7 +48,7 @@ func bidirPackedInput(t *testing.T) *gotorch.Tensor[float32] {
 
 // setLSTMBiWeights overwrites the (both-direction) layer-0 weights of a
 // bidirectional LSTM with the deterministic pin values.
-func setLSTMBiWeights(t *testing.T, m *Module, in, hid int) {
+func setLSTMBiWeights(t *testing.T, m *Module[float32], in, hid int) {
 	t.Helper()
 	cell := m.StateDict()
 	for _, suf := range []string{"", "_reverse"} {
@@ -68,12 +68,12 @@ func setLSTMBiWeights(t *testing.T, m *Module, in, hid int) {
 //	hn [2,3,5] rows = [fwd_n0..2, bwd_n0..2], cn [2,3,5].
 func TestLSTMBidirPackedPin(t *testing.T) {
 	const ins, hid = 3, 5
-	lstm, err := NewLSTM(ins, hid, 1, true, true, 0, true, 0)
+	lstm, err := NewLSTM[float32](ins, hid, 1, true, true, 0, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setLSTMBiWeights(t, &lstm.rnnCommon.Module, ins, hid)
-	ps, err := PackPaddedSequence(bidirPackedInput(t), []int64{6, 4, 2}, true, false)
+	ps, err := PackPaddedSequence[float32](bidirPackedInput(t), []int64{6, 4, 2}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,11 @@ func TestLSTMBidirPackedPin(t *testing.T) {
 	wantClose(t, "bidir packed cN", cn.Contiguous().Data(), wantCN, 2e-4)
 	// The re-packed output pads back to the same valid values (data stays
 	// time-major valid-only).
-	outPS, err := NewPackedSequence(outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+	outPS, err := NewPackedSequence[float32](outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pad, lengths, err := PadPackedSequence(outPS, 0)
+	pad, lengths, err := PadPackedSequence[float32](outPS, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestLSTMBidirPackedPin(t *testing.T) {
 
 // setProjWeights overwrites a proj LSTM's weights (weight_hh is [4H,proj],
 // weight_hr [proj,H]).
-func setProjWeights(t *testing.T, m *Module, in, hid, proj int, suffixes ...string) {
+func setProjWeights(t *testing.T, m *Module[float32], in, hid, proj int, suffixes ...string) {
 	t.Helper()
 	cell := m.StateDict()
 	if len(suffixes) == 0 {
@@ -194,7 +194,7 @@ func projInput(t *testing.T, steps int) *gotorch.Tensor[float32] {
 // hidden_size :341-352 keeps h_n at proj; c_n stays hidden_size :1041-1055).
 func TestLSTMProjPin(t *testing.T) {
 	const ins, hid, proj = 3, 5, 3
-	lstm, err := NewLSTM(ins, hid, 1, true, true, 0, false, proj)
+	lstm, err := NewLSTM[float32](ins, hid, 1, true, true, 0, false, proj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestLSTMProjPin(t *testing.T) {
 // hidden-dim, output columns proj).
 func TestLSTMProjThreeStepPin(t *testing.T) {
 	const ins, hid, proj = 3, 5, 3
-	lstm, err := NewLSTM(ins, hid, 1, true, true, 0, false, proj)
+	lstm, err := NewLSTM[float32](ins, hid, 1, true, true, 0, false, proj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestLSTMProjThreeStepPin(t *testing.T) {
 // Output columns [fwd proj | bwd proj] = 6; hN [2,2,3]; cN [2,2,5].
 func TestLSTMProjBidirectionalPin(t *testing.T) {
 	const ins, hid, proj = 3, 5, 3
-	lstm, err := NewLSTM(ins, hid, 1, true, true, 0, true, proj)
+	lstm, err := NewLSTM[float32](ins, hid, 1, true, true, 0, true, proj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,12 +315,12 @@ func TestLSTMProjBidirectionalPin(t *testing.T) {
 // plus the pad restore against the padded-run values.
 func TestLSTMProjBidirectionalPacked(t *testing.T) {
 	const ins, hid, proj = 3, 5, 3
-	lstm, err := NewLSTM(ins, hid, 1, true, true, 0, true, proj)
+	lstm, err := NewLSTM[float32](ins, hid, 1, true, true, 0, true, proj)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setProjWeights(t, &lstm.rnnCommon.Module, ins, hid, proj, "", "_reverse")
-	ps, err := PackPaddedSequence(projInput(t, 4), []int64{4, 2}, true, false)
+	ps, err := PackPaddedSequence[float32](projInput(t, 4), []int64{4, 2}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,11 +361,11 @@ func TestLSTMProjBidirectionalPacked(t *testing.T) {
 	// rows in [t,n] layout (packed ≠ padded runs for bi/proj — the padded
 	// run feeds the padding steps to the cells; pin D covers the values),
 	// padding cells are zero, lengths [4,2].
-	outPS, err := NewPackedSequence(outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+	outPS, err := NewPackedSequence[float32](outT, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pad, lengths, err := PadPackedSequence(outPS, 0)
+	pad, lengths, err := PadPackedSequence[float32](outPS, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,20 +401,20 @@ func TestLSTMProjBidirectionalPacked(t *testing.T) {
 // TestProjErrorPaths: torch's proj_size constraints (rnn.py:151-156) and the
 // RNN/GRU rejection (:637-639, :1352-1354).
 func TestProjErrorPaths(t *testing.T) {
-	if _, err := NewLSTM(3, 5, 1, true, false, 0, false, 5); err == nil {
+	if _, err := NewLSTM[float32](3, 5, 1, true, false, 0, false, 5); err == nil {
 		t.Fatal("proj_size >= hidden_size must error (rnn.py:155-156)")
 	}
-	if _, err := NewLSTM(3, 5, 1, true, false, 0, false, -1); err == nil {
+	if _, err := NewLSTM[float32](3, 5, 1, true, false, 0, false, -1); err == nil {
 		t.Fatal("negative proj_size must error (rnn.py:151-153)")
 	}
-	if _, err := NewRNN(3, 5, 1, "", true, false, 0, false, 3); err == nil {
+	if _, err := NewRNN[float32](3, 5, 1, "", true, false, 0, false, 3); err == nil {
 		t.Fatal("RNN proj_size must error (rnn.py:637-639)")
 	}
-	if _, err := NewGRU(3, 5, 1, true, false, 0, false, 3); err == nil {
+	if _, err := NewGRU[float32](3, 5, 1, true, false, 0, false, 3); err == nil {
 		t.Fatal("GRU proj_size must error (rnn.py:1352-1354)")
 	}
 	// proj h0 shape must be [D*numLayers, batch, proj].
-	lstm, _ := NewLSTM(3, 5, 1, true, false, 0, false, 3)
+	lstm, _ := NewLSTM[float32](3, 5, 1, true, false, 0, false, 3)
 	x, _ := gotorch.New(make([]float32, 2*3*3), 2, 3, 3)
 	badH0, _ := gotorch.New(make([]float32, 2*5), 1, 2, 5) // hidden-dim, want proj-dim
 	if _, _, _, err := lstm.Forward(x, badH0, nil); err == nil {

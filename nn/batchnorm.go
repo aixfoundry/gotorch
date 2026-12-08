@@ -10,30 +10,30 @@ import (
 // BatchNorm2d normalizes [N,C,H,W] over (N,H,W) per channel
 // (torch/nn/modules/batchnorm.py). Train uses batch statistics and updates
 // the running buffers; eval normalizes with the running statistics.
-type BatchNorm2d struct {
-	Module
+type BatchNorm2d[T gotorch.DType] struct {
+	Module[T]
 	numFeatures int
 	momentum    float64
 	eps         float64
 
-	weight, bias      *gotorch.Tensor[float32] // γ, β
-	runningMean       *gotorch.Tensor[float32] // buffer
-	runningVar        *gotorch.Tensor[float32] // buffer
-	numBatchesTracked *gotorch.Tensor[float32] // buffer (int64 in torch, kept float32 per the float32 module rule)
+	weight, bias      *gotorch.Tensor[T] // γ, β
+	runningMean       *gotorch.Tensor[T] // buffer
+	runningVar        *gotorch.Tensor[T] // buffer
+	numBatchesTracked *gotorch.Tensor[T] // buffer (int64 in torch, kept numeric per the module dtype rule)
 }
 
 // NewBatchNorm2d builds a C-channel batch norm (momentum default 0.1, eps
 // default 1e-5). Affine parameters and running buffers are registered.
-func NewBatchNorm2d(numFeatures int, momentum, eps float64) (*BatchNorm2d, error) {
+func NewBatchNorm2d[T gotorch.DType](numFeatures int, momentum, eps float64) (*BatchNorm2d[T], error) {
 	if momentum == 0 {
 		momentum = 0.1
 	}
 	if eps == 0 {
 		eps = 1e-5
 	}
-	b := &BatchNorm2d{numFeatures: numFeatures, momentum: momentum, eps: eps}
+	b := &BatchNorm2d[T]{numFeatures: numFeatures, momentum: momentum, eps: eps}
 	var err2 error
-	b.weight, b.bias, err2 = newAffinePair(numFeatures)
+	b.weight, b.bias, err2 = newAffinePair[T](numFeatures)
 	if err2 != nil {
 		return nil, err2
 	}
@@ -43,9 +43,9 @@ func NewBatchNorm2d(numFeatures int, momentum, eps float64) (*BatchNorm2d, error
 	if err := b.Module.RegisterParameter("bias", b.bias); err != nil {
 		return nil, err
 	}
-	b.runningMean, _ = gotorch.Zeros[float32](numFeatures)
-	b.runningVar, _ = gotorch.Ones[float32](numFeatures)
-	b.numBatchesTracked, _ = gotorch.Zeros[float32]()
+	b.runningMean, _ = gotorch.Zeros[T](numFeatures)
+	b.runningVar, _ = gotorch.Ones[T](numFeatures)
+	b.numBatchesTracked, _ = gotorch.Zeros[T]()
 	if err := b.Module.RegisterBuffer("running_mean", b.runningMean); err != nil {
 		return nil, err
 	}
@@ -59,9 +59,9 @@ func NewBatchNorm2d(numFeatures int, momentum, eps float64) (*BatchNorm2d, error
 }
 
 // newAffinePair creates γ=1 and β=0 parameters.
-func newAffinePair(c int) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
-	weight, _ := gotorch.Ones[float32](c)
-	bias, _ := gotorch.Zeros[float32](c)
+func newAffinePair[T gotorch.DType](c int) (*gotorch.Tensor[T], *gotorch.Tensor[T], error) {
+	weight, _ := gotorch.Ones[T](c)
+	bias, _ := gotorch.Zeros[T](c)
 	if err := weight.SetRequiresGrad(true); err != nil {
 		return nil, nil, err
 	}
@@ -72,17 +72,17 @@ func newAffinePair(c int) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], e
 }
 
 // Weight/Bias expose γ/β.
-func (b *BatchNorm2d) Weight() *gotorch.Tensor[float32] { return b.weight }
-func (b *BatchNorm2d) Bias() *gotorch.Tensor[float32]   { return b.bias }
+func (b *BatchNorm2d[T]) Weight() *gotorch.Tensor[T] { return b.weight }
+func (b *BatchNorm2d[T]) Bias() *gotorch.Tensor[T]   { return b.bias }
 
 // RunningMean/RunningVar expose the buffers for tests and checkpoints.
-func (b *BatchNorm2d) RunningMean() *gotorch.Tensor[float32] { return b.runningMean }
-func (b *BatchNorm2d) RunningVar() *gotorch.Tensor[float32]  { return b.runningVar }
+func (b *BatchNorm2d[T]) RunningMean() *gotorch.Tensor[T] { return b.runningMean }
+func (b *BatchNorm2d[T]) RunningVar() *gotorch.Tensor[T]  { return b.runningVar }
 
 // Forward: train → normalize with batch (N,H,W) stats and update running via
 // exponential average; eval → normalize with running stats. One Custom node
 // carries γ/β gradients (PyTorch native_batch_norm).
-func (b *BatchNorm2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	shape := x.Shape()
 	if len(shape) != 4 || shape[1] != b.numFeatures {
 		return nil, fmt.Errorf("nn: batchnorm expects [N,C,H,W] with C=%d, got %v", b.numFeatures, shape)
@@ -90,8 +90,8 @@ func (b *BatchNorm2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float
 	saved := struct {
 		mean, invstd []float64
 	}{}
-	return gotorch.Custom("nn.BatchNorm2d", []*gotorch.Tensor[float32]{x, b.weight, b.bias},
-		func() (*gotorch.Tensor[float32], error) {
+	return gotorch.Custom("nn.BatchNorm2d", []*gotorch.Tensor[T]{x, b.weight, b.bias},
+		func() (*gotorch.Tensor[T], error) {
 			n, c, hw := shape[0], shape[1], shape[2]*shape[3]
 			in := x.Data()
 			var mean, invstd []float64
@@ -100,13 +100,13 @@ func (b *BatchNorm2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float
 				m2 := make([]float64, c)
 				// 两遍：先求真 batch mean（与 torch 一致），再累积中心二阶矩。
 				for i, v := range in {
-					mean[(i/hw)%c] += float64(v)
+					mean[(i/hw)%c] += toF64(v)
 				}
 				for ch := range c {
 					mean[ch] /= float64(n * hw)
 				}
 				for i, v := range in {
-					d := float64(v) - mean[(i/hw)%c]
+					d := toF64(v) - mean[(i/hw)%c]
 					m2[(i/hw)%c] += d * d
 				}
 				invstd = make([]float64, c)
@@ -119,37 +119,37 @@ func (b *BatchNorm2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float
 				rm, rv := b.runningMean.Data(), b.runningVar.Data()
 				for ch := range c {
 					varr := m2[ch] / float64(n*hw)
-					rm[ch] = float32(bn*float64(rm[ch]) + b.momentum*mean[ch])
-					rv[ch] = float32(bn*float64(rv[ch]) + b.momentum*varr)
+					rm[ch] = fromF64[T](bn*toF64(rm[ch]) + b.momentum*mean[ch])
+					rv[ch] = fromF64[T](bn*toF64(rv[ch]) + b.momentum*varr)
 				}
 				tr := b.numBatchesTracked.Data()
-				tr[0]++
+				tr[0] = tAdd(tr[0], fromF64[T](1))
 			} else {
 				mean = make([]float64, c)
 				invstd = make([]float64, c)
 				rm, rv := b.runningMean.Data(), b.runningVar.Data()
 				for ch := range c {
-					mean[ch] = float64(rm[ch])
-					invstd[ch] = 1 / math.Sqrt(float64(rv[ch])+b.eps)
+					mean[ch] = toF64(rm[ch])
+					invstd[ch] = 1 / math.Sqrt(toF64(rv[ch])+b.eps)
 				}
 			}
-			out := make([]float32, len(in))
+			out := make([]T, len(in))
 			w, bi := b.weight.Data(), b.bias.Data()
 			for i, v := range in {
 				ch := (i / hw) % c
-				out[i] = float32((float64(v)-mean[ch])*invstd[ch]*float64(w[ch]) + float64(bi[ch]))
+				out[i] = fromF64[T]((toF64(v)-mean[ch])*invstd[ch]*toF64(w[ch]) + toF64(bi[ch]))
 			}
 			// save batch statistics for backward
 			saved.mean, saved.invstd = mean, invstd
 			return gotorch.New(out, shape...)
 		},
-		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			shape := g.Shape()
 			n, c, hw := shape[0], shape[1], shape[2]*shape[3]
 			gd, xd := g.Data(), x.Data()
-			gx := make([]float32, len(gd))
-			gw := make([]float32, c)
-			gb := make([]float32, c)
+			gx := make([]T, len(gd))
+			gw := make([]T, c)
+			gb := make([]T, c)
 			w := b.weight.Data()
 			mean, invstd := saved.mean, saved.invstd
 			// per-channel sums (needed for the batch terms in train mode)
@@ -157,20 +157,20 @@ func (b *BatchNorm2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float
 			sumGXh := make([]float64, c)
 			for i, v := range gd {
 				ch := (i / hw) % c
-				xh := (float64(xd[i]) - mean[ch]) * invstd[ch]
-				gb[ch] += v
-				gw[ch] += v * float32(xh)
-				sumG[ch] += float64(v)
-				sumGXh[ch] += float64(v) * xh
-				gx[i] = v * w[ch] * float32(invstd[ch])
+				xh := (toF64(xd[i]) - mean[ch]) * invstd[ch]
+				gb[ch] = tAdd(gb[ch], v)
+				gw[ch] = tAdd(gw[ch], scaleT(v, xh))
+				sumG[ch] += toF64(v)
+				sumGXh[ch] += toF64(v) * xh
+				gx[i] = scaleT(scaleT(v, invstd[ch]), toF64(w[ch]))
 			}
 			if b.Training {
 				// dL/dx = invstd/m · (m·g − Σg − x̂·Σ(g·x̂)), m = N·H·W
 				for i := range gx {
 					ch := (i / hw) % c
-					xh := (float64(xd[i]) - mean[ch]) * invstd[ch]
-					gx[i] = float32(float64(invstd[ch]) / float64(n*hw) *
-						(float64(n*hw)*float64(gd[i]) - sumG[ch] - xh*sumGXh[ch]))
+					xh := (toF64(xd[i]) - mean[ch]) * invstd[ch]
+					gx[i] = scaleT(fromF64[T](invstd[ch]/float64(n*hw)),
+						float64(n*hw)*toF64(gd[i])-sumG[ch]-xh*sumGXh[ch])
 				}
 			}
 			gxt, err := gotorch.New(gx, shape...)
@@ -182,15 +182,6 @@ func (b *BatchNorm2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float
 				return nil, err
 			}
 			gbt, err := gotorch.New(gb, c)
-			return []*gotorch.Tensor[float32]{gxt, gwt, gbt}, err
+			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
 		})
-}
-
-// toF32 converts a float64 slice.
-func toF32(xs []float64) []float32 {
-	out := make([]float32, len(xs))
-	for i, v := range xs {
-		out[i] = float32(v)
-	}
-	return out
 }

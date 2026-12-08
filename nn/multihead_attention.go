@@ -34,15 +34,15 @@ import (
 // gradients for finite logits (masked softmax outputs are 0 either way),
 // while staying inside float32's finite range so backward cannot meet Inf·0
 // NaNs (functional.py:7223 fills −Inf).
-type MultiheadAttention struct {
-	Module
+type MultiheadAttention[T gotorch.DType] struct {
+	Module[T]
 	EmbedDim, NumHeads, HeadDim int
 	Dropout                     float64
 
-	inProjWeight *gotorch.Tensor[float32] // [3E,E] packed q|k|v
-	inProjBias   *gotorch.Tensor[float32] // [3E] or nil
-	outProj      *Linear
-	dropout      *Dropout // training-time attn-weights dropout (nil when p=0)
+	inProjWeight *gotorch.Tensor[T] // [3E,E] packed q|k|v
+	inProjBias   *gotorch.Tensor[T] // [3E] or nil
+	outProj      *Linear[T]
+	dropout      *Dropout[T] // training-time attn-weights dropout (nil when p=0)
 }
 
 // NewMultiheadAttention builds the module (activation.py:1180-1236
@@ -51,16 +51,16 @@ type MultiheadAttention struct {
 // in_proj_weight, constant 0 on in_proj_bias and out_proj.bias (out_proj
 // weights keep the Linear kaiming_uniform_ default — torch constructs
 // out_proj before zeroing only its bias, activation.py:1245-1248).
-func NewMultiheadAttention(embedDim, numHeads int, dropout float64, bias bool) (*MultiheadAttention, error) {
+func NewMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout float64, bias bool) (*MultiheadAttention[T], error) {
 	if embedDim <= 0 || numHeads <= 0 {
 		return nil, fmt.Errorf("nn: MultiheadAttention: embed_dim and num_heads must be > 0, got %d and %d", embedDim, numHeads)
 	}
 	if embedDim%numHeads != 0 {
 		return nil, fmt.Errorf("nn: MultiheadAttention: embed_dim %d must be divisible by num_heads %d", embedDim, numHeads)
 	}
-	m := &MultiheadAttention{EmbedDim: embedDim, NumHeads: numHeads,
+	m := &MultiheadAttention[T]{EmbedDim: embedDim, NumHeads: numHeads,
 		HeadDim: embedDim / numHeads, Dropout: dropout}
-	w, err := gotorch.New(make([]float32, 3*embedDim*embedDim), 3*embedDim, embedDim)
+	w, err := gotorch.New(make([]T, 3*embedDim*embedDim), 3*embedDim, embedDim)
 	if err != nil {
 		return nil, fmt.Errorf("nn: MultiheadAttention in_proj_weight: %w", err)
 	}
@@ -75,7 +75,7 @@ func NewMultiheadAttention(embedDim, numHeads int, dropout float64, bias bool) (
 		return nil, err
 	}
 	if bias {
-		b, err := gotorch.New(make([]float32, 3*embedDim), 3*embedDim)
+		b, err := gotorch.New(make([]T, 3*embedDim), 3*embedDim)
 		if err != nil {
 			return nil, fmt.Errorf("nn: MultiheadAttention in_proj_bias: %w", err)
 		}
@@ -90,7 +90,7 @@ func NewMultiheadAttention(embedDim, numHeads int, dropout float64, bias bool) (
 			return nil, err
 		}
 	}
-	op, err := NewLinear(embedDim, embedDim, bias) // activation.py:1246-1248
+	op, err := NewLinear[T](embedDim, embedDim, bias) // activation.py:1246-1248
 	if err != nil {
 		return nil, fmt.Errorf("nn: MultiheadAttention out_proj: %w", err)
 	}
@@ -104,7 +104,7 @@ func NewMultiheadAttention(embedDim, numHeads int, dropout float64, bias bool) (
 		return nil, err
 	}
 	if dropout > 0 { // functional.py:6678-6679 dropout on attn weights
-		if m.dropout, err = NewDropout(dropout); err != nil {
+		if m.dropout, err = NewDropout[T](dropout); err != nil {
 			return nil, err
 		}
 		if err := m.Module.RegisterModule("dropout", m.dropout.modulePtr()); err != nil {
@@ -116,9 +116,9 @@ func NewMultiheadAttention(embedDim, numHeads int, dropout float64, bias bool) (
 
 // InProjWeight/InProjBias/OutProj expose the parameters (bias nil when
 // bias=false).
-func (m *MultiheadAttention) InProjWeight() *gotorch.Tensor[float32] { return m.inProjWeight }
-func (m *MultiheadAttention) InProjBias() *gotorch.Tensor[float32]   { return m.inProjBias }
-func (m *MultiheadAttention) OutProj() *Linear                       { return m.outProj }
+func (m *MultiheadAttention[T]) InProjWeight() *gotorch.Tensor[T] { return m.inProjWeight }
+func (m *MultiheadAttention[T]) InProjBias() *gotorch.Tensor[T]   { return m.inProjBias }
+func (m *MultiheadAttention[T]) OutProj() *Linear[T]              { return m.outProj }
 
 // Forward runs multi_head_attention_forward (functional.py:6276). query/
 // key/value are [L,N,E]/[S,N,E]/[S,N,E]; keyPaddingMask is [N,S] bool
@@ -133,9 +133,9 @@ func (m *MultiheadAttention) OutProj() *Linear                       { return m.
 // (functional.py:6692-6694, default true). Training applies dropout to the
 // softmax weights (functional.py:6654-6656, 6678-6679); eval is identity.
 // Returns (attnOutput [L,N,E], attnWeights or nil).
-func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
-	keyPaddingMask *gotorch.Tensor[bool], attnMaskFloat *gotorch.Tensor[float32],
-	needWeights, averageAttnWeights bool, attnMaskBool *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
+func (m *MultiheadAttention[T]) Forward(query, key, value *gotorch.Tensor[T],
+	keyPaddingMask *gotorch.Tensor[bool], attnMaskFloat *gotorch.Tensor[T],
+	needWeights, averageAttnWeights bool, attnMaskBool *gotorch.Tensor[bool]) (*gotorch.Tensor[T], *gotorch.Tensor[T], error) {
 
 	qs := query.Shape()
 	if len(qs) != 3 || qs[2] != m.EmbedDim {
@@ -168,8 +168,8 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	// (functional.py:6542-6560); merged additively as −1e9 for bool
 	// (equivalent to torch's −Inf fill) — see type doc.
 	attnMaskPerBH := false
-	var mask2D *gotorch.Tensor[float32]
-	var mask3D *gotorch.Tensor[float32]
+	var mask2D *gotorch.Tensor[T]
+	var mask3D *gotorch.Tensor[T]
 	switch {
 	case attnMaskFloat != nil:
 		fs := attnMaskFloat.Shape()
@@ -192,8 +192,8 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	// _in_projection_packed:6343; torch does linear(packed([q,k,v]),
 	// in_proj_weight, in_proj_bias) and chunks — slicing W rows first is the
 	// same math with three smaller matmuls).
-	qkv := []*gotorch.Tensor[float32]{query, key, value}
-	proj := make([]*gotorch.Tensor[float32], 3)
+	qkv := []*gotorch.Tensor[T]{query, key, value}
+	proj := make([]*gotorch.Tensor[T], 3)
 	for i := range 3 {
 		wi, err := m.inProjWeight.Narrow(0, i*m.EmbedDim, m.EmbedDim)
 		if err != nil {
@@ -222,7 +222,7 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 
 	// head split: [L,N,E] → [L,N,H,hd] → [L,N*H,hd] → transpose to
 	// [N*H,L,hd] (functional.py:7141-7155 view+transpose(0,1)).
-	split := func(t *gotorch.Tensor[float32], seq int) (*gotorch.Tensor[float32], error) {
+	split := func(t *gotorch.Tensor[T], seq int) (*gotorch.Tensor[T], error) {
 		r, err := t.Reshape(seq, N*m.NumHeads, m.HeadDim)
 		if err != nil {
 			return nil, err
@@ -245,7 +245,7 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	// scaled qkᵀ: q·sqrt(1/headDim) (functional.py:7184-7191 baddbmm/bmm
 	// with bmm on the [N*H,hd,S] transpose). The scalar is applied as an
 	// [N*H,1,1]-broadcast Mul so the scaling rides the Mul backward node.
-	scaleT, err := gotorch.Full(float32(math.Sqrt(1.0/float64(m.HeadDim))), N*m.NumHeads, 1, 1)
+	scaleT, err := gotorch.Full(fromF64[T](math.Sqrt(1.0/float64(m.HeadDim))), N*m.NumHeads, 1, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -263,12 +263,12 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	}
 	// bool → additive −1e9 (torch −Inf fill, functional.py:6246-6249): 2D
 	// broadcasts over batch×heads, 3D is per batch×head slot bh = n*H+h.
-	mergeBool := func(mbool *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+	mergeBool := func(mbool *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 		rows := 1 // 2D broadcasts as a single [1,L,S] plane; 3D is per bh
 		if attnMaskPerBH {
 			rows = N * m.NumHeads
 		}
-		big, err := gotorch.Zeros[float32](rows, L, S)
+		big, err := gotorch.Zeros[T](rows, L, S)
 		if err != nil {
 			return nil, err
 		}
@@ -282,7 +282,7 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 			for i := range L {
 				for j := range S {
 					if md[src*L*S+i*S+j] {
-						bd[(r*L+i)*S+j] = -1e9
+						bd[(r*L+i)*S+j] = fromF64[T](-1e9)
 					}
 				}
 			}
@@ -314,7 +314,7 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 		// [N*H,1,S] additive tensor (functional.py:7227-7233 reshape to
 		// [N*H,1,S] then add; 2.12: 6644-6648 view/expand/reshape + merge),
 		// zero everywhere except masked (b,s) columns.
-		big, err := gotorch.Zeros[float32](N*m.NumHeads, 1, S)
+		big, err := gotorch.Zeros[T](N*m.NumHeads, 1, S)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -326,7 +326,7 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 					for h := range m.NumHeads {
 						// scores batch slot bh = n*H+h (from the
 						// [L, N*H, hd] → transpose(0,1) split).
-						bd[(b*m.NumHeads+h)*S+s] = -1e9
+						bd[(b*m.NumHeads+h)*S+s] = fromF64[T](-1e9)
 					}
 				}
 			}

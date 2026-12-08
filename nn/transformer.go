@@ -19,31 +19,31 @@ import (
 // Scope (constructor-checked): layer_norm_eps=1e-5, no generator, no norm
 // argument on the encoder/decoder containers, no activation gating
 // (activation is relu or gelu only).
-type TransformerEncoderLayer struct {
-	Module
+type TransformerEncoderLayer[T gotorch.DType] struct {
+	Module[T]
 	DModel, Nhead, DimFeedforward int
 	Activation                    string // "relu" or "gelu"
 	BatchFirst                    bool
 	NormFirst                     bool
 
-	selfAttn *MultiheadAttention
-	linear1  *Linear
-	linear2  *Linear
-	dropout  *Dropout
-	norm1    *LayerNorm
-	norm2    *LayerNorm
+	selfAttn *MultiheadAttention[T]
+	linear1  *Linear[T]
+	linear2  *Linear[T]
+	dropout  *Dropout[T]
+	norm1    *LayerNorm[T]
+	norm2    *LayerNorm[T]
 }
 
 // NewTransformerEncoderLayer builds the layer (transformer.py:737-782):
 // dropout defaults to 0.1, activation to relu ("" → relu).
-func NewTransformerEncoderLayer(dModel, nhead, dimFeedforward int, dropout float64, activation string, batchFirst, normFirst bool) (*TransformerEncoderLayer, error) {
-	return newTransformerLayer(dModel, nhead, dimFeedforward, dropout, activation, batchFirst, normFirst, "TransformerEncoderLayer")
+func NewTransformerEncoderLayer[T gotorch.DType](dModel, nhead, dimFeedforward int, dropout float64, activation string, batchFirst, normFirst bool) (*TransformerEncoderLayer[T], error) {
+	return newTransformerLayer[T](dModel, nhead, dimFeedforward, dropout, activation, batchFirst, normFirst, "TransformerEncoderLayer")
 }
 
 // newTransformerLayer is the shared constructor body of the encoder and
 // decoder layers (identical submodule layout; the decoder adds a cross- attn
 // block).
-func newTransformerLayer(dModel, nhead, dimFeedforward int, dropout float64, activation string, batchFirst, normFirst bool, name string) (*TransformerEncoderLayer, error) {
+func newTransformerLayer[T gotorch.DType](dModel, nhead, dimFeedforward int, dropout float64, activation string, batchFirst, normFirst bool, name string) (*TransformerEncoderLayer[T], error) {
 	if dModel <= 0 || nhead <= 0 || dimFeedforward <= 0 {
 		return nil, fmt.Errorf("nn: %s: d_model/nhead/dim_feedforward must be > 0", name)
 	}
@@ -56,29 +56,29 @@ func newTransformerLayer(dModel, nhead, dimFeedforward int, dropout float64, act
 	if dropout < 0 || dropout >= 1 {
 		return nil, fmt.Errorf("nn: %s: dropout %v outside [0,1)", name, dropout)
 	}
-	l := &TransformerEncoderLayer{DModel: dModel, Nhead: nhead,
+	l := &TransformerEncoderLayer[T]{DModel: dModel, Nhead: nhead,
 		DimFeedforward: dimFeedforward, Activation: activation,
 		BatchFirst: batchFirst, NormFirst: normFirst}
 	var err error
-	if l.selfAttn, err = NewMultiheadAttention(dModel, nhead, dropout, true); err != nil {
+	if l.selfAttn, err = NewMultiheadAttention[T](dModel, nhead, dropout, true); err != nil {
 		return nil, err
 	}
-	if l.linear1, err = NewLinear(dModel, dimFeedforward, true); err != nil {
+	if l.linear1, err = NewLinear[T](dModel, dimFeedforward, true); err != nil {
 		return nil, err
 	}
-	if l.linear2, err = NewLinear(dimFeedforward, dModel, true); err != nil {
+	if l.linear2, err = NewLinear[T](dimFeedforward, dModel, true); err != nil {
 		return nil, err
 	}
-	if l.dropout, err = NewDropout(dropout); err != nil {
+	if l.dropout, err = NewDropout[T](dropout); err != nil {
 		return nil, err
 	}
-	if l.norm1, err = NewLayerNorm([]int{dModel}, 1e-5, true); err != nil {
+	if l.norm1, err = NewLayerNorm[T]([]int{dModel}, 1e-5, true); err != nil {
 		return nil, err
 	}
-	if l.norm2, err = NewLayerNorm([]int{dModel}, 1e-5, true); err != nil {
+	if l.norm2, err = NewLayerNorm[T]([]int{dModel}, 1e-5, true); err != nil {
 		return nil, err
 	}
-	for name, child := range map[string]interface{ modulePtr() *Module }{
+	for name, child := range map[string]interface{ modulePtr() *Module[T] }{
 		"self_attn": l.selfAttn, "linear1": l.linear1, "linear2": l.linear2,
 		"dropout": l.dropout, "norm1": l.norm1, "norm2": l.norm2,
 	} {
@@ -90,13 +90,13 @@ func newTransformerLayer(dModel, nhead, dimFeedforward int, dropout float64, act
 }
 
 // SelfAttn exposes the attention block.
-func (l *TransformerEncoderLayer) SelfAttn() *MultiheadAttention { return l.selfAttn }
+func (l *TransformerEncoderLayer[T]) SelfAttn() *MultiheadAttention[T] { return l.selfAttn }
 
 // toInternal converts the caller-facing layout to seq-first [S,N,E]
 // (transformer.py:692-696 batch_first: "(batch, seq, feature)" internally
 // handled by self_attn.batch_first); out converts back. Masks stay in
 // [S,S]/[N,S] either way.
-func (l *TransformerEncoderLayer) toInternal(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerEncoderLayer[T]) toInternal(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if !l.BatchFirst {
 		return x, nil
 	}
@@ -105,7 +105,7 @@ func (l *TransformerEncoderLayer) toInternal(x *gotorch.Tensor[float32]) (*gotor
 
 // saBlock is _sa_block (transformer.py:953): self-attention with optional
 // masks, then dropout.
-func (l *TransformerEncoderLayer) saBlock(x *gotorch.Tensor[float32], attnMask *gotorch.Tensor[float32], kpm *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerEncoderLayer[T]) saBlock(x *gotorch.Tensor[T], attnMask *gotorch.Tensor[T], kpm *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	out, _, err := l.selfAttn.Forward(x, x, x, kpm, attnMask, false, true, nil)
 	if err != nil {
 		return nil, err
@@ -115,7 +115,7 @@ func (l *TransformerEncoderLayer) saBlock(x *gotorch.Tensor[float32], attnMask *
 
 // ffBlock is _ff_block (transformer.py:972): linear1 → activation → dropout
 // → linear2.
-func (l *TransformerEncoderLayer) ffBlock(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerEncoderLayer[T]) ffBlock(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	h, err := l.linear1.Forward(x)
 	if err != nil {
 		return nil, err
@@ -139,7 +139,7 @@ func (l *TransformerEncoderLayer) ffBlock(x *gotorch.Tensor[float32]) (*gotorch.
 // x = norm1(x + dropout(sa(x))); x = norm2(x + dropout(ff(x))), or pre-LN
 // (norm_first) x = x + sa(norm1(x)); x = x + ff(norm2(x)). src is [S,N,E] or
 // [N,S,E] per BatchFirst; masks pass straight to MultiheadAttention.
-func (l *TransformerEncoderLayer) Forward(src *gotorch.Tensor[float32], srcMask *gotorch.Tensor[float32], srcKeyPaddingMask *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerEncoderLayer[T]) Forward(src *gotorch.Tensor[T], srcMask *gotorch.Tensor[T], srcKeyPaddingMask *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	x, err := l.toInternal(src)
 	if err != nil {
 		return nil, err
@@ -198,29 +198,29 @@ func (l *TransformerEncoderLayer) Forward(src *gotorch.Tensor[float32], srcMask 
 }
 
 // toCaller restores the caller-facing layout (no-op when !BatchFirst).
-func (l *TransformerEncoderLayer) toCaller(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerEncoderLayer[T]) toCaller(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return l.toInternal(x)
 }
 
 // TransformerDecoderLayer is transformer.py:976: encoder layer blocks plus a
 // cross multihead_attn and a third norm.
-type TransformerDecoderLayer struct {
-	TransformerEncoderLayer // provides selfAttn/linear1/linear2/dropout/norm1/norm2 + BatchFirst/NormFirst
-	multiheadAttn           *MultiheadAttention
-	norm3                   *LayerNorm
+type TransformerDecoderLayer[T gotorch.DType] struct {
+	TransformerEncoderLayer[T] // provides selfAttn/linear1/linear2/dropout/norm1/norm2 + BatchFirst/NormFirst
+	multiheadAttn              *MultiheadAttention[T]
+	norm3                      *LayerNorm[T]
 }
 
 // NewTransformerDecoderLayer builds the decoder layer (transformer.py:1021).
-func NewTransformerDecoderLayer(dModel, nhead, dimFeedforward int, dropout float64, activation string, batchFirst, normFirst bool) (*TransformerDecoderLayer, error) {
-	base, err := newTransformerLayer(dModel, nhead, dimFeedforward, dropout, activation, batchFirst, normFirst, "TransformerDecoderLayer")
+func NewTransformerDecoderLayer[T gotorch.DType](dModel, nhead, dimFeedforward int, dropout float64, activation string, batchFirst, normFirst bool) (*TransformerDecoderLayer[T], error) {
+	base, err := newTransformerLayer[T](dModel, nhead, dimFeedforward, dropout, activation, batchFirst, normFirst, "TransformerDecoderLayer")
 	if err != nil {
 		return nil, err
 	}
-	d := &TransformerDecoderLayer{TransformerEncoderLayer: *base}
-	if d.multiheadAttn, err = NewMultiheadAttention(dModel, nhead, dropout, true); err != nil {
+	d := &TransformerDecoderLayer[T]{TransformerEncoderLayer: *base}
+	if d.multiheadAttn, err = NewMultiheadAttention[T](dModel, nhead, dropout, true); err != nil {
 		return nil, err
 	}
-	if d.norm3, err = NewLayerNorm([]int{dModel}, 1e-5, true); err != nil {
+	if d.norm3, err = NewLayerNorm[T]([]int{dModel}, 1e-5, true); err != nil {
 		return nil, err
 	}
 	if err := d.Module.RegisterModule("multihead_attn", d.multiheadAttn.modulePtr()); err != nil {
@@ -233,11 +233,11 @@ func NewTransformerDecoderLayer(dModel, nhead, dimFeedforward int, dropout float
 }
 
 // MultiheadAttn exposes the cross-attention block.
-func (l *TransformerDecoderLayer) MultiheadAttn() *MultiheadAttention { return l.multiheadAttn }
+func (l *TransformerDecoderLayer[T]) MultiheadAttn() *MultiheadAttention[T] { return l.multiheadAttn }
 
 // mhaBlock is _mha_block (transformer.py:1165): cross-attention of tgt
 // queries over memory keys/values, then dropout.
-func (l *TransformerDecoderLayer) mhaBlock(x, mem *gotorch.Tensor[float32], attnMask *gotorch.Tensor[float32], kpm *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerDecoderLayer[T]) mhaBlock(x, mem *gotorch.Tensor[T], attnMask *gotorch.Tensor[T], kpm *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	out, _, err := l.multiheadAttn.Forward(x, mem, mem, kpm, attnMask, false, true, nil)
 	if err != nil {
 		return nil, err
@@ -249,9 +249,9 @@ func (l *TransformerDecoderLayer) mhaBlock(x, mem *gotorch.Tensor[float32], attn
 // x = norm1(tgt + sa(tgt)); x = norm2(x + mha(x, memory)); x = norm3(x +
 // ff(x)), or pre-LN x = x + sa(norm1(x)); x = x + mha(norm2(x), memory);
 // x = x + ff(norm3(x)). tgt/memory are [S,N,E] or [N,S,E] per BatchFirst.
-func (l *TransformerDecoderLayer) Forward(tgt, memory *gotorch.Tensor[float32],
-	tgtMask, memoryMask *gotorch.Tensor[float32],
-	tgtKPM, memKPM *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (l *TransformerDecoderLayer[T]) Forward(tgt, memory *gotorch.Tensor[T],
+	tgtMask, memoryMask *gotorch.Tensor[T],
+	tgtKPM, memKPM *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	x, err := l.toInternal(tgt)
 	if err != nil {
 		return nil, err
@@ -340,19 +340,19 @@ func (l *TransformerDecoderLayer) Forward(tgt, memory *gotorch.Tensor[float32],
 // has no deepcopy, so the single layer is shared and re-invoked per step —
 // one parameter set for all layers (documented torch warning, and the
 // transformer.py:372 fast-path note that norm_first layers share it too).
-type TransformerEncoder struct {
-	Module
+type TransformerEncoder[T gotorch.DType] struct {
+	Module[T]
 	NumLayers int
-	layer     *TransformerEncoderLayer
+	layer     *TransformerEncoderLayer[T]
 }
 
 // NewTransformerEncoder builds the stack (transformer.py:349). numLayers<1
 // errors.
-func NewTransformerEncoder(layer *TransformerEncoderLayer, numLayers int) (*TransformerEncoder, error) {
+func NewTransformerEncoder[T gotorch.DType](layer *TransformerEncoderLayer[T], numLayers int) (*TransformerEncoder[T], error) {
 	if numLayers < 1 {
 		return nil, fmt.Errorf("nn: TransformerEncoder: num_layers must be >= 1, got %d", numLayers)
 	}
-	e := &TransformerEncoder{NumLayers: numLayers, layer: layer}
+	e := &TransformerEncoder[T]{NumLayers: numLayers, layer: layer}
 	if err := e.Module.RegisterModule("layers.0", layer.modulePtr()); err != nil {
 		return nil, err
 	}
@@ -361,7 +361,7 @@ func NewTransformerEncoder(layer *TransformerEncoderLayer, numLayers int) (*Tran
 
 // Forward runs src through the layer numLayers times (transformer.py:541-548
 // loop with the shared layer).
-func (e *TransformerEncoder) Forward(src *gotorch.Tensor[float32], mask *gotorch.Tensor[float32], srcKeyPaddingMask *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (e *TransformerEncoder[T]) Forward(src *gotorch.Tensor[T], mask *gotorch.Tensor[T], srcKeyPaddingMask *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	out := src
 	for range e.NumLayers {
 		var err error
@@ -374,18 +374,18 @@ func (e *TransformerEncoder) Forward(src *gotorch.Tensor[float32], mask *gotorch
 
 // TransformerDecoder stacks N decoder layers (transformer.py:551), same
 // shared-layer note as TransformerEncoder.
-type TransformerDecoder struct {
-	Module
+type TransformerDecoder[T gotorch.DType] struct {
+	Module[T]
 	NumLayers int
-	layer     *TransformerDecoderLayer
+	layer     *TransformerDecoderLayer[T]
 }
 
 // NewTransformerDecoder builds the stack (transformer.py:582).
-func NewTransformerDecoder(layer *TransformerDecoderLayer, numLayers int) (*TransformerDecoder, error) {
+func NewTransformerDecoder[T gotorch.DType](layer *TransformerDecoderLayer[T], numLayers int) (*TransformerDecoder[T], error) {
 	if numLayers < 1 {
 		return nil, fmt.Errorf("nn: TransformerDecoder: num_layers must be >= 1, got %d", numLayers)
 	}
-	d := &TransformerDecoder{NumLayers: numLayers, layer: layer}
+	d := &TransformerDecoder[T]{NumLayers: numLayers, layer: layer}
 	if err := d.Module.RegisterModule("layers.0", layer.modulePtr()); err != nil {
 		return nil, err
 	}
@@ -394,9 +394,9 @@ func NewTransformerDecoder(layer *TransformerDecoderLayer, numLayers int) (*Tran
 
 // Forward runs tgt/memory through the layer numLayers times
 // (transformer.py:645-652).
-func (d *TransformerDecoder) Forward(tgt, memory *gotorch.Tensor[float32],
-	tgtMask, memoryMask *gotorch.Tensor[float32],
-	tgtKPM, memKPM *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (d *TransformerDecoder[T]) Forward(tgt, memory *gotorch.Tensor[T],
+	tgtMask, memoryMask *gotorch.Tensor[T],
+	tgtKPM, memKPM *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	out := tgt
 	for range d.NumLayers {
 		var err error
@@ -409,37 +409,37 @@ func (d *TransformerDecoder) Forward(tgt, memory *gotorch.Tensor[float32],
 
 // Transformer is the end-to-end model (transformer.py:54): encoder(src) →
 // decoder(tgt, memory). No generator/norm arguments.
-type Transformer struct {
-	Module
+type Transformer[T gotorch.DType] struct {
+	Module[T]
 	DModel, Nhead, NumEncoderLayers, NumDecoderLayers, DimFeedforward int
 	BatchFirst                                                        bool
 	NormFirst                                                         bool
 
-	encoder *TransformerEncoder
-	decoder *TransformerDecoder
+	encoder *TransformerEncoder[T]
+	decoder *TransformerDecoder[T]
 }
 
 // NewTransformer builds the model (transformer.py:97-179 defaults:
 // dim_feedforward=2048, dropout=0.1, activation relu, norm_first=false).
-func NewTransformer(dModel, nhead, numEncoderLayers, numDecoderLayers, dimFeedforward int, batchFirst, normFirst bool) (*Transformer, error) {
+func NewTransformer[T gotorch.DType](dModel, nhead, numEncoderLayers, numDecoderLayers, dimFeedforward int, batchFirst, normFirst bool) (*Transformer[T], error) {
 	if numEncoderLayers < 1 || numDecoderLayers < 1 {
 		return nil, fmt.Errorf("nn: Transformer: num layers must be >= 1, got enc %d dec %d", numEncoderLayers, numDecoderLayers)
 	}
-	el, err := NewTransformerEncoderLayer(dModel, nhead, dimFeedforward, 0.1, "relu", batchFirst, normFirst)
+	el, err := NewTransformerEncoderLayer[T](dModel, nhead, dimFeedforward, 0.1, "relu", batchFirst, normFirst)
 	if err != nil {
 		return nil, err
 	}
-	dl, err := NewTransformerDecoderLayer(dModel, nhead, dimFeedforward, 0.1, "relu", batchFirst, normFirst)
+	dl, err := NewTransformerDecoderLayer[T](dModel, nhead, dimFeedforward, 0.1, "relu", batchFirst, normFirst)
 	if err != nil {
 		return nil, err
 	}
-	t := &Transformer{DModel: dModel, Nhead: nhead,
+	t := &Transformer[T]{DModel: dModel, Nhead: nhead,
 		NumEncoderLayers: numEncoderLayers, NumDecoderLayers: numDecoderLayers,
 		DimFeedforward: dimFeedforward, BatchFirst: batchFirst, NormFirst: normFirst}
-	if t.encoder, err = NewTransformerEncoder(el, numEncoderLayers); err != nil {
+	if t.encoder, err = NewTransformerEncoder[T](el, numEncoderLayers); err != nil {
 		return nil, err
 	}
-	if t.decoder, err = NewTransformerDecoder(dl, numDecoderLayers); err != nil {
+	if t.decoder, err = NewTransformerDecoder[T](dl, numDecoderLayers); err != nil {
 		return nil, err
 	}
 	if err := t.Module.RegisterModule("encoder", t.encoder.modulePtr()); err != nil {
@@ -454,9 +454,9 @@ func NewTransformer(dModel, nhead, numEncoderLayers, numDecoderLayers, dimFeedfo
 // Forward runs src through the encoder, then tgt/memory through the decoder
 // (transformer.py:283-310); masks pass through (transformer.py src_mask/
 // tgt_mask).
-func (t *Transformer) Forward(src, tgt *gotorch.Tensor[float32],
-	srcMask, tgtMask, memoryMask *gotorch.Tensor[float32],
-	srcKPM, tgtKPM, memKPM *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+func (t *Transformer[T]) Forward(src, tgt *gotorch.Tensor[T],
+	srcMask, tgtMask, memoryMask *gotorch.Tensor[T],
+	srcKPM, tgtKPM, memKPM *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
 	memory, err := t.encoder.Forward(src, srcMask, srcKPM)
 	if err != nil {
 		return nil, err

@@ -11,7 +11,7 @@ import (
 // ReLU), proving Sequential compatibility.
 func TestReflectReplicateModules(t *testing.T) {
 	t.Run("reflection1d", func(t *testing.T) {
-		m, err := NewReflectionPad1d([2]int{2, 1})
+		m, err := NewReflectionPad1d[float32]([2]int{2, 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -29,8 +29,8 @@ func TestReflectReplicateModules(t *testing.T) {
 		}
 	})
 	t.Run("reflection2dInSequential", func(t *testing.T) {
-		pad, _ := NewReflectionPad2d([4]int{1, 1, 1, 1})
-		seq, err := NewSequential(pad, NewReLU())
+		pad, _ := NewReflectionPad2d[float32]([4]int{1, 1, 1, 1})
+		seq, err := NewSequential[float32](pad, NewReLU[float32]())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestReflectReplicateModules(t *testing.T) {
 		}
 	})
 	t.Run("replication1d", func(t *testing.T) {
-		m, _ := NewReplicationPad1d([2]int{2, 1})
+		m, _ := NewReplicationPad1d[float32]([2]int{2, 1})
 		x, _ := gotorch.New([]float32{0, 1, 2, 3, 4}, 1, 1, 5)
 		y, err := m.Forward(x)
 		if err != nil {
@@ -67,7 +67,7 @@ func TestReflectReplicateModules(t *testing.T) {
 		}
 	})
 	t.Run("replication2d3d", func(t *testing.T) {
-		m2, _ := NewReplicationPad2d([4]int{1, 1, 1, 1})
+		m2, _ := NewReplicationPad2d[float32]([4]int{1, 1, 1, 1})
 		x, _ := gotorch.New([]float32{0, 1, 2, 3, 4, 5}, 1, 1, 2, 3)
 		y, err := m2.Forward(x)
 		if err != nil {
@@ -80,7 +80,7 @@ func TestReflectReplicateModules(t *testing.T) {
 				t.Fatalf("replicate2d[%d]=%v want %v", i, y.Data()[i], want[i])
 			}
 		}
-		m3, _ := NewReplicationPad3d([6]int{1, 1, 1, 1, 1, 1})
+		m3, _ := NewReplicationPad3d[float32]([6]int{1, 1, 1, 1, 1, 1})
 		x3, _ := gotorch.New([]float32{0, 1, 2, 3, 4, 5}, 1, 1, 1, 2, 3)
 		y3, err := m3.Forward(x3)
 		if err != nil {
@@ -94,14 +94,14 @@ func TestReflectReplicateModules(t *testing.T) {
 		}
 	})
 	t.Run("reflectPadTooWideErrors", func(t *testing.T) {
-		m, _ := NewReflectionPad1d([2]int{5, 0})
+		m, _ := NewReflectionPad1d[float32]([2]int{5, 0})
 		x, _ := gotorch.New([]float32{0, 1, 2, 3, 4}, 1, 1, 5)
 		if _, err := m.Forward(x); err == nil {
 			t.Fatal("reflect pad == dim size must error through the module")
 		}
 	})
 	t.Run("replicateGradFlows", func(t *testing.T) {
-		pad, _ := NewReplicationPad1d([2]int{1, 1})
+		pad, _ := NewReplicationPad1d[float32]([2]int{1, 1})
 		x, _ := gotorch.New([]float32{1, 2, 3}, 1, 1, 3)
 		_ = x.SetRequiresGrad(true)
 		y, err := pad.Forward(x)

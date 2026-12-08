@@ -12,7 +12,7 @@ import (
 
 // TestMaxUnpool2dModule: scatter through indices from the root pool op.
 func TestMaxUnpool2dModule(t *testing.T) {
-	m, err := NewMaxUnpool2d([2]int{4, 4})
+	m, err := NewMaxUnpool2d[float32]([2]int{4, 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,14 +32,14 @@ func TestMaxUnpool2dModule(t *testing.T) {
 	if !slices.Equal(u.Data(), want) {
 		t.Fatalf("unpool %v", u.Data())
 	}
-	if _, err := NewMaxUnpool2d([2]int{0, 4}); err == nil {
+	if _, err := NewMaxUnpool2d[float32]([2]int{0, 4}); err == nil {
 		t.Fatal("zero output size must error")
 	}
 }
 
 // TestLPPoolModules: forward hand checks for both norm types.
 func TestLPPoolModules(t *testing.T) {
-	m1, err := NewLPPool1d(2, 0, 1)
+	m1, err := NewLPPool1d[float32](2, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestLPPoolModules(t *testing.T) {
 			t.Fatalf("lp1d p1[%d]=%v want %v", i, o1.Data()[i], want)
 		}
 	}
-	m2, _ := NewLPPool1d(2, 0, 2)
+	m2, _ := NewLPPool1d[float32](2, 0, 2)
 	o2, _ := m2.Forward(x1)
 	// norms sqrt(5), 5, sqrt(61)
 	want2 := []float32{2.2360680, 5, 7.8102497}
@@ -64,7 +64,7 @@ func TestLPPoolModules(t *testing.T) {
 		}
 	}
 	// 2d p=2 on [1,-2 / 3,-4]: sqrt(30) (torch 5.4772256)
-	m2d, _ := NewLPPool2d([2]int{2, 2}, [2]int{0, 0}, 2)
+	m2d, _ := NewLPPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 2)
 	x2, _ := gotorch.New([]float32{1, -2, 3, -4}, 1, 1, 2, 2)
 	o2d, err := m2d.Forward(x2)
 	if err != nil {
@@ -74,21 +74,21 @@ func TestLPPoolModules(t *testing.T) {
 		t.Fatalf("lp2d p2 %v", o2d.Data())
 	}
 	// bad norm types rejected at construction
-	if _, err := NewLPPool1d(2, 0, 3); err == nil {
+	if _, err := NewLPPool1d[float32](2, 0, 3); err == nil {
 		t.Fatal("norm_type 3 must error")
 	}
-	if _, err := NewLPPool2d([2]int{2, 2}, [2]int{0, 0}, 0.5); err == nil {
+	if _, err := NewLPPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 0.5); err == nil {
 		t.Fatal("norm_type 0.5 must error")
 	}
-	if _, err := NewLPPool1d(0, 0, 2); err == nil {
+	if _, err := NewLPPool1d[float32](0, 0, 2); err == nil {
 		t.Fatal("kernel 0 must error")
 	}
 }
 
-// TestLPPoolSequential: LPPool2d composes inside Sequential (FloatForwarder).
+// TestLPPoolSequential: LPPool2d composes inside Sequential (Forwarder[float32]).
 func TestLPPoolSequential(t *testing.T) {
-	pool, _ := NewLPPool2d([2]int{2, 2}, [2]int{0, 0}, 2)
-	seq, err := NewSequential(pool)
+	pool, _ := NewLPPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 2)
+	seq, err := NewSequential[float32](pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,12 +100,12 @@ func TestLPPoolSequential(t *testing.T) {
 	if !equalShape(out.Shape(), []int{1, 1, 1, 1}) || absF32(out.Data()[0], 5.4772256) > 1e-5 {
 		t.Fatalf("seq lp2d %v", out.Data())
 	}
-	lp1, _ := NewLPPool1d(2, 0, 1)
-	if _, err := NewSequential(lp1); err != nil {
+	lp1, _ := NewLPPool1d[float32](2, 0, 1)
+	if _, err := NewSequential[float32](lp1); err != nil {
 		t.Fatalf("LPPool1d in Sequential: %v", err)
 	}
-	mu, _ := NewMaxUnpool2d([2]int{2, 2})
-	if _, err := NewSequential(mu); err != nil {
+	mu, _ := NewMaxUnpool2d[float32]([2]int{2, 2})
+	if _, err := NewSequential[float32](mu); err != nil {
 		t.Fatalf("MaxUnpool2d in Sequential: %v", err)
 	}
 }
@@ -123,10 +123,10 @@ func TestMaxUnpoolRoundtripModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, _ := NewMaxPool2d([2]int{2, 2}, [2]int{0, 0}, 0)
-	unpool, _ := NewMaxUnpool2d([2]int{4, 4})
+	pool, _ := NewMaxPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 0)
+	unpool, _ := NewMaxUnpool2d[float32]([2]int{4, 4})
 	unpool.SetIndices(idx)
-	seq, err := NewSequential(pool, unpool)
+	seq, err := NewSequential[float32](pool, unpool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestMaxUnpoolRoundtripModule(t *testing.T) {
 		t.Fatalf("roundtrip %v", u.Data())
 	}
 	// Forward without indices must error (trust boundary of the module API)
-	bare, _ := NewMaxUnpool2d([2]int{4, 4})
+	bare, _ := NewMaxUnpool2d[float32]([2]int{4, 4})
 	if _, err := bare.Forward(out); err == nil {
 		t.Fatal("Forward without indices must error")
 	}

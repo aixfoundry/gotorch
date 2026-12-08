@@ -10,7 +10,7 @@ import (
 // Linear hand-check with fixed weights (P3 spec: small tensors, hardcoded
 // expectations, float32 tol 1e-5) and ReLU/ReLU6/Sigmoid activation values.
 func TestLinearForward(t *testing.T) {
-	l, err := NewLinear(2, 3, true)
+	l, err := NewLinear[float32](2, 3, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +46,17 @@ func TestActivations(t *testing.T) {
 		fwd  func(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 	}{
 		{"relu", []float32{-1, 0, 2.5}, []float32{0, 0, 2.5},
-			func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return NewReLU().Forward(x) }},
+			func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+				return NewReLU[float32]().Forward(x)
+			}},
 		{"relu6", []float32{-1, 2.5, 7, 6}, []float32{0, 2.5, 6, 6},
-			func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return NewReLU6().Forward(x) }},
+			func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+				return NewReLU6[float32]().Forward(x)
+			}},
 		{"sigmoid", []float32{0, 2}, []float32{0.5, 0.88079708},
-			func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return NewSigmoid().Forward(x) }},
+			func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+				return NewSigmoid[float32]().Forward(x)
+			}},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,7 +76,7 @@ func TestActivations(t *testing.T) {
 		// backward = σ(x)(1−σ(x)); at x=0: 0.25
 		x, _ := gotorch.New([]float32{0}, 1)
 		_ = x.SetRequiresGrad(true)
-		out, err := NewSigmoid().Forward(x)
+		out, err := NewSigmoid[float32]().Forward(x)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,9 +95,9 @@ func TestActivations(t *testing.T) {
 // graph check).
 func TestEndToEndGraph(t *testing.T) {
 	SetSeed(5)
-	fc1, _ := NewLinear(3, 4, true)
-	fc2, _ := NewLinear(4, 2, true)
-	seq, _ := NewSequential(fc1, NewReLU(), fc2)
+	fc1, _ := NewLinear[float32](3, 4, true)
+	fc2, _ := NewLinear[float32](4, 2, true)
+	seq, _ := NewSequential[float32](fc1, NewReLU[float32](), fc2)
 	seq.Train(true)
 	x, _ := gotorch.New([]float32{0.5, -1, 2}, 1, 3)
 	y, _ := gotorch.New([]float32{1, 0}, 1, 2)
