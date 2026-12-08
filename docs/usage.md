@@ -108,6 +108,91 @@ loss, _ := nn.CrossEntropyLoss(logits2d, targets, nn.ReduceMean)
 forcing；完整可运行的「序列翻转」seq2seq 示例见
 [examples/train_transformer](../examples/train_transformer)。
 
+## 序列与 RNN
+
+```go
+nn.SetSeed(0)
+lstm, _ := nn.NewLSTM(16, 32, 1, true, true, 0, false) // in, hidden, 层数,
+// bias, batch_first, dropout, bidirectional
+
+x, _ := gotorch.Randn[float32](8, 4, 16) // batch_first: [N, seq, in]
+out, hN, cN, _ := lstm.Forward(x, nil, nil) // h0/c0 传 nil 即零初始化
+// out: [N, seq, hidden]；hN/cN: [层数×方向数, N, hidden]
+last, _ := out.Narrow(1, 7, 1) // 末时间步窗口 [N, 1, hidden] → Reshape 即 [N, hidden]
+```
+
+cell 级别有 `nn.NewLSTMCell(inputSize, hiddenSize, bias)`，自己控制循环时
+用 `Forward(x, h, c)` 单步推进；GRU/RNN 同构（`nn.NewGRU`/`nn.NewRNN`）。
+
+## 优化器与调度器
+
+```go
+p, _ := gotorch.Randn[float32](4, 3) // 任意可训练参数
+
+sgd := optim.NewSGD([]*gotorch.Tensor[float32]{p},
+	optim.WithLR(0.1), optim.WithMomentum(0.9))
+adam := optim.NewAdam(params, optim.WithLR(1e-3)) // 同款 GroupOption
+
+// LBFGS 不走 ZeroGrad 范式：Step 收一个闭包，内部按线搜索反复求值
+// （闭包必须完成 Backward 并返回 loss）。
+lbfgs := optim.NewLBFGS(params, optim.LBFGSLineSearchFn("strong_wolfe"))
+lbfgs.Step(func() float64 {
+	loss, _ := someLoss(model.Forward(x)) // 前向
+	loss.Backward(nil)                    // 反向
+	return loss.Data()[0]
+})
+
+// 调度器挂接任意 Optimizer：构造后每 epoch 调一次 Step()。
+sched := optim.NewStepLR(adam, 10, 0.5) // 每 10 epoch 学习率减半
+cosine := optim.NewCosineAnnealingLR(adam, 100)
+for epoch := 1; epoch <= 100; epoch++ {
+	adam.ZeroGrad()
+	// ... forward / loss / backward ...
+	adam.Step(nil)
+	sched.Step() // cosine.Step() 同理；sched.LR() 读当前学习率
+}
+```
+
+优化器状态可落盘往返（复用模型权重的 `SaveTensors`/`LoadTensors` 格式）：
+
+```go
+var buf bytes.Buffer
+gotorch.SaveTensors(&buf, adam.StateDict()) // 参数组 + 动量/二阶矩等
+
+loaded, _ := gotorch.LoadTensors(&buf)
+fresh := optim.NewAdam(params, optim.WithLR(1e-3)) // 同结构新建
+fresh.LoadStateDict(loaded)                        // 恢复后轨迹逐位一致
+```
+
+## 损失函数速查表
+
+| 损失 | 签名要点 | 典型用法 |
+|------|----------|----------|
+| `MSELoss` | (input, target, reduction) | 回归：`nn.MSELoss(pred, y, nn.ReduceMean)` |
+| `L1Loss` | 同上 | 稀疏回归/MAE |
+| `SmoothL1Loss` | (input, target, beta, reduction) | Huber 平滑 L1，beta=1 与 HuberLoss(delta=1) 等价 |
+| `HuberLoss` | (input, target, delta, reduction) | 离群点鲁棒回归 |
+| `BCEWithLogitsLoss` | (input, target, reduction) | 二分类：输入是 logits，免手工 sigmoid |
+| `BCELoss` | (input, target, weight, reduction) | 输入须已过 sigmoid 的概率 |
+| `CrossEntropyLoss` | (logits [N,C], target []int64, reduction) | 多分类标配 |
+| `NLLLoss` | (logProbs, target, weight, ignoreIndex, reduction) | 已取对数概率时 |
+| `KLDivLoss` | (input, target, reduction "mean"/"sum"/"batchmean"/"none") | 蒸馏/分布对齐，常用 "batchmean" |
+| `PoissonNLLLoss` | (input, target, logInput, full, reduction) | 计数回归，logInput=true 时输入是 log-λ |
+| `GaussianNLLLoss` | (input, target, var, full, reduction) | 带预测方差的回归 |
+| `HingeEmbeddingLoss` | (input, target, margin, reduction) | 度量学习/成对标签 |
+| `SoftMarginLoss` | (input, target, reduction) | 逐元素二分类 log-loss |
+| `MultiMarginLoss` | (input, target []int64, p, margin, weight, reduction) | 多类 hinge |
+| `MultiLabelMarginLoss` | (input, target [][]int64, reduction) | 多标签 hinge（-1 结尾） |
+| `MultiLabelSoftMarginLoss` | (input, target, weight, reduction) | 多标签 BCE（one-vs-all） |
+| `MarginRankingLoss` | (input1, input2, target, margin, reduction) | 排序：x1 应高于 x2 |
+| `CosineEmbeddingLoss` | (input1, input2, target, margin, reduction) | 嵌入相似度 |
+| `TripletMarginLoss` | (anchor, positive, negative, margin, p, swap, reduction) | 三元组度量学习 |
+| `TripletMarginWithDistanceLoss` | (anchor, positive, negative, distanceFn, margin, swap, reduction) | 自定义距离的三元组 |
+| `CTCLoss` | (logProbs, targets *Tensor[int64], inputLengths, targetLengths, blank, reduction, zeroInfinity) | 变长序列对齐（OCR/ASR） |
+
+`reduction` 取 `nn.ReduceMean`/`nn.ReduceSum`/`nn.ReduceNone`（KLDivLoss 用
+字符串）。
+
 ## 完整示例
 
 - [examples/train_mlp](../examples/train_mlp)——三团簇高斯数据，MLP + Adam，
