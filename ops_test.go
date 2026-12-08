@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"testing"
