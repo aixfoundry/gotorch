@@ -90,11 +90,14 @@ type Upsample struct {
 	AlignCorners bool
 }
 
-// NewUpsample builds the module; mode must be nearest/bilinear and exactly
-// one of size/scaleFactor must be set (upsampling.py checks).
+// NewUpsample builds the module; mode must be nearest/bilinear (2D) or
+// nearest3d/trilinear (3D), and exactly one of size/scaleFactor must be set
+// (upsampling.py checks).
 func NewUpsample(mode string, size int, scaleFactor float64, alignCorners bool) (*Upsample, error) {
-	if mode != "nearest" && mode != "bilinear" {
-		return nil, fmt.Errorf("nn: upsample mode %q (want nearest|bilinear)", mode)
+	switch mode {
+	case "nearest", "bilinear", "nearest3d", "trilinear":
+	default:
+		return nil, fmt.Errorf("nn: upsample mode %q (want nearest|bilinear|nearest3d|trilinear)", mode)
 	}
 	if (size <= 0) == (scaleFactor <= 0) {
 		return nil, fmt.Errorf("nn: upsample: exactly one of size (%d) / scaleFactor (%v)", size, scaleFactor)
@@ -102,9 +105,24 @@ func NewUpsample(mode string, size int, scaleFactor float64, alignCorners bool) 
 	return &Upsample{Mode: mode, Size: size, ScaleFactor: scaleFactor, AlignCorners: alignCorners}, nil
 }
 
-// Forward upsamples x with the configured mode.
+// Forward upsamples x with the configured mode. 2D modes take rank-4 input;
+// nearest also accepts rank-5 (dispatching to the 3D nearest op), and
+// trilinear requires rank-5, matching torch.nn.Upsample.
 func (u *Upsample) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	s := x.Shape()
+	if u.Mode == "trilinear" || (u.Mode == "nearest" && len(s) == 5) || u.Mode == "nearest3d" {
+		if len(s) != 5 {
+			return nil, fmt.Errorf("nn: upsample mode %q expects [N,C,D,H,W], got %v", u.Mode, s)
+		}
+		oD, oH, oW, err := outSize3d(u.Size, u.ScaleFactor, s[2], s[3], s[4])
+		if err != nil {
+			return nil, err
+		}
+		if u.Mode == "trilinear" {
+			return gotorch.UpsampleTrilinear(x, oD, oH, oW, u.AlignCorners)
+		}
+		return gotorch.UpsampleNearest3d(x, oD, oH, oW)
+	}
 	oH, oW, err := outSize(u.Size, u.ScaleFactor, s[2], s[3])
 	if err != nil {
 		return nil, err
@@ -115,4 +133,93 @@ func (u *Upsample) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32]
 	default:
 		return gotorch.UpsampleBilinear2d(x, oH, oW, u.AlignCorners)
 	}
+}
+
+// outSize3d converts size/scaleFactor to target (oD,oH,oW); scale must give
+// integer targets (upsampling.py checks), one value or three allowed.
+func outSize3d(size int, scale float64, d, h, w int) (int, int, int, error) {
+	if size > 0 {
+		return size, size, size, nil
+	}
+	mk := func(n int) (int, error) {
+		o := int(float64(n) * scale)
+		if o <= 0 || float64(o) != float64(n)*scale {
+			return 0, fmt.Errorf("nn: upsampling scale %v gives non-integer output for dim %d", scale, n)
+		}
+		return o, nil
+	}
+	oD, err := mk(d)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	oH, err := mk(h)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	oW, err := mk(w)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return oD, oH, oW, nil
+}
+
+// upsampleModuleCheck validates exactly-one-of size/scaleFactor for the 3D
+// modules.
+func upsampleModuleCheck(size int, scaleFactor float64, name string) error {
+	if (size <= 0) == (scaleFactor <= 0) {
+		return fmt.Errorf("nn: %s: exactly one of size (%d) / scaleFactor (%v)", name, size, scaleFactor)
+	}
+	return nil
+}
+
+// UpsamplingNearest3d resizes [N,C,D,H,W] to Size³ or by ScaleFactor with
+// nearest-neighbor replication (torch nn.UpsamplingNearest3d).
+type UpsamplingNearest3d struct {
+	Module
+	Size        int     // target D=H=W (size=None when 0)
+	ScaleFactor float64 // scale (unused when Size != 0)
+}
+
+// NewUpsamplingNearest3d builds the module; exactly one of size/scaleFactor.
+func NewUpsamplingNearest3d(size int, scaleFactor float64) (*UpsamplingNearest3d, error) {
+	if err := upsampleModuleCheck(size, scaleFactor, "upsampling_nearest3d"); err != nil {
+		return nil, err
+	}
+	return &UpsamplingNearest3d{Size: size, ScaleFactor: scaleFactor}, nil
+}
+
+// Forward upsamples x with nearest-neighbor semantics.
+func (u *UpsamplingNearest3d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	s := x.Shape()
+	oD, oH, oW, err := outSize3d(u.Size, u.ScaleFactor, s[2], s[3], s[4])
+	if err != nil {
+		return nil, err
+	}
+	return gotorch.UpsampleNearest3d(x, oD, oH, oW)
+}
+
+// UpsamplingTrilinear3d resizes [N,C,D,H,W] to Size³ or by ScaleFactor with
+// trilinear interpolation, alignCorners=false (torch nn.UpsamplingTrilinear3d).
+type UpsamplingTrilinear3d struct {
+	Module
+	Size        int
+	ScaleFactor float64
+}
+
+// NewUpsamplingTrilinear3d builds the module; exactly one of size/scaleFactor.
+func NewUpsamplingTrilinear3d(size int, scaleFactor float64) (*UpsamplingTrilinear3d, error) {
+	if err := upsampleModuleCheck(size, scaleFactor, "upsampling_trilinear3d"); err != nil {
+		return nil, err
+	}
+	return &UpsamplingTrilinear3d{Size: size, ScaleFactor: scaleFactor}, nil
+}
+
+// Forward upsamples x with trilinear semantics (alignCorners=false).
+func (u *UpsamplingTrilinear3d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	s := x.Shape()
+	oD, oH, oW, err := outSize3d(u.Size, u.ScaleFactor, s[2], s[3], s[4])
+	if err != nil {
+		return nil, err
+	}
+	return gotorch.UpsampleTrilinear(x, oD, oH, oW, false)
 }
