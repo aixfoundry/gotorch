@@ -39,6 +39,11 @@ func IndexSelect[T DType](x *Tensor[T], dim int, indices *Tensor[int64]) (*Tenso
 		})
 }
 
+// IndexSelect is the method form of IndexSelect.
+func (x *Tensor[T]) IndexSelect(dim int, indices *Tensor[int64]) (*Tensor[T], error) {
+	return IndexSelect(x, dim, indices)
+}
+
 // indexSelectForward gathers rows along d from x.
 func indexSelectForward[T DType](x *Tensor[T], d int, ind []int64, outSizes []int) *Tensor[T] {
 	n := len(x.impl.sizes)
@@ -117,6 +122,11 @@ func Gather[T DType](x *Tensor[T], dim int, index *Tensor[int64]) (*Tensor[T], e
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{gatherBackward(g, d, iv, x.impl.sizes, idxSizes)}, nil
 		})
+}
+
+// Gather is the method form of Gather.
+func (x *Tensor[T]) Gather(dim int, index *Tensor[int64]) (*Tensor[T], error) {
+	return Gather(x, dim, index)
 }
 
 // gatherForward reads x at the positions named by the index.
@@ -228,6 +238,11 @@ func TakeAlongDim[T DType](x *Tensor[T], index *Tensor[int64], dim int) (*Tensor
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{gatherAtDim(g, d, iv, x.impl.sizes, n)}, nil
 		})
+}
+
+// TakeAlongDim is the method form of TakeAlongDim.
+func (x *Tensor[T]) TakeAlongDim(index *Tensor[int64], dim int) (*Tensor[T], error) {
+	return TakeAlongDim(x, index, dim)
 }
 
 // CountNonzero counts non-zero elements over dims (aten::count_nonzero and

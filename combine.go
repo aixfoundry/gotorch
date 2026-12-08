@@ -95,6 +95,11 @@ func (t *Tensor[T]) Flatten(startDim, endDim int) (*Tensor[T], error) {
 	return t.Reshape(sizes...)
 }
 
+// Flatten is the function form of (*Tensor[T]).Flatten.
+func Flatten[T DType](t *Tensor[T], startDim, endDim int) (*Tensor[T], error) {
+	return t.Flatten(startDim, endDim)
+}
+
 // Permute reorders dims as a zero-copy view (aten::permute). Backward applies
 // the inverse permutation to the gradient.
 func (t *Tensor[T]) Permute(dims ...int) (*Tensor[T], error) {
@@ -122,6 +127,9 @@ func (t *Tensor[T]) Permute(dims ...int) (*Tensor[T], error) {
 			return []*Tensor[T]{permuteView(g, inv)}, nil
 		})
 }
+
+// Permute is the function form of (*Tensor[T]).Permute.
+func Permute[T DType](t *Tensor[T], dims ...int) (*Tensor[T], error) { return t.Permute(dims...) }
 
 // permuteView builds the view with sizes/strides reordered by perm.
 func permuteView[T DType](t *Tensor[T], perm []int) *Tensor[T] {
@@ -164,6 +172,11 @@ func (t *Tensor[T]) Narrow(dim, start, length int) (*Tensor[T], error) {
 			copyRegion(out, g, d, st)
 			return []*Tensor[T]{out}, nil
 		})
+}
+
+// Narrow is the function form of (*Tensor[T]).Narrow.
+func Narrow[T DType](t *Tensor[T], dim, start, length int) (*Tensor[T], error) {
+	return t.Narrow(dim, start, length)
 }
 
 // narrowView builds a strided view of a dim range sharing storage.
@@ -239,6 +252,11 @@ func (t *Tensor[T]) Split(sizes []int, dim int) ([]*Tensor[T], error) {
 	return out, nil
 }
 
+// Split is the function form of (*Tensor[T]).Split.
+func Split[T DType](t *Tensor[T], sizes []int, dim int) ([]*Tensor[T], error) {
+	return t.Split(sizes, dim)
+}
+
 // Repeat tiles t by the per-dim repeat counts (aten::repeat). Fewer repeats
 // than dims is an error; extra leading repeats treat those dims as size 1.
 // Backward sums the repeated blocks back onto the source shape.
@@ -270,6 +288,9 @@ func (t *Tensor[T]) Repeat(repeats ...int) (*Tensor[T], error) {
 			return []*Tensor[T]{gb}, err
 		})
 }
+
+// Repeat is the function form of (*Tensor[T]).Repeat.
+func Repeat[T DType](t *Tensor[T], repeats ...int) (*Tensor[T], error) { return t.Repeat(repeats...) }
 
 // repeatCopy builds the tiled contiguous output.
 func repeatCopy[T DType](t *Tensor[T], outSizes []int) *Tensor[T] {
@@ -346,6 +367,9 @@ func (t *Tensor[T]) Flip(dims ...int) (*Tensor[T], error) {
 		})
 }
 
+// Flip is the function form of (*Tensor[T]).Flip.
+func Flip[T DType](t *Tensor[T], dims ...int) (*Tensor[T], error) { return t.Flip(dims...) }
+
 // flipCopy builds a contiguous flipped copy.
 func flipCopy[T DType](t *Tensor[T], flip []bool) *Tensor[T] {
 	n := len(t.impl.sizes)
@@ -417,6 +441,9 @@ func (t *Tensor[T]) Roll(shifts, dims []int) (*Tensor[T], error) {
 			return []*Tensor[T]{rollDimsCopy(g, neg)}, nil
 		})
 }
+
+// Roll is the function form of (*Tensor[T]).Roll.
+func Roll[T DType](t *Tensor[T], shifts, dims []int) (*Tensor[T], error) { return t.Roll(shifts, dims) }
 
 // rollFlatCopy rolls the logical flattened order by shift.
 func rollFlatCopy[T DType](t *Tensor[T], shift int) *Tensor[T] {
@@ -500,6 +527,9 @@ func (t *Tensor[T]) Chunk(n, dim int) ([]*Tensor[T], error) {
 	return out, nil
 }
 
+// Chunk is the function form of (*Tensor[T]).Chunk.
+func Chunk[T DType](t *Tensor[T], n, dim int) ([]*Tensor[T], error) { return t.Chunk(n, dim) }
+
 // TensorSplit splits t along dim into sections, the first size%n sections
 // getting one extra element (torch.tensor_split, unlike chunk there are
 // always exactly `sections` parts).
@@ -530,6 +560,11 @@ func (t *Tensor[T]) TensorSplit(sections, dim int) ([]*Tensor[T], error) {
 		start += l
 	}
 	return out, nil
+}
+
+// TensorSplit is the function form of (*Tensor[T]).TensorSplit.
+func TensorSplit[T DType](t *Tensor[T], sections, dim int) ([]*Tensor[T], error) {
+	return t.TensorSplit(sections, dim)
 }
 
 // Batch-10 creation ops: no gradient (leaf constructors like Arange).

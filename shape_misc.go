@@ -96,6 +96,9 @@ func (t *Tensor[T]) Trace() (*Tensor[T], error) {
 		})
 }
 
+// Trace is the function form of (*Tensor[T]).Trace.
+func Trace[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Trace() }
+
 // Diagonal returns the diagonal of dims dim1, dim2 (aten::diagonal): the
 // selected elements are gathered into a trailing dim while dim1/dim2 drop
 // out. Backward scatters the gradient back onto the diagonal positions.
@@ -156,6 +159,11 @@ func (t *Tensor[T]) Diagonal(offset, dim1, dim2 int) (*Tensor[T], error) {
 		})
 }
 
+// Diagonal is the function form of (*Tensor[T]).Diagonal.
+func Diagonal[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
+	return t.Diagonal(offset, dim1, dim2)
+}
+
 // diagEnumerate walks the kept dims row-major with the diagonal index
 // innermost, emitting (keptBase, diagIdx, outFlat) per element.
 func diagEnumerate(keptSizes, keptStrides []int, diagLen int, emit func(base, i, flat int)) {
@@ -193,10 +201,16 @@ func (t *Tensor[T]) CumMax(dim int) (*Tensor[T], *Tensor[int64], error) {
 	return t.cumExtreme("CumMax", dim, true)
 }
 
+// CumMax is the function form of (*Tensor[T]).CumMax.
+func CumMax[T DType](t *Tensor[T], dim int) (*Tensor[T], *Tensor[int64], error) { return t.CumMax(dim) }
+
 // CumMin is the running-minimum counterpart (aten::cummin).
 func (t *Tensor[T]) CumMin(dim int) (*Tensor[T], *Tensor[int64], error) {
 	return t.cumExtreme("CumMin", dim, false)
 }
+
+// CumMin is the function form of (*Tensor[T]).CumMin.
+func CumMin[T DType](t *Tensor[T], dim int) (*Tensor[T], *Tensor[int64], error) { return t.CumMin(dim) }
 
 // cumExtreme is the shared cummax/cummin implementation.
 func (t *Tensor[T]) cumExtreme(name string, dim int, maximize bool) (*Tensor[T], *Tensor[int64], error) {
@@ -296,6 +310,9 @@ func (t *Tensor[T]) Dist(other *Tensor[T], p float64) (*Tensor[T], error) {
 		})
 }
 
+// Dist is the function form of (*Tensor[T]).Dist.
+func Dist[T DType](t, other *Tensor[T], p float64) (*Tensor[T], error) { return t.Dist(other, p) }
+
 // Cross computes the 3-D vector cross product of self and other along dim
 // (aten::linalg_cross). Shapes must match and the cross dim must have size
 // 3. Backward uses the cross-product antisymmetry (torch convention,
@@ -318,6 +335,9 @@ func (t *Tensor[T]) Cross(other *Tensor[T], dim int) (*Tensor[T], error) {
 			return []*Tensor[T]{crossInto(other, g, d), crossInto(g, t, d)}, nil
 		})
 }
+
+// Cross is the function form of (*Tensor[T]).Cross.
+func Cross[T DType](t, other *Tensor[T], dim int) (*Tensor[T], error) { return t.Cross(other, dim) }
 
 // crossInto evaluates a×b along dim on a fresh contiguous tensor.
 func crossInto[T DType](a, b *Tensor[T], d int) *Tensor[T] {
@@ -437,6 +457,11 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 			}
 			return []*Tensor[T]{contigLike(t, data)}, nil
 		})
+}
+
+// Renorm is the function form of (*Tensor[T]).Renorm.
+func Renorm[T DType](t *Tensor[T], p float64, dim int, maxnorm float64) (*Tensor[T], error) {
+	return t.Renorm(p, dim, maxnorm)
 }
 
 // ClampMin clamps to at least min (aten::clamp_min). Backward passes the

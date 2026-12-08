@@ -35,6 +35,11 @@ func ConstantPadNd[T DType](x *Tensor[T], pad []int, value T) (*Tensor[T], error
 		})
 }
 
+// ConstantPadNd is the method form of ConstantPadNd.
+func (x *Tensor[T]) ConstantPadNd(pad []int, value T) (*Tensor[T], error) {
+	return ConstantPadNd(x, pad, value)
+}
+
 // bumpIndex advances idx to the next row-major position of sizes; it returns
 // false when the last position was just left.
 func bumpIndex(idx, sizes []int) bool {

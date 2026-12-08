@@ -21,6 +21,9 @@ func (t *Tensor[T]) Sum(dims ...int) (*Tensor[T], error) {
 		})
 }
 
+// Sum is the function form of (*Tensor[T]).Sum.
+func Sum[T DType](t *Tensor[T], dims ...int) (*Tensor[T], error) { return t.Sum(dims...) }
+
 // Mean returns the mean over all elements or along dims.
 // derivatives.yaml mean: self: sum_backward(grad)/N — expand then scale.
 func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
@@ -48,6 +51,9 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 		})
 }
 
+// Mean is the function form of (*Tensor[T]).Mean.
+func Mean[T DType](t *Tensor[T], dims ...int) (*Tensor[T], error) { return t.Mean(dims...) }
+
 // meanInto is the P1 mean computation (sum then divide), extracted so the
 // record closure stays allocation-free of autograd concerns.
 func meanInto[T DType](t *Tensor[T], dims []int, count int) (*Tensor[T], error) {
@@ -74,6 +80,9 @@ func (t *Tensor[T]) Max() (*Tensor[T], error) {
 		})
 }
 
+// Max is the function form of (*Tensor[T]).Max.
+func Max[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Max() }
+
 // Min returns the minimum over all elements as a 0-dim tensor.
 // Backward scatters the gradient onto the first-seen minimum.
 func (t *Tensor[T]) Min() (*Tensor[T], error) {
@@ -85,6 +94,9 @@ func (t *Tensor[T]) Min() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Min is the function form of (*Tensor[T]).Min.
+func Min[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Min() }
 
 // ArgMax returns the first-index-of-maximum as a 0-dim int64 tensor.
 // Non-differentiable: never recorded (no float input gradient exists;
@@ -103,6 +115,9 @@ func (t *Tensor[T]) ArgMax() (*Tensor[int64], error) {
 	}
 	return scalarTensor(int64(bestIdx)), nil
 }
+
+// ArgMax is the function form of (*Tensor[T]).ArgMax.
+func ArgMax[T DType](t *Tensor[T]) (*Tensor[int64], error) { return t.ArgMax() }
 
 // reduceCount returns numel of the reduced subspace for the given dims.
 func (t *Tensor[T]) reduceCount(dims []int) (int, error) {
@@ -300,6 +315,9 @@ func (t *Tensor[T]) ArgMin() (*Tensor[int64], error) {
 	return scalarTensor(int64(bestIdx)), nil
 }
 
+// ArgMin is the function form of (*Tensor[T]).ArgMin.
+func ArgMin[T DType](t *Tensor[T]) (*Tensor[int64], error) { return t.ArgMin() }
+
 // CumSum returns the inclusive cumulative sum along dim (aten::cumsum).
 // Backward is a reverse cumulative sum along the same dim.
 func (t *Tensor[T]) CumSum(dim int) (*Tensor[T], error) {
@@ -314,6 +332,9 @@ func (t *Tensor[T]) CumSum(dim int) (*Tensor[T], error) {
 			return []*Tensor[T]{reverseCumSumInto(g, d)}, nil
 		})
 }
+
+// CumSum is the function form of (*Tensor[T]).CumSum.
+func CumSum[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.CumSum(dim) }
 
 // cumsumInto computes an inclusive prefix sum along dim on a contiguous copy.
 func cumsumInto[T DType](t *Tensor[T], d int) *Tensor[T] {
@@ -385,6 +406,11 @@ func (t *Tensor[T]) LogSumExp(dims []int, keepDims bool) (*Tensor[T], error) {
 			ga, err := binaryOp(nil, gExp, weights, arith[T]().mul)
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// LogSumExp is the function form of (*Tensor[T]).LogSumExp.
+func LogSumExp[T DType](t *Tensor[T], dims []int, keepDims bool) (*Tensor[T], error) {
+	return t.LogSumExp(dims, keepDims)
 }
 
 // logsumexpForward returns (keepdims output, requested output).
@@ -493,6 +519,11 @@ func (t *Tensor[T]) Var(dims []int, unbiased bool) (*Tensor[T], error) {
 		})
 }
 
+// Var is the function form of (*Tensor[T]).Var.
+func Var[T DType](t *Tensor[T], dims []int, unbiased bool) (*Tensor[T], error) {
+	return t.Var(dims, unbiased)
+}
+
 // varForward is the two-pass (mean, then squared deviations) forward.
 func varForward[T DType](t *Tensor[T], drop []bool, n int, denom float64, keepShape, outShape []int) (*Tensor[T], *Tensor[T], error) {
 	sizes := t.impl.sizes
@@ -556,16 +587,25 @@ func (t *Tensor[T]) IsNaN() (*Tensor[bool], error) {
 	return boolUnaryT(t, math.IsNaN)
 }
 
+// IsNaN is the function form of (*Tensor[T]).IsNaN.
+func IsNaN[T DType](t *Tensor[T]) (*Tensor[bool], error) { return t.IsNaN() }
+
 // IsInf returns true where the element is ±Inf (aten::isinf).
 func (t *Tensor[T]) IsInf() (*Tensor[bool], error) {
 	return boolUnaryT(t, func(f float64) bool { return math.IsInf(f, 0) })
 }
+
+// IsInf is the function form of (*Tensor[T]).IsInf.
+func IsInf[T DType](t *Tensor[T]) (*Tensor[bool], error) { return t.IsInf() }
 
 // IsFinite returns true where the element is neither NaN nor ±Inf
 // (aten::isfinite).
 func (t *Tensor[T]) IsFinite() (*Tensor[bool], error) {
 	return boolUnaryT(t, func(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) })
 }
+
+// IsFinite is the function form of (*Tensor[T]).IsFinite.
+func IsFinite[T DType](t *Tensor[T]) (*Tensor[bool], error) { return t.IsFinite() }
 
 // IsClose returns |a−b| ≤ atol + rtol·|b| elementwise with broadcasting
 // (aten::isclose). NaN ≠ anything (including NaN) unless equalNaN, in which
@@ -586,6 +626,11 @@ func (t *Tensor[T]) IsClose(other *Tensor[T], rtol, atol float64, equalNaN bool)
 	out := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
 	_ = out.impl.setSizesAndStrides(shape, nil)
 	return out, nil
+}
+
+// IsClose is the function form of (*Tensor[T]).IsClose.
+func IsClose[T DType](t, other *Tensor[T], rtol, atol float64, equalNaN bool) (*Tensor[bool], error) {
+	return t.IsClose(other, rtol, atol, equalNaN)
 }
 
 // isCloseF is the scalar torch.isclose kernel. equalNaN makes NaN==NaN
@@ -660,9 +705,19 @@ func (t *Tensor[T]) Amax(dims []int, keepDims bool) (*Tensor[T], error) {
 	return amaxRecord(t, dims, keepDims, true)
 }
 
+// Amax is the function form of (*Tensor[T]).Amax.
+func Amax[T DType](t *Tensor[T], dims []int, keepDims bool) (*Tensor[T], error) {
+	return t.Amax(dims, keepDims)
+}
+
 // Amin returns the minimum over dims (aten::amin); ties scatter like Amax.
 func (t *Tensor[T]) Amin(dims []int, keepDims bool) (*Tensor[T], error) {
 	return amaxRecord(t, dims, keepDims, false)
+}
+
+// Amin is the function form of (*Tensor[T]).Amin.
+func Amin[T DType](t *Tensor[T], dims []int, keepDims bool) (*Tensor[T], error) {
+	return t.Amin(dims, keepDims)
 }
 
 // amaxRecord wires the shared forward/backward for Amax/Amin. The fold
@@ -731,6 +786,9 @@ func (t *Tensor[T]) Median() (*Tensor[T], error) {
 		})
 }
 
+// Median is the function form of (*Tensor[T]).Median.
+func Median[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Median() }
+
 // LogCumSumExp returns log(cumsum(exp(t))) along dim (aten::logcumsumexp),
 // the numerically stable shift form (cf. ATen logcumsumexp_forward_kernel):
 // with m the running max of the lane prefix and acc the previous log-domain
@@ -774,6 +832,9 @@ func (t *Tensor[T]) LogCumSumExp(dim int) (*Tensor[T], error) {
 			return []*Tensor[T]{contigLike(t, gd)}, nil
 		})
 }
+
+// LogCumSumExp is the function form of (*Tensor[T]).LogCumSumExp.
+func LogCumSumExp[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.LogCumSumExp(dim) }
 
 // logCumSumExpForward walks each lane in the stable log-domain recurrence
 // described on LogCumSumExp.
@@ -847,4 +908,9 @@ func CountNonzero[T DType](t *Tensor[T], dims ...int) (*Tensor[int64], error) {
 	res := &Tensor[int64]{impl: &tensorImpl[int64]{data: data}}
 	_ = res.impl.setSizesAndStrides(outSizes, nil)
 	return res, nil
+}
+
+// CountNonzero is the method form of CountNonzero.
+func (t *Tensor[T]) CountNonzero(dims ...int) (*Tensor[int64], error) {
+	return CountNonzero(t, dims...)
 }

@@ -9,11 +9,17 @@ func (t *Tensor[T]) Tril(diagonal int) (*Tensor[T], error) {
 	return t.triangle("Tril", true, diagonal)
 }
 
+// Tril is the function form of (*Tensor[T]).Tril.
+func Tril[T DType](t *Tensor[T], diagonal int) (*Tensor[T], error) { return t.Tril(diagonal) }
+
 // Triu keeps the elements on and above the given diagonal of the last two
 // dims, zeroing the rest (aten::triu). Backward applies the same mask.
 func (t *Tensor[T]) Triu(diagonal int) (*Tensor[T], error) {
 	return t.triangle("Triu", false, diagonal)
 }
+
+// Triu is the function form of (*Tensor[T]).Triu.
+func Triu[T DType](t *Tensor[T], diagonal int) (*Tensor[T], error) { return t.Triu(diagonal) }
 
 // triangle is the shared tril/triu implementation over the last two dims.
 func (t *Tensor[T]) triangle(name string, lower bool, diagonal int) (*Tensor[T], error) {
@@ -73,6 +79,9 @@ func (t *Tensor[T]) Diag(diagonal int) (*Tensor[T], error) {
 		return nil, fmt.Errorf("%w: diag expects 1-D or 2-D, got %d dims", ErrDimInvalid, len(src))
 	}
 }
+
+// Diag is the function form of (*Tensor[T]).Diag.
+func Diag[T DType](t *Tensor[T], diagonal int) (*Tensor[T], error) { return t.Diag(diagonal) }
 
 // diagEmbed builds the square matrix holding v on the given diagonal.
 func diagEmbed[T DType](v *Tensor[T], k int) *Tensor[T] {

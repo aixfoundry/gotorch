@@ -42,6 +42,9 @@ func (t *Tensor[T]) CumProd(dim int) (*Tensor[T], error) {
 		})
 }
 
+// CumProd is the function form of (*Tensor[T]).CumProd.
+func CumProd[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.CumProd(dim) }
+
 // cumprodInto computes an inclusive prefix product along dim on a contiguous
 // clone.
 func cumprodInto[T DType](t *Tensor[T], d int) *Tensor[T] {
@@ -186,4 +189,9 @@ func (t *Tensor[T]) Std(dims []int, unbiased bool) (*Tensor[T], error) {
 			ga, err := tensorFrom(data, sizes)
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// Std is the function form of (*Tensor[T]).Std.
+func Std[T DType](t *Tensor[T], dims []int, unbiased bool) (*Tensor[T], error) {
+	return t.Std(dims, unbiased)
 }

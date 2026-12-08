@@ -74,6 +74,9 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 		})
 }
 
+// Softmax is the function form of (*Tensor[T]).Softmax.
+func Softmax[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.Softmax(dim) }
+
 // LogSoftmax computes x − max − log Σ exp(x − max) along dim
 // (aten::log_softmax, stable form). Backward per derivatives.yaml
 // _log_softmax_backward_data: dx = g − softmax(x)·Σ g per slice.
@@ -138,3 +141,6 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			return []*Tensor[T]{gxt}, err
 		})
 }
+
+// LogSoftmax is the function form of (*Tensor[T]).LogSoftmax.
+func LogSoftmax[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.LogSoftmax(dim) }

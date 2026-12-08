@@ -21,6 +21,9 @@ func (t *Tensor[T]) Add(b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Add is the function form of (*Tensor[T]).Add.
+func Add[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Add(b) }
+
 // Sub returns a-b elementwise with broadcasting.
 // derivatives.yaml sub.Tensor: self: grad; other: -grad (sum_to_shape each).
 func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
@@ -40,6 +43,9 @@ func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, ngb}, err
 		})
 }
+
+// Sub is the function form of (*Tensor[T]).Sub.
+func Sub[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Sub(b) }
 
 // Mul returns a*b elementwise with broadcasting.
 // derivatives.yaml mul.Tensor: self: grad*other; other: grad*self.
@@ -64,6 +70,9 @@ func (t *Tensor[T]) Mul(b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
+
+// Mul is the function form of (*Tensor[T]).Mul.
+func Mul[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Mul(b) }
 
 // Div returns a/b elementwise; float divide-by-zero follows Go semantics
 // (±Inf/NaN), int64 is Go truncating division (panics on zero divisor).
@@ -98,6 +107,9 @@ func (t *Tensor[T]) Div(b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, ngb}, err
 		})
 }
+
+// Div is the function form of (*Tensor[T]).Div.
+func Div[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Div(b) }
 
 // binOpCode selects an arithmetic binary op for the optional SIMD fast path.
 type binOpCode uint8
@@ -179,6 +191,9 @@ func (t *Tensor[T]) Exp() (*Tensor[T], error) {
 		})
 }
 
+// Exp is the function form of (*Tensor[T]).Exp.
+func Exp[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Exp() }
+
 // Log returns ln(t) elementwise.
 // derivatives.yaml log: self: grad/self.
 func (t *Tensor[T]) Log() (*Tensor[T], error) {
@@ -189,6 +204,9 @@ func (t *Tensor[T]) Log() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Log is the function form of (*Tensor[T]).Log.
+func Log[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Log() }
 
 // Sqrt returns sqrt(t) elementwise.
 // derivatives.yaml sqrt: self: grad/(2*sqrt(self)) = grad/(2*out).
@@ -205,6 +223,9 @@ func (t *Tensor[T]) Sqrt() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Sqrt is the function form of (*Tensor[T]).Sqrt.
+func Sqrt[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sqrt() }
 
 // mulHalf scales every element by 0.5 (float) or truncating int division
 // by 2 for int64 (P2 autograd targets float dtypes anyway).
@@ -228,6 +249,9 @@ func (t *Tensor[T]) Abs() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, fnAbs[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return signGrad(g, t) })
 }
+
+// Abs is the function form of (*Tensor[T]).Abs.
+func Abs[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Abs() }
 
 // signGrad multiplies grad by sign(x) elementwise (abs backward).
 func signGrad[T DType](g, x *Tensor[T]) ([]*Tensor[T], error) {
@@ -256,6 +280,9 @@ func (t *Tensor[T]) Neg() (*Tensor[T], error) {
 		})
 }
 
+// Neg is the function form of (*Tensor[T]).Neg.
+func Neg[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Neg() }
+
 // Relu returns max(t,0) elementwise.
 // derivatives.yaml relu: self: grad*(result>0).
 func (t *Tensor[T]) Relu() (*Tensor[T], error) {
@@ -272,6 +299,9 @@ func (t *Tensor[T]) Relu() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Relu is the function form of (*Tensor[T]).Relu.
+func Relu[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu() }
 
 // unary applies f elementwise into a fresh contiguous tensor.
 func unary[T DType](t *Tensor[T], f func(T) T) (*Tensor[T], error) {
@@ -415,6 +445,9 @@ func (t *Tensor[T]) Pow(b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Pow is the function form of (*Tensor[T]).Pow.
+func Pow[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Pow(b) }
+
 // Reciprocal returns 1/t elementwise (aten::reciprocal).
 // derivatives.yaml reciprocal: self: -grad/(self*self) = -grad*out².
 func (t *Tensor[T]) Reciprocal() (*Tensor[T], error) {
@@ -435,6 +468,9 @@ func (t *Tensor[T]) Reciprocal() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Reciprocal is the function form of (*Tensor[T]).Reciprocal.
+func Reciprocal[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Reciprocal() }
 
 // Clamp clamps elements to [min, max] (aten::clamp, scalar bounds).
 // Backward passes grad where min <= x <= max and zero outside.
@@ -463,6 +499,9 @@ func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
 		})
 }
 
+// Clamp is the function form of (*Tensor[T]).Clamp.
+func Clamp[T DType](t *Tensor[T], min, max T) (*Tensor[T], error) { return t.Clamp(min, max) }
+
 // Sign returns -1, 0 or 1 elementwise (aten::sign). Backward is zero.
 func (t *Tensor[T]) Sign() (*Tensor[T], error) {
 	return record("Sign", []*Tensor[T]{t},
@@ -472,6 +511,9 @@ func (t *Tensor[T]) Sign() (*Tensor[T], error) {
 			return []*Tensor[T]{zero}, err
 		})
 }
+
+// Sign is the function form of (*Tensor[T]).Sign.
+func Sign[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sign() }
 
 // signVal returns -1/0/1 for numeric v.
 func signVal[T DType](v T) T {
@@ -493,12 +535,18 @@ func (t *Tensor[T]) Floor() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
+// Floor is the function form of (*Tensor[T]).Floor.
+func Floor[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Floor() }
+
 // Ceil returns ceil(t) elementwise (aten::ceil). Backward is zero.
 func (t *Tensor[T]) Ceil() (*Tensor[T], error) {
 	return record("Ceil", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return intSafe(v, math.Ceil) }) },
 		zeroGradOf[T])
 }
+
+// Ceil is the function form of (*Tensor[T]).Ceil.
+func Ceil[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Ceil() }
 
 // Round returns the nearest integer, halves to even, like torch.round
 // (aten::round). Backward is zero.
@@ -507,6 +555,9 @@ func (t *Tensor[T]) Round() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return intSafe(v, math.RoundToEven) }) },
 		zeroGradOf[T])
 }
+
+// Round is the function form of (*Tensor[T]).Round.
+func Round[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Round() }
 
 // intSafe applies a float rounding kernel but leaves int64 unchanged.
 func intSafe[T DType](v T, f func(float64) float64) T {
@@ -533,12 +584,18 @@ func (t *Tensor[T]) Log2() (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return logBaseGrad(g, t, math.Ln2) })
 }
 
+// Log2 is the function form of (*Tensor[T]).Log2.
+func Log2[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Log2() }
+
 // Log10 returns log base 10 (aten::log10). derivatives: self: grad/(self*ln10).
 func (t *Tensor[T]) Log10() (*Tensor[T], error) {
 	return record("Log10", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Log10) }) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return logBaseGrad(g, t, math.Ln10) })
 }
+
+// Log10 is the function form of (*Tensor[T]).Log10.
+func Log10[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Log10() }
 
 // logBaseGrad computes grad/(x*lnBase).
 func logBaseGrad[T DType](g, x *Tensor[T], lnBase float64) ([]*Tensor[T], error) {
@@ -602,6 +659,9 @@ func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Maximum is the function form of (*Tensor[T]).Maximum.
+func Maximum[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Maximum(b) }
+
 // Minimum returns the elementwise minimum of t and b with broadcasting
 // (aten::minimum). Ties give both inputs the full gradient, like Maximum.
 func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
@@ -619,6 +679,9 @@ func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
+
+// Minimum is the function form of (*Tensor[T]).Minimum.
+func Minimum[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Minimum(b) }
 
 // Atan2 returns atan2(a, b) elementwise with broadcasting (aten::atan2).
 // Backward: da = g*b/(a²+b²), db = -g*a/(a²+b²).
@@ -661,6 +724,9 @@ func Atan2[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
+
+// Atan2 is the method form of Atan2.
+func (a *Tensor[T]) Atan2(b *Tensor[T]) (*Tensor[T], error) { return Atan2(a, b) }
 
 // atan2Denom returns a²+b² over the broadcast shape.
 func atan2Denom[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
@@ -726,6 +792,11 @@ func Lerp[T DType](start, end, weight *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Lerp is the method form of Lerp (torch Tensor.lerp(end, weight)).
+func (start *Tensor[T]) Lerp(end, weight *Tensor[T]) (*Tensor[T], error) {
+	return Lerp(start, end, weight)
+}
+
 // scaleByValue multiplies every element by scalar v.
 func scaleByValue[T DType](x *Tensor[T], v T) (*Tensor[T], error) {
 	return unary(x, func(e T) T { return scaleFloat(e, asFloat64(v)) })
@@ -773,6 +844,11 @@ func AddCMul[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
 			}
 			return []*Tensor[T]{gi, ga, gb}, nil
 		})
+}
+
+// AddCMul is the method form of AddCMul (torch Tensor.addcmul(t1, t2, value)).
+func (input *Tensor[T]) AddCMul(t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	return AddCMul(input, t1, t2, value)
 }
 
 // AddCDiv returns input + value*t1/t2 with broadcasting (aten::addcdiv).
@@ -830,6 +906,11 @@ func AddCDiv[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
 		})
 }
 
+// AddCDiv is the method form of AddCDiv (torch Tensor.addcdiv(t1, t2, value)).
+func (input *Tensor[T]) AddCDiv(t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	return AddCDiv(input, t1, t2, value)
+}
+
 // fnFmod returns the C-style remainder a - trunc(a/b)*b (math.Mod for floats,
 // % for int64 which truncates like fmod).
 func fnFmod[T DType](a, b T) T {
@@ -855,6 +936,9 @@ func (t *Tensor[T]) Fmod(b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, nil}, err
 		})
 }
+
+// Fmod is the function form of (*Tensor[T]).Fmod.
+func Fmod[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Fmod(b) }
 
 // fnRemainder returns Python-style floor remainder a - floor(a/b)*b.
 func fnRemainder[T DType](a, b T) T {
@@ -894,6 +978,9 @@ func (t *Tensor[T]) Remainder(b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Remainder is the function form of (*Tensor[T]).Remainder.
+func Remainder[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Remainder(b) }
+
 // Exp2 returns 2^t elementwise (aten::exp2). Backward: g*ln2*out.
 func (t *Tensor[T]) Exp2() (*Tensor[T], error) {
 	return record("Exp2", []*Tensor[T]{t},
@@ -907,6 +994,9 @@ func (t *Tensor[T]) Exp2() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Exp2 is the function form of (*Tensor[T]).Exp2.
+func Exp2[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Exp2() }
 
 // Log1p returns ln(1+t) elementwise (aten::log1p). Backward: g/(1+t).
 func (t *Tensor[T]) Log1p() (*Tensor[T], error) {
@@ -922,6 +1012,9 @@ func (t *Tensor[T]) Log1p() (*Tensor[T], error) {
 		})
 }
 
+// Log1p is the function form of (*Tensor[T]).Log1p.
+func Log1p[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Log1p() }
+
 // Expm1 returns e^t - 1 elementwise (aten::expm1). Backward: g*(out+1).
 func (t *Tensor[T]) Expm1() (*Tensor[T], error) {
 	return record("Expm1", []*Tensor[T]{t},
@@ -935,6 +1028,9 @@ func (t *Tensor[T]) Expm1() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Expm1 is the function form of (*Tensor[T]).Expm1.
+func Expm1[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Expm1() }
 
 // addOneTensor returns t+1 elementwise.
 func addOneTensor[T DType](t *Tensor[T]) (*Tensor[T], error) {
@@ -976,6 +1072,9 @@ func Hypot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// Hypot is the method form of Hypot.
+func (a *Tensor[T]) Hypot(b *Tensor[T]) (*Tensor[T], error) { return Hypot(a, b) }
+
 func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 	return record("ClampMin", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -996,6 +1095,9 @@ func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// ClampMin is the function form of (*Tensor[T]).ClampMin.
+func ClampMin[T DType](t *Tensor[T], min T) (*Tensor[T], error) { return t.ClampMin(min) }
 
 // ClampMax clamps to at most max (aten::clamp_max). Backward passes the
 // gradient only where self < max (strict, per torch).
@@ -1021,6 +1123,9 @@ func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 		})
 }
 
+// ClampMax is the function form of (*Tensor[T]).ClampMax.
+func ClampMax[T DType](t *Tensor[T], max T) (*Tensor[T], error) { return t.ClampMax(max) }
+
 // PowS raises self to a scalar exponent (aten::pow.Scalar) by broadcasting
 // the scalar to a constant 0-dim tensor and reusing the tensor Pow node,
 // so the gradient flows only to self.
@@ -1028,6 +1133,9 @@ func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 func (t *Tensor[T]) PowS(exponent T) (*Tensor[T], error) {
 	return t.Pow(scalarTensor(exponent))
 }
+
+// PowS is the function form of (*Tensor[T]).PowS.
+func PowS[T DType](t *Tensor[T], exponent T) (*Tensor[T], error) { return t.PowS(exponent) }
 
 // LogAddExp returns log(exp(a)+exp(b)) elementwise with broadcasting
 // (aten::logaddexp), computed stably as max+log1p(exp(-|a-b|)).
@@ -1077,6 +1185,9 @@ func LogAddExp[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		})
 }
 
+// LogAddExp is the method form of LogAddExp.
+func (a *Tensor[T]) LogAddExp(b *Tensor[T]) (*Tensor[T], error) { return LogAddExp(a, b) }
+
 // sigmoidF is the logistic function.
 func sigmoidF(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 
@@ -1110,6 +1221,9 @@ func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
 		})
 }
 
+// Softplus is the function form of (*Tensor[T]).Softplus.
+func Softplus[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Softplus() }
+
 // Asinh returns arcsinh(t) (aten::asinh). Backward: g/√(x²+1).
 func (t *Tensor[T]) Asinh() (*Tensor[T], error) {
 	return record("Asinh", []*Tensor[T]{t},
@@ -1124,6 +1238,9 @@ func (t *Tensor[T]) Asinh() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Asinh is the function form of (*Tensor[T]).Asinh.
+func Asinh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Asinh() }
 
 // Acosh returns arccosh(t) for t ≥ 1 (aten::acosh). Backward: g/√(x²−1);
 // the domain is validated on forward.
@@ -1144,6 +1261,9 @@ func (t *Tensor[T]) Acosh() (*Tensor[T], error) {
 		})
 }
 
+// Acosh is the function form of (*Tensor[T]).Acosh.
+func Acosh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Acosh() }
+
 // Atanh returns arctanh(t) for |t| < 1 (aten::atanh). Backward: g/(1−x²).
 func (t *Tensor[T]) Atanh() (*Tensor[T], error) {
 	if err := checkDomain(t, "atanh", func(x float64) bool { return math.Abs(x) < 1 }); err != nil {
@@ -1161,6 +1281,9 @@ func (t *Tensor[T]) Atanh() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Atanh is the function form of (*Tensor[T]).Atanh.
+func Atanh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Atanh() }
 
 // checkDomain validates every element against an inverse-trig domain.
 func checkDomain[T DType](t *Tensor[T], name string, ok func(float64) bool) error {
@@ -1213,3 +1336,6 @@ func (t *Tensor[T]) FloorDivide(b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{zero, nil}, err
 		})
 }
+
+// FloorDivide is the function form of (*Tensor[T]).FloorDivide.
+func FloorDivide[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.FloorDivide(b) }

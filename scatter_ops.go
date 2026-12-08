@@ -28,6 +28,11 @@ func IndexAdd[T DType](x *Tensor[T], dim int, indices *Tensor[int64], source *Te
 		})
 }
 
+// IndexAdd is the method form of IndexAdd.
+func (x *Tensor[T]) IndexAdd(dim int, indices *Tensor[int64], source *Tensor[T]) (*Tensor[T], error) {
+	return IndexAdd(x, dim, indices, source)
+}
+
 // Scatter writes src values into index positions of x along dim, keeping x
 // elsewhere (aten::scatter.src). Backward: src's gradient gathers g at its
 // written positions — with repeated indices the LAST write wins in the
@@ -63,6 +68,11 @@ func Scatter[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T
 		})
 }
 
+// Scatter is the method form of Scatter.
+func (x *Tensor[T]) Scatter(dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
+	return Scatter(x, dim, index, src)
+}
+
 // ScatterAdd adds src values into x at index positions along dim
 // (aten::scatter_add). Backward: both gradients gather g at the index
 // positions — duplicates accumulate in forward and backward alike, so the
@@ -83,6 +93,11 @@ func ScatterAdd[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tenso
 			gs := indexSelectForward(g.contiguousInto(), d, ind, src.impl.sizes)
 			return []*Tensor[T]{g.Clone(), gs}, nil
 		})
+}
+
+// ScatterAdd is the method form of ScatterAdd.
+func (x *Tensor[T]) ScatterAdd(dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
+	return ScatterAdd(x, dim, index, src)
 }
 
 // scatterDims validates x/dim/src for the scatter family: index must be 1-D

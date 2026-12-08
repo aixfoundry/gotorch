@@ -39,6 +39,11 @@ func (t *Tensor[T]) Norm(p float64, dims []int, keepdims bool) (*Tensor[T], erro
 		})
 }
 
+// Norm is the function form of (*Tensor[T]).Norm.
+func Norm[T DType](t *Tensor[T], p float64, dims []int, keepdims bool) (*Tensor[T], error) {
+	return t.Norm(p, dims, keepdims)
+}
+
 // normForward computes the norm values (flat over the output slots) and, for
 // p=+Inf, the per-slot max absolute value.
 func normForward[T DType](t *Tensor[T], drop []bool, keepShape, outShape []int, p float64, keepdims bool) (*Tensor[T], []float64, []float64, error) {
@@ -171,3 +176,6 @@ func (t *Tensor[T]) Prod() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// Prod is the function form of (*Tensor[T]).Prod.
+func Prod[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Prod() }

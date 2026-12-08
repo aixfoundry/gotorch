@@ -15,6 +15,9 @@ func MatMul[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })
 }
 
+// MatMul is the method form of MatMul.
+func (a *Tensor[T]) MatMul(b *Tensor[T]) (*Tensor[T], error) { return MatMul(a, b) }
+
 // MM is the 2D×2D shortcut of MatMul.
 func MM[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	if len(a.impl.sizes) != 2 || len(b.impl.sizes) != 2 {
@@ -24,6 +27,9 @@ func MM[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return matmulInto(a, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })
 }
+
+// MM is the method form of MM.
+func (a *Tensor[T]) MM(b *Tensor[T]) (*Tensor[T], error) { return MM(a, b) }
 
 // matmulGrad computes (gradA, gradB) per matmul semantics, mirroring the
 // virtual 1D handling of matmulInto.
@@ -300,6 +306,9 @@ func Dot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })
 }
 
+// Dot is the method form of Dot.
+func (a *Tensor[T]) Dot(b *Tensor[T]) (*Tensor[T], error) { return Dot(a, b) }
+
 // AddMM computes beta*input + alpha*(m1@m2) (aten::addmm). Backward matches
 // torch: input: beta*grad, mat1/mat2: matmul backward of alpha*grad.
 func AddMM[T DType](beta, alpha T, m1, m2, input *Tensor[T]) (*Tensor[T], error) {
@@ -339,6 +348,11 @@ func AddMM[T DType](beta, alpha T, m1, m2, input *Tensor[T]) (*Tensor[T], error)
 			}
 			return []*Tensor[T]{grads[0], grads[1], gi}, nil
 		})
+}
+
+// AddMM is the method form of AddMM (torch Tensor.addmm(m1, m2, beta, alpha); the receiver is input).
+func (input *Tensor[T]) AddMM(m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	return AddMM(beta, alpha, m1, m2, input)
 }
 
 // scalarScaleCopy returns a contiguous copy of t with every element times s.
@@ -395,6 +409,11 @@ func AddMV[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], erro
 			}
 			return []*Tensor[T]{gi, grads[0], grads[1]}, nil
 		})
+}
+
+// AddMV is the method form of AddMV (torch Tensor.addmv(mat, vec, beta, alpha); the receiver is input).
+func (input *Tensor[T]) AddMV(mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	return AddMV(input, mat, vec, beta, alpha)
 }
 
 // Outer returns the 1-D×1-D outer product as a 2-D [n,m] tensor
@@ -458,3 +477,6 @@ func Outer[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
+
+// Outer is the method form of Outer.
+func (a *Tensor[T]) Outer(b *Tensor[T]) (*Tensor[T], error) { return Outer(a, b) }

@@ -53,6 +53,11 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 		})
 }
 
+// UpsampleNearest2d is the method form of UpsampleNearest2d.
+func (x *Tensor[T]) UpsampleNearest2d(oH, oW int) (*Tensor[T], error) {
+	return UpsampleNearest2d(x, oH, oW)
+}
+
 // nearestMaps returns src = floor(dst·in/out) for each output position.
 func nearestMaps(in, out int) []int {
 	m := make([]int, out)
@@ -160,6 +165,11 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 		})
 }
 
+// UpsampleBilinear2d is the method form of UpsampleBilinear2d.
+func (x *Tensor[T]) UpsampleBilinear2d(oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleBilinear2d(x, oH, oW, alignCorners)
+}
+
 // addTap accumulates v at one flat position.
 func addTap[T DType](data []T, i int, v T, add func(T, T) T) {
 	data[i] = add(data[i], v)
@@ -223,4 +233,9 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 			_ = out.impl.setSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
+}
+
+// RepeatInterleave is the method form of RepeatInterleave.
+func (x *Tensor[T]) RepeatInterleave(repeats, dim int) (*Tensor[T], error) {
+	return RepeatInterleave(x, repeats, dim)
 }

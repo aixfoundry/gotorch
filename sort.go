@@ -22,6 +22,11 @@ func (t *Tensor[T]) TopK(k, dim int) (values *Tensor[T], indices *Tensor[int64],
 	return values, indices, err
 }
 
+// TopK is the function form of (*Tensor[T]).TopK.
+func TopK[T DType](t *Tensor[T], k, dim int) (values *Tensor[T], indices *Tensor[int64], err error) {
+	return t.TopK(k, dim)
+}
+
 // Sort returns the values along dim in order (descending or ascending) and
 // the int64 indices that produced them (aten::sort). Values are
 // differentiable; indices are not.
@@ -33,6 +38,11 @@ func (t *Tensor[T]) Sort(dim int, descending bool) (values *Tensor[T], indices *
 	}
 	values, indices, err = t.sortRecorded("Sort", d, t.impl.sizes[d], descending)
 	return values, indices, err
+}
+
+// Sort is the function form of (*Tensor[T]).Sort.
+func Sort[T DType](t *Tensor[T], dim int, descending bool) (values *Tensor[T], indices *Tensor[int64], err error) {
+	return t.Sort(dim, descending)
 }
 
 // sortRecorded builds the values graph node and hands back the indices.
