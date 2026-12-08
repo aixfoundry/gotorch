@@ -64,6 +64,8 @@ func packGroups(groups []ParamGroup, adam bool) []map[string]any {
 		pg["centered"] = g.Centered
 		pg["momentum_decay"] = g.MomentumDecay
 		pg["decoupled_weight_decay"] = g.DecoupledWD
+		pg["etas"] = g.Etas
+		pg["step_sizes"] = g.StepSizes
 		pg["maximize"] = g.Maximize
 		out[i] = pg
 	}
@@ -97,6 +99,10 @@ func loadGroups(groups []ParamGroup, packed []map[string]any) error {
 			switch f {
 			case "lr":
 				g.LR = v.(float64)
+			case "etas":
+				g.Etas = v.([2]float64)
+			case "step_sizes":
+				g.StepSizes = v.([2]float64)
 			case "momentum":
 				g.Momentum = v.(float64)
 			case "weight_decay":
@@ -919,6 +925,84 @@ func (o *RAdam) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) e
 		st := next[p]
 		if !hasStep[p] || st.ExpAvg == nil || st.ExpAvgSq == nil {
 			return fmt.Errorf("optim: incomplete RAdam state (need step, exp_avg, exp_avg_sq)")
+		}
+	}
+	o.State = next
+	return nil
+}
+
+// StateDict returns "<i>.step", "<i>.prev", "<i>.step_size" for every param
+// with Rprop state (rprop.py:95-110: step, prev, step_size).
+func (o *Rprop) StateDict() StateDict {
+	sd := StateDict{}
+	for i, p := range flatParams(o.groups) {
+		st, ok := o.State[p]
+		if !ok {
+			continue
+		}
+		sd[fmt.Sprintf("%d.step", i)] = scalarInt64(int64(st.Step))
+		if st.Prev != nil {
+			sd[fmt.Sprintf("%d.prev", i)] = st.Prev
+		}
+		if st.StepSize != nil {
+			sd[fmt.Sprintf("%d.step_size", i)] = st.StepSize
+		}
+	}
+	return sd
+}
+
+// ParamGroupsDict serializes the group hyperparameters and layout
+// (optimizer.py:753-802 pack_group).
+func (o *Rprop) ParamGroupsDict() []map[string]any { return packGroups(o.groups, true) }
+
+// LoadStateDict replaces Rprop state from sd; a param touched by sd must
+// carry step, prev and step_size.
+func (o *Rprop) LoadStateDict(sd StateDict) error { return o.LoadStateDictWithGroups(sd, nil) }
+
+// LoadStateDictWithGroups is LoadStateDict plus hyperparameter restoration
+// from ParamGroupsDict output.
+func (o *Rprop) LoadStateDictWithGroups(sd StateDict, groups []map[string]any) error {
+	if groups != nil {
+		if err := loadGroups(o.groups, groups); err != nil {
+			return err
+		}
+	}
+	ps := flatParams(o.groups)
+	next := make(map[*gotorch.Tensor[float32]]rpropState, len(ps))
+	hasStep := make(map[*gotorch.Tensor[float32]]bool, len(ps))
+	for name, v := range sd {
+		i, field, err := splitStateName(name)
+		if err != nil {
+			return err
+		}
+		if i >= len(ps) {
+			return fmt.Errorf("optim: state %q index %d out of range for %d params", name, i, len(ps))
+		}
+		p := ps[i]
+		st := next[p]
+		switch field {
+		case "step":
+			if st.Step, err = storedStep(name, v); err != nil {
+				return err
+			}
+			hasStep[p] = true
+		case "prev":
+			if st.Prev, err = storedFloat32(name, v, p); err != nil {
+				return err
+			}
+		case "step_size":
+			if st.StepSize, err = storedFloat32(name, v, p); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("optim: unknown Rprop state field %q", field)
+		}
+		next[p] = st
+	}
+	for p := range next {
+		st := next[p]
+		if !hasStep[p] || st.Prev == nil || st.StepSize == nil {
+			return fmt.Errorf("optim: incomplete Rprop state (need step, prev, step_size)")
 		}
 	}
 	o.State = next

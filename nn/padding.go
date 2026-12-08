@@ -90,3 +90,89 @@ func NewConstantPadNd(padding []int, value float32) (*ConstantPadNd, error) {
 func (c *ConstantPadNd) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	return gotorch.ConstantPadNd(x, c.Padding, c.Value)
 }
+
+// ReflectionPad1d reflects the last dim with (left, right) padding
+// (torch/nn/modules/padding.py ReflectionPad1d); the axis sits on the edge
+// pixel, so padding must be < the dim size (validated in the root op).
+type ReflectionPad1d struct {
+	Module
+	Padding [2]int
+}
+
+// NewReflectionPad1d builds the module (padding.py:383).
+func NewReflectionPad1d(padding [2]int) (*ReflectionPad1d, error) {
+	return &ReflectionPad1d{Padding: padding}, nil
+}
+
+// Forward reflects x's last dim.
+func (r *ReflectionPad1d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return gotorch.ReflectionPad1d(x, r.Padding[0], r.Padding[1])
+}
+
+// ReflectionPad2d reflects the last two dims; padding is
+// (left,right, top,bottom) — pairs go last-dim-first (padding.py:426).
+type ReflectionPad2d struct {
+	Module
+	Padding [4]int
+}
+
+// NewReflectionPad2d builds the module.
+func NewReflectionPad2d(padding [4]int) (*ReflectionPad2d, error) {
+	return &ReflectionPad2d{Padding: padding}, nil
+}
+
+// Forward reflects x's last two dims.
+func (r *ReflectionPad2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return gotorch.ReflectionPad2d(x, r.Padding[:])
+}
+
+// ReplicationPad1d replicates the edge pixels for (left, right) padding
+// (padding.py:547); any pad width works.
+type ReplicationPad1d struct {
+	Module
+	Padding [2]int
+}
+
+// NewReplicationPad1d builds the module.
+func NewReplicationPad1d(padding [2]int) (*ReplicationPad1d, error) {
+	return &ReplicationPad1d{Padding: padding}, nil
+}
+
+// Forward replicates x's last dim.
+func (r *ReplicationPad1d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return gotorch.ReplicationPad1d(x, r.Padding[0], r.Padding[1])
+}
+
+// ReplicationPad2d replicates the last two dims
+// (left,right, top,bottom) (padding.py:590).
+type ReplicationPad2d struct {
+	Module
+	Padding [4]int
+}
+
+// NewReplicationPad2d builds the module.
+func NewReplicationPad2d(padding [4]int) (*ReplicationPad2d, error) {
+	return &ReplicationPad2d{Padding: padding}, nil
+}
+
+// Forward replicates x's last two dims.
+func (r *ReplicationPad2d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return gotorch.ReplicationPad2d(x, r.Padding[:])
+}
+
+// ReplicationPad3d replicates the last three dims
+// (left,right, top,bottom, front,back) (padding.py:644).
+type ReplicationPad3d struct {
+	Module
+	Padding [6]int
+}
+
+// NewReplicationPad3d builds the module.
+func NewReplicationPad3d(padding [6]int) (*ReplicationPad3d, error) {
+	return &ReplicationPad3d{Padding: padding}, nil
+}
+
+// Forward replicates x's last three dims.
+func (r *ReplicationPad3d) Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	return gotorch.ReplicationPad3d(x, r.Padding[:])
+}

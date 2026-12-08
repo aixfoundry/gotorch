@@ -5,7 +5,7 @@ import "math"
 // lr_scheduler.py transcription (torch/optim/lr_scheduler.py is the semantic
 // authority; formulas cite the snapshot's line numbers). The scheduler wraps
 // any Optimizer by its Groups() slice — one concrete LRScheduler serves all
-// ten group-based optimizers (LBFGS has no per-group LR and is outside the
+// eleven group-based optimizers (LBFGS has no per-group LR and is outside the
 // Optimizer interface).
 //
 // Design: PyTorch subclasses override get_lr(); here each constructor binds a
