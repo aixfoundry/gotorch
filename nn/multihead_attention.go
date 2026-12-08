@@ -7,34 +7,42 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-// MultiheadAttention transcribed from torch/nn/modules/activation.py:1093
-// (MHA class) and torch/nn/functional.py multi_head_attention_forward
-// (functional.py:6795). The numeric chain is q/k/v in-projection → head split
-// (Reshape+Transpose, functional.py:7141-7155 view/transpose) → qkᵀ/√headDim
-// (q_scaled = q·sqrt(1/E), functional.py:7184) → mask merge → Softmax(-1) →
-// bmm(attnWeights, v) → merge heads → out_proj (functional.py:7203-7212).
-// All of it is composed from root-package differentiable ops, so backward is
-// graph-derived and FD validates the whole chain — no Custom node.
+// MultiheadAttention transcribed from torch/nn/modules/activation.py:1089
+// (MHA class, forward signature 1255-1264) and torch/nn/functional.py
+// multi_head_attention_forward (functional.py:6276). The numeric chain is
+// q/k/v in-projection → head split (view+transpose, functional.py:6586-6603)
+// → qkᵀ/√headDim (q_scaled = q·sqrt(1/E), functional.py:6664) → mask merge →
+// Softmax(-1) → bmm(attnWeights, v) → merge heads → out_proj
+// (functional.py:6681-6689). All of it is composed from root-package
+// differentiable ops, so backward is graph-derived and FD validates the whole
+// chain — no Custom node.
 //
 // Scope: batch_first=false ([L,N,E]), kdim=vdim=embed_dim (packed
-// in_proj_weight), add_bias_kv=false, add_zero_attn=false, average_attn_
-// weights=false (weights are returned per head). torch applies dropout to the
-// attention weights when training; that dropout is deliberately kept out of
-// the attention internals (field kept for API parity, MHA dropout semantics
-// are a training-only regularizer) — the ATNN dropout module can be applied
-// to attnWeights by callers; upgrade path: a fused Custom node holding the
-// mask. Masking uses −1e9 instead of torch's true −Inf: identical ranking and
+// in_proj_weight), add_bias_kv=false, add_zero_attn=false. Bool masks
+// (attn_mask [L,S] or [N*numHeads,L,S], key_padding_mask [N,S], True =
+// disallowed) merge as additive −1e9 like torch's _canonical_mask −Inf fill
+// (functional.py:6246-6249); float masks stay additive; bool and float
+// attn_mask are mutually exclusive (torch requires matching mask types,
+// activation.py docstring "their types should match"). need_weights=false
+// returns nil weights like the torch fast path (functional.py:6701-6736);
+// the softmax weights still exist inside the composed graph because
+// bmm(w, v) needs them — only their head-layout materialization is skipped
+// (upgrade path: a fused SDPA Custom node). Training applies nn.Dropout(p)
+// to the softmax weights exactly like torch (functional.py:6654-6656 zeroes
+// p at eval, 6678-6679 applies dropout); eval or p=0 is the identity, so the
+// dropout=0 graph is unchanged. Masking uses −1e9 instead of torch's true −Inf: identical ranking and
 // gradients for finite logits (masked softmax outputs are 0 either way),
 // while staying inside float32's finite range so backward cannot meet Inf·0
 // NaNs (functional.py:7223 fills −Inf).
 type MultiheadAttention struct {
 	Module
 	EmbedDim, NumHeads, HeadDim int
-	Dropout                     float64 // kept for torch parity; not applied (see type doc)
+	Dropout                     float64
 
 	inProjWeight *gotorch.Tensor[float32] // [3E,E] packed q|k|v
 	inProjBias   *gotorch.Tensor[float32] // [3E] or nil
 	outProj      *Linear
+	dropout      *Dropout // training-time attn-weights dropout (nil when p=0)
 }
 
 // NewMultiheadAttention builds the module (activation.py:1180-1236
@@ -95,6 +103,14 @@ func NewMultiheadAttention(embedDim, numHeads int, dropout float64, bias bool) (
 	if err := m.Module.RegisterModule("out_proj", op.modulePtr()); err != nil {
 		return nil, err
 	}
+	if dropout > 0 { // functional.py:6678-6679 dropout on attn weights
+		if m.dropout, err = NewDropout(dropout); err != nil {
+			return nil, err
+		}
+		if err := m.Module.RegisterModule("dropout", m.dropout.modulePtr()); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
 }
 
@@ -104,13 +120,22 @@ func (m *MultiheadAttention) InProjWeight() *gotorch.Tensor[float32] { return m.
 func (m *MultiheadAttention) InProjBias() *gotorch.Tensor[float32]   { return m.inProjBias }
 func (m *MultiheadAttention) OutProj() *Linear                       { return m.outProj }
 
-// Forward runs multi_head_attention_forward's need_weights=true path.
-// query/key/value are [L,N,E]/[S,N,E]/[S,N,E]; keyPaddingMask [N,S] bool
-// (true = ignore) or nil; attnMask [L,S] float32 additive or nil. Returns
-// (attnOutput [L,N,E], attnWeights [N,numHeads,L,S] — softmax probabilities,
-// per head like average_attn_weights=false).
+// Forward runs multi_head_attention_forward (functional.py:6276). query/
+// key/value are [L,N,E]/[S,N,E]/[S,N,E]; keyPaddingMask is [N,S] bool
+// (true = ignore) or nil; attnMask is a [L,S] or [N*numHeads,L,S] bool
+// (true = disallowed, merged as −1e9 like _canonical_mask −Inf,
+// functional.py:6246-6249) or [L,S] float32 additive mask, or nil — bool and
+// float attn_mask are mutually exclusive (torch requires matching types when
+// both masks are given, activation.py:1300). needWeights=false skips the
+// weights materialization and returns nil (torch fast path,
+// functional.py:6701-6736); averageAttnWeights=false returns per-head
+// [N,numHeads,L,S] weights, true returns head-averaged [N,L,S]
+// (functional.py:6692-6694, default true). Training applies dropout to the
+// softmax weights (functional.py:6654-6656, 6678-6679); eval is identity.
+// Returns (attnOutput [L,N,E], attnWeights or nil).
 func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
-	keyPaddingMask *gotorch.Tensor[bool], attnMask *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
+	keyPaddingMask *gotorch.Tensor[bool], attnMaskFloat *gotorch.Tensor[float32],
+	needWeights, averageAttnWeights bool, attnMaskBool *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
 
 	qs := query.Shape()
 	if len(qs) != 3 || qs[2] != m.EmbedDim {
@@ -122,6 +147,9 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 		return nil, nil, fmt.Errorf("nn: MultiheadAttention: key %v / value %v must be [S,N,%d]", ks, vs, m.EmbedDim)
 	}
 	S := ks[0]
+	if attnMaskFloat != nil && attnMaskBool != nil {
+		return nil, nil, fmt.Errorf("nn: MultiheadAttention: attn_mask must be bool or float, not both (torch: mask types must match)")
+	}
 	shapesEq := func(a, b []int) bool {
 		if len(a) != len(b) {
 			return false
@@ -136,8 +164,28 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	if keyPaddingMask != nil && !shapesEq(keyPaddingMask.Shape(), []int{N, S}) {
 		return nil, nil, fmt.Errorf("nn: MultiheadAttention: key_padding_mask must be [N,S]=[%d,%d], got %v", N, S, keyPaddingMask.Shape())
 	}
-	if attnMask != nil && !shapesEq(attnMask.Shape(), []int{L, S}) {
-		return nil, nil, fmt.Errorf("nn: MultiheadAttention: attn_mask must be [L,S]=[%d,%d], got %v", L, S, attnMask.Shape())
+	// 2D [L,S] broadcast over batch, or 3D [N*H,L,S] per batch×head
+	// (functional.py:6542-6560); merged additively as −1e9 for bool
+	// (equivalent to torch's −Inf fill) — see type doc.
+	attnMaskPerBH := false
+	var mask2D *gotorch.Tensor[float32]
+	var mask3D *gotorch.Tensor[float32]
+	switch {
+	case attnMaskFloat != nil:
+		fs := attnMaskFloat.Shape()
+		if shapesEq(fs, []int{L, S}) {
+			mask2D = attnMaskFloat
+		} else if shapesEq(fs, []int{N * m.NumHeads, L, S}) {
+			mask3D = attnMaskFloat
+		} else {
+			return nil, nil, fmt.Errorf("nn: MultiheadAttention: attn_mask must be [L,S]=[%d,%d] or [N*H,L,S]=[%d,%d,%d], got %v", L, S, N*m.NumHeads, L, S, fs)
+		}
+	case attnMaskBool != nil:
+		bs := attnMaskBool.Shape()
+		if !shapesEq(bs, []int{L, S}) && !shapesEq(bs, []int{N * m.NumHeads, L, S}) {
+			return nil, nil, fmt.Errorf("nn: MultiheadAttention: bool attn_mask must be [L,S]=[%d,%d] or [N*H,L,S]=[%d,%d,%d], got %v", L, S, N*m.NumHeads, L, S, bs)
+		}
+		attnMaskPerBH = len(bs) == 3
 	}
 
 	// in-projection: packed [3E,E] slices x / Wᵀ + bias chunk (functional.py
@@ -213,16 +261,59 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	if err != nil {
 		return nil, nil, err
 	}
-	if attnMask != nil {
+	// bool → additive −1e9 (torch −Inf fill, functional.py:6246-6249): 2D
+	// broadcasts over batch×heads, 3D is per batch×head slot bh = n*H+h.
+	mergeBool := func(mbool *gotorch.Tensor[bool]) (*gotorch.Tensor[float32], error) {
+		rows := 1 // 2D broadcasts as a single [1,L,S] plane; 3D is per bh
+		if attnMaskPerBH {
+			rows = N * m.NumHeads
+		}
+		big, err := gotorch.Zeros[float32](rows, L, S)
+		if err != nil {
+			return nil, err
+		}
+		bd := big.Data()
+		md := mbool.Data()
+		for r := range rows {
+			src := r // 3D: per batch×head plane; 2D: broadcast the single plane
+			if !attnMaskPerBH {
+				src = 0
+			}
+			for i := range L {
+				for j := range S {
+					if md[src*L*S+i*S+j] {
+						bd[(r*L+i)*S+j] = -1e9
+					}
+				}
+			}
+		}
+		return big, nil
+	}
+	switch {
+	case attnMaskBool != nil:
+		ab, err := mergeBool(attnMaskBool)
+		if err != nil {
+			return nil, nil, err
+		}
+		if scores, err = scores.Add(ab); err != nil {
+			return nil, nil, err
+		}
+	case mask3D != nil:
+		// additive mask [N*H,L,S] aligned with the batch×head dim.
+		if scores, err = scores.Add(mask3D); err != nil {
+			return nil, nil, err
+		}
+	case mask2D != nil:
 		// additive mask [L,S] broadcast over the batch×head dim.
-		if scores, err = scores.Add(attnMask); err != nil {
+		if scores, err = scores.Add(mask2D); err != nil {
 			return nil, nil, err
 		}
 	}
 	if keyPaddingMask != nil {
 		// masked key positions get −1e9 (near-torch −Inf; see type doc):
 		// [N*H,1,S] additive tensor (functional.py:7227-7233 reshape to
-		// [N*H,1,S] then add), zero everywhere except masked (b,s) columns.
+		// [N*H,1,S] then add; 2.12: 6644-6648 view/expand/reshape + merge),
+		// zero everywhere except masked (b,s) columns.
 		big, err := gotorch.Zeros[float32](N*m.NumHeads, 1, S)
 		if err != nil {
 			return nil, nil, err
@@ -245,10 +336,17 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 		}
 	}
 
-	// softmax over the last dim, then weights·v (functional.py:7192-7197).
+	// softmax over the last dim, then training dropout on the weights, then
+	// weights·v (functional.py:6664-6681; dropout at 6678-6679, gated to
+	// training by 6654-6656 and by construction p=0 → nil module).
 	w, err := scores.Softmax(-1)
 	if err != nil {
 		return nil, nil, err
+	}
+	if m.dropout != nil {
+		if w, err = m.dropout.Forward(w); err != nil {
+			return nil, nil, err
+		}
 	}
 	ah, err := gotorch.MatMul(w, vh)
 	if err != nil {
@@ -268,10 +366,23 @@ func (m *MultiheadAttention) Forward(query, key, value *gotorch.Tensor[float32],
 	if err != nil {
 		return nil, nil, err
 	}
-	// weights [N*H,L,S] → [N,H,L,S].
+	// weights [N*H,L,S] → [N,H,L,S]; average over heads → [N,L,S]
+	// (functional.py:6692-6694 mean(dim=1)). needWeights=false returns nil
+	// like the torch fast path (functional.py:6736) — the softmax weights
+	// only feed bmm(w,v) inside the graph and are never reshaped out.
+	if !needWeights {
+		return out, nil, nil
+	}
 	wv, err := w.Reshape(N, m.NumHeads, L, S)
 	if err != nil {
 		return nil, nil, err
 	}
-	return out, wv, nil
+	if !averageAttnWeights {
+		return out, wv, nil
+	}
+	wa, err := wv.Mean(1)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, wa, nil
 }
