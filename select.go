@@ -1,10 +1,5 @@
 package gotorch
 
-import (
-	"fmt"
-	"slices"
-)
-
 // Where selects x where cond is true and y otherwise, broadcasting all three
 // inputs (aten::where.self). cond is non-differentiable; backward routes the
 // gradient to x or y by the broadcast mask, then sums back to each input.
@@ -60,33 +55,5 @@ func maskedGrad[T DType](g *Tensor[T], cond *Tensor[bool], shape []int, want boo
 	return out
 }
 
-// MaskedFill replaces elements where mask is true with value (aten::masked_fill
-// .Scalar). mask must have the same shape as t. Backward is zero at masked
-// positions and the incoming gradient elsewhere.
-func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) {
-	if !slices.Equal(mask.impl.sizes, t.impl.sizes) {
-		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.impl.sizes, t.impl.sizes)
-	}
-	return record("MaskedFill", []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
-			for i := range data {
-				if flatValue(mask, i) {
-					data[i] = value
-				} else {
-					data[i] = flatValue(t, i)
-				}
-			}
-			return tensorFrom(data, t.impl.sizes)
-		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
-			for i := range data {
-				if !flatValue(mask, i) {
-					data[i] = flatValue(g, i)
-				}
-			}
-			ga, err := tensorFrom(data, t.impl.sizes)
-			return []*Tensor[T]{ga}, err
-		})
-}
+// MaskedFill 现已在 special_extra.go 中实现，支持 mask 广播
+// （aten::masked_fill.Scalar 的完整语义），此处旧的同形实现删除。
