@@ -23,7 +23,7 @@ func overwrite(t *testing.T, p *gotorch.Tensor[float32], vals []float32) {
 // weights; every intermediate value is hand-computable in float64. Layer 1
 // consumes layer 0's outputs (rnn.py:486 loop); c_0 = h_0 = 0 default.
 func TestLSTMTwoLayerHand(t *testing.T) {
-	r, err := NewLSTM(2, 1, 2, true, false, 0, false)
+	r, err := NewLSTM(2, 1, 2, true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestLSTMTwoLayerHand(t *testing.T) {
 // TestLSTMTwoLayerH0: h0/c0 rows address per-layer initial states (torch row
 // order rnn.py:329-346): a nonzero c0 at layer 0 alone changes the output.
 func TestLSTMTwoLayerH0(t *testing.T) {
-	r, err := NewLSTM(2, 1, 2, true, false, 0, false)
+	r, err := NewLSTM(2, 1, 2, true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestLSTMTwoLayerH0(t *testing.T) {
 // TestRNNTwoLayerHand: 2-layer Elman RNN, tanh, H=1 (rnn.py:486 loop:
 // layer l input = layer l−1 output).
 func TestRNNTwoLayerHand(t *testing.T) {
-	r, err := NewRNN(1, 1, 2, "tanh", true, false, 0, false)
+	r, err := NewRNN(1, 1, 2, "tanh", true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestRNNTwoLayerHand(t *testing.T) {
 // n = tanh(0 + 0.5·0) = 0, h' = (1−0.5)·0 + 0.5·h — layer 0 freezes any
 // nonzero h0 forever; layer 1 sees the constant input.
 func TestGRUTwoLayerHand(t *testing.T) {
-	g, err := NewGRU(1, 1, 2, true, false, 0, false)
+	g, err := NewGRU(1, 1, 2, true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestGRUTwoLayerHand(t *testing.T) {
 // h_t = tanh(cumsum(x reversed)[t]); output features are [forward, backward]
 // per timestep (rnn.py:817-820 note / view(seq,batch,2,H)).
 func TestLSTMBidirectionalConcat(t *testing.T) {
-	l, err := NewLSTM(1, 1, 1, true, false, 0, true)
+	l, err := NewLSTM(1, 1, 1, true, false, 0, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestRNNTwoLayerBidirectionalShapes(t *testing.T) {
 		{
 			name: "rnn",
 			make: func() (interface{ modulePtr() *Module }, error) {
-				return NewRNN(3, 2, 2, "tanh", true, false, 0, true)
+				return NewRNN(3, 2, 2, "tanh", true, false, 0, true, 0)
 			},
 			wantParams: []string{
 				"weight_ih_l0", "weight_hh_l0", "bias_ih_l0", "bias_hh_l0",
@@ -300,7 +300,7 @@ func TestRNNTwoLayerBidirectionalShapes(t *testing.T) {
 		{
 			name: "gru",
 			make: func() (interface{ modulePtr() *Module }, error) {
-				return NewGRU(3, 2, 2, true, false, 0, true)
+				return NewGRU(3, 2, 2, true, false, 0, true, 0)
 			},
 			wantParams: []string{
 				"weight_ih_l0", "weight_hh_l0", "bias_ih_l0", "bias_hh_l0",
@@ -313,7 +313,7 @@ func TestRNNTwoLayerBidirectionalShapes(t *testing.T) {
 		{
 			name: "lstm",
 			make: func() (interface{ modulePtr() *Module }, error) {
-				return NewLSTM(3, 2, 2, true, false, 0, true)
+				return NewLSTM(3, 2, 2, true, false, 0, true, 0)
 			},
 			wantParams: []string{
 				"weight_ih_l0", "weight_hh_l0", "bias_ih_l0", "bias_hh_l0",
@@ -396,11 +396,11 @@ func TestRNNTwoLayerBidirectionalShapes(t *testing.T) {
 // active and compare against a unidirectional forward pass on flipped x).
 func TestRNNBidirectionalSemantic(t *testing.T) {
 	SetSeed(91)
-	uni, err := NewRNN(2, 3, 1, "tanh", true, false, 0, false)
+	uni, err := NewRNN(2, 3, 1, "tanh", true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bi, err := NewRNN(2, 3, 1, "tanh", true, false, 0, true)
+	bi, err := NewRNN(2, 3, 1, "tanh", true, false, 0, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestRNNBidirectionalSemantic(t *testing.T) {
 func TestRNNLayerDropoutTrainEval(t *testing.T) {
 	SetSeed(90)
 	mk := func() *RNN {
-		r, err := NewRNN(3, 4, 2, "tanh", true, false, 0.5, false)
+		r, err := NewRNN(3, 4, 2, "tanh", true, false, 0.5, false, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -470,7 +470,7 @@ func TestRNNLayerDropoutTrainEval(t *testing.T) {
 		t.Fatal(err)
 	}
 	SetSeed(90)
-	r0 := func() *RNN { q, _ := NewRNN(3, 4, 2, "tanh", true, false, 0, false); return q }()
+	r0 := func() *RNN { q, _ := NewRNN(3, 4, 2, "tanh", true, false, 0, false, 0); return q }()
 	copyParams(t, r0.modulePtr(), r.modulePtr())
 	r0.Train(false)
 	out0, _, err := r0.Forward(x, nil)

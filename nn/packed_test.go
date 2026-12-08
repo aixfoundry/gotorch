@@ -229,7 +229,7 @@ func TestPackSortedReject(t *testing.T) {
 // TestRNNPackedPin pins packed RNN output + hN against torch and checks the
 // hN invariant vs the padded run at each sequence's own last valid step.
 func TestRNNPackedPin(t *testing.T) {
-	rnn, err := NewRNN(3, 4, 1, "", true, true, 0, false)
+	rnn, err := NewRNN(3, 4, 1, "", true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestRNNPackedPin(t *testing.T) {
 
 // TestGRUPackedPin pins packed GRU against torch.
 func TestGRUPackedPin(t *testing.T) {
-	gru, err := NewGRU(3, 4, 1, true, true, 0, false)
+	gru, err := NewGRU(3, 4, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestGRUPackedPin(t *testing.T) {
 
 // TestLSTMPackedPin pins packed LSTM (hN, cN, output) against torch.
 func TestLSTMPackedPin(t *testing.T) {
-	lstm, err := NewLSTM(3, 2, 1, true, true, 0, false)
+	lstm, err := NewLSTM(3, 2, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestLSTMPackedPin(t *testing.T) {
 // hN in the ORIGINAL batch order (rnn.py:806 permute_hidden(unsorted_indices)).
 // Rows differ enough that a wrong order fails the compare.
 func TestPackedUnsortedHNRestore(t *testing.T) {
-	lstm, err := NewLSTM(3, 2, 1, true, true, 0, false)
+	lstm, err := NewLSTM(3, 2, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestPackedUnsortedHNRestore(t *testing.T) {
 // (torch semantics for manual PackedSequence: the row is simply absent from
 // every step; pack_padded_sequence itself rejects length<=0).
 func TestPackedLengthZero(t *testing.T) {
-	lstm, err := NewLSTM(2, 3, 1, true, true, 0, false)
+	lstm, err := NewLSTM(2, 3, 1, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,22 +504,8 @@ func TestPackedLengthZero(t *testing.T) {
 	wantClose(t, "len0 cN row1 (c0)", cd[3:6], c0[3:6], 0)
 }
 
-// TestPackedBidirectionalReject: bidirectional + packed errors (scope cut).
-func TestPackedBidirectionalReject(t *testing.T) {
-	lstm, err := NewLSTM(3, 4, 1, true, true, 0, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	x, _ := gotorch.New(make([]float32, 2*3*3), 2, 3, 3)
-	ps, err := PackPaddedSequence(x, []int64{3, 2}, true, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := lstm.Forward(ps, nil, nil); err == nil {
-		t.Fatal("bidirectional packed forward must error")
-	}
-}
-
+// TestPackedBidirectionalReject removed: bidirectional packed forward is
+// supported (torch's packed reverse pass); pinned by TestLSTMBidirPackedPin.
 // TestPackedTimeMajor: batch_first=false input packs the same content.
 func TestPackedTimeMajor(t *testing.T) {
 	x, _ := gotorch.New([]float32{

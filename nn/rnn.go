@@ -63,20 +63,40 @@ func rnnParamVec(n int, stdv float64, name string) (*gotorch.Tensor[float32], er
 }
 
 // rnnCellBase holds the shared parameters of RNNCellBase (rnn.py:1485-1527):
-// weight_ih [chunks*H, in], weight_hh [chunks*H, H], bias_ih/bias_hh
+// weight_ih [chunks*H, in], weight_hh [chunks*H, H or proj], bias_ih/bias_hh
 // [chunks*H]; chunks = 1 (RNN), 4 (LSTM), 3 (GRU) per rnn.py:1611/1731/1843.
+// projSize > 0 (LSTM only, rnn.py:151-156) adds projSize and the projection
+// weight_hr [proj, H] (rnn.py:195-196): weight_hh shrinks to
+// [chunks*H, proj] (rnn.py:173-175, real_hidden_size) and the returned hidden
+// h' = o⊙tanh(c') (proj dim) maps to the carried state via h = h' @ weight_hrᵀ
+// (aten RNN.cpp cell: state = proj(h) @ weight_hr); output is the proj-dim h'.
 // It carries no Module of its own — the owning type registers the parameters
 // under its torch attribute names (cells: weight_ih; sequence layers:
 // weight_ih_l0, rnn.py:204-209).
 type rnnCellBase struct {
 	inputSize, hiddenSize, numChunks int
+	projSize                         int // 0 = no projection (weight_hr nil)
 	weightIH, weightHH               *gotorch.Tensor[float32]
 	biasIH, biasHH                   *gotorch.Tensor[float32] // nil when bias=false
+	projHR                           *gotorch.Tensor[float32] // [proj,H], nil when projSize=0
 }
 
-// newRNNCellBase creates and initializes the parameter tensors.
+// newRNNCellBase creates and initializes the parameter tensors. projSize > 0
+// replaces weight_hh's hidden dim with proj and adds weight_hr [proj, H]
+// (rnn.py:170-207). stdv follows reset_parameters (rnn.py:308-311) — always
+// 1/sqrt(hidden_size), proj included.
 func newRNNCellBase(inputSize, hiddenSize, numChunks int, bias bool) (*rnnCellBase, error) {
-	c := &rnnCellBase{inputSize: inputSize, hiddenSize: hiddenSize, numChunks: numChunks}
+	return newRNNCellBaseProj(inputSize, hiddenSize, numChunks, bias, 0)
+}
+
+// newRNNCellBaseProj is newRNNCellBase with the LSTM proj_size option
+// (rnn.py:170-207): weight_hh [chunks*H, proj], weight_hr [proj, H].
+func newRNNCellBaseProj(inputSize, hiddenSize, numChunks int, bias bool, projSize int) (*rnnCellBase, error) {
+	hhCols := hiddenSize
+	if projSize > 0 {
+		hhCols = projSize
+	}
+	c := &rnnCellBase{inputSize: inputSize, hiddenSize: hiddenSize, numChunks: numChunks, projSize: projSize}
 	stdv := rnnStdv(hiddenSize)
 	var err error
 	for _, p := range []struct {
@@ -87,9 +107,10 @@ func newRNNCellBase(inputSize, hiddenSize, numChunks int, bias bool) (*rnnCellBa
 		want bool
 	}{
 		{&c.weightIH, numChunks * hiddenSize, inputSize, false, "rnn weight_ih", true},
-		{&c.weightHH, numChunks * hiddenSize, hiddenSize, false, "rnn weight_hh", true},
+		{&c.weightHH, numChunks * hiddenSize, hhCols, false, "rnn weight_hh", true},
 		{&c.biasIH, numChunks * hiddenSize, 0, true, "rnn bias_ih", bias},
 		{&c.biasHH, numChunks * hiddenSize, 0, true, "rnn bias_hh", bias},
+		{&c.projHR, projSize, hiddenSize, false, "rnn weight_hr", projSize > 0},
 	} {
 		if !p.want {
 			continue
@@ -129,6 +150,12 @@ func (c *rnnCellBase) registerInto(m *Module, suffix string) error {
 				t    *gotorch.Tensor[float32]
 			}{"bias_hh" + suffix, c.biasHH})
 	}
+	if c.projHR != nil {
+		entries = append(entries, struct {
+			name string
+			t    *gotorch.Tensor[float32]
+		}{"weight_hr" + suffix, c.projHR})
+	}
 	for _, e := range entries {
 		if err := m.RegisterParameter(e.name, e.t); err != nil {
 			return err
@@ -143,6 +170,17 @@ func (c *rnnCellBase) WeightIH() *gotorch.Tensor[float32] { return c.weightIH }
 func (c *rnnCellBase) WeightHH() *gotorch.Tensor[float32] { return c.weightHH }
 func (c *rnnCellBase) BiasIH() *gotorch.Tensor[float32]   { return c.biasIH }
 func (c *rnnCellBase) BiasHH() *gotorch.Tensor[float32]   { return c.biasHH }
+
+// projHidden maps the cell's projected hidden h' [*,proj] to the carried
+// state h = h' @ weight_hrᵀ [*,H] (only used when projSize > 0; the gate math
+// reads the carried h, torch applies the projection between steps).
+func (c *rnnCellBase) projHidden(h *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	wt, err := c.projHR.T()
+	if err != nil {
+		return nil, err
+	}
+	return gotorch.MatMul(h, wt)
+}
 
 // projIH computes x @ weight_ihᵀ + bias_ih (linear_ih).
 func (c *rnnCellBase) projIH(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
@@ -211,6 +249,9 @@ func (c *rnnCellBase) rnnStep(x, h *gotorch.Tensor[float32], relu bool) (*gotorc
 
 // lstmStep is one LSTM cell (RNN.cpp:830-845):
 // i,f,o = σ(chunk₀,₁,₃), g = tanh(chunk₂), c' = f⊙c + i⊙g, h' = o⊙tanh(c').
+// With projSize > 0 the returned "output hidden" is the proj-dim h'; the
+// carried state (returned second) is h = h' @ weight_hrᵀ [*,H] with c
+// unchanged [*,H] (torch cell state math with projections).
 func (c *rnnCellBase) lstmStep(x, h, cell *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
 	g, err := c.gates(x, h)
 	if err != nil {
@@ -257,7 +298,27 @@ func (c *rnnCellBase) lstmStep(x, h, cell *gotorch.Tensor[float32]) (*gotorch.Te
 	if err != nil {
 		return nil, nil, err
 	}
-	return hy, cy, nil
+	if c.projSize == 0 {
+		return hy, cy, nil
+	}
+	// With projections the next step reads h = h' @ weight_hrᵀ; the step's
+	// output feature stays the proj-dim h' (torch: output columns carry h',
+	// the recurrent state carries the projection).
+	carried, err := c.projHidden(hy)
+	if err != nil {
+		return nil, nil, err
+	}
+	return carried, cy, nil
+}
+
+// projDim reports the hidden-state feature dim of the cell's outputs
+// (proj_size when projected, hidden_size otherwise; rnn.py:341-352
+// get_expected_hidden_size).
+func (c *rnnCellBase) projDim() int {
+	if c.projSize > 0 {
+		return c.projSize
+	}
+	return c.hiddenSize
 }
 
 // gruStep is one GRU cell (rnn.py:1777-1782, RNN.cpp:858-871):
@@ -529,10 +590,18 @@ type rnnCommon struct {
 
 // newRNNCommon builds numLayers*numDirections cells; parameters register as
 // weight_ih_l{l} / weight_ih_l{l}_reverse / ... (suffix per
-// rnn.py:199-205); inter-layer dropouts attach to layers 0..n-2.
-func newRNNCommon(inputSize, hiddenSize, numLayers, numChunks int, bias bool, batchFirst bool, dropout float64, bidirectional bool, name string) (*rnnCommon, error) {
+// rnn.py:199-205); inter-layer dropouts attach to layers 0..n-2. projSize > 0
+// is the LSTM projection option (rnn.py:151-156: must be < hidden_size);
+// layer l>0 input is numDirections*real_hidden_size (rnn.py:170-174).
+func newRNNCommon(inputSize, hiddenSize, numLayers, numChunks int, bias bool, batchFirst bool, dropout float64, bidirectional bool, projSize int, name string) (*rnnCommon, error) {
 	if numLayers < 1 {
 		return nil, fmt.Errorf("nn: %s: num_layers must be >= 1, got %d", name, numLayers)
+	}
+	if projSize < 0 {
+		return nil, fmt.Errorf("nn: %s: proj_size should be a positive integer or zero to disable projections, got %d", name, projSize)
+	}
+	if projSize >= hiddenSize {
+		return nil, fmt.Errorf("nn: %s: proj_size has to be smaller than hidden_size (proj_size=%d, hidden_size=%d)", name, projSize, hiddenSize)
 	}
 	if dropout < 0 || dropout >= 1 {
 		return nil, fmt.Errorf("nn: %s: dropout %v outside [0,1)", name, dropout)
@@ -540,13 +609,17 @@ func newRNNCommon(inputSize, hiddenSize, numLayers, numChunks int, bias bool, ba
 	c := &rnnCommon{NumLayers: numLayers, BatchFirst: batchFirst,
 		Bidirectional: bidirectional, Dropout: dropout}
 	dir := c.numDirections()
+	realHidden := hiddenSize // proj_size if > 0, rnn.py:173
+	if projSize > 0 {
+		realHidden = projSize
+	}
 	for l := range numLayers {
 		for d := range dir {
 			in := inputSize
 			if l > 0 {
-				in = dir * hiddenSize
+				in = dir * realHidden
 			}
-			base, ierr := newRNNCellBase(in, hiddenSize, numChunks, bias)
+			base, ierr := newRNNCellBaseProj(in, hiddenSize, numChunks, bias, projSize)
 			if ierr != nil {
 				return nil, ierr
 			}
@@ -583,6 +656,11 @@ func newRNNCommon(inputSize, hiddenSize, numLayers, numChunks int, bias bool, ba
 func (c *rnnCommon) inputSize() int  { return c.cells[0].inputSize }
 func (c *rnnCommon) hiddenSize() int { return c.cells[0].hiddenSize }
 
+// projDim reports the hidden-state feature width carried between steps and
+// exposed as hN rows (proj_size when projected, hidden_size otherwise —
+// get_expected_hidden_size, rnn.py:341-352).
+func (c *rnnCommon) projDim() int { return c.cells[0].projDim() }
+
 // cell returns the (layer l, direction d) cell (registration order).
 func (c *rnnCommon) cell(l, d int) *rnnLayerCell {
 	return c.cells[l*c.numDirections()+d]
@@ -596,14 +674,15 @@ func (c *rnnCommon) numDirections() int {
 	return 1
 }
 
-// checkSeqHidden validates h0's [D*numLayers, batch, H] shape
-// (check_hidden_size, rnn.py:351-360 with get_expected_hidden_size:329-346);
-// nil passes (torch defaults to zeros).
+// checkSeqHidden validates h0's [D*numLayers, batch, feat] shape
+// (check_hidden_size, rnn.py:351-360 with get_expected_hidden_size:329-346;
+// feat is proj_size when projected, hidden_size otherwise); nil passes (torch
+// defaults to zeros).
 func (c *rnnCommon) checkSeqHidden(h0 *gotorch.Tensor[float32], batch int, name string) error {
 	if h0 == nil {
 		return nil
 	}
-	want := []int{c.numDirections() * c.NumLayers, batch, c.hiddenSize()}
+	want := []int{c.numDirections() * c.NumLayers, batch, c.projDim()}
 	if !shapeEq(h0.Shape(), want) {
 		return fmt.Errorf("nn: %s: expected hidden %v, got %v", name, want, h0.Shape())
 	}
@@ -619,10 +698,12 @@ type seqStep func(cell *rnnLayerCell, x *gotorch.Tensor[float32], slots []*gotor
 // applied to it first — training only, rnn.py:541-545); each bidirectional
 // layer runs a reversed time pass and concatenates the forward/backward
 // feature blocks ([seq,batch,2H], output note rnn.py:817-820). initial
-// supplies the zero-or-provided initial slots per (layer, direction); hN is
-// the final hidden of every cell stacked [numLayers*numDirections, batch, H']
-// in registration order.
-func runSeq(x *gotorch.Tensor[float32], seq, batch int, c *rnnCommon, step seqStep, initial func(l, d, batch int) ([]*gotorch.Tensor[float32], error), slotsPerDir int) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
+// supplies the zero-or-provided initial slots per (layer, direction); the
+// returned stacks hold each slot index separately in registration order —
+// slots are [h] (RNN/GRU: hN, cN nil) or [h,c] (LSTM: hN, cN), feature width
+// proj or hidden for h, hidden for c (get_expected_hidden_size/cell_size,
+// rnn.py:341-352, :1031-1055).
+func runSeq(x *gotorch.Tensor[float32], seq, batch int, c *rnnCommon, step seqStep, initial func(l, d, batch int) ([]*gotorch.Tensor[float32], error), slotsPerDir int) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
 	in := x
 	var layerOut *gotorch.Tensor[float32]
 	dir := c.numDirections()
@@ -634,19 +715,19 @@ func runSeq(x *gotorch.Tensor[float32], seq, batch int, c *rnnCommon, step seqSt
 		for d := range dir {
 			slots, ierr := initial(l, d, batch)
 			if ierr != nil {
-				return nil, nil, ierr
+				return nil, nil, nil, ierr
 			}
 			finals[l*dir+d] = slots
 		}
 		for t := range seq {
 			xt, ierr := sliceStep(in, t)
 			if ierr != nil {
-				return nil, nil, ierr
+				return nil, nil, nil, ierr
 			}
 			var out *gotorch.Tensor[float32]
 			finals[l*dir], out, err = step(c.cell(l, 0), xt, finals[l*dir])
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			outputs[t] = out
 		}
@@ -655,12 +736,12 @@ func runSeq(x *gotorch.Tensor[float32], seq, batch int, c *rnnCommon, step seqSt
 			for t := seq - 1; t >= 0; t-- {
 				xt, ierr := sliceStep(in, t)
 				if ierr != nil {
-					return nil, nil, ierr
+					return nil, nil, nil, ierr
 				}
 				var out *gotorch.Tensor[float32]
 				finals[l*dir+1], out, err = step(c.cell(l, 1), xt, finals[l*dir+1])
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				bwd[t] = out
 			}
@@ -668,34 +749,48 @@ func runSeq(x *gotorch.Tensor[float32], seq, batch int, c *rnnCommon, step seqSt
 			for t := range seq {
 				p, ierr := gotorch.Cat([]*gotorch.Tensor[float32]{outputs[t], bwd[t]}, -1)
 				if ierr != nil {
-					return nil, nil, ierr
+					return nil, nil, nil, ierr
 				}
 				parts = append(parts, p)
 			}
 			if layerOut, err = gotorch.Stack(parts, 0); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 		} else if layerOut, err = gotorch.Stack(outputs, 0); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if l < c.NumLayers-1 {
 			if dp := c.cell(l, 0).dropout; dp != nil {
 				if layerOut, err = dp.Forward(layerOut); err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 			}
 		}
 		in = layerOut
 	}
-	flat := make([]*gotorch.Tensor[float32], 0, len(c.cells)*slotsPerDir)
-	for _, slots := range finals {
-		flat = append(flat, slots...)
-	}
-	hN, err := gotorch.Stack(flat, 0)
+	// Stack each slot index separately (torch hN/cN rows), keeping the
+	// mixed feature widths of proj-LSTM slots ([h]=proj, [c]=hidden).
+	hN, err := stackSlots(finals, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return layerOut, hN, nil
+	var cN *gotorch.Tensor[float32]
+	if slotsPerDir > 1 {
+		if cN, err = stackSlots(finals, 1); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return layerOut, hN, cN, nil
+}
+
+// stackSlots stacks finals[k][slot] rows across all (layer, direction) cells
+// in registration order ([numLayers*numDirections, batch, feat]).
+func stackSlots(finals [][]*gotorch.Tensor[float32], slot int) (*gotorch.Tensor[float32], error) {
+	rows := make([]*gotorch.Tensor[float32], 0, len(finals))
+	for _, slots := range finals {
+		rows = append(rows, slots[slot])
+	}
+	return gotorch.Stack(rows, 0)
 }
 
 // sliceStep narrows x to [batch,in] at time t and squeezes the seq dim.
@@ -722,15 +817,19 @@ type RNN struct {
 // NewRNN builds the Elman sequence RNN (rnn.py:481 signature order:
 // input_size, hidden_size, num_layers, nonlinearity, bias, batch_first,
 // dropout, bidirectional). nonlinearity "" → tanh; unknown names error
-// (rnn.py:507-513).
-func NewRNN(inputSize, hiddenSize, numLayers int, nonlinearity string, bias, batchFirst bool, dropout float64, bidirectional bool) (*RNN, error) {
+// (rnn.py:507-513). projSize must be 0 — torch rejects it for RNN
+// (rnn.py:637-639).
+func NewRNN(inputSize, hiddenSize, numLayers int, nonlinearity string, bias, batchFirst bool, dropout float64, bidirectional bool, projSize int) (*RNN, error) {
+	if projSize != 0 {
+		return nil, fmt.Errorf("nn: RNN: proj_size argument is only supported for LSTM, not RNN or GRU (rnn.py:637-639)")
+	}
 	if nonlinearity == "" {
 		nonlinearity = "tanh"
 	}
 	if nonlinearity != "tanh" && nonlinearity != "relu" {
 		return nil, fmt.Errorf("nn: RNN: unknown nonlinearity %q (want tanh or relu)", nonlinearity)
 	}
-	c, err := newRNNCommon(inputSize, hiddenSize, numLayers, 1, bias, batchFirst, dropout, bidirectional, "RNN")
+	c, err := newRNNCommon(inputSize, hiddenSize, numLayers, 1, bias, batchFirst, dropout, bidirectional, 0, "RNN")
 	if err != nil {
 		return nil, err
 	}
@@ -769,10 +868,10 @@ func (r *RNN) Forward(x, h0 any) (*gotorch.Tensor[float32], *gotorch.Tensor[floa
 		return []*gotorch.Tensor[float32]{h}, h, nil
 	}
 	zeros := func(l, d, batch int) ([]*gotorch.Tensor[float32], error) {
-		return []*gotorch.Tensor[float32]{rnnZero(r.hiddenSize(), batch)}, nil
+		return []*gotorch.Tensor[float32]{rnnZero(r.projDim(), batch)}, nil
 	}
 	if ht != nil {
-		slices, err := sliceDirRows(ht, r.numDirections(), r.NumLayers, batch, r.hiddenSize())
+		slices, err := sliceDirRows(ht, r.numDirections(), r.NumLayers, batch, r.projDim())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -780,7 +879,7 @@ func (r *RNN) Forward(x, h0 any) (*gotorch.Tensor[float32], *gotorch.Tensor[floa
 			return []*gotorch.Tensor[float32]{slices[l][d]}, nil
 		}
 	}
-	out, hN, err := runSeq(in, seq, batch, &r.rnnCommon, step, zeros, 1)
+	out, hN, _, err := runSeq(in, seq, batch, &r.rnnCommon, step, zeros, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -799,9 +898,11 @@ type LSTM struct {
 }
 
 // NewLSTM builds the sequence LSTM (rnn.py:824 signature order: input_size,
-// hidden_size, num_layers, bias, batch_first, dropout, bidirectional).
-func NewLSTM(inputSize, hiddenSize, numLayers int, bias, batchFirst bool, dropout float64, bidirectional bool) (*LSTM, error) {
-	c, err := newRNNCommon(inputSize, hiddenSize, numLayers, 4, bias, batchFirst, dropout, bidirectional, "LSTM")
+// hidden_size, num_layers, bias, batch_first, dropout, bidirectional,
+// proj_size). projSize > 0 enables projections (rnn.py:151-156: 0 <= projSize
+// < hiddenSize).
+func NewLSTM(inputSize, hiddenSize, numLayers int, bias, batchFirst bool, dropout float64, bidirectional bool, projSize int) (*LSTM, error) {
+	c, err := newRNNCommon(inputSize, hiddenSize, numLayers, 4, bias, batchFirst, dropout, bidirectional, projSize, "LSTM")
 	if err != nil {
 		return nil, err
 	}
@@ -830,10 +931,13 @@ func (l *LSTM) Forward(x, h0, c0 any) (*gotorch.Tensor[float32], *gotorch.Tensor
 	if err := l.checkSeqHidden(ht, batch, "LSTM"); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := l.checkSeqHidden(ct, batch, "LSTM"); err != nil {
-		return nil, nil, nil, err
+	// c0 keeps the hidden_size cell width (get_expected_cell_size, rnn.py
+	// LSTM:1031-1055), even when h0 is projected to proj_size (:341-352).
+	if ct != nil && !shapeEq(ct.Shape(), []int{l.numDirections() * l.NumLayers, batch, l.hiddenSize()}) {
+		return nil, nil, nil, fmt.Errorf("nn: LSTM: expected cell %v, got %v",
+			[]int{l.numDirections() * l.NumLayers, batch, l.hiddenSize()}, ct.Shape())
 	}
-	hs0 := l.hiddenSize()
+	hs0 := l.projDim()
 	step := func(cell *rnnLayerCell, xt *gotorch.Tensor[float32], slots []*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
 		h, cy, err := cell.lstmStep(xt, slots[0], slots[1])
 		if err != nil {
@@ -841,11 +945,11 @@ func (l *LSTM) Forward(x, h0, c0 any) (*gotorch.Tensor[float32], *gotorch.Tensor
 		}
 		return []*gotorch.Tensor[float32]{h, cy}, h, nil
 	}
-	zeros := func(l, d, batch int) ([]*gotorch.Tensor[float32], error) {
-		return []*gotorch.Tensor[float32]{rnnZero(hs0, batch), rnnZero(hs0, batch)}, nil
+	zeros := func(li, d, batch int) ([]*gotorch.Tensor[float32], error) {
+		return []*gotorch.Tensor[float32]{rnnZero(hs0, batch), rnnZero(l.hiddenSize(), batch)}, nil
 	}
 	if ht != nil {
-		hs, err := sliceDirRows(ht, l.numDirections(), l.NumLayers, batch, l.hiddenSize())
+		hs, err := sliceDirRows(ht, l.numDirections(), l.NumLayers, batch, l.projDim())
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -853,17 +957,11 @@ func (l *LSTM) Forward(x, h0, c0 any) (*gotorch.Tensor[float32], *gotorch.Tensor
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		zeros = func(l int, d, batch int) ([]*gotorch.Tensor[float32], error) {
-			return []*gotorch.Tensor[float32]{hs[l][d], cs[l][d]}, nil
+		zeros = func(li int, d, batch int) ([]*gotorch.Tensor[float32], error) {
+			return []*gotorch.Tensor[float32]{hs[li][d], cs[li][d]}, nil
 		}
 	}
-	out, packed, err := runSeq(in, seq, batch, &l.rnnCommon, step, zeros, 2)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	// runSeq stacks every slot flat: (h₀,c₀,h₁,c₁,…). Split into the torch
-	// hN (h rows) and cN (c rows), each [numLayers*numDirections, batch, H].
-	hN, cN, err := splitHC(packed, l.numDirections(), l.NumLayers, batch, l.hiddenSize())
+	out, hN, cN, err := runSeq(in, seq, batch, &l.rnnCommon, step, zeros, 2)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -882,8 +980,12 @@ type GRU struct {
 
 // NewGRU builds the sequence GRU (rnn.py:1199 signature order: input_size,
 // hidden_size, num_layers, bias, batch_first, dropout, bidirectional).
-func NewGRU(inputSize, hiddenSize, numLayers int, bias, batchFirst bool, dropout float64, bidirectional bool) (*GRU, error) {
-	c, err := newRNNCommon(inputSize, hiddenSize, numLayers, 3, bias, batchFirst, dropout, bidirectional, "GRU")
+// projSize must be 0 — torch rejects it for GRU (rnn.py:1352-1354).
+func NewGRU(inputSize, hiddenSize, numLayers int, bias, batchFirst bool, dropout float64, bidirectional bool, projSize int) (*GRU, error) {
+	if projSize != 0 {
+		return nil, fmt.Errorf("nn: GRU: proj_size argument is only supported for LSTM, not RNN or GRU (rnn.py:1352-1354)")
+	}
+	c, err := newRNNCommon(inputSize, hiddenSize, numLayers, 3, bias, batchFirst, dropout, bidirectional, 0, "GRU")
 	if err != nil {
 		return nil, err
 	}
@@ -917,10 +1019,10 @@ func (g *GRU) Forward(x, h0 any) (*gotorch.Tensor[float32], *gotorch.Tensor[floa
 		return []*gotorch.Tensor[float32]{h}, h, nil
 	}
 	zeros := func(l, d, batch int) ([]*gotorch.Tensor[float32], error) {
-		return []*gotorch.Tensor[float32]{rnnZero(g.hiddenSize(), batch)}, nil
+		return []*gotorch.Tensor[float32]{rnnZero(g.projDim(), batch)}, nil
 	}
 	if ht != nil {
-		slices, err := sliceDirRows(ht, g.numDirections(), g.NumLayers, batch, g.hiddenSize())
+		slices, err := sliceDirRows(ht, g.numDirections(), g.NumLayers, batch, g.projDim())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -928,7 +1030,7 @@ func (g *GRU) Forward(x, h0 any) (*gotorch.Tensor[float32], *gotorch.Tensor[floa
 			return []*gotorch.Tensor[float32]{slices[l][d]}, nil
 		}
 	}
-	out, hN, err := runSeq(in, seq, batch, &g.rnnCommon, step, zeros, 1)
+	out, hN, _, err := runSeq(in, seq, batch, &g.rnnCommon, step, zeros, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -980,36 +1082,6 @@ func sliceDirRows(h0 *gotorch.Tensor[float32], dir, numLayers, batch, h int) ([]
 	return rows, nil
 }
 
-// splitHC splits the flat (h,c) slot stack into hN and cN, each
-// [numLayers*numDirections, batch, H] with hN row k = slot k's h and cN row
-// k = slot k's c.
-func splitHC(packed *gotorch.Tensor[float32], dir, numLayers, batch, h int) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
-	n := numLayers * dir
-	hs := make([]*gotorch.Tensor[float32], 0, n)
-	cs := make([]*gotorch.Tensor[float32], 0, n)
-	for k := range n {
-		hr, err := packed.Narrow(0, k*2, 1)
-		if err != nil {
-			return nil, nil, err
-		}
-		cr, err := packed.Narrow(0, k*2+1, 1)
-		if err != nil {
-			return nil, nil, err
-		}
-		hs = append(hs, hr)
-		cs = append(cs, cr)
-	}
-	hN, err := gotorch.Cat(hs, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	cN, err := gotorch.Cat(cs, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	return hN, cN, nil
-}
-
 // seqIO validates sequence input shapes: 3-D [seq,batch,in] with
 // batch_first=false or [batch,seq,in] with batch_first=true
 // (rnn.py:703-722, 728-731); returns the internal [seq,batch,in] view.
@@ -1043,13 +1115,12 @@ func seqIO(inputSize, hiddenSize int, batchFirst bool, x *gotorch.Tensor[float32
 // padding never contributes — the whole point of the packed path), the layer
 // chain and dropout match runSeq, and hN rows follow the SORTED order during
 // the run then permute back to the original order with unsortedIndices
-// (rnn.py:687-689, :806). Bidirectional is rejected here: torch runs a
-// reverse pass over the same pack; this port supports packed unidirectional
-// only.
+// (rnn.py:687-689, :806). Bidirectional runs torch's two reverse-ordered
+// packed passes (forward_packed branch of RNN.cpp:860-872 / the reverse
+// direction of _VF's packed kernels): both directions consume the same pack,
+// the reverse cell walks the steps in reverse time order, and the per-step
+// outputs concat along features (forward block first) before re-packing.
 func packedForward(ps *PackedSequence, c *rnnCommon, kind string, hx, cx *gotorch.Tensor[float32], relu bool) (*PackedSequence, *gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
-	if c.Bidirectional {
-		return nil, nil, nil, fmt.Errorf("nn: %s: PackedSequence input is not supported with bidirectional=true in this port (torch runs a reverse packed pass; single-direction only here)", kind)
-	}
 	h := hx
 	if h != nil {
 		// permute_hidden, rnn.py:687-689: hx rows follow sorted_indices.
@@ -1098,10 +1169,17 @@ func indexRows(t *gotorch.Tensor[float32], idx []int64) (*gotorch.Tensor[float32
 // runSeqPacked executes the layer chain over the pack: every step narrows
 // the active [bs_t, in] slice (lengths shrink by BatchSizes, rnn.py:688
 // max_batch_size = batch_sizes[0] with rows dropped below bs_t per step).
-// Returns (outputData [ΣT,F], hN [1,batch,H], cN or nil) in SORTED row
-// order; packedForward restores the original order.
+// The forward direction walks steps 0..T-1; the bidirectional reverse cell
+// (torch's packed reverse pass, RNN.cpp packed kernels) walks T-1..0 over the
+// same pack — a sorted row's last reverse step is t=0, so the reverse final
+// state is the full-batch state after the t=0 step, and the per-step reverse
+// outputs concat onto the forward outputs along features (forward block
+// first) in the same time-major layout. Returns (outputData [ΣT,F],
+// hN [D*numLayers,batch,hFeat], cN or nil) in SORTED row order;
+// packedForward restores the original order.
 func runSeqPacked(ps *PackedSequence, c *rnnCommon, kind string, h0, c0 *gotorch.Tensor[float32], relu bool) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], *gotorch.Tensor[float32], error) {
 	in := ps.Data
+	dir := c.numDirections()
 	// Batch size is bs[0]; rows listed in unsortedIndices beyond it (length
 	// 0 rows) never appear in a step but must exist in hN with their h0/c0.
 	batch := int(ps.BatchSizes[0])
@@ -1110,122 +1188,155 @@ func runSeqPacked(ps *PackedSequence, c *rnnCommon, kind string, h0, c0 *gotorch
 			batch = int(v) + 1
 		}
 	}
-	// Normalize provided states [1,batch,H] to the running [batch,H] form.
-	if h0 != nil && len(h0.Shape()) == 3 {
-		q, qerr := h0.Squeeze(0)
-		if qerr != nil {
-			return nil, nil, nil, qerr
-		}
-		h0 = q
+	if h0 != nil && len(h0.Shape()) == 3 && h0.Shape()[0] != dir*c.NumLayers {
+		return nil, nil, nil, fmt.Errorf("nn: %s: expected hidden [%d,batch,%d] for packed input, got %v", kind, dir*c.NumLayers, batch, h0.Shape())
 	}
-	if c0 != nil && len(c0.Shape()) == 3 {
-		q, qerr := c0.Squeeze(0)
-		if qerr != nil {
-			return nil, nil, nil, qerr
-		}
-		c0 = q
+	if c0 != nil && len(c0.Shape()) == 3 && c0.Shape()[0] != dir*c.NumLayers {
+		return nil, nil, nil, fmt.Errorf("nn: %s: expected cell [%d,batch,%d] for packed input, got %v", kind, dir*c.NumLayers, batch, c0.Shape())
 	}
-	var lastOut *gotorch.Tensor[float32]
+	// hRow/cRow slice the initial states to the (layer, direction) row as
+	// [batch, feat] 2-D views (nil stays nil — zeros are seeded per step).
+	hRow := func(l, d int) (*gotorch.Tensor[float32], error) {
+		if h0 == nil {
+			return nil, nil
+		}
+		r, err := h0.Narrow(0, l*dir+d, 1)
+		if err != nil {
+			return nil, err
+		}
+		return r.Squeeze(0)
+	}
+	cRow := func(l, d int) (*gotorch.Tensor[float32], error) {
+		if c0 == nil {
+			return nil, nil
+		}
+		r, err := c0.Narrow(0, l*dir+d, 1)
+		if err != nil {
+			return nil, err
+		}
+		return r.Squeeze(0)
+	}
 	// per (layer, direction) final hidden rows, in registration order.
 	finals := make([]*gotorch.Tensor[float32], len(c.cells))
 	finalC := make([]*gotorch.Tensor[float32], len(c.cells))
+	var lastOut *gotorch.Tensor[float32]
 	var err error
 	for l := range c.NumLayers {
-		var outputs []*gotorch.Tensor[float32]
-		off := int64(0)
-		h := h0
-		cc := c0
-		if l > 0 {
-			// Layer l>0 reads the previous layer's packed output (rnn.py
-			// pseudo-loop); its initial hidden is zero (torch defaults hx to
-			// zeros per layer when only the input is packed).
-			h, cc = nil, nil
-		}
-		for ti := range ps.BatchSizes {
-			bs := int(ps.BatchSizes[ti])
-			// in is [ΣT,F]: rows [off, off+bs) are this step's active batch.
-			xt, xerr := in.Narrow(0, int(off), bs)
-			if xerr != nil {
-				return nil, nil, nil, xerr
+		// outputs[ti] holds step ti's active-batch output slice (the reverse
+		// direction writes into its own slice, then pairs concat on features).
+		outputs := make([]*gotorch.Tensor[float32], len(ps.BatchSizes))
+		var revOutputs []*gotorch.Tensor[float32]
+		for d := range dir {
+			if d == 1 {
+				revOutputs = outputs
+				outputs = make([]*gotorch.Tensor[float32], len(ps.BatchSizes))
 			}
-			off += ps.BatchSizes[ti]
-			// State is full-batch [batch,H]; only the active prefix [0,bs)
-			// advances this step, the inactive suffix carries over — a row's
-			// final state is its value at the last step where it was active
-			// (torch packed semantics, RNN.cpp step loop over batch_sizes).
-			prefix := sliceState(h, bs, c.hiddenSize())
-			cp := sliceState(cc, bs, c.hiddenSize())
-			hh := prefix
-			ch := cp
-			if hh == nil {
-				if hh, err = rnnZeroErr(bs, c.hiddenSize()); err != nil {
-					return nil, nil, nil, err
+			h, herr := hRow(l, d)
+			if herr != nil {
+				return nil, nil, nil, herr
+			}
+			cc, cerr := cRow(l, d)
+			if cerr != nil {
+				return nil, nil, nil, cerr
+			}
+			cell := c.cell(l, d)
+			// advanceState writes the step's [bs,feat] prefix back onto the
+			// full-batch [batch,feat] state (inactive rows keep their last
+			// active value — zero before the row's first active step, or the
+			// h0/c0 row when one was provided; torch packed semantics, RNN.cpp
+			// step loop over batch_sizes).
+			advanceState := func(full, prefix *gotorch.Tensor[float32], feat int) (*gotorch.Tensor[float32], error) {
+				if prefix.Shape()[0] == batch {
+					return prefix, nil
 				}
-				if kind == "LSTM" {
-					if ch, err = rnnZeroErr(bs, c.hiddenSize()); err != nil {
-						return nil, nil, nil, err
+				suffix, serr := full.Narrow(0, prefix.Shape()[0], batch-prefix.Shape()[0])
+				if serr != nil {
+					return nil, serr
+				}
+				return gotorch.Cat([]*gotorch.Tensor[float32]{prefix, suffix}, 0)
+			}
+			// The forward direction walks ti = 0..T-1; the reverse direction
+			// walks ti = T-1..0 (torch packed reverse pass).
+			run := func(ti int) error {
+				bs := int(ps.BatchSizes[ti])
+				off := 0
+				for s := range ti {
+					off += int(ps.BatchSizes[s])
+				}
+				xt, xerr := in.Narrow(0, off, bs)
+				if xerr != nil {
+					return xerr
+				}
+				// Full-batch state, zero-seeded when no h0/c0 row applies.
+				if h == nil {
+					if h, err = rnnZeroErr(batch, cell.projDim()); err != nil {
+						return err
 					}
 				}
-			}
-			cell := c.cell(l, 0)
-			var out, cy *gotorch.Tensor[float32]
-			var serr error
-			switch kind {
-			case "RNN":
-				var srr error
-				hh, srr = cell.rnnStep(xt, hh, relu)
-				if srr != nil {
-					return nil, nil, nil, srr
+				if kind == "LSTM" && cc == nil {
+					if cc, err = rnnZeroErr(batch, cell.hiddenSize); err != nil {
+						return err
+					}
 				}
-				out = hh
-			case "GRU":
-				hh, serr = cell.gruStep(xt, hh)
-				out = hh
-			case "LSTM":
-				hh, cy, serr = cell.lstmStep(xt, hh, ch)
-				out = hh
-			}
-			if serr != nil {
-				return nil, nil, nil, serr
-			}
-			// Splice the advanced prefix back onto the carried suffix so the
-			// inactive rows keep their last active state (zero state before
-			// the row's first active step — the torch h0 default).
-			if h != nil && hh.Shape()[0] < batch {
-				suffix, serr := h.Narrow(0, hh.Shape()[0], batch-hh.Shape()[0])
-				if serr != nil {
-					return nil, nil, nil, serr
+				hh := sliceState(h, bs)
+				var ch *gotorch.Tensor[float32]
+				if kind == "LSTM" {
+					ch = sliceState(cc, bs)
 				}
-				if h, err = gotorch.Cat([]*gotorch.Tensor[float32]{hh, suffix}, 0); err != nil {
-					return nil, nil, nil, err
+				var out, cy *gotorch.Tensor[float32]
+				switch kind {
+				case "RNN":
+					hh, err = cell.rnnStep(xt, hh, relu)
+					out = hh
+				case "GRU":
+					hh, err = cell.gruStep(xt, hh)
+					out = hh
+				case "LSTM":
+					hh, cy, err = cell.lstmStep(xt, hh, ch)
+					out = hh
+				}
+				if err != nil {
+					return err
+				}
+				if h, err = advanceState(h, hh, cell.projDim()); err != nil {
+					return err
+				}
+				if cy != nil {
+					if cc, err = advanceState(cc, cy, cell.hiddenSize); err != nil {
+						return err
+					}
+				}
+				outputs[ti] = out
+				return nil
+			}
+			if d == 0 {
+				for ti := range ps.BatchSizes {
+					if terr := run(ti); terr != nil {
+						return nil, nil, nil, terr
+					}
 				}
 			} else {
-				h = hh
-			}
-			if cy != nil {
-				// cy carries the c-prefix [bs,H]; splice onto the c suffix
-				// (cc stays nil until the row's first active step seeds it).
-				if cc == nil {
-					cc = cy
-				} else if cy.Shape()[0] < batch {
-					csuf, serr := cc.Narrow(0, cy.Shape()[0], batch-cy.Shape()[0])
-					if serr != nil {
-						return nil, nil, nil, serr
+				for ti := len(ps.BatchSizes) - 1; ti >= 0; ti-- {
+					if terr := run(ti); terr != nil {
+						return nil, nil, nil, terr
 					}
-					if cc, err = gotorch.Cat([]*gotorch.Tensor[float32]{cy, csuf}, 0); err != nil {
-						return nil, nil, nil, err
-					}
-				} else {
-					cc = cy
 				}
 			}
-			outputs = append(outputs, out)
+			finals[l*dir+d] = h
+			if kind == "LSTM" {
+				finalC[l*dir+d] = cc
+			}
 		}
-		// h is already the full-batch final state (advanced prefix + carried
-		// suffix); record it for the hN stack.
-		finals[l] = h
-		if kind == "LSTM" {
-			finalC[l] = cc
+		if revOutputs != nil {
+			// Bidirectional: concat [fwd, bwd] along features per step
+			// (rnn.py:817-820 note / the packed kernels' output layout).
+			for ti := range ps.BatchSizes {
+				p, cerr := gotorch.Cat([]*gotorch.Tensor[float32]{revOutputs[ti], outputs[ti]}, -1)
+				if cerr != nil {
+					return nil, nil, nil, cerr
+				}
+				outputs[ti] = p
+			}
 		}
 		if l < c.NumLayers-1 {
 			if dp := c.cell(l, 0).dropout; dp != nil {
@@ -1239,37 +1350,26 @@ func runSeqPacked(ps *PackedSequence, c *rnnCommon, kind string, h0, c0 *gotorch
 		lastOut = catRows(outputs)
 		in = lastOut
 	}
-	hN, err := gotorch.Stack([]*gotorch.Tensor[float32]{finals[0]}, 0)
+	hN, err := gotorch.Stack(finals, 0)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	var cn *gotorch.Tensor[float32]
 	if kind == "LSTM" {
-		if cn, err = gotorch.Stack([]*gotorch.Tensor[float32]{finalC[0]}, 0); err != nil {
+		if cn, err = gotorch.Stack(finalC, 0); err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	return lastOut, hN, cn, nil
 }
 
-// sliceState cuts the running state to this step's active [bs,H] prefix.
-// s is either nil, [bs,H] (previous step's output) or [1,batch,H] (h0).
-func sliceState(s *gotorch.Tensor[float32], bs, hidden int) *gotorch.Tensor[float32] {
+// sliceState cuts the full-batch [batch,feat] state to this step's active
+// [bs,feat] prefix (bs <= batch, batch_sizes are non-increasing).
+func sliceState(s *gotorch.Tensor[float32], bs int) *gotorch.Tensor[float32] {
 	if s == nil {
 		return nil
 	}
-	sh := s.Shape()
-	if len(sh) == 3 {
-		// h0 [1,batch,H] → prefix rows [bs,H].
-		if sh[1] == bs {
-			q, _ := s.Squeeze(0)
-			return q
-		}
-		p, _ := s.Narrow(1, 0, bs)
-		q, _ := p.Squeeze(0)
-		return q
-	}
-	if sh[0] == bs {
+	if s.Shape()[0] == bs {
 		return s
 	}
 	p, _ := s.Narrow(0, 0, bs)
