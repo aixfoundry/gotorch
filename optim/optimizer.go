@@ -6,7 +6,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-// Optimizer is the uniform surface over the ten group-based optimizers
+// Optimizer is the uniform surface over the eleven group-based optimizers
 // (optimizer.py Optimizer: step/zero_grad/state_dict/load_state_dict, plus a
 // Groups accessor for schedulers and introspection). LBFGS deliberately does
 // not implement it: its Step requires a closure (lbfgs.py:348-355 — closure
@@ -57,6 +57,8 @@ type ParamGroup struct {
 	Centered      bool       // RMSprop centered variant
 	MomentumDecay float64    // NAdam momentum-dampening decay
 	DecoupledWD   bool       // NAdam / RAdam decoupled weight decay
+	Etas          [2]float64 // Rprop (etaminus, etaplus)
+	StepSizes     [2]float64 // Rprop (step_size_min, step_size_max)
 
 	set fieldSet
 }
@@ -82,6 +84,8 @@ const (
 	setCentered
 	setMomentumDecay
 	setDecoupledWD
+	setEtas
+	setStepSizes
 )
 
 // GroupOption overrides one hyperparameter of a ParamGroup.
@@ -173,6 +177,16 @@ func WithDecoupledWD(v bool) GroupOption {
 	return func(g *ParamGroup) { g.DecoupledWD, g.set = v, g.set|setDecoupledWD }
 }
 
+// WithEtas sets the Rprop (etaminus, etaplus) pair.
+func WithEtas(etaminus, etaplus float64) GroupOption {
+	return func(g *ParamGroup) { g.Etas, g.set = [2]float64{etaminus, etaplus}, g.set|setEtas }
+}
+
+// WithStepSizes sets the Rprop (step_size_min, step_size_max) pair.
+func WithStepSizes(min, max float64) GroupOption {
+	return func(g *ParamGroup) { g.StepSizes, g.set = [2]float64{min, max}, g.set|setStepSizes }
+}
+
 // Defaults builds an optimizer-defaults bag (a ParamGroup without params).
 func Defaults(opts ...GroupOption) ParamGroup {
 	var g ParamGroup
@@ -245,6 +259,12 @@ func (g ParamGroup) overlay(o ParamGroup) ParamGroup {
 	if o.set&setDecoupledWD != 0 {
 		g.DecoupledWD = o.DecoupledWD
 	}
+	if o.set&setEtas != 0 {
+		g.Etas = o.Etas
+	}
+	if o.set&setStepSizes != 0 {
+		g.StepSizes = o.StepSizes
+	}
 	return g
 }
 
@@ -298,7 +318,7 @@ func checkRate(what string, v float64) {
 	}
 }
 
-// Interface conformance for the ten group-based optimizers. LBFGS is
+// Interface conformance for the eleven group-based optimizers. LBFGS is
 // intentionally absent — see the Optimizer doc comment.
 var (
 	_ Optimizer = (*SGD)(nil)
@@ -311,4 +331,5 @@ var (
 	_ Optimizer = (*ASGD)(nil)
 	_ Optimizer = (*NAdam)(nil)
 	_ Optimizer = (*RAdam)(nil)
+	_ Optimizer = (*Rprop)(nil)
 )

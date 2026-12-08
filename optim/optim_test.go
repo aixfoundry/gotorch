@@ -158,50 +158,62 @@ func TestLinearRegressionConverges(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			nn.SetSeed(42)
-			lin, err := nn.NewLinear(1, 1, true)
-			if err != nil {
-				t.Fatalf("NewLinear: %v", err)
-			}
-			x, err := gotorch.New([]float32{0, 1, 2, 3}, 4, 1)
-			if err != nil {
-				t.Fatalf("New x: %v", err)
-			}
-			tgt, err := gotorch.New([]float32{0, 3, 6, 9}, 4, 1)
-			if err != nil {
-				t.Fatalf("New target: %v", err)
-			}
-			opt := tc.newOpt([]*gotorch.Tensor[float32]{lin.Weight(), lin.Bias()})
-
-			prev := math.Inf(1)
-			for step := range 300 {
-				opt.ZeroGrad()
-				out, err := lin.Forward(x)
-				if err != nil {
-					t.Fatalf("step %d Forward: %v", step, err)
-				}
-				loss, err := nn.MSELoss(out, tgt, nn.ReduceMean)
-				if err != nil {
-					t.Fatalf("step %d MSELoss: %v", step, err)
-				}
-				if err := loss.Backward(nil); err != nil {
-					t.Fatalf("step %d Backward: %v", step, err)
-				}
-				opt.Step(nil)
-				lv, err := loss.Item()
-				if err != nil {
-					t.Fatalf("step %d Item: %v", step, err)
-				}
-				// Allow a small rebound (Adam overshoots before converging),
-				// not a real loss increase.
-				if float64(lv) > prev*1.01+1e-3 {
-					t.Fatalf("step %d: loss rose from %v to %v", step, prev, lv)
-				}
-				prev = float64(lv)
-			}
-			if w := float64(lin.Weight().Data()[0]); math.Abs(w-3) >= 0.05 {
-				t.Errorf("weight = %v, want 3 ±0.05", w)
-			}
+			runLinearConvergence(t, tc.name, tc.newOpt, 1.01)
 		})
+	}
+}
+
+// runLinearConvergence is the shared y = 3x harness: 300 steps of
+// nn.Linear(1,1) + MSELoss driven by the optimizer produced by newOpt, then a
+// weight check near 3 (loss must not rise beyond a small rebound; reboundTol
+// scales that allowance — Rprop's oscillation needs a looser one).
+func runLinearConvergence(t *testing.T, name string, newOpt func(params []*gotorch.Tensor[float32]) interface {
+	Step(func() float64) float64
+	ZeroGrad()
+}, reboundTol float64) {
+	t.Helper()
+	nn.SetSeed(42)
+	lin, err := nn.NewLinear(1, 1, true)
+	if err != nil {
+		t.Fatalf("NewLinear: %v", err)
+	}
+	x, err := gotorch.New([]float32{0, 1, 2, 3}, 4, 1)
+	if err != nil {
+		t.Fatalf("New x: %v", err)
+	}
+	tgt, err := gotorch.New([]float32{0, 3, 6, 9}, 4, 1)
+	if err != nil {
+		t.Fatalf("New target: %v", err)
+	}
+	opt := newOpt([]*gotorch.Tensor[float32]{lin.Weight(), lin.Bias()})
+
+	prev := math.Inf(1)
+	for step := range 300 {
+		opt.ZeroGrad()
+		out, err := lin.Forward(x)
+		if err != nil {
+			t.Fatalf("step %d Forward: %v", step, err)
+		}
+		loss, err := nn.MSELoss(out, tgt, nn.ReduceMean)
+		if err != nil {
+			t.Fatalf("step %d MSELoss: %v", step, err)
+		}
+		if err := loss.Backward(nil); err != nil {
+			t.Fatalf("step %d Backward: %v", step, err)
+		}
+		opt.Step(nil)
+		lv, err := loss.Item()
+		if err != nil {
+			t.Fatalf("step %d Item: %v", step, err)
+		}
+		// Allow a small rebound (Adam overshoots before converging),
+		// not a real loss increase.
+		if float64(lv) > prev*reboundTol+1e-3 {
+			t.Fatalf("step %d: loss rose from %v to %v", step, prev, lv)
+		}
+		prev = float64(lv)
+	}
+	if w := float64(lin.Weight().Data()[0]); math.Abs(w-3) >= 0.05 {
+		t.Errorf("weight = %v, want 3 ±0.05", w)
 	}
 }
