@@ -341,3 +341,91 @@ func equalShapes(a, b []int) bool {
 	}
 	return true
 }
+
+// TestMaskedFamilyAutogradPins: masked 家族 autograd 完整性钉值（torch
+// 2.12.1 实测值，w41/w43 审计复核）。五算子（MaskedSelect/MaskedFill/
+// MaskedScatter/IndexFill/Where）record 链已各由 FD/hand 钉值覆盖
+// （TestFDMaskedSelect、TestFDWhereMaskedFill、TestFDMaskedFillBcastExtra、
+// TestMaskedScatter、TestIndexFill）；这里补 torch 同输入的交叉对照：
+// 同一 x/m 下各算子 backward 数值与 torch 一致。
+func TestMaskedFamilyAutogradPins(t *testing.T) {
+	// torch: x=[[1,2,3],[4,5,6]] requires_grad; m=[[T,F,T],[F,T,F]]
+	// masked_select seed ones → grad [1,0,1,0,1,0]（torch seed=ones 时）。
+	x := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	m, _ := New([]bool{true, false, true, false, true, false}, 2, 3)
+	y, err := x.MaskedSelect(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := y.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(x.Grad().Data(), []float64{1, 0, 1, 0, 1, 0}, 0) {
+		t.Fatalf("masked_select grad %v (torch 2.12.1)", x.Grad().Data())
+	}
+	// masked_scatter out=[[10,2,20],[4,30,6]]; w=[[1,2,1],[1,1,1]] 加权和
+	// backward → t grad [0,2,0,1,0,1]（torch：填充位 0、其余恒等）。
+	x2 := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	src, _ := New([]float64{10, 20, 30}, 3)
+	y2, err := x2.MaskedScatter(m, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(y2.Data(), []float64{10, 2, 20, 4, 30, 6}, 0) {
+		t.Fatalf("masked_scatter out %v (torch 2.12.1)", y2.Data())
+	}
+	w2, _ := New([]float64{1, 2, 1, 1, 1, 1}, 2, 3)
+	wy2, err := y2.Mul(w2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed2, _ := Ones[float64](2, 3)
+	if err := wy2.Backward(seed2); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(x2.Grad().Data(), []float64{0, 2, 0, 1, 0, 1}, 0) {
+		t.Fatalf("masked_scatter grad %v (torch 2.12.1)", x2.Grad().Data())
+	}
+	// index_fill(dim=1,[0,2],7)：torch 2.12.1 backward = 填充位 0；
+	// w=[[1,2,1],[1,1,1]] 加权和 backward → [0,2,0,0,1,0]。
+	x5 := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	idx, _ := New([]int64{0, 2}, 2)
+	y5, err := x5.IndexFill(1, idx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wy5, err := y5.Mul(w2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wy5.Backward(seed2); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(x5.Grad().Data(), []float64{0, 2, 0, 0, 1, 0}, 0) {
+		t.Fatalf("index_fill grad %v (torch 2.12.1)", x5.Grad().Data())
+	}
+	// masked_fill(0.5) + (y²).sum：torch grad = 2y·mask false = [0,4,0,8,0,12]。
+	x3 := fdLeafT([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	y3, err := x3.MaskedFill(m, 0.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sq3, err := y3.Mul(y3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tot3, err := sq3.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tot3.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(x3.Grad().Data(), []float64{0, 4, 0, 8, 0, 12}, 0) {
+		t.Fatalf("masked_fill grad %v (torch 2.12.1)", x3.Grad().Data())
+	}
+}

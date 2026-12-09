@@ -16,11 +16,11 @@ import (
 // weight_ih [chunks*H, in], gate order i,f,g,o for LSTM (RNN.cpp:834-838) and
 // r,z,n for GRU.
 //
-// Scope: num_layers=1, bidirectional=false, no dropout (constructor keeps the
-// fields but rejects non-default values; upgrade path: loop extra layers
-// feeding output→input, run a reversed pass for bidirectional, and apply
-// Dropout between layers). Sequence modules iterate time steps over the cell
-// (one graph per step — long sequences make deep graphs, which is fine).
+// Scope: num_layers=1, no dropout (constructor keeps the fields but rejects
+// non-default values; upgrade path: loop extra layers feeding output→input
+// and apply Dropout between layers). Sequence modules iterate time steps over
+// the cell (one graph per step — long sequences make deep graphs, which is
+// fine).
 
 // rnnStdv is the torch init bound 1/sqrt(hidden_size)
 // (rnn.py reset_parameters:1538 and 308-311).
