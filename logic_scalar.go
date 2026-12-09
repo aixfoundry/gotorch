@@ -502,3 +502,83 @@ func zeroGradTo[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 	}
 	return sumToShape(zero, sizes)
 }
+
+// ---------------------------------------------------------------------------
+// W64 位移标量族补缺（aten::bitwise_left_shift.Scalar_Tensor 标量底数形态 +
+// bitwise_*_ in-place 形态；.Tensor / .Scalar / .Scalar_Tensor 与两个 `_`
+// 变体收口）。
+// ---------------------------------------------------------------------------
+
+// BitwiseLeftShiftST raises a scalar base by each element of b
+// (aten::bitwise_left_shift.Scalar_Tensor)。标量包 0-dim 广播张量复用
+// BitwiseLeftShift 的完整内核与 backward（t<<b 的梯度规则照旧）.
+func BitwiseLeftShiftST[T DType](b *Tensor[T], s int64) (*Tensor[T], error) {
+	if err := checkIntT[T](); err != nil {
+		return nil, err
+	}
+	return BitwiseLeftShift(scalarTensor(any(s).(T)), b)
+}
+
+// BitwiseLeftShiftST is the method form of BitwiseLeftShiftST (exponent
+// receiver).
+func (b *Tensor[T]) BitwiseLeftShiftST(s int64) (*Tensor[T], error) {
+	return BitwiseLeftShiftST(b, s)
+}
+
+// BitwiseRightShiftST shifts a scalar base right by each element of b
+// (aten::bitwise_right_shift.Scalar_Tensor)。
+func BitwiseRightShiftST[T DType](b *Tensor[T], s int64) (*Tensor[T], error) {
+	if err := checkIntT[T](); err != nil {
+		return nil, err
+	}
+	return BitwiseRightShift(scalarTensor(any(s).(T)), b)
+}
+
+// BitwiseRightShiftST is the method form of BitwiseRightShiftST.
+func (b *Tensor[T]) BitwiseRightShiftST(s int64) (*Tensor[T], error) {
+	return BitwiseRightShiftST(b, s)
+}
+
+// BitwiseLeftShiftSInplace shifts left by a scalar count in place
+// (aten::bitwise_left_shift_.Tensor_Scalar)。
+func BitwiseLeftShiftSInplace[T DType](a *Tensor[T], s int64) (*Tensor[T], error) {
+	return inplaceWrite("bitwise_left_shift_", a, func() (*Tensor[T], error) { return a.BitwiseLeftShiftS(s) })
+}
+
+// BitwiseLeftShiftSInplace is the method form of BitwiseLeftShiftSInplace.
+func (a *Tensor[T]) BitwiseLeftShiftSInplace(s int64) (*Tensor[T], error) {
+	return BitwiseLeftShiftSInplace(a, s)
+}
+
+// BitwiseLeftShiftTInplace shifts left elementwise in place
+// (aten::bitwise_left_shift_.Tensor)。
+func BitwiseLeftShiftTInplace[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("bitwise_left_shift_", a, func() (*Tensor[T], error) { return a.BitwiseLeftShift(b) })
+}
+
+// BitwiseLeftShiftTInplace is the method form of BitwiseLeftShiftTInplace.
+func (a *Tensor[T]) BitwiseLeftShiftTInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return BitwiseLeftShiftTInplace(a, b)
+}
+
+// BitwiseRightShiftSInplace shifts right by a scalar count in place
+// (aten::bitwise_right_shift_.Tensor_Scalar)。
+func BitwiseRightShiftSInplace[T DType](a *Tensor[T], s int64) (*Tensor[T], error) {
+	return inplaceWrite("bitwise_right_shift_", a, func() (*Tensor[T], error) { return a.BitwiseRightShiftS(s) })
+}
+
+// BitwiseRightShiftSInplace is the method form of BitwiseRightShiftSInplace.
+func (a *Tensor[T]) BitwiseRightShiftSInplace(s int64) (*Tensor[T], error) {
+	return BitwiseRightShiftSInplace(a, s)
+}
+
+// BitwiseRightShiftTInplace shifts right elementwise in place
+// (aten::bitwise_right_shift_.Tensor)。
+func BitwiseRightShiftTInplace[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("bitwise_right_shift_", a, func() (*Tensor[T], error) { return a.BitwiseRightShift(b) })
+}
+
+// BitwiseRightShiftTInplace is the method form of BitwiseRightShiftTInplace.
+func (a *Tensor[T]) BitwiseRightShiftTInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return BitwiseRightShiftTInplace(a, b)
+}

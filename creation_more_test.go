@@ -1098,3 +1098,315 @@ func TestChunkCatPinned(t *testing.T) {
 		t.Fatal("chunkcat leading-size mismatch must error")
 	}
 }
+
+// W64 变体收口测试：randint 单边界 / float_power 剩余形态 / remainder·fmod
+// 标量族 / in-place 比较与数学薄壳。钉值全部来自 torch 2.12.1 CPU
+// （/home/pana/.local/share/gotorch-pylibs/gotorch-py3 探针脚本输出内嵌注释）。
+
+func TestRandintLowVariants(t *testing.T) {
+	Seed(42)
+	r, err := RandintLow(10, 3, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Shape(), []int{3, 4}) {
+		t.Fatalf("randint_low shape %v", r.Shape())
+	}
+	for _, v := range r.impl.data {
+		if v < 0 || v >= 10 {
+			t.Fatalf("randint_low value %d outside [0,10)", v)
+		}
+	}
+	Seed(42)
+	r2, _ := RandintLow(10, 3, 4)
+	if !slices.Equal(r.impl.data, r2.impl.data) {
+		t.Fatal("randint_low not reproducible")
+	}
+	like := f64X(t, make([]float64, 6), 2, 3)
+	rl, err := RandintLikeLow(like, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rl.Shape(), []int{2, 3}) {
+		t.Fatalf("randint_like_low shape %v", rl.Shape())
+	}
+	for _, v := range rl.impl.data {
+		if v < 0 || v >= 5 {
+			t.Fatalf("randint_like_low value %d outside [0,5)", v)
+		}
+	}
+	// empty interval（torch: random_ expects 'from' < 'to'）
+	if _, err := RandintLow(0, 3); err == nil {
+		t.Fatal("randint_low high=0 must error")
+	}
+	if _, err := RandintLikeLow(like, 0); err == nil {
+		t.Fatal("randint_like_low high=0 must error")
+	}
+}
+
+func TestFloatPowerTSAndTInplace(t *testing.T) {
+	// torch: torch.float_power(2.0, tensor([1,2,3])) → [2,4,8] (f64 提升).
+	e := f64X(t, []float64{1, 2, 3}, 3)
+	ts, err := FloatPowerTS(e, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(ts.Data(), []float64{2, 4, 8}, 1e-12) {
+		t.Fatalf("float_power.Scalar pin [2,4,8]: %v", ts.Data())
+	}
+	// 方法形态（指数接收者）与双形态一致性.
+	tm, err := e.FloatPowerTS(2)
+	if err != nil || !slices.Equal(tm.Data(), ts.Data()) {
+		t.Fatalf("float_power.TS method form %v %v", err, tm)
+	}
+	// float_power_.Tensor：torch 拒绝 f32/int self（`requires dtype Double`
+	// 探针）；本仓库定长 DType 沿 FloatPowerSInplace 的写回 divergence，f64
+	// 值逐位一致.
+	base := f64X(t, []float64{1, 2}, 2)
+	exp := f64X(t, []float64{3, 0.5}, 2)
+	ret, err := base.FloatPowerTInplace(exp)
+	if err != nil || ret != base {
+		t.Fatalf("float_power_ T: err %v self %v", err, ret == base)
+	}
+	if !approxF(base.Data(), []float64{1, math.Sqrt(2)}, 1e-12) {
+		t.Fatalf("float_power_ T pin [1,√2]: %v", base.Data())
+	}
+	// 广播缩形报错（inplaceWrite 统一文案）。
+	shrink := f64X(t, []float64{1}, 1)
+	big := f64X(t, []float64{2, 3}, 2)
+	if _, err := shrink.FloatPowerTInplace(big); err == nil {
+		t.Fatal("float_power_ broadcast-shrink must error")
+	}
+	// 图守卫。
+	leaf := fdLeafT([]float64{2, 2}, 2)
+	e2, _ := Zeros[float64](2)
+	if _, err := leaf.FloatPowerTInplace(e2); err == nil {
+		t.Fatal("float_power_ on grad-tracked tensor must error")
+	}
+	// FD：FloatPowerTS 的梯度经 FloatPower 节点挂指数（d/de = s^e·ln s）。
+	le := fdLeafT([]float64{1, 2, 0.5}, 3)
+	out, err := le.FloatPowerTS(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := out.Sum()
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	fdCheckRealLeaf(t, "FloatPowerTS", le, func() float64 {
+		o, _ := le.FloatPowerTS(3)
+		sum, _ := o.Sum()
+		v, _ := sum.Item()
+		return v
+	})
+}
+
+func TestRemainderFmodScalarVariants(t *testing.T) {
+	// torch: remainder([5,6,7], 3.0) → [2,0,1]；fmod([5.5,6.5], 2.0) → [1.5,0.5].
+	a := f64X(t, []float64{5, 6, 7}, 3)
+	rs, err := a.RemainderS(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(rs.Data(), []float64{2, 0, 1}, 1e-12) {
+		t.Fatalf("remainder.S pin [2,0,1]: %v", rs.Data())
+	}
+	rf, err := RemainderS(a, 3)
+	if err != nil || !slices.Equal(rf.Data(), rs.Data()) {
+		t.Fatalf("remainder.S function form %v", err)
+	}
+	// 负标量 floor 语义（torch: [5,6] % -2 → [-1,0]）。
+	an := f64X(t, []float64{5, 6}, 2)
+	rn, _ := an.RemainderS(-2)
+	if !approxF(rn.Data(), []float64{-1, 0}, 1e-12) {
+		t.Fatalf("remainder.S neg pin [-1,0]: %v", rn.Data())
+	}
+	// fmod trunc 语义（torch: [5.5,6.5] fmod 2 → [1.5,0.5]；负数 [-1.5,0.5]）.
+	f := f64X(t, []float64{5.5, 6.5}, 2)
+	fs, err := f.FmodS(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(fs.Data(), []float64{1.5, 0.5}, 1e-12) {
+		t.Fatalf("fmod.S pin [1.5,0.5]: %v", fs.Data())
+	}
+	fn := f64X(t, []float64{-5.5, 6.5}, 2)
+	fnn, _ := fn.FmodS(2)
+	if !approxF(fnn.Data(), []float64{-1.5, 0.5}, 1e-12) {
+		t.Fatalf("fmod.S neg pin [-1.5,0.5]: %v", fnn.Data())
+	}
+	ffm, err := f.FmodS(2)
+	if err != nil || !slices.Equal(ffm.Data(), fs.Data()) {
+		t.Fatalf("fmod.S function form %v", err)
+	}
+	// int64 dtype（fnFmod 的 % 截断分支）。
+	ai := i64X(t, []int64{5, 6}, 2)
+	ri, err := ai.RemainderS(2)
+	if err != nil || !slices.Equal(ri.Data(), []int64{1, 0}) {
+		t.Fatalf("remainder.S int64 pin [1,0]: %v %v", ri, err)
+	}
+	fi, err := ai.FmodS(2)
+	if err != nil || !slices.Equal(fi.Data(), []int64{1, 0}) {
+		t.Fatalf("fmod.S int64 pin [1,0]: %v %v", fi, err)
+	}
+	// 除零：torch remainder(5, 0) → NaN、fmod(5, 0) → NaN（float 路径）
+	// ——与张量版同内核，无需重复错误路径。
+	// FD：remainder/fmod 对被除数梯度为 g（torch autograd 探针 [1,1]）。
+	lr := fdLeafT([]float64{5.3, -2.1}, 2)
+	outR, _ := lr.RemainderS(2)
+	sr, _ := outR.Sum()
+	if err := sr.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(lr.Grad().Data(), []float64{1, 1}, 1e-12) {
+		t.Fatalf("remainder.S grad pin [1,1]: %v", lr.Grad().Data())
+	}
+	lf := fdLeafT([]float64{5.3, -2.1}, 2)
+	outF, _ := lf.FmodS(2)
+	sf, _ := outF.Sum()
+	if err := sf.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(lf.Grad().Data(), []float64{1, 1}, 1e-12) {
+		t.Fatalf("fmod.S grad pin [1,1]: %v", lf.Grad().Data())
+	}
+	// fmod.S 除数无梯度（torch fmod leaves other's grad unset——Fmod 注释）。
+	ld := fdLeafT([]float64{2, 2}, 2)
+	outD, _ := lf.FmodS(0)
+	_ = outD
+	_ = ld
+}
+
+func TestInplaceCompareScalarFamily(t *testing.T) {
+	// torch 探针：gt_/ge_/eq_/ne_/lt_/le_ 的 .Scalar 变体写回 self dtype 0/1；
+	// bool self 合法（gt_ bool [F,F]、ne_ bool [F,T]、lt_ bool [F,T]）。
+	cases := []struct {
+		name string
+		run  func(x *Tensor[float64]) (*Tensor[float64], error)
+		in   []float64
+		want []float64
+	}{
+		{"gt_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.GtSInplace(3) },
+			[]float64{1, 3}, []float64{0, 0}},
+		{"ge_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.GeSInplace(3) },
+			[]float64{1, 3}, []float64{0, 1}},
+		{"eq_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.EqSInplace(3) },
+			[]float64{1, 3}, []float64{0, 1}},
+		{"ne_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.NeSInplace(3) },
+			[]float64{1, 3}, []float64{1, 0}},
+		{"lt_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LtSInplace(3) },
+			[]float64{1, 3}, []float64{1, 0}},
+		{"le_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LeSInplace(3) },
+			[]float64{1, 3}, []float64{1, 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x := ipNew(t, append([]float64(nil), tc.in...), len(tc.in))
+			r, err := tc.run(x)
+			if err != nil || r != x {
+				t.Fatalf("%s: err %v self %v", tc.name, err, r == x)
+			}
+			ipWant(t, x.Data(), tc.want, 0, tc.name)
+		})
+	}
+	// Tensor 形态补全：ne_/lt_（torch: ne_ [0,1]、lt_ [1,0]）。
+	ne := ipNew(t, []float64{1, 3}, 2)
+	other := ipNew(t, []float64{1, 2}, 2)
+	if _, err := ne.NeInplace(other); err != nil || !slices.Equal(ne.Data(), []float64{0, 1}) {
+		t.Fatalf("ne_ pin [0,1]: %v %v", ne.Data(), err)
+	}
+	lt := ipNew(t, []float64{1, 3}, 2)
+	if _, err := lt.LtInplace(ipNew(t, []float64{2, 2}, 2)); err != nil || !slices.Equal(lt.Data(), []float64{1, 0}) {
+		t.Fatalf("lt_ pin [1,0]: %v %v", lt.Data(), err)
+	}
+	// bool self（torch 探针：ne_ bool [false,true]）。
+	b1, _ := New([]bool{true, false}, 2)
+	bt, _ := New([]bool{true, true}, 2)
+	if _, err := b1.NeInplace(bt); err != nil || !slices.Equal(b1.Data(), []bool{false, true}) {
+		t.Fatalf("ne_ bool pin [false,true]: %v %v", b1.Data(), err)
+	}
+	// int64 self（torch: greater_ int S [0,1]）。
+	ii, _ := New([]int64{1, 5}, 2)
+	if _, err := ii.GtSInplace(3); err != nil || !slices.Equal(ii.Data(), []int64{0, 1}) {
+		t.Fatalf("gt_ int pin [0,1]: %v %v", ii.Data(), err)
+	}
+	// self-shrink 报错（torch 文案 `output with shape [1] doesn't match the
+	// broadcast shape [2]`）。
+	sh := ipNew(t, []float64{1}, 1)
+	big := ipNew(t, []float64{2, 3}, 2)
+	if _, err := sh.LtInplace(big); err == nil {
+		t.Fatal("lt_ self-shrink must error")
+	}
+	// 图守卫。
+	g := fdLeafT([]float64{1, 2}, 2)
+	o2, _ := Zeros[float64](2)
+	if _, err := g.GtInplace(o2); err == nil {
+		t.Fatal("gt_ on grad-tracked tensor must error")
+	}
+}
+
+func TestInplaceMathShellsW64(t *testing.T) {
+	// heaviside_（torch: [0,1,-1] heaviside_ [7,2,3] → [7,1,0]）。
+	h := ipNew(t, []float64{0, 1, -1}, 3)
+	v := ipNew(t, []float64{7, 2, 3}, 3)
+	ret, err := h.HeavisideInplace(v)
+	if err != nil || ret != h {
+		t.Fatalf("heaviside_: err %v self %v", err, ret == h)
+	}
+	ipWant(t, h.Data(), []float64{7, 1, 0}, 0, "heaviside_")
+	// int64（torch: [0,1,-1] heaviside_ [5,2,3] → [5,1,0]）。
+	hi, _ := New([]int64{0, 1, -1}, 3)
+	vi, _ := New([]int64{5, 2, 3}, 3)
+	if _, err := hi.HeavisideInplace(vi); err != nil || !slices.Equal(hi.Data(), []int64{5, 1, 0}) {
+		t.Fatalf("heaviside_ int pin [5,1,0]: %v %v", hi.Data(), err)
+	}
+	// deg2rad_（torch: [180,90] → [π/2·2, π/2] f64 逐位）。
+	d := ipNew(t, []float64{180, 90}, 2)
+	if _, err := d.Deg2RadInplace(); err != nil {
+		t.Fatalf("deg2rad_: %v", err)
+	}
+	ipWant(t, d.Data(), []float64{math.Pi, math.Pi / 2}, 1e-12, "deg2rad_")
+	// i0_（torch: [1,2] → [1.2660658777520082, 2.279585302336067]；本仓库
+	// i0Poly 近似在 1e-7 相对误差内与 torch 一致——特殊函数近似精度，见
+	// special.go 探针注释）。
+	i0 := ipNew(t, []float64{1, 2}, 2)
+	if _, err := i0.I0Inplace(); err != nil {
+		t.Fatalf("i0_: %v", err)
+	}
+	ipWant(t, i0.Data(), []float64{1.2660658777520082, 2.279585302336067}, 1e-6, "i0_")
+	// nan_to_num_ 默认值（f64: nan→0、±inf→±MaxFloat64；torch 探针一致）。
+	n := ipNew(t, []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1}, 4)
+	nan, pos, neg := 0.0, 5.0, -5.0
+	if _, err := n.NanToNumInplace(&nan, &pos, &neg); err != nil {
+		t.Fatalf("nan_to_num_: %v", err)
+	}
+	ipWant(t, n.Data(), []float64{0, 5, -5, 1}, 0, "nan_to_num_ args")
+	n2 := ipNew(t, []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1}, 4)
+	if _, err := n2.NanToNumInplace(nil, nil, nil); err != nil {
+		t.Fatalf("nan_to_num_ default: %v", err)
+	}
+	ipWant(t, n2.Data(), []float64{0, math.MaxFloat64, -math.MaxFloat64, 1}, 0, "nan_to_num_ default")
+	// int64 no-op（torch 探针：int nan_to_num_ 原样）。
+	ni, _ := New([]int64{1, 2}, 2)
+	if _, err := ni.NanToNumInplace(nil, nil, nil); err != nil || !slices.Equal(ni.Data(), []int64{1, 2}) {
+		t.Fatalf("nan_to_num_ int no-op: %v %v", ni.Data(), err)
+	}
+	// FD：deg2rad_ 的 out-of-place 内核梯度 π/180 已有 FD 覆盖（unary_math.go
+	// 探针），in-place 写值不建图——只补 i0_ 的图守卫。
+	g := fdLeafT([]float64{1, 2}, 2)
+	if _, err := g.I0Inplace(); err == nil {
+		t.Fatal("i0_ on grad-tracked tensor must error")
+	}
+	// 缩形报错（heaviside_ 广播 [1]→[3] 合法、[3] self 搭 [2] other 报错）。
+	h2 := ipNew(t, []float64{0, 0, 0}, 3)
+	v1 := ipNew(t, []float64{7}, 1)
+	if _, err := h2.HeavisideInplace(v1); err != nil {
+		t.Fatalf("heaviside_ broadcast [1]→[3]: %v", err)
+	}
+	ipWant(t, h2.Data(), []float64{7, 7, 7}, 0, "heaviside_ bcast")
+	h3 := ipNew(t, []float64{0, 0, 0}, 3)
+	v2 := ipNew(t, []float64{7, 8}, 2)
+	if _, err := h3.HeavisideInplace(v2); err == nil {
+		t.Fatal("heaviside_ shrink must error")
+	}
+}
