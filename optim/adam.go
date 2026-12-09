@@ -9,58 +9,57 @@ import (
 // adamState is the per-param Adam state (adam.py state: step, exp_avg,
 // exp_avg_sq, plus max_exp_avg_sq under AMSGrad). Step is an int because the
 // tensor step counter only exists for device compatibility.
-type adamState struct {
+type adamState[T gotorch.Float] struct {
 	Step        int
-	ExpAvg      *gotorch.Tensor[float32]
-	ExpAvgSq    *gotorch.Tensor[float32]
-	MaxExpAvgSq *gotorch.Tensor[float32] // AMSGrad only, nil otherwise
+	ExpAvg      *gotorch.Tensor[T]
+	ExpAvgSq    *gotorch.Tensor[T]
+	MaxExpAvgSq *gotorch.Tensor[T] // AMSGrad only, nil otherwise
 }
 
 // Adam is Adam (adam.py). AdamW reuses it with decoupled weight decay.
-type Adam struct {
-	groups []ParamGroup
-	State  map[*gotorch.Tensor[float32]]adamState
+type Adam[T gotorch.Float] struct {
+	groups []ParamGroup[T]
+	State  map[*gotorch.Tensor[T]]adamState[T]
 	// decoupled selects AdamW's weight decay (adam.py:418-429).
 	decoupled bool
 }
 
 // AdamW is AdamW: decoupled weight decay that does not enter the moments
 // (adamw.py:20-49 constructs Adam with decoupled_weight_decay=True).
-type AdamW struct{ *Adam }
+type AdamW[T gotorch.Float] struct{ *Adam[T] }
 
 // NewAdam wraps params into one group with Adam defaults (adam.py:55-68).
 // It panics on invalid hyperparameters, mirroring PyTorch's ValueError.
-func NewAdam(params []*gotorch.Tensor[float32], opts ...GroupOption) *Adam {
-	return NewAdamGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+func NewAdam[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adam[T] {
+	return NewAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdamGroups builds Adam over several groups with distinct hyperparameters.
-func NewAdamGroups(defaults ParamGroup, groups []ParamGroup) *Adam {
-	return newAdam(defaults, groups, false)
+func NewAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adam[T] {
+	return newAdam[T](defaults, groups, false)
 }
 
 // NewAdamW wraps params into one group with AdamW defaults (weight_decay 1e-2,
 // adamw.py:27).
-func NewAdamW(params []*gotorch.Tensor[float32], opts ...GroupOption) *AdamW {
-	return NewAdamWGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+func NewAdamW[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *AdamW[T] {
+	return NewAdamWGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdamWGroups builds AdamW over several groups with distinct
 // hyperparameters.
-func NewAdamWGroups(defaults ParamGroup, groups []ParamGroup) *AdamW {
-	return &AdamW{newAdam(defaults, groups, true)}
+func NewAdamWGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *AdamW[T] {
+	return &AdamW[T]{newAdam[T](defaults, groups, true)}
 }
 
-func newAdam(defaults ParamGroup, groups []ParamGroup, decoupled bool) *Adam {
+func newAdam[T gotorch.Float](defaults Hyper, groups []ParamGroup[T], decoupled bool) *Adam[T] {
 	base := adamDefaults()
 	if decoupled {
 		base.WeightDecay = 1e-2 // AdamW default (adamw.py:27)
 	}
 	base = base.overlay(defaults)
-	o := &Adam{State: map[*gotorch.Tensor[float32]]adamState{}, decoupled: decoupled}
+	o := &Adam[T]{State: map[*gotorch.Tensor[T]]adamState[T]{}, decoupled: decoupled}
 	for _, g := range groups {
-		rg := base.overlay(g)
-		rg.Params = g.Params
+		rg := ParamGroup[T]{Hyper: base.overlay(g.Hyper), Params: g.Params}
 		checkRate("learning rate", rg.LR)
 		checkRate("epsilon value", rg.Eps)
 		checkRate("weight_decay value", rg.WeightDecay)
@@ -74,34 +73,34 @@ func newAdam(defaults ParamGroup, groups []ParamGroup, decoupled bool) *Adam {
 }
 
 // adamDefaults returns the adam.py constructor defaults (adam.py:57-61).
-func adamDefaults() ParamGroup {
-	return ParamGroup{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
+func adamDefaults() Hyper {
+	return Hyper{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
 }
 
 // Groups exposes the live groups (Optimizer interface).
-func (o *Adam) Groups() []ParamGroup { return o.groups }
+func (o *Adam[T]) Groups() []ParamGroup[T] { return o.groups }
 
 // Step performs one update per param and returns the closure's loss, or 0 when
 // closure is nil (adam.py:216-228).
-func (o *Adam) Step(closure func() float64) float64 {
+func (o *Adam[T]) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
 	for _, g := range o.groups {
 		for _, p := range g.Params {
-			o.stepParam(p, g)
+			o.stepParam(p, g.Hyper)
 		}
 	}
 	return loss
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adam) ZeroGrad() { zeroGrad(o.groups) }
+func (o *Adam[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adam update to p. Params without a grad
 // are skipped (p.grad is None filters them out, adam.py:151-152).
-func (o *Adam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
+func (o *Adam[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
@@ -111,14 +110,14 @@ func (o *Adam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	st := o.State[p]
 	st.Step++ // step_t += 1 (adam.py:415)
 	if st.ExpAvg == nil {
-		st.ExpAvg, st.ExpAvgSq = zerosLike(p), zerosLike(p)
+		st.ExpAvg, st.ExpAvgSq = zerosLike[T](p), zerosLike[T](p)
 		if g.Amsgrad {
-			st.MaxExpAvgSq = zerosLike(p)
+			st.MaxExpAvgSq = zerosLike[T](p)
 		}
 	}
 	o.State[p] = st
 
-	gr := make([]float32, n)
+	gr := make([]T, n)
 	copy(gr, grad.Data())
 	if g.Maximize {
 		for i := range gr { // grad = -grad (adam.py:398)
@@ -128,20 +127,20 @@ func (o *Adam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	if g.WeightDecay != 0 {
 		if o.decoupled {
 			// p -= lr*wd*p before the moment update (adam.py:419-420).
-			f := float32(1 - g.LR*g.WeightDecay)
+			f := T(1 - g.LR*g.WeightDecay)
 			for i := range param {
 				param[i] *= f
 			}
 		} else {
 			// Coupled L2: g += wd*p (adam.py:427-429).
-			wd := float32(g.WeightDecay)
+			wd := T(g.WeightDecay)
 			for i := range gr {
 				gr[i] += wd * param[i]
 			}
 		}
 	}
 
-	b1, b2 := float32(g.Betas[0]), float32(g.Betas[1])
+	b1, b2 := T(g.Betas[0]), T(g.Betas[1])
 	mom, sq := st.ExpAvg.Data(), st.ExpAvgSq.Data()
 	for i := range gr {
 		// exp_avg = b1*exp_avg + (1-b1)*g (adam.py:457);
@@ -153,11 +152,11 @@ func (o *Adam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	// Bias correction from the int step (adam.py:529-536).
 	bc1 := 1 - math.Pow(float64(b1), float64(st.Step))
 	bc2 := 1 - math.Pow(float64(b2), float64(st.Step))
-	stepSize := float32(g.LR / bc1)
-	invSqrtBC2 := float32(1 / math.Sqrt(bc2))
-	eps := float32(g.Eps)
+	stepSize := T(g.LR / bc1)
+	invSqrtBC2 := T(1 / math.Sqrt(bc2))
+	eps := T(g.Eps)
 
-	var maxSq []float32
+	var maxSq []T
 	if g.Amsgrad {
 		// max_exp_avg_sq = max(max_exp_avg_sq, exp_avg_sq) (adam.py:540).
 		maxSq = st.MaxExpAvgSq.Data()
@@ -175,7 +174,7 @@ func (o *Adam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 		}
 		// denom = sqrt(v)/sqrt(bc2) + eps (adam.py:543-545);
 		// p -= stepSize*m/denom (adam.py:547).
-		denom := float32(math.Sqrt(float64(v)))*invSqrtBC2 + eps
+		denom := T(math.Sqrt(float64(v)))*invSqrtBC2 + eps
 		param[i] -= stepSize * mom[i] / denom
 	}
 }

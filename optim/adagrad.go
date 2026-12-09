@@ -8,33 +8,32 @@ import (
 
 // adagradState is the per-param Adagrad state (adagrad.py:83-99: step, sum).
 // The sum starts at initial_accumulator_value, not 0.
-type adagradState struct {
+type adagradState[T gotorch.Float] struct {
 	Step int
-	Sum  *gotorch.Tensor[float32]
+	Sum  *gotorch.Tensor[T]
 }
 
 // Adagrad is adaptive subgradient descent, transcribed from
 // torch/optim/adagrad.py (_single_tensor_adagrad, adagrad.py:364-430).
-type Adagrad struct {
-	groups []ParamGroup
-	State  map[*gotorch.Tensor[float32]]adagradState
+type Adagrad[T gotorch.Float] struct {
+	groups []ParamGroup[T]
+	State  map[*gotorch.Tensor[T]]adagradState[T]
 }
 
 // NewAdagrad wraps params into one group, overriding the adagrad.py defaults
 // (adagrad.py:33-37) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdagrad(params []*gotorch.Tensor[float32], opts ...GroupOption) *Adagrad {
-	return NewAdagradGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+func NewAdagrad[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adagrad[T] {
+	return NewAdagradGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdagradGroups builds Adagrad over several groups with distinct
 // hyperparameters.
-func NewAdagradGroups(defaults ParamGroup, groups []ParamGroup) *Adagrad {
+func NewAdagradGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adagrad[T] {
 	base := adagradDefaults().overlay(defaults)
-	o := &Adagrad{State: map[*gotorch.Tensor[float32]]adagradState{}}
+	o := &Adagrad[T]{State: map[*gotorch.Tensor[T]]adagradState[T]{}}
 	for _, g := range groups {
-		rg := base.overlay(g)
-		rg.Params = g.Params
+		rg := ParamGroup[T]{Hyper: base.overlay(g.Hyper), Params: g.Params}
 		checkRate("learning rate", rg.LR)                             // adagrad.py:46-47
 		checkRate("lr_decay value", rg.LRDecay)                       // adagrad.py:48-49
 		checkRate("weight_decay value", rg.WeightDecay)               // adagrad.py:50-51
@@ -47,34 +46,34 @@ func NewAdagradGroups(defaults ParamGroup, groups []ParamGroup) *Adagrad {
 }
 
 // adagradDefaults returns the adagrad.py constructor defaults (adagrad.py:33-37).
-func adagradDefaults() ParamGroup {
-	return ParamGroup{LR: 1e-2, Eps: 1e-10}
+func adagradDefaults() Hyper {
+	return Hyper{LR: 1e-2, Eps: 1e-10}
 }
 
 // Groups exposes the live groups (Optimizer interface).
-func (o *Adagrad) Groups() []ParamGroup { return o.groups }
+func (o *Adagrad[T]) Groups() []ParamGroup[T] { return o.groups }
 
 // Step performs one update per param and returns the closure's loss
 // (adagrad.py:197-202).
-func (o *Adagrad) Step(closure func() float64) float64 {
+func (o *Adagrad[T]) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
 	for _, g := range o.groups {
 		for _, p := range g.Params {
-			o.stepParam(p, g)
+			o.stepParam(p, g.Hyper)
 		}
 	}
 	return loss
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adagrad) ZeroGrad() { zeroGrad(o.groups) }
+func (o *Adagrad[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adagrad update to p. Params without a
 // grad are skipped (adagrad.py:146).
-func (o *Adagrad) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
+func (o *Adagrad[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
@@ -85,7 +84,7 @@ func (o *Adagrad) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	if st.Sum == nil {
 		// state["sum"] = full_like(p, initial_accumulator_value)
 		// (adagrad.py:92-99, 173-183).
-		sum, err := gotorch.Full[float32](float32(g.InitialAccum), p.Shape()...)
+		sum, err := gotorch.Full[T](T(g.InitialAccum), p.Shape()...)
 		if err != nil {
 			panic("optim: " + err.Error())
 		}
@@ -94,7 +93,7 @@ func (o *Adagrad) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	st.Step++ // step_t += 1 (adagrad.py:391)
 	o.State[p] = st
 
-	gr := make([]float32, n)
+	gr := make([]T, n)
 	copy(gr, grad.Data())
 	if g.Maximize {
 		for i := range gr { // grad = -grad (adagrad.py:393)
@@ -102,19 +101,19 @@ func (o *Adagrad) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 		}
 	}
 	if g.WeightDecay != 0 {
-		wd := float32(g.WeightDecay) // grad += wd*param (adagrad.py:400)
+		wd := T(g.WeightDecay) // grad += wd*param (adagrad.py:400)
 		for i := range gr {
 			gr[i] += wd * param[i]
 		}
 	}
 	// clr = lr / (1 + (step-1)*lr_decay) (adagrad.py:402).
-	clr := float32(g.LR / (1 + float64(st.Step-1)*g.LRDecay))
+	clr := T(g.LR / (1 + float64(st.Step-1)*g.LRDecay))
 
 	sum := st.Sum.Data()
 	for i := range param {
 		// state_sum += g² (adagrad.py:422); std = sqrt(state_sum)+eps
 		// (adagrad.py:426); p -= clr*g/std (adagrad.py:427).
 		sum[i] += gr[i] * gr[i]
-		param[i] -= clr * gr[i] / (float32(math.Sqrt(float64(sum[i]))) + float32(g.Eps))
+		param[i] -= clr * gr[i] / (T(math.Sqrt(float64(sum[i]))) + T(g.Eps))
 	}
 }

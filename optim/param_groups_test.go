@@ -15,7 +15,7 @@ func TestParamGroupsRoundTrip(t *testing.T) {
 	p0 := newParam(t, []float32{1, 2})
 	p1 := newParam(t, []float32{3})
 	p2 := newParam(t, []float32{4, 5, 6})
-	src := NewSGDGroups(Defaults(WithWeightDecay(1e-4)), []ParamGroup{
+	src := NewSGDGroups(Defaults(WithWeightDecay(1e-4)), []ParamGroup[float32]{
 		Group([]*gotorch.Tensor[float32]{p0}, WithLR(0.1), WithMomentum(0.9)),
 		Group([]*gotorch.Tensor[float32]{p1, p2}, WithLR(0.02), WithMomentum(0.8), WithDampening(0.1)),
 	})
@@ -39,7 +39,7 @@ func TestParamGroupsRoundTrip(t *testing.T) {
 	// the resumed arm rolls q0 forward to p0's current values first.
 	q0, q1, q2 := newParam(t, []float32{1, 2}), newParam(t, []float32{3}), newParam(t, []float32{4, 5, 6})
 	copy(q0.Data(), p0.Data())
-	dst := NewSGDGroups(Defaults(), []ParamGroup{
+	dst := NewSGDGroups(Defaults(), []ParamGroup[float32]{
 		Group([]*gotorch.Tensor[float32]{q0}),
 		Group([]*gotorch.Tensor[float32]{q1, q2}),
 	})
@@ -75,7 +75,7 @@ func TestParamGroupsRoundTrip(t *testing.T) {
 func TestParamGroupsAdamRoundTrip(t *testing.T) {
 	p0 := newParam(t, []float32{1})
 	p1 := newParam(t, []float32{2})
-	src := NewAdamGroups(Defaults(), []ParamGroup{
+	src := NewAdamGroups(Defaults(), []ParamGroup[float32]{
 		Group([]*gotorch.Tensor[float32]{p0}, WithLR(0.07), WithBetas(0.8, 0.9), WithEps(1e-6)),
 		Group([]*gotorch.Tensor[float32]{p1}, WithLR(0.03), WithAmsgrad(true), WithWeightDecay(0.5)),
 	})
@@ -90,7 +90,7 @@ func TestParamGroupsAdamRoundTrip(t *testing.T) {
 	}
 	loaded, _ := gotorch.LoadTensors(&buf)
 
-	dst := NewAdamGroups(Defaults(), []ParamGroup{
+	dst := NewAdamGroups(Defaults(), []ParamGroup[float32]{
 		Group([]*gotorch.Tensor[float32]{newParam(t, []float32{1})}),
 		Group([]*gotorch.Tensor[float32]{newParam(t, []float32{2})}),
 	})
@@ -153,7 +153,7 @@ func TestParamGroupsMismatchErrors(t *testing.T) {
 	o := NewSGD([]*gotorch.Tensor[float32]{p0, p1}, WithLR(0.1))
 	groups := o.ParamGroupsDict()
 
-	two := NewSGDGroups(Defaults(), []ParamGroup{
+	two := NewSGDGroups(Defaults(), []ParamGroup[float32]{
 		Group([]*gotorch.Tensor[float32]{p0}),
 		Group([]*gotorch.Tensor[float32]{p1}),
 	})

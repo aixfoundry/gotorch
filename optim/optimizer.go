@@ -6,6 +6,12 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
+// Float constrains the float dtypes optimizers operate on. It re-exports the
+// root package constraint so `Optimizer[T gotorch.Float]` reads without an
+// extra import cycle concern; gotorch.Float and optim.Float are identical
+// constraint sets.
+type Float = gotorch.Float
+
 // Optimizer is the uniform surface over the eleven group-based optimizers
 // (optimizer.py Optimizer: step/zero_grad/state_dict/load_state_dict, plus a
 // Groups accessor for schedulers and introspection). LBFGS deliberately does
@@ -14,14 +20,14 @@ import (
 // interface's "closure may be nil, loss 0" convention (sgd.py:116-119,
 // adam.py:216-228) does not hold for it. Drive LBFGS through its concrete
 // type.
-type Optimizer interface {
+type Optimizer[T gotorch.Float] interface {
 	// Step performs one update and returns the closure's loss, or 0 when
 	// closure is nil.
 	Step(closure func() float64) float64
 	// ZeroGrad resets every optimized param's grad to nil.
 	ZeroGrad()
 	// Groups exposes the live parameter groups (schedulers write LR here).
-	Groups() []ParamGroup
+	Groups() []ParamGroup[T]
 	// StateDict serializes the optimizer state (tensor entries only).
 	StateDict() StateDict
 	// LoadStateDict replaces state from sd, strictly validating names,
@@ -29,16 +35,20 @@ type Optimizer interface {
 	LoadStateDict(StateDict) error
 }
 
-// ParamGroup is one optimizer parameter group (optimizer.py add_param_group).
-// Hyperparameters the caller leaves unset inherit the optimizer defaults, as in
-// Python's dict.setdefault (optimizer.py:1242-1248). The set mask records which
-// fields were assigned explicitly, so a zero value means "inherit", not "zero"
-// (a group asking for weight_decay 0 must be able to override a nonzero default).
-// Build groups with Group/Defaults or the With* options: struct-literal field
-// writes bypass the mask and are therefore treated as inherited.
-type ParamGroup struct {
-	Params []*gotorch.Tensor[float32]
-
+// Hyper holds one parameter group's hyperparameters (optimizer.py
+// add_param_group). It is dtype-independent: learning rates, betas and flags
+// are float64/bool regardless of the parameter dtype, which keeps the With*
+// option constructors non-generic (float32 call sites pass options unchanged
+// and let New* infer T from the params).
+//
+// Hyperparameters the caller leaves unset inherit the optimizer defaults, as
+// in Python's dict.setdefault (optimizer.py:1242-1248). The set mask records
+// which fields were assigned explicitly, so a zero value means "inherit", not
+// "zero" (a group asking for weight_decay 0 must be able to override a
+// nonzero default). Build hyperparameter bags with Defaults/Group or the
+// With* options: struct-literal field writes bypass the mask and are
+// therefore treated as inherited.
+type Hyper struct {
 	LR            float64    // learning rate
 	Momentum      float64    // SGD momentum factor
 	WeightDecay   float64    // coupled L2 penalty, or decoupled decay in AdamW
@@ -61,6 +71,13 @@ type ParamGroup struct {
 	StepSizes     [2]float64 // Rprop (step_size_min, step_size_max)
 
 	set fieldSet
+}
+
+// ParamGroup is one optimizer parameter group: the dtype-parameterized
+// parameter list plus the shared hyperparameters.
+type ParamGroup[T gotorch.Float] struct {
+	Params []*gotorch.Tensor[T]
+	Hyper  // embedded; g.LR etc. work unchanged
 }
 
 type fieldSet uint32
@@ -88,189 +105,189 @@ const (
 	setStepSizes
 )
 
-// GroupOption overrides one hyperparameter of a ParamGroup.
-type GroupOption func(*ParamGroup)
+// GroupOption overrides one hyperparameter (Hyper, dtype-independent).
+type GroupOption func(*Hyper)
 
 // WithLR sets the learning rate.
-func WithLR(v float64) GroupOption { return func(g *ParamGroup) { g.LR, g.set = v, g.set|setLR } }
+func WithLR(v float64) GroupOption { return func(h *Hyper) { h.LR, h.set = v, h.set|setLR } }
 
 // WithMomentum sets the SGD momentum factor.
 func WithMomentum(v float64) GroupOption {
-	return func(g *ParamGroup) { g.Momentum, g.set = v, g.set|setMomentum }
+	return func(h *Hyper) { h.Momentum, h.set = v, h.set|setMomentum }
 }
 
 // WithWeightDecay sets the L2 penalty (coupled) or AdamW decay strength.
 func WithWeightDecay(v float64) GroupOption {
-	return func(g *ParamGroup) { g.WeightDecay, g.set = v, g.set|setWeightDecay }
+	return func(h *Hyper) { h.WeightDecay, h.set = v, h.set|setWeightDecay }
 }
 
 // WithDampening sets SGD momentum dampening.
 func WithDampening(v float64) GroupOption {
-	return func(g *ParamGroup) { g.Dampening, g.set = v, g.set|setDampening }
+	return func(h *Hyper) { h.Dampening, h.set = v, h.set|setDampening }
 }
 
 // WithNesterov enables or disables Nesterov momentum.
 func WithNesterov(v bool) GroupOption {
-	return func(g *ParamGroup) { g.Nesterov, g.set = v, g.set|setNesterov }
+	return func(h *Hyper) { h.Nesterov, h.set = v, h.set|setNesterov }
 }
 
 // WithMaximize ascends the objective instead of descending it.
 func WithMaximize(v bool) GroupOption {
-	return func(g *ParamGroup) { g.Maximize, g.set = v, g.set|setMaximize }
+	return func(h *Hyper) { h.Maximize, h.set = v, h.set|setMaximize }
 }
 
 // WithBetas sets the Adam exponential decay rates.
 func WithBetas(beta1, beta2 float64) GroupOption {
-	return func(g *ParamGroup) { g.Betas, g.set = [2]float64{beta1, beta2}, g.set|setBetas }
+	return func(h *Hyper) { h.Betas, h.set = [2]float64{beta1, beta2}, h.set|setBetas }
 }
 
 // WithEps sets the Adam epsilon added to the denominator.
-func WithEps(v float64) GroupOption { return func(g *ParamGroup) { g.Eps, g.set = v, g.set|setEps } }
+func WithEps(v float64) GroupOption { return func(h *Hyper) { h.Eps, h.set = v, h.set|setEps } }
 
 // WithAmsgrad enables or disables the Adam AMSGrad variant.
 func WithAmsgrad(v bool) GroupOption {
-	return func(g *ParamGroup) { g.Amsgrad, g.set = v, g.set|setAmsgrad }
+	return func(h *Hyper) { h.Amsgrad, h.set = v, h.set|setAmsgrad }
 }
 
 // WithLRDecay sets the Adagrad learning-rate decay.
 func WithLRDecay(v float64) GroupOption {
-	return func(g *ParamGroup) { g.LRDecay, g.set = v, g.set|setLRDecay }
+	return func(h *Hyper) { h.LRDecay, h.set = v, h.set|setLRDecay }
 }
 
 // WithInitialAccum sets the Adagrad initial accumulator value.
 func WithInitialAccum(v float64) GroupOption {
-	return func(g *ParamGroup) { g.InitialAccum, g.set = v, g.set|setInitialAccum }
+	return func(h *Hyper) { h.InitialAccum, h.set = v, h.set|setInitialAccum }
 }
 
 // WithAlpha sets the RMSprop/ASGD smoothing constant.
 func WithAlpha(v float64) GroupOption {
-	return func(g *ParamGroup) { g.Alpha, g.set = v, g.set|setAlpha }
+	return func(h *Hyper) { h.Alpha, h.set = v, h.set|setAlpha }
 }
 
 // WithRho sets the Adadelta decay rate.
 func WithRho(v float64) GroupOption {
-	return func(g *ParamGroup) { g.Rho, g.set = v, g.set|setRho }
+	return func(h *Hyper) { h.Rho, h.set = v, h.set|setRho }
 }
 
 // WithLambd sets the ASGD decay term.
 func WithLambd(v float64) GroupOption {
-	return func(g *ParamGroup) { g.Lambd, g.set = v, g.set|setLambd }
+	return func(h *Hyper) { h.Lambd, h.set = v, h.set|setLambd }
 }
 
 // WithT0 sets the ASGD schedule start point.
 func WithT0(v float64) GroupOption {
-	return func(g *ParamGroup) { g.T0, g.set = v, g.set|setT0 }
+	return func(h *Hyper) { h.T0, h.set = v, h.set|setT0 }
 }
 
 // WithCentered enables the centered RMSprop variant.
 func WithCentered(v bool) GroupOption {
-	return func(g *ParamGroup) { g.Centered, g.set = v, g.set|setCentered }
+	return func(h *Hyper) { h.Centered, h.set = v, h.set|setCentered }
 }
 
 // WithMomentumDecay sets the NAdam momentum-dampening decay.
 func WithMomentumDecay(v float64) GroupOption {
-	return func(g *ParamGroup) { g.MomentumDecay, g.set = v, g.set|setMomentumDecay }
+	return func(h *Hyper) { h.MomentumDecay, h.set = v, h.set|setMomentumDecay }
 }
 
 // WithDecoupledWD enables decoupled weight decay (NAdam / RAdam).
 func WithDecoupledWD(v bool) GroupOption {
-	return func(g *ParamGroup) { g.DecoupledWD, g.set = v, g.set|setDecoupledWD }
+	return func(h *Hyper) { h.DecoupledWD, h.set = v, h.set|setDecoupledWD }
 }
 
 // WithEtas sets the Rprop (etaminus, etaplus) pair.
 func WithEtas(etaminus, etaplus float64) GroupOption {
-	return func(g *ParamGroup) { g.Etas, g.set = [2]float64{etaminus, etaplus}, g.set|setEtas }
+	return func(h *Hyper) { h.Etas, h.set = [2]float64{etaminus, etaplus}, h.set|setEtas }
 }
 
 // WithStepSizes sets the Rprop (step_size_min, step_size_max) pair.
 func WithStepSizes(min, max float64) GroupOption {
-	return func(g *ParamGroup) { g.StepSizes, g.set = [2]float64{min, max}, g.set|setStepSizes }
+	return func(h *Hyper) { h.StepSizes, h.set = [2]float64{min, max}, h.set|setStepSizes }
 }
 
-// Defaults builds an optimizer-defaults bag (a ParamGroup without params).
-func Defaults(opts ...GroupOption) ParamGroup {
-	var g ParamGroup
+// Defaults builds an optimizer-defaults hyperparameter bag (a Hyper without
+// params). The return type keeps the historical name.
+func Defaults(opts ...GroupOption) Hyper {
+	var h Hyper
 	for _, o := range opts {
-		o(&g)
+		o(&h)
 	}
-	return g
+	return h
 }
 
 // Group wraps params into a single group, overriding only opts.
-func Group(params []*gotorch.Tensor[float32], opts ...GroupOption) ParamGroup {
-	g := Defaults(opts...)
-	g.Params = params
+func Group[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) ParamGroup[T] {
+	g := ParamGroup[T]{Hyper: Defaults(opts...), Params: params}
 	return g
 }
 
-// overlay copies o's explicitly-set hyperparameters onto g.
-func (g ParamGroup) overlay(o ParamGroup) ParamGroup {
+// overlay copies o's explicitly-set hyperparameters onto h.
+func (h Hyper) overlay(o Hyper) Hyper {
 	if o.set&setLR != 0 {
-		g.LR = o.LR
+		h.LR = o.LR
 	}
 	if o.set&setMomentum != 0 {
-		g.Momentum = o.Momentum
+		h.Momentum = o.Momentum
 	}
 	if o.set&setWeightDecay != 0 {
-		g.WeightDecay = o.WeightDecay
+		h.WeightDecay = o.WeightDecay
 	}
 	if o.set&setDampening != 0 {
-		g.Dampening = o.Dampening
+		h.Dampening = o.Dampening
 	}
 	if o.set&setNesterov != 0 {
-		g.Nesterov = o.Nesterov
+		h.Nesterov = o.Nesterov
 	}
 	if o.set&setMaximize != 0 {
-		g.Maximize = o.Maximize
+		h.Maximize = o.Maximize
 	}
 	if o.set&setBetas != 0 {
-		g.Betas = o.Betas
+		h.Betas = o.Betas
 	}
 	if o.set&setEps != 0 {
-		g.Eps = o.Eps
+		h.Eps = o.Eps
 	}
 	if o.set&setAmsgrad != 0 {
-		g.Amsgrad = o.Amsgrad
+		h.Amsgrad = o.Amsgrad
 	}
 	if o.set&setLRDecay != 0 {
-		g.LRDecay = o.LRDecay
+		h.LRDecay = o.LRDecay
 	}
 	if o.set&setInitialAccum != 0 {
-		g.InitialAccum = o.InitialAccum
+		h.InitialAccum = o.InitialAccum
 	}
 	if o.set&setAlpha != 0 {
-		g.Alpha = o.Alpha
+		h.Alpha = o.Alpha
 	}
 	if o.set&setRho != 0 {
-		g.Rho = o.Rho
+		h.Rho = o.Rho
 	}
 	if o.set&setLambd != 0 {
-		g.Lambd = o.Lambd
+		h.Lambd = o.Lambd
 	}
 	if o.set&setT0 != 0 {
-		g.T0 = o.T0
+		h.T0 = o.T0
 	}
 	if o.set&setCentered != 0 {
-		g.Centered = o.Centered
+		h.Centered = o.Centered
 	}
 	if o.set&setMomentumDecay != 0 {
-		g.MomentumDecay = o.MomentumDecay
+		h.MomentumDecay = o.MomentumDecay
 	}
 	if o.set&setDecoupledWD != 0 {
-		g.DecoupledWD = o.DecoupledWD
+		h.DecoupledWD = o.DecoupledWD
 	}
 	if o.set&setEtas != 0 {
-		g.Etas = o.Etas
+		h.Etas = o.Etas
 	}
 	if o.set&setStepSizes != 0 {
-		g.StepSizes = o.StepSizes
+		h.StepSizes = o.StepSizes
 	}
-	return g
+	return h
 }
 
 // zeroGrad resets every group's gradients to nil (optimizer.py:1109-1113,
-// set_to_none=True is the default).
-func zeroGrad(groups []ParamGroup) {
+// set_to_none=True).
+func zeroGrad[T gotorch.Float](groups []ParamGroup[T]) {
 	for _, g := range groups {
 		for _, p := range g.Params {
 			p.ZeroGrad()
@@ -280,8 +297,8 @@ func zeroGrad(groups []ParamGroup) {
 
 // checkGroups rejects a param appearing in more than one group
 // (optimizer.py:1271-1272), which would otherwise be stepped twice.
-func checkGroups(groups []ParamGroup) {
-	seen := map[*gotorch.Tensor[float32]]bool{}
+func checkGroups[T gotorch.Float](groups []ParamGroup[T]) {
+	seen := map[*gotorch.Tensor[T]]bool{}
 	for _, g := range groups {
 		for _, p := range g.Params {
 			if seen[p] {
@@ -294,7 +311,7 @@ func checkGroups(groups []ParamGroup) {
 
 // mustTensor wraps gotorch.New for a shape taken from a live tensor, where the
 // only possible error is a length bug.
-func mustTensor(data []float32, shape []int) *gotorch.Tensor[float32] {
+func mustTensor[T gotorch.Float](data []T, shape []int) *gotorch.Tensor[T] {
 	t, err := gotorch.New(data, shape...)
 	if err != nil {
 		panic("optim: " + err.Error())
@@ -302,8 +319,8 @@ func mustTensor(data []float32, shape []int) *gotorch.Tensor[float32] {
 	return t
 }
 
-func zerosLike(p *gotorch.Tensor[float32]) *gotorch.Tensor[float32] {
-	t, err := gotorch.Zeros[float32](p.Shape()...)
+func zerosLike[T gotorch.Float](p *gotorch.Tensor[T]) *gotorch.Tensor[T] {
+	t, err := gotorch.Zeros[T](p.Shape()...)
 	if err != nil {
 		panic("optim: " + err.Error())
 	}
@@ -321,15 +338,17 @@ func checkRate(what string, v float64) {
 // Interface conformance for the eleven group-based optimizers. LBFGS is
 // intentionally absent — see the Optimizer doc comment.
 var (
-	_ Optimizer = (*SGD)(nil)
-	_ Optimizer = (*Adam)(nil)
-	_ Optimizer = (*AdamW)(nil)
-	_ Optimizer = (*Adagrad)(nil)
-	_ Optimizer = (*RMSProp)(nil)
-	_ Optimizer = (*Adadelta)(nil)
-	_ Optimizer = (*Adamax)(nil)
-	_ Optimizer = (*ASGD)(nil)
-	_ Optimizer = (*NAdam)(nil)
-	_ Optimizer = (*RAdam)(nil)
-	_ Optimizer = (*Rprop)(nil)
+	_ Optimizer[float32] = (*SGD[float32])(nil)
+	_ Optimizer[float32] = (*Adam[float32])(nil)
+	_ Optimizer[float32] = (*AdamW[float32])(nil)
+	_ Optimizer[float32] = (*Adagrad[float32])(nil)
+	_ Optimizer[float32] = (*RMSProp[float32])(nil)
+	_ Optimizer[float32] = (*Adadelta[float32])(nil)
+	_ Optimizer[float32] = (*Adamax[float32])(nil)
+	_ Optimizer[float32] = (*ASGD[float32])(nil)
+	_ Optimizer[float32] = (*NAdam[float32])(nil)
+	_ Optimizer[float32] = (*RAdam[float32])(nil)
+	_ Optimizer[float32] = (*Rprop[float32])(nil)
+	_ Optimizer[float64] = (*SGD[float64])(nil)
+	_ Optimizer[float64] = (*Adam[float64])(nil)
 )

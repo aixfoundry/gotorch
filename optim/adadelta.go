@@ -8,34 +8,33 @@ import (
 
 // adadeltaState is the per-param Adadelta state (adadelta.py:108-120: step,
 // square_avg, acc_delta).
-type adadeltaState struct {
+type adadeltaState[T gotorch.Float] struct {
 	Step      int
-	SquareAvg *gotorch.Tensor[float32]
-	AccDelta  *gotorch.Tensor[float32]
+	SquareAvg *gotorch.Tensor[T]
+	AccDelta  *gotorch.Tensor[T]
 }
 
 // Adadelta is the Adadelta algorithm, transcribed from
 // torch/optim/adadelta.py (_single_tensor_adadelta, adadelta.py:246-303).
-type Adadelta struct {
-	groups []ParamGroup
-	State  map[*gotorch.Tensor[float32]]adadeltaState
+type Adadelta[T gotorch.Float] struct {
+	groups []ParamGroup[T]
+	State  map[*gotorch.Tensor[T]]adadeltaState[T]
 }
 
 // NewAdadelta wraps params into one group, overriding the adadelta.py defaults
 // (adadelta.py:33-36) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdadelta(params []*gotorch.Tensor[float32], opts ...GroupOption) *Adadelta {
-	return NewAdadeltaGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+func NewAdadelta[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adadelta[T] {
+	return NewAdadeltaGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdadeltaGroups builds Adadelta over several groups with distinct
 // hyperparameters.
-func NewAdadeltaGroups(defaults ParamGroup, groups []ParamGroup) *Adadelta {
+func NewAdadeltaGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adadelta[T] {
 	base := adadeltaDefaults().overlay(defaults)
-	o := &Adadelta{State: map[*gotorch.Tensor[float32]]adadeltaState{}}
+	o := &Adadelta[T]{State: map[*gotorch.Tensor[T]]adadeltaState[T]{}}
 	for _, g := range groups {
-		rg := base.overlay(g)
-		rg.Params = g.Params
+		rg := ParamGroup[T]{Hyper: base.overlay(g.Hyper), Params: g.Params}
 		checkRate("learning rate", rg.LR)               // adadelta.py:45-46
 		checkRate("epsilon value", rg.Eps)              // adadelta.py:49-50
 		checkRate("weight_decay value", rg.WeightDecay) // adadelta.py:51-52
@@ -50,34 +49,34 @@ func NewAdadeltaGroups(defaults ParamGroup, groups []ParamGroup) *Adadelta {
 
 // adadeltaDefaults returns the adadelta.py constructor defaults
 // (adadelta.py:33-36).
-func adadeltaDefaults() ParamGroup {
-	return ParamGroup{LR: 1.0, Rho: 0.9, Eps: 1e-6}
+func adadeltaDefaults() Hyper {
+	return Hyper{LR: 1.0, Rho: 0.9, Eps: 1e-6}
 }
 
 // Groups exposes the live groups (Optimizer interface).
-func (o *Adadelta) Groups() []ParamGroup { return o.groups }
+func (o *Adadelta[T]) Groups() []ParamGroup[T] { return o.groups }
 
 // Step performs one update per param and returns the closure's loss
 // (adadelta.py step delegates to _single_tensor_adadelta).
-func (o *Adadelta) Step(closure func() float64) float64 {
+func (o *Adadelta[T]) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
 	for _, g := range o.groups {
 		for _, p := range g.Params {
-			o.stepParam(p, g)
+			o.stepParam(p, g.Hyper)
 		}
 	}
 	return loss
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *Adadelta) ZeroGrad() { zeroGrad(o.groups) }
+func (o *Adadelta[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adadelta update to p. Params without a
 // grad are skipped (adadelta.py:97-98).
-func (o *Adadelta) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
+func (o *Adadelta[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
@@ -86,13 +85,13 @@ func (o *Adadelta) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	n := len(param)
 	st := o.State[p]
 	if st.SquareAvg == nil {
-		st.SquareAvg = zerosLike(p) // adadelta.py:115-117
-		st.AccDelta = zerosLike(p)  // adadelta.py:118-120
+		st.SquareAvg = zerosLike[T](p) // adadelta.py:115-117
+		st.AccDelta = zerosLike[T](p)  // adadelta.py:118-120
 	}
 	st.Step++ // adadelta.py:282
 	o.State[p] = st
 
-	gr := make([]float32, n)
+	gr := make([]T, n)
 	copy(gr, grad.Data())
 	if g.Maximize {
 		for i := range gr { // grad = -grad (adadelta.py:283)
@@ -100,14 +99,14 @@ func (o *Adadelta) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 		}
 	}
 	if g.WeightDecay != 0 {
-		wd := float32(g.WeightDecay) // grad += wd*param (adadelta.py:285-286)
+		wd := T(g.WeightDecay) // grad += wd*param (adadelta.py:285-286)
 		for i := range gr {
 			gr[i] += wd * param[i]
 		}
 	}
 
-	rho, iRho := float32(g.Rho), float32(1-g.Rho)
-	eps := float32(g.Eps)
+	rho, iRho := T(g.Rho), T(1-g.Rho)
+	eps := T(g.Eps)
 	sq, acc := st.SquareAvg.Data(), st.AccDelta.Data()
 	for i := range param {
 		// square_avg = rho*square_avg + (1-rho)*g² (adadelta.py:293);
@@ -117,9 +116,9 @@ func (o *Adadelta) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 		// acc_delta = rho*acc_delta + (1-rho)*delta² (adadelta.py:299);
 		// p -= lr*delta (adadelta.py:303).
 		sq[i] = rho*sq[i] + iRho*gr[i]*gr[i]
-		std := float32(math.Sqrt(float64(sq[i] + eps)))
-		delta := float32(math.Sqrt(float64(acc[i]+eps))) / std * gr[i]
+		std := T(math.Sqrt(float64(sq[i] + eps)))
+		delta := T(math.Sqrt(float64(acc[i]+eps))) / std * gr[i]
 		acc[i] = rho*acc[i] + iRho*delta*delta
-		param[i] -= float32(g.LR) * delta
+		param[i] -= T(g.LR) * delta
 	}
 }

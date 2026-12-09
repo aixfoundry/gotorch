@@ -53,33 +53,33 @@ func LBFGSMaximize(v bool) LBFGSOption { return func(c *lbfgsCfg) { c.maximize =
 
 // lbfgsState is the global optimizer state torch keeps on the first param
 // (lbfgs.py:329-336): iteration/eval counters plus the L-BFGS memory.
-type lbfgsState struct {
+type lbfgsState[T gotorch.Float] struct {
 	FuncEvals    int
 	NIter        int
-	OldDirs      [][]float32 // y vectors (grad deltas)
-	OldStps      [][]float32 // s vectors (step deltas)
-	Ro           []float64   // 1/(y·s) per memory pair
-	HDiag        float64     // ys/yy, scale of the initial Hessian approx
-	PrevFlatGrad []float32
+	OldDirs      [][]T     // y vectors (grad deltas)
+	OldStps      [][]T     // s vectors (step deltas)
+	Ro           []float64 // 1/(y·s) per memory pair (f64 accumulation like torch)
+	HDiag        float64   // ys/yy, scale of the initial Hessian approx
+	PrevFlatGrad []T
 	PrevLoss     float64
 	havePrevLoss bool
-	D            []float32 // last search direction (state["d"], lbfgs.py:352)
-	T            float64   // last accepted step length (state["t"], lbfgs.py:353)
+	D            []T     // last search direction (state["d"], lbfgs.py:352)
+	T            float64 // last accepted step length (state["t"], lbfgs.py:353)
 }
 
 // LBFGS is limited-memory BFGS, transcribed from torch/optim/lbfgs.py.
-// Unlike torch's tensor state, history buffers are flat float32 slices over
-// the concatenated parameters.
-type LBFGS struct {
-	Params []*gotorch.Tensor[float32]
+// Unlike torch's tensor state, history buffers are flat T-slices over the
+// concatenated parameters.
+type LBFGS[T gotorch.Float] struct {
+	Params []*gotorch.Tensor[T]
 	cfg    lbfgsCfg
-	State  lbfgsState
+	State  lbfgsState[T]
 }
 
 // NewLBFGS builds LBFGS over one flat parameter list. Like torch
 // (lbfgs.py:249-252) it does not support per-parameter options: multiple
 // groups would need distinct lrs, which the two-loop recursion does not use.
-func NewLBFGS(params []*gotorch.Tensor[float32], opts ...LBFGSOption) *LBFGS {
+func NewLBFGS[T gotorch.Float](params []*gotorch.Tensor[T], opts ...LBFGSOption) *LBFGS[T] {
 	c := lbfgsCfg{lr: 1, maxIter: 20, tolGrad: 1e-7, tolChange: 1e-9, historySize: 100}
 	for _, o := range opts {
 		o(&c)
@@ -96,13 +96,13 @@ func NewLBFGS(params []*gotorch.Tensor[float32], opts ...LBFGSOption) *LBFGS {
 	if len(params) == 0 {
 		panic("optim: LBFGS needs at least one parameter")
 	}
-	return &LBFGS{Params: params, cfg: c}
+	return &LBFGS[T]{Params: params, cfg: c}
 }
 
 // Step runs up to MaxIter L-BFGS updates, evaluating the closure (which must
 // backprop and return the loss) as needed, and returns the original loss
 // (lbfgs.py:303-548). closure is required, as in torch.
-func (o *LBFGS) Step(closure func() float64) float64 {
+func (o *LBFGS[T]) Step(closure func() float64) float64 {
 	if closure == nil {
 		panic("optim: LBFGS requires a closure")
 	}
@@ -121,8 +121,8 @@ func (o *LBFGS) Step(closure func() float64) float64 {
 		return origLoss
 	}
 
-	var d []float32 // search direction
-	var t float64   // accepted step length
+	var d []T     // search direction
+	var t float64 // accepted step length
 	st := &o.State
 	// restore the cross-call direction/step state (lbfgs.py:352-355).
 	d, t = st.D, st.T
@@ -141,7 +141,7 @@ func (o *LBFGS) Step(closure func() float64) float64 {
 		}
 
 		if st.PrevFlatGrad == nil {
-			st.PrevFlatGrad = append([]float32(nil), flatGrad...) // lbfgs.py:423-425
+			st.PrevFlatGrad = append([]T(nil), flatGrad...) // lbfgs.py:423-425
 		} else {
 			copy(st.PrevFlatGrad, flatGrad)
 		}
@@ -195,7 +195,7 @@ func (o *LBFGS) Step(closure func() float64) float64 {
 		if optCond {
 			break
 		}
-		if maxAbs(scale(d, float32(t))) <= cfg.tolChange {
+		if float64(maxAbs(scale(d, T(t)))) <= cfg.tolChange {
 			break
 		}
 		if st.havePrevLoss && math.Abs(loss-st.PrevLoss) < cfg.tolChange {
@@ -208,7 +208,7 @@ func (o *LBFGS) Step(closure func() float64) float64 {
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *LBFGS) ZeroGrad() {
+func (o *LBFGS[T]) ZeroGrad() {
 	for _, p := range o.Params {
 		p.ZeroGrad()
 	}
@@ -217,10 +217,10 @@ func (o *LBFGS) ZeroGrad() {
 // lbfgsUpdate shifts the memory (lbfgs.py:371-390): y = grad - prev_grad,
 // s = t*d; the pair enters the history only when ys > 1e-10, and H_diag is
 // rescaled to ys/yy.
-func (o *LBFGS) lbfgsUpdate(flatGrad, d []float32, t float64) int {
+func (o *LBFGS[T]) lbfgsUpdate(flatGrad, d []T, t float64) int {
 	st := &o.State
 	y := sub(flatGrad, st.PrevFlatGrad)
-	s := scale(d, float32(t))
+	s := scale(d, T(t))
 	ys := dot(y, s)
 	if ys > 1e-10 {
 		if len(st.OldDirs) == o.cfg.historySize { // shift history by one
@@ -230,38 +230,38 @@ func (o *LBFGS) lbfgsUpdate(flatGrad, d []float32, t float64) int {
 		}
 		st.OldDirs = append(st.OldDirs, y)
 		st.OldStps = append(st.OldStps, s)
-		st.Ro = append(st.Ro, 1.0/float64(ys))
-		st.HDiag = float64(ys) / float64(dot(y, y)) // lbfgs.py:401-402
+		st.Ro = append(st.Ro, 1.0/ys)
+		st.HDiag = ys / dot(y, y) // lbfgs.py:401-402
 	}
 	return len(st.OldDirs)
 }
 
 // twoLoopRecursion computes d = -H·g with the collapsed single-buffer loop
 // (lbfgs.py:404-421).
-func (o *LBFGS) twoLoopRecursion(flatGrad []float32, numOld int) []float32 {
+func (o *LBFGS[T]) twoLoopRecursion(flatGrad []T, numOld int) []T {
 	st := &o.State
 	al := make([]float64, numOld)
 	q := neg(flatGrad)
 	for i := numOld - 1; i >= 0; i-- {
-		al[i] = float64(dot(st.OldStps[i], q)) * st.Ro[i]
-		q = sub(q, scale(st.OldDirs[i], float32(al[i])))
+		al[i] = dot(st.OldStps[i], q) * st.Ro[i]
+		q = sub(q, scale(st.OldDirs[i], T(al[i])))
 	}
-	r := scale(q, float32(st.HDiag))
+	r := scale(q, T(st.HDiag))
 	for i := range numOld {
-		be := float64(dot(st.OldDirs[i], r)) * st.Ro[i]
-		r = add(r, scale(st.OldStps[i], float32(al[i]-be)))
+		be := dot(st.OldDirs[i], r) * st.Ro[i]
+		r = add(r, scale(st.OldStps[i], T(al[i]-be)))
 	}
 	return r
 }
 
 // flat concatenates the params' data in group order (lbfgs.py _gather_flat_grad
 // view/cat, lbfgs.py:257-272). maximize negates.
-func (o *LBFGS) flat(maximize bool) []float32 {
+func (o *LBFGS[T]) flat(maximize bool) []T {
 	n := 0
 	for _, p := range o.Params {
 		n += len(p.Data())
 	}
-	out := make([]float32, 0, n)
+	out := make([]T, 0, n)
 	for _, p := range o.Params {
 		out = append(out, p.Data()...)
 	}
@@ -273,11 +273,11 @@ func (o *LBFGS) flat(maximize bool) []float32 {
 
 // gatherFlatGrad concatenates grads, zero-filling params without one
 // (lbfgs.py:257-272); maximize negates (lbfgs.py:273-275).
-func (o *LBFGS) gatherFlatGrad(maximize bool) []float32 {
-	out := []float32{}
+func (o *LBFGS[T]) gatherFlatGrad(maximize bool) []T {
+	out := []T{}
 	for _, p := range o.Params {
 		if g := p.Grad(); g == nil {
-			out = append(out, make([]float32, len(p.Data()))...)
+			out = append(out, make([]T, len(p.Data()))...)
 		} else {
 			out = append(out, g.Data()...)
 		}
@@ -289,11 +289,11 @@ func (o *LBFGS) gatherFlatGrad(maximize bool) []float32 {
 }
 
 // addGrad applies p += step*update (lbfgs.py _add_grad, lbfgs.py:274-285).
-func (o *LBFGS) addGrad(step float64, update []float32) {
+func (o *LBFGS[T]) addGrad(step float64, update []T) {
 	off := 0
 	for _, p := range o.Params {
 		data := p.Data()
-		s := float32(step)
+		s := T(step)
 		for i := range data {
 			data[i] += s * update[off+i]
 		}
@@ -303,12 +303,12 @@ func (o *LBFGS) addGrad(step float64, update []float32) {
 
 // cloneFlat snapshots the parameters (lbfgs.py _clone_param) for the line
 // search's rollback.
-func (o *LBFGS) cloneFlat() []float32 {
+func (o *LBFGS[T]) cloneFlat() []T {
 	return o.flat(false)
 }
 
 // setFlat writes a snapshot back (lbfgs.py _set_param).
-func (o *LBFGS) setFlat(x []float32) {
+func (o *LBFGS[T]) setFlat(x []T) {
 	off := 0
 	for _, p := range o.Params {
 		copy(p.Data(), x[off:off+len(p.Data())])
@@ -318,7 +318,7 @@ func (o *LBFGS) setFlat(x []float32) {
 
 // directionalEvaluate implements lbfgs.py _directional_evaluate: move to
 // x+t*d, run the closure, gather the grad, roll back to x.
-func (o *LBFGS) directionalEvaluate(closure func() float64, x []float32, t float64, d []float32) (float64, []float32) {
+func (o *LBFGS[T]) directionalEvaluate(closure func() float64, x []T, t float64, d []T) (float64, []T) {
 	o.addGrad(t, d)
 	loss := closure()
 	if o.cfg.maximize {
@@ -332,11 +332,11 @@ func (o *LBFGS) directionalEvaluate(closure func() float64, x []float32, t float
 // strongWolfe ports lbfgs.py _strong_wolfe (lbfgs.py:40-252): bracket then
 // zoom with cubic interpolation until the strong Wolfe conditions hold or
 // maxLS evals run out. Returns the accepted loss/grad/t and evals used.
-func strongWolfe(o *LBFGS, closure func() float64, x []float32, t float64, d []float32, f float64, g []float32, gtd float64, maxLS int) (float64, []float32, float64, int) {
+func strongWolfe[T gotorch.Float](o *LBFGS[T], closure func() float64, x []T, t float64, d []T, f float64, g []T, gtd float64, maxLS int) (float64, []T, float64, int) {
 	const c1 = 1e-4
 	const c2 = 0.9
 	const toleranceChange = 1e-9
-	objFunc := func(t float64) (float64, []float32) {
+	objFunc := func(t float64) (float64, []T) {
 		return o.directionalEvaluate(closure, x, t, d)
 	}
 	dNorm := maxAbs(d) // lbfgs.py:44
@@ -348,7 +348,7 @@ func strongWolfe(o *LBFGS, closure func() float64, x []float32, t float64, d []f
 	type bracketPoint struct {
 		t   float64
 		f   float64
-		g   []float32
+		g   []T
 		gtd float64
 	}
 	var bracket []bracketPoint
@@ -476,40 +476,41 @@ func cubicInterpolate(x1, f1, g1, x2, f2, g2, xminBound, xmaxBound float64) floa
 	return (xminBound + xmaxBound) / 2.0
 }
 
-// flat-vector helpers over float32 slices.
-func neg(v []float32) []float32 {
-	out := make([]float32, len(v))
+// flat-vector helpers over T slices. Dot products accumulate in f64 like
+// torch (and like the f32 path did via per-element widening).
+func neg[T gotorch.Float](v []T) []T {
+	out := make([]T, len(v))
 	for i := range v {
 		out[i] = -v[i]
 	}
 	return out
 }
 
-func scale(v []float32, s float32) []float32 {
-	out := make([]float32, len(v))
+func scale[T gotorch.Float](v []T, s T) []T {
+	out := make([]T, len(v))
 	for i := range v {
 		out[i] = v[i] * s
 	}
 	return out
 }
 
-func add(a, b []float32) []float32 {
-	out := make([]float32, len(a))
+func add[T gotorch.Float](a, b []T) []T {
+	out := make([]T, len(a))
 	for i := range a {
 		out[i] = a[i] + b[i]
 	}
 	return out
 }
 
-func sub(a, b []float32) []float32 {
-	out := make([]float32, len(a))
+func sub[T gotorch.Float](a, b []T) []T {
+	out := make([]T, len(a))
 	for i := range a {
 		out[i] = a[i] - b[i]
 	}
 	return out
 }
 
-func dot(a, b []float32) float64 {
+func dot[T gotorch.Float](a, b []T) float64 {
 	var s float64
 	for i := range a {
 		s += float64(a[i]) * float64(b[i])
@@ -517,7 +518,7 @@ func dot(a, b []float32) float64 {
 	return s
 }
 
-func maxAbs(v []float32) float64 {
+func maxAbs[T gotorch.Float](v []T) float64 {
 	var m float64
 	for _, x := range v {
 		if a := abs(float64(x)); a > m {
@@ -527,7 +528,7 @@ func maxAbs(v []float32) float64 {
 	return m
 }
 
-func sumAbs(v []float32) float64 {
+func sumAbs[T gotorch.Float](v []T) float64 {
 	var s float64
 	for _, x := range v {
 		s += abs(float64(x))
