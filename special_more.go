@@ -1141,7 +1141,9 @@ func (t *Tensor[T]) Xlogy(y *Tensor[T]) (*Tensor[T], error) {
 			yc := broadcastImpls(shape, y)
 			data := make([]T, product(shape))
 			for i := range data {
-				data[i] = floatKernel2(tc.data[i], yc.data[i], fnXlogy)
+				// broadcastIndex 使 0-dim 标量包装（XlogySSelf 等）也能广播
+				// 读取；同形连续布局下偏移不变。
+				data[i] = floatKernel2(tc.data[broadcastIndex(tc, shape, i)], yc.data[broadcastIndex(yc, shape, i)], fnXlogy)
 			}
 			return tensorFrom(data, shape)
 		},
@@ -1200,7 +1202,7 @@ func (t *Tensor[T]) Xlog1py(y *Tensor[T]) (*Tensor[T], error) {
 			yc := broadcastImpls(shape, y)
 			data := make([]T, product(shape))
 			for i := range data {
-				data[i] = floatKernel2(tc.data[i], yc.data[i], fnXlog1py)
+				data[i] = floatKernel2(tc.data[broadcastIndex(tc, shape, i)], yc.data[broadcastIndex(yc, shape, i)], fnXlog1py)
 			}
 			return tensorFrom(data, shape)
 		},
@@ -1339,3 +1341,73 @@ func (t *Tensor[T]) PolygammaScalar(n int) (*Tensor[T], error) {
 
 // PolygammaScalar is the function form of (*Tensor[T]).PolygammaScalar.
 func PolygammaScalar[T DType](n int, t *Tensor[T]) (*Tensor[T], error) { return t.PolygammaScalar(n) }
+
+// ---------- xlogy/xlog1py 标量与 in-place 变体 ----------
+// aten 探针（torch 2.12.1 schema）：xlogy.Scalar_Self(Scalar, Tensor)、
+// xlogy.Scalar_Other(Tensor, Scalar)、xlogy_.Tensor、xlogy_.Scalar_Other；
+// xlog1py 无任何 `_` schema（Python 也无 xlog1py_ 属性——探针钉），故仅
+// Xlog1pySOther 有 in-place 的镜像？无——同样不提供。special_xlogy /
+// special_xlog1py 与 aten::xlogy / xlog1py 同核（探针数值逐位一致），薄别名。
+
+// XlogySSelf computes s·ln(y) with a scalar x (aten::xlogy.Scalar_Self)；
+// 标量位非 leaf，梯度只到 y（∂/∂y = s/y，经 sumToShape 汇回）。
+func XlogySSelf[T DType](s T, y *Tensor[T]) (*Tensor[T], error) {
+	return scalarTensor(s).Xlogy(y)
+}
+
+// XlogySSelf is the method form of XlogySSelf (receiver = y).
+func (y *Tensor[T]) XlogySSelf(s T) (*Tensor[T], error) { return XlogySSelf(s, y) }
+
+// XlogySOther computes x·ln(s) with a scalar y (aten::xlogy.Scalar_Other)；
+// 梯度只到 x（∂/∂x = ln s）。
+func XlogySOther[T DType](x *Tensor[T], s T) (*Tensor[T], error) {
+	return x.Xlogy(scalarTensor(s))
+}
+
+// XlogySOther is the method form of XlogySOther.
+func (x *Tensor[T]) XlogySOther(s T) (*Tensor[T], error) { return XlogySOther(x, s) }
+
+// XlogyInplace writes x·ln(y) into x in place (aten::xlogy_.Tensor)。
+// torch xlogy_ 域规则同 out-of-place（y≤0 的 inf/NaN 照写；int 报
+// result type Float can't be cast —— 本仓库 int64 沿用 floatKernel 落 0，
+// 记录的 divergence）；梯度守卫照 inplace_ops.go（图安全拒绝）。
+func XlogyInplace[T DType](x, y *Tensor[T]) (*Tensor[T], error) {
+	if err := inplaceGuard("xlogy_", x); err != nil {
+		return nil, err
+	}
+	out, err := x.Xlogy(y)
+	if err != nil {
+		return nil, err
+	}
+	if !shapeEq(out.impl.sizes, x.impl.sizes) {
+		return nil, fmt.Errorf("%w: xlogy_: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, x.impl.sizes, out.impl.sizes)
+	}
+	inplaceCopy(x, out)
+	return x, nil
+}
+
+// XlogyInplace is the method form of XlogyInplace.
+func (x *Tensor[T]) XlogyInplace(y *Tensor[T]) (*Tensor[T], error) { return XlogyInplace(x, y) }
+
+// XlogySOtherInplace writes x·ln(s) into x in place
+// (aten::xlogy_.Scalar_Other).
+func XlogySOtherInplace[T DType](x *Tensor[T], s T) (*Tensor[T], error) {
+	return XlogyInplace(x, scalarTensor(s))
+}
+
+// XlogySOtherInplace is the method form of XlogySOtherInplace.
+func (x *Tensor[T]) XlogySOtherInplace(s T) (*Tensor[T], error) { return XlogySOtherInplace(x, s) }
+
+// SpecialXlogy is torch.special.xlogy — the aten::special_xlogy thin alias
+// of Xlogy (探针：与 torch.xlogy 逐位一致).
+func (t *Tensor[T]) SpecialXlogy(y *Tensor[T]) (*Tensor[T], error) { return t.Xlogy(y) }
+
+// SpecialXlogy is the function form of (*Tensor[T]).SpecialXlogy.
+func SpecialXlogy[T DType](t, y *Tensor[T]) (*Tensor[T], error) { return t.Xlogy(y) }
+
+// SpecialXlog1py is torch.special.xlog1py — the aten::special_xlog1py thin
+// alias of Xlog1py (探针：与 torch.xlog1py 逐位一致).
+func (t *Tensor[T]) SpecialXlog1py(y *Tensor[T]) (*Tensor[T], error) { return t.Xlog1py(y) }
+
+// SpecialXlog1py is the function form of (*Tensor[T]).SpecialXlog1py.
+func SpecialXlog1py[T DType](t, y *Tensor[T]) (*Tensor[T], error) { return t.Xlog1py(y) }

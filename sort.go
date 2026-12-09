@@ -417,6 +417,38 @@ func ssLess(a, b any) bool {
 	return isNaNAny(a) || isNaNAny(b) || ltAny(a, b)
 }
 
+// --- searchsorted 标量值重载（探针结论：aten::searchsorted.Scalar 的
+// Scalar 是 values —— boundaries 恒为 Tensor；返回 0-dim int64 张量，
+// out_int32 仅 torch Python 层的 dtype 选项，本仓库恒 int64 返回）。
+
+// SearchSortedScalar finds the insertion position of a single scalar value
+// in the 1-D sorted sequence (aten::searchsorted.Scalar；boundaries 必须
+// 1-D —— torch 探针：N-D boundaries + 标量值报 "input value can be a
+// scalar only when boundaries tensor dimension is 1")。out_int32=False，
+// 恒 int64（torch 的 out_int32=True 返回 int32，本仓库不提供该选项，
+// 返回类型注明 int64）。Not differentiable (integer output).
+func SearchSortedScalar[T DType](sortedSequence *Tensor[T], value T, right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
+	if len(sortedSequence.impl.sizes) != 1 {
+		return nil, fmt.Errorf("%w: searchsorted: input value can be a scalar only when boundaries tensor dimension is 1, but we got boundaries tensor dim(%d)", ErrShapeMismatch, len(sortedSequence.impl.sizes))
+	}
+	if sorter != nil && !slices.Equal(sorter.impl.sizes, sortedSequence.impl.sizes) {
+		return nil, fmt.Errorf("%w: searchsorted sorter %v, want %v", ErrShapeMismatch, sorter.impl.sizes, sortedSequence.impl.sizes)
+	}
+	var sortIdx []int64
+	if sorter != nil {
+		sortIdx = indexInts(sorter)
+	}
+	pos := searchLane(sortedSequence, sortIdx, sortedSequence.impl.offset, sortedSequence.impl.strides[0], sortedSequence.impl.sizes[0], value, right)
+	out := &Tensor[int64]{impl: &tensorImpl[int64]{data: []int64{int64(pos)}}}
+	_ = out.impl.setSizesAndStrides([]int{}, nil)
+	return out, nil
+}
+
+// SearchSortedScalar is the method form of SearchSortedScalar.
+func (t *Tensor[T]) SearchSortedScalar(value T, right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
+	return SearchSortedScalar(t, value, right, sorter)
+}
+
 // uniqLess is the ascending sort order shared by Unique (torch CPU pin):
 // numbers compare naturally, NaN sorts after every number and NaNs keep
 // their original relative order (stable); bools order false < true.
