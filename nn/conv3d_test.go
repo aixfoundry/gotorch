@@ -49,7 +49,7 @@ func copyPins(t *testing.T, dst *gotorch.Tensor[float32], pin []float32) {
 // TestConv3dHand1x1: input [1,1,2,2,2], 1×1×1 kernel weight 3, bias 2.
 // out[i] = 3·x[i] + 2 → hand-computable exactly.
 func TestConv3dHand1x1(t *testing.T) {
-	c, err := NewConv3d[float32](1, 1, [3]int{1, 1, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, true)
+	c, err := NewConv3d[float32](1, 1, [3]int{1, 1, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, true, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestConv3dHand1x1(t *testing.T) {
 // TestConv3dHand2x2x2: input [1,1,2,2,2], 2×2×2 kernel → one output cell
 // summing x·W over all 8 taps.
 func TestConv3dHand2x2x2(t *testing.T) {
-	c, err := NewConv3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false)
+	c, err := NewConv3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestConv3dHand2x2x2(t *testing.T) {
 // Source: /home/pana/.local/share/gotorch-pylibs/gotorch-py3, torch.float64.
 func TestConv3dPinnedForward(t *testing.T) {
 	// Pin A: Conv3d(2,3,k=2,s=(1,2,1),p=(1,0,1),d=1) on x [1,2,4,4,4]
-	c, err := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 2, 1}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, true)
+	c, err := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 2, 1}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, true, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestConv3dPinnedForward(t *testing.T) {
 	checkPinned(t, "A.gb", c.bias.Grad().Data(), AGB)
 
 	// Pin B: Conv3d(2,3,k=2,s=1,p=1,d=(2,1,1)) on x [1,2,5,4,4]
-	c2, err := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{1, 1, 1}, [3]int{2, 1, 1}, true)
+	c2, err := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{1, 1, 1}, [3]int{2, 1, 1}, true, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestConv3dPinnedForward(t *testing.T) {
 // public Forward with loss = Σ out.
 func TestConv3dFD(t *testing.T) {
 	SetSeed(7)
-	c, _ := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 2, 1}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, true)
+	c, _ := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 2, 1}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, true, 1)
 	c.Train(true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1,
@@ -194,7 +194,7 @@ func TestConv3dFD(t *testing.T) {
 // constructor hard-wires groups=1 (validateGroups rejects nothing but a
 // divisible in/out pair); a groups≠1 API is intentionally absent.
 func TestConv3dErrors(t *testing.T) {
-	c, _ := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false)
+	c, _ := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false, 1)
 	if _, err := c.Forward(pinTensor(t, make([]float32, 3*3*3*3), 1, 3, 3, 3, 3)); err == nil {
 		t.Fatal("wrong channel count accepted")
 	}
@@ -208,7 +208,7 @@ func TestConv3dErrors(t *testing.T) {
 
 // TestConvTranspose3dHand: stride-1 no-pad k=2 example + stride-2 example.
 func TestConvTranspose3dHand(t *testing.T) {
-	c, err := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false)
+	c, err := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestConvTranspose3dHand(t *testing.T) {
 
 	// stride=2, pad=0, input 1×1×2×2×2 ones → out (2−1)·2+2=4 per dim,
 	// non-overlapping stamps: out[2i,2j,2k] = W[i,j,k] = i·4+j·2+k+1.
-	c2, _ := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{2, 2, 2}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false)
+	c2, _ := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{2, 2, 2}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false, 1)
 	for i := range c2.weight.Data() {
 		c2.weight.Data()[i] = float32(i + 1)
 	}
@@ -271,7 +271,7 @@ func TestConvTranspose3dHand(t *testing.T) {
 // ConvTranspose3d(2,3,k=2,s=(2,1,2),p=(1,0,1),output_padding=(0,0,1)) with
 // autograd sum-loss gx/gw/gb.
 func TestConvTranspose3dPinnedForward(t *testing.T) {
-	c, err := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{2, 1, 2}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 1}, true)
+	c, err := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{2, 1, 2}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 1}, true, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestConvTranspose3dPinnedForward(t *testing.T) {
 // TestConvTranspose3dFD: float32 central differences on x/w/b.
 func TestConvTranspose3dFD(t *testing.T) {
 	SetSeed(11)
-	c, _ := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{2, 1, 2}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 1}, true)
+	c, _ := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{2, 1, 2}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 1}, true, 1)
 	c.Train(true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1,
@@ -345,8 +345,8 @@ func TestConvTranspose3dFD(t *testing.T) {
 
 // TestConv3dSequential: modules plug into Sequential.
 func TestConv3dSequential(t *testing.T) {
-	c3, _ := NewConv3d[float32](1, 2, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false)
-	ct3, _ := NewConvTranspose3d[float32](2, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false)
+	c3, _ := NewConv3d[float32](1, 2, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false, 1)
+	ct3, _ := NewConvTranspose3d[float32](2, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false, 1)
 	seq, err := NewSequential[float32](c3, ct3)
 	if err != nil {
 		t.Fatal(err)
@@ -369,16 +369,16 @@ func TestConv3dSequential(t *testing.T) {
 	}
 }
 
-// TestConvTranspose3dErrors: dilation≠1, output_padding too large, wrong
-// rank/channels, tiny output.
+// TestConvTranspose3dErrors: output_padding too large, wrong rank/channels,
+// tiny output, dilation < 1, bad groups.
 func TestConvTranspose3dErrors(t *testing.T) {
-	if _, err := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{2, 1, 1}, [3]int{0, 0, 0}, false); err == nil {
-		t.Fatal("dilation≠1 accepted")
+	if _, err := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{0, 1, 1}, [3]int{0, 0, 0}, false, 1); err == nil {
+		t.Fatal("dilation=0 accepted")
 	}
-	if _, err := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{1, 1, 1}, false); err == nil {
+	if _, err := NewConvTranspose3d[float32](1, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{1, 1, 1}, false, 1); err == nil {
 		t.Fatal("output_padding ≥ stride and dilation accepted")
 	}
-	c, _ := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false)
+	c, _ := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false, 1)
 	if _, err := c.Forward(pinTensor(t, make([]float32, 3*2*2*2), 1, 3, 2, 2, 2)); err == nil {
 		t.Fatal("wrong inC accepted")
 	}

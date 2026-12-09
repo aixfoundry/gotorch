@@ -10,9 +10,11 @@ import (
 // Conv3d is the 5-D im2col+MatMul transcription of torch/nn/modules/conv.py
 // Conv3d (conv.py:568 class Conv3d; forward conv.py:734):
 // weight [outC, inC/groups, kD, kH, kW], stride/padding/dilation per dim,
-// zero padding. groups=1 only (torch supports groups; deferred). One Custom
-// node computes gx/gw/gb (inputs [x, w, b]); bias otherwise joins through
-// the plain broadcast Add path like Conv2d.
+// zero padding. groups>1 splits channels into groups: per-group im2col+MatMul
+// on the inC/groups-channel slice, outputs concatenated along the channel dim
+// (same pattern as conv2dForward). One Custom node computes gx/gw/gb
+// (inputs [x, w, b]); bias otherwise joins through the plain broadcast Add
+// path like Conv2d.
 type Conv3d[T gotorch.DType] struct {
 	Module[T]
 	InChannels, OutChannels int
@@ -28,14 +30,15 @@ type Conv3d[T gotorch.DType] struct {
 
 // NewConv3d builds a C_in→C_out 3-D conv (per-dim kernel/stride/padding/
 // dilation; padding is zero-padded). Init matches PyTorch reset_parameters:
-// kaiming_uniform_(weight, a=√5), bias U(±1/√fan_in), fan_in on the full
-// inC·kD·kH·kW (groups=1).
-func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, padding, dilation [3]int, bias bool) (*Conv3d[T], error) {
-	if err := validateGroups("conv3d", 1, inChannels, outChannels); err != nil {
+// kaiming_uniform_(weight, a=√5), bias U(±1/√fan_in), fan_in on the
+// (inC/groups)·kD·kH·kW receptive field (torch conv.py uses inC/groups).
+func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, padding, dilation [3]int, bias bool, groups int) (*Conv3d[T], error) {
+	if err := validateGroups("conv3d", groups, inChannels, outChannels); err != nil {
 		return nil, err
 	}
+	icg := inChannels / groups
 	c := &Conv3d[T]{
-		InChannels: inChannels, OutChannels: outChannels, Groups: 1,
+		InChannels: inChannels, OutChannels: outChannels, Groups: groups,
 		KernelSize: kernel, Stride: stride, Padding: padding, Dilation: dilation,
 	}
 	for d, k := range kernel {
@@ -43,8 +46,8 @@ func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 			return nil, fmt.Errorf("nn: conv3d kernel[%d] must be ≥1, got %v", d, kernel)
 		}
 	}
-	wd := make([]T, outChannels*inChannels*kernel[0]*kernel[1]*kernel[2])
-	w, err := gotorch.New(wd, outChannels, inChannels, kernel[0], kernel[1], kernel[2])
+	wd := make([]T, outChannels*icg*kernel[0]*kernel[1]*kernel[2])
+	w, err := gotorch.New(wd, outChannels, icg, kernel[0], kernel[1], kernel[2])
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv3d weight: %w", err)
 	}
@@ -59,7 +62,7 @@ func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 		return nil, err
 	}
 	if bias {
-		fanIn := inChannels * kernel[0] * kernel[1] * kernel[2]
+		fanIn := icg * kernel[0] * kernel[1] * kernel[2]
 		b, err := gotorch.New(make([]T, outChannels), outChannels)
 		if err != nil {
 			return nil, fmt.Errorf("nn: conv3d bias: %w", err)
@@ -116,8 +119,11 @@ func (c *Conv3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 
 // conv3dForward is the Conv3d kernel. im2col builds [icg·kD·kH·kW,
 // n·oD·oH·oW] columns (task spec layout [N, oD·oH·oW, ic·kD·kH·kW] transposed
-// to reuse the root MatMul on [oc, ic·k] @ [ic·k, n·pp]); backward scatters
-// through col2im-style taps. groups=1 only.
+// to reuse the root MatMul on [ocg, icg·k] @ [icg·k, n·pp]); backward scatters
+// through col2im-style taps. groups>1 is a channel-grouped loop (torch conv3d
+// semantics: group g convs inC[g·icg:(g+1)·icg] → outC[g·ocg:(g+1)·ocg])
+// reusing the groups=1 kernels on per-group channel slices, mirroring
+// conv2dForward.
 func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, c *Conv3d[T]) (*gotorch.Tensor[T], error) {
 	inputs := []*gotorch.Tensor[T]{x, w}
 	if b != nil {
@@ -127,41 +133,56 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 		func() (*gotorch.Tensor[T], error) {
 			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
+				g := c.Groups
+				icg, ocg := c.InChannels/g, c.OutChannels/g
+				oc := c.OutChannels
 				xs := x.Shape()
 				n, inD, inH, inW := xs[0], xs[2], xs[3], xs[4]
-				ic, oc := c.InChannels, c.OutChannels
 				oD, oH, oW := outShape[2], outShape[3], outShape[4]
 				pp := oD * oH * oW
-				kD, kH, kW := c.KernelSize[0], c.KernelSize[1], c.KernelSize[2]
-				sD, sH, sW := c.Stride[0], c.Stride[1], c.Stride[2]
-				pD, pH, pW := c.Padding[0], c.Padding[1], c.Padding[2]
-				dD, dH, dW := c.Dilation[0], c.Dilation[1], c.Dilation[2]
-				// im2col: rows [ic, kD, kH, kW] × cols n·pp (zeros where the
-				// tap lands in padding), then W[oc, ic·k] @ cols.
-				cols, err := im2col3d(x.Data(), n, ic, inD, inH, inW,
-					kD, kH, kW, sD, sH, sW, pD, pH, pW, dD, dH, dW, oD, oH, oW)
-				if err != nil {
-					return err
-				}
-				wm, err := gotorch.New(w.Data(), oc, ic*kD*kH*kW)
-				if err != nil {
-					return err
-				}
-				cm, err := gotorch.New(cols, ic*kD*kH*kW, n*pp)
-				if err != nil {
-					return err
-				}
-				mm, err := gotorch.MatMul(wm, cm)
-				if err != nil {
-					return err
-				}
-				// mm [oc, n·pp] → full [n, oc, pp] (n-major interleave).
+				kk := c.KernelSize[0] * c.KernelSize[1] * c.KernelSize[2]
+				wd := w.Data()
+				// out flat [n, oc, pp] (the graph contract; interleave
+				// MatMul's [ocg, n·pp] blocks back to n-major below).
 				full := make([]T, n*oc*pp)
-				md := mm.Data()
-				for o := range oc {
-					src := md[o*n*pp : (o+1)*n*pp]
+				for gi := range g {
+					// x group slice [n, icg, inD, inH, inW] contiguous
+					xg := make([]T, n*icg*inD*inH*inW)
 					for nI := range n {
-						copy(full[(nI*oc+o)*pp:(nI*oc+o+1)*pp], src[nI*pp:(nI+1)*pp])
+						for icI := range icg {
+							src := x.Data()[(nI*c.InChannels+gi*icg+icI)*inD*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inD*inH*inW]
+							copy(xg[(nI*icg+icI)*inD*inH*inW:(nI*icg+icI+1)*inD*inH*inW], src)
+						}
+					}
+					wg := make([]T, ocg*icg*kk)
+					copy(wg, wd[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk])
+					cols, err := im2col3d(xg, n, icg, inD, inH, inW,
+						c.KernelSize[0], c.KernelSize[1], c.KernelSize[2],
+						c.Stride[0], c.Stride[1], c.Stride[2],
+						c.Padding[0], c.Padding[1], c.Padding[2],
+						c.Dilation[0], c.Dilation[1], c.Dilation[2], oD, oH, oW)
+					if err != nil {
+						return err
+					}
+					wm, err := gotorch.New(wg, ocg, icg*kk)
+					if err != nil {
+						return err
+					}
+					cm, err := gotorch.New(cols, icg*kk, n*pp)
+					if err != nil {
+						return err
+					}
+					mm, err := gotorch.MatMul(wm, cm)
+					if err != nil {
+						return err
+					}
+					// mm rows [ocg, n·pp] → full [n, oc, pp]
+					md := mm.Data()
+					for o := range ocg {
+						src := md[o*n*pp : (o+1)*n*pp]
+						for nI := range n {
+							copy(full[(nI*oc+ocg*gi+o)*pp:(nI*oc+ocg*gi+o+1)*pp], src[nI*pp:(nI+1)*pp])
+						}
 					}
 				}
 				if b != nil {
@@ -189,68 +210,48 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			gd := g.Data()
 			xs := x.Shape()
 			inD, inH, inW := xs[2], xs[3], xs[4]
-			ic, oc := c.InChannels, c.OutChannels
+			grps := c.Groups
+			icg, ocg := c.InChannels/grps, c.OutChannels/grps
+			oc := c.OutChannels
 			pp := oD * oH * oW
-			kD, kH, kW := c.KernelSize[0], c.KernelSize[1], c.KernelSize[2]
-			// gw[ocI,ic,tap] = Σ_{n,p} g[n,ocI,p]·xcol[(ic,tap),p]; reuses the
-			// 2-D convWeightGrad tap-dot structure extended to 3 dims.
+			kk := c.KernelSize[0] * c.KernelSize[1] * c.KernelSize[2]
+			// per-group geometry (icg→ocg) for the shared kernels
+			geo := &Conv3d[T]{InChannels: icg, OutChannels: ocg, Groups: 1,
+				KernelSize: c.KernelSize, Stride: c.Stride,
+				Padding: c.Padding, Dilation: c.Dilation}
 			gw := make([]T, w.Numel())
 			gx := make([]T, x.Numel())
 			wd := w.Data()
-			for nI := range n {
-				xcol, err := im2col3d(x.Data()[nI*ic*inD*inH*inW:(nI+1)*ic*inD*inH*inW], 1, ic, inD, inH, inW,
-					kD, kH, kW, c.Stride[0], c.Stride[1], c.Stride[2],
-					c.Padding[0], c.Padding[1], c.Padding[2],
-					c.Dilation[0], c.Dilation[1], c.Dilation[2], oD, oH, oW)
+			for gi := range grps {
+				xg := make([]T, n*icg*inD*inH*inW)
+				for nI := range n {
+					for icI := range icg {
+						src := x.Data()[(nI*c.InChannels+gi*icg+icI)*inD*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inD*inH*inW]
+						copy(xg[(nI*icg+icI)*inD*inH*inW:(nI*icg+icI+1)*inD*inH*inW], src)
+					}
+				}
+				wg := make([]T, ocg*icg*kk)
+				copy(wg, wd[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk])
+				gg := make([]T, n*ocg*pp)
+				for nI := range n {
+					for o := range ocg {
+						src := gd[(nI*oc+ocg*gi+o)*pp : (nI*oc+ocg*gi+o+1)*pp]
+						copy(gg[(nI*ocg+o)*pp:(nI*ocg+o+1)*pp], src)
+					}
+				}
+				xc, err := gotorch.New(xg, n, icg, inD, inH, inW)
 				if err != nil {
 					return nil, err
 				}
-				for ocI := range oc {
-					grow := gd[(nI*oc+ocI)*pp : (nI*oc+ocI+1)*pp]
-					for icI := range ic {
-						for tap := range kD * kH * kW {
-							xr := xcol[(icI*kD*kH*kW+tap)*pp : (icI*kD*kH*kW+tap+1)*pp]
-							d := dotT(grow, xr)
-							gw[(ocI*ic+icI)*kD*kH*kW+tap] = tAdd(gw[(ocI*ic+icI)*kD*kH*kW+tap], d)
-						}
-					}
-				}
-			}
-			// gx: col2im 5-D scatter — each output grad cell fans back to its
-			// kD·kH·kW input taps with weight W[oc,ic,tap] summed over oc.
-			for nI := range n {
-				for icI := range ic {
-					for z := range oD {
-						iz := z*c.Stride[0] - c.Padding[0]
-						for y := range oH {
-							iy := y*c.Stride[1] - c.Padding[1]
-							for xx := range oW {
-								ix := xx*c.Stride[2] - c.Padding[2]
-								for ocI := range oc {
-									gv := gd[(nI*oc+ocI)*pp+z*oH*oW+y*oW+xx]
-									for kd := range kD {
-										zIn := iz + kd*c.Dilation[0]
-										if zIn < 0 || zIn >= inD {
-											continue
-										}
-										for kh := range kH {
-											yIn := iy + kh*c.Dilation[1]
-											if yIn < 0 || yIn >= inH {
-												continue
-											}
-											for kw := range kW {
-												xIn := ix + kw*c.Dilation[2]
-												if xIn < 0 || xIn >= inW {
-													continue
-												}
-												gx[((nI*ic+icI)*inD+zIn)*inH*inW+yIn*inW+xIn] = tAdd(gx[((nI*ic+icI)*inD+zIn)*inH*inW+yIn*inW+xIn],
-													tMul(gv, wd[(ocI*ic+icI)*kD*kH*kW+kd*kH*kW+kh*kW+kw]))
-											}
-										}
-									}
-								}
-							}
-						}
+				// gw group slice [ocg, icg, kk] → w layout [oc, icg, kk]
+				copy(gw[(ocg*gi)*icg*kk:(ocg*gi+ocg)*icg*kk],
+					conv3dWeightGrad(gg, xc, geo))
+				// gx group slice [n, icg, inD, inH, inW] → scatter to channels
+				gxg := conv3dGradInput(wg, gg, n, icg, ocg, inD, inH, inW, oD, oH, oW, geo)
+				for nI := range n {
+					for icI := range icg {
+						dst := gx[(nI*c.InChannels+gi*icg+icI)*inD*inH*inW : (nI*c.InChannels+gi*icg+icI+1)*inD*inH*inW]
+						copy(dst, gxg[(nI*icg+icI)*inD*inH*inW:(nI*icg+icI+1)*inD*inH*inW])
 					}
 				}
 			}
@@ -280,6 +281,92 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			gbt, err := gotorch.New(gb, oc)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
 		})
+}
+
+// conv3dWeightGrad computes gw [ocg, icg, kD, kH, kW] = Σ_batch g @ xcolᵀ:
+// gw[ocI,icI,tap] = Σ_p g[nI,ocI,p]·xcol[(icI,tap),p] with xcol in the
+// im2col3d layout [icg·kD·kH·kW, oD·oH·oW] (3-D extension of convWeightGrad).
+func conv3dWeightGrad[T gotorch.DType](gd []T, x *gotorch.Tensor[T], c *Conv3d[T]) []T {
+	s := x.Shape()
+	n, ic, inD, inH, inW := s[0], s[1], s[2], s[3], s[4]
+	kD, kH, kW := c.KernelSize[0], c.KernelSize[1], c.KernelSize[2]
+	oD := outDim3(inD, kD, c.Stride[0], c.Padding[0], c.Dilation[0])
+	oH := outDim3(inH, kH, c.Stride[1], c.Padding[1], c.Dilation[1])
+	oW := outDim3(inW, kW, c.Stride[2], c.Padding[2], c.Dilation[2])
+	oc := c.OutChannels
+	pp := oD * oH * oW
+	xd := x.Data()
+	xcol, err := im2col3d(xd, n, ic, inD, inH, inW,
+		kD, kH, kW, c.Stride[0], c.Stride[1], c.Stride[2],
+		c.Padding[0], c.Padding[1], c.Padding[2],
+		c.Dilation[0], c.Dilation[1], c.Dilation[2], oD, oH, oW)
+	if err != nil {
+		return nil
+	}
+	gw := make([]T, oc*ic*kD*kH*kW)
+	// im2col3d interleaves samples into the column dim ([ic·kk, n·pp]), so
+	// each tap dot straddles the full column set with per-sample sub-slices.
+	for nI := range n {
+		for ocI := range oc {
+			grow := gd[(nI*oc+ocI)*pp : (nI*oc+ocI+1)*pp]
+			for icI := range ic {
+				for tap := range kD * kH * kW {
+					row := xcol[(icI*kD*kH*kW+tap)*n*pp : (icI*kD*kH*kW+tap+1)*n*pp]
+					xr := row[nI*pp : (nI+1)*pp]
+					gw[(ocI*ic+icI)*kD*kH*kW+tap] = tAdd(gw[(ocI*ic+icI)*kD*kH*kW+tap], dotT(grow, xr))
+				}
+			}
+		}
+	}
+	return gw
+}
+
+// conv3dGradInput computes the x-gradient of a groups=1 3-D conv: gx[n,ic,
+// inD,inH,inW] via the 5-D col2im scatter (each output grad cell fans back to
+// its kD·kH·kW input taps weighted by W[oc,ic,tap], summed over oc).
+func conv3dGradInput[T gotorch.DType](wg, gg []T, n, ic, oc, inD, inH, inW, oD, oH, oW int, c *Conv3d[T]) []T {
+	pp := oD * oH * oW
+	kD, kH, kW := c.KernelSize[0], c.KernelSize[1], c.KernelSize[2]
+	wd := wg
+	gd := gg
+	gx := make([]T, n*ic*inD*inH*inW)
+	for nI := range n {
+		for icI := range ic {
+			for z := range oD {
+				iz := z*c.Stride[0] - c.Padding[0]
+				for y := range oH {
+					iy := y*c.Stride[1] - c.Padding[1]
+					for xx := range oW {
+						ix := xx*c.Stride[2] - c.Padding[2]
+						for ocI := range oc {
+							gv := gd[(nI*oc+ocI)*pp+z*oH*oW+y*oW+xx]
+							for kd := range kD {
+								zIn := iz + kd*c.Dilation[0]
+								if zIn < 0 || zIn >= inD {
+									continue
+								}
+								for kh := range kH {
+									yIn := iy + kh*c.Dilation[1]
+									if yIn < 0 || yIn >= inH {
+										continue
+									}
+									for kw := range kW {
+										xIn := ix + kw*c.Dilation[2]
+										if xIn < 0 || xIn >= inW {
+											continue
+										}
+										gx[((nI*ic+icI)*inD+zIn)*inH*inW+yIn*inW+xIn] = tAdd(gx[((nI*ic+icI)*inD+zIn)*inH*inW+yIn*inW+xIn],
+											tMul(gv, wd[(ocI*ic+icI)*kD*kH*kW+kd*kH*kW+kh*kW+kw]))
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return gx
 }
 
 // im2col3d unfolds x [n,ic,inD,inH,inW] (nd may be 1 for per-sample calls)
@@ -326,19 +413,20 @@ func im2col3d[T gotorch.DType](xd []T, n, ic, inD, inH, inW, kD, kH, kW, sD, sH,
 // (torch/nn/modules/conv.py ConvTranspose3d, conv.py:1210; forward
 // conv.py:1361). 尺寸公式（conv.py docstring 1277-1286）：
 // D_out = (D_in−1)·s − 2p + d·(k−1) + outputPadding + 1 per dim.
-// dilation=1、groups=1 only。weight [inC, outC, kD, kH, kW]（torch order）。
-// shortcut: forward is the direct scalar scatter (each input tap stamps
-// W into the output volume) instead of the 2-D convGradInput GEMM path —
-// the 3-D GEMM would need a third kernel; the scatter is the simplest
-// correct form for k³ taps. outputPadding widens one output edge; those
-// cells receive no taps (torch semantics).
+// weight [inC, outC/groups, kD, kH, kW]（torch order）。
+// forward is the conv2d x-gradient path: the k³ tap loop contracts into a
+// row-axpy GEMM (convGradInput3d, the conv_fast.go col2im mechanism
+// generalized to 3 dims — inherits the colAxpyF32 SIMD hook), so dilation
+// rides the tap offsets for free. outputPadding widens one output edge;
+// those cells receive no taps (torch semantics).
 type ConvTranspose3d[T gotorch.DType] struct {
 	Module[T]
 	InChannels, OutChannels int
+	Groups                  int
 	KernelSize              [3]int
 	Stride                  [3]int
 	Padding                 [3]int
-	Dilation                [3]int // must be 1
+	Dilation                [3]int
 	OutputPadding           [3]int
 
 	weight *gotorch.Tensor[T]
@@ -347,11 +435,14 @@ type ConvTranspose3d[T gotorch.DType] struct {
 
 // NewConvTranspose3d builds the transposed conv. outputPadding[d] must be
 // smaller than stride[d] or dilation[d] (torch _output_padding 约束).
-func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, padding, dilation, outputPadding [3]int, bias bool) (*ConvTranspose3d[T], error) {
+func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, padding, dilation, outputPadding [3]int, bias bool, groups int) (*ConvTranspose3d[T], error) {
 	for _, d := range dilation {
-		if d != 1 {
-			return nil, fmt.Errorf("nn: conv_transpose3d dilation must be 1, got %v", dilation)
+		if d < 1 {
+			return nil, fmt.Errorf("nn: conv_transpose3d dilation must be ≥1, got %v", dilation)
 		}
+	}
+	if err := validateGroups("conv_transpose3d", groups, inChannels, outChannels); err != nil {
+		return nil, err
 	}
 	for d, op := range outputPadding {
 		if op < 0 {
@@ -362,12 +453,13 @@ func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, st
 		}
 	}
 	c := &ConvTranspose3d[T]{
-		InChannels: inChannels, OutChannels: outChannels,
+		InChannels: inChannels, OutChannels: outChannels, Groups: groups,
 		KernelSize: kernel, Stride: stride, Padding: padding,
 		Dilation: dilation, OutputPadding: outputPadding,
 	}
-	w, err := gotorch.New(make([]T, inChannels*outChannels*kernel[0]*kernel[1]*kernel[2]),
-		inChannels, outChannels, kernel[0], kernel[1], kernel[2])
+	ocg := outChannels / groups
+	w, err := gotorch.New(make([]T, inChannels*ocg*kernel[0]*kernel[1]*kernel[2]),
+		inChannels, ocg, kernel[0], kernel[1], kernel[2])
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv_transpose3d weight: %w", err)
 	}
@@ -412,8 +504,10 @@ func (c *ConvTranspose3d[T]) outTDim3(in, k, s, p, d, op int) int {
 
 // Forward computes the transposed 3-D convolution on x [N,inC,D,H,W]:
 // out[n,oc,z,y,x] += x[n,ic,i,j,k]·W[ic,oc,kd,kh,kw] where
-// i·sD−pD+kd=z, j·sH−pH+kh=y, k·sW−pW+kw=x. One Custom node carries all
-// three gradients.
+// i·sD−pD+kd·dD=z, j·sH−pH+kh·dH=y, k·sW−pW+kw·dW=x. One Custom node
+// carries all three gradients. groups>1: group g's input channels
+// [g·icg:(g+1)·icg] produce output channels [g·ocg:(g+1)·ocg] (torch
+// semantics), per-group GEMM slices concatenated along out channels.
 func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	if len(s) != 5 || s[1] != c.InChannels {
@@ -434,12 +528,51 @@ func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 	}
 	return gotorch.Custom("nn.ConvTranspose3d", inputs,
 		func() (*gotorch.Tensor[T], error) {
-			out := convT3dForward(w.Data(), x.Data(), n, c.OutChannels, inC,
-				oD, oH, oW, inD, inH, inW, c.KernelSize[0], c.KernelSize[1], c.KernelSize[2],
-				c.Stride[0], c.Stride[1], c.Stride[2], c.Padding[0], c.Padding[1], c.Padding[2])
+			// transposed forward ≡ conv3d x-gradient via convGradInput3d
+			// (GEMM + col2im; see the kernel comment in conv_fast.go). The
+			// torch weight order [ic, oc/groups, kD·kH·kW] is exactly
+			// convGradInput3d's (ci·R+r)·kk+tap with C=ocg, R=icg, so wd is
+			// used without reordering; src=x, dst=out.
+			g := c.Groups
+			icg, ocg := c.InChannels/g, c.OutChannels/g
+			kk := c.KernelSize[0] * c.KernelSize[1] * c.KernelSize[2]
+			dhw := inD * inH * inW
+			opp := oD * oH * oW
+			wd := w.Data()
+			xd := x.Data()
+			var out []T
+			for gi := range g {
+				// per-group slices: x channels [gi·icg…], out channels [gi·ocg…]
+				xg := make([]T, n*icg*dhw)
+				for nI := range n {
+					for icI := range icg {
+						copy(xg[(nI*icg+icI)*dhw:(nI*icg+icI+1)*dhw],
+							xd[(nI*inC+gi*icg+icI)*dhw:(nI*inC+gi*icg+icI+1)*dhw])
+					}
+				}
+				wg := make([]T, icg*ocg*kk)
+				for icI := range icg {
+					copy(wg[icI*ocg*kk:(icI+1)*ocg*kk],
+						wd[(gi*icg+icI)*ocg*kk:(gi*icg+icI+1)*ocg*kk])
+				}
+				og := convGradInput3d(wg, xg, n, ocg, icg,
+					oD, oH, oW, inD, inH, inW,
+					c.KernelSize[0], c.KernelSize[1], c.KernelSize[2],
+					c.Stride[0], c.Stride[1], c.Stride[2],
+					c.Padding[0], c.Padding[1], c.Padding[2],
+					c.Dilation[0], c.Dilation[1], c.Dilation[2])
+				if out == nil {
+					out = make([]T, n*c.OutChannels*opp)
+				}
+				for nI := range n {
+					for o := range ocg {
+						copy(out[(nI*c.OutChannels+gi*ocg+o)*opp:(nI*c.OutChannels+gi*ocg+o+1)*opp],
+							og[(nI*ocg+o)*opp:(nI*ocg+o+1)*opp])
+					}
+				}
+			}
 			if b != nil {
 				bd := b.Data()
-				opp := oD * oH * oW
 				for ni := range n {
 					for oc := range c.OutChannels {
 						base := (ni*c.OutChannels + oc) * opp
@@ -461,21 +594,23 @@ func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			dD, dH, dW := c.Dilation[0], c.Dilation[1], c.Dilation[2]
 			hw := inD * inH * inW
 			opp := oD * oH * oW
+			ocg := c.OutChannels / c.Groups
 			gx := make([]T, x.Numel())
 			gw := make([]T, w.Numel())
 			var gb []T
 			if b != nil {
 				gb = make([]T, c.OutChannels)
 			}
-			// transpose of the forward scatter: gather from the output cells
-			// each input tap reaches (output_padding 边带不进 tap，梯度按 torch
-			// 语义丢弃)
+			// transpose of the forward GEMM: per (input, tap) gather from the
+			// output cells each tap reaches, restricted to the group-local
+			// out channels (output_padding 边带不进 tap，梯度按 torch 语义丢弃)
 			for ni := range n {
 				for ic := range inC {
+					gi := ic / (c.InChannels / c.Groups)
 					for i := range inD {
 						for j := range inH {
 							for k := range inW {
-								wBase := ic * c.OutChannels * kD * kH * kW
+								wBase := (ic * ocg) * kD * kH * kW
 								for kd := range kD {
 									z := i*sD - pD + kd*dD
 									if z < 0 || z >= oD {
@@ -491,13 +626,13 @@ func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 											if xo < 0 || xo >= oW {
 												continue
 											}
-											gIdx := ni * c.OutChannels * opp
+											gIdx := (ni*c.OutChannels + gi*ocg) * opp
 											xIdx := (ni*inC+ic)*hw + i*inH*inW + j*inW + k
-											for oc := range c.OutChannels {
-												gv := gd[gIdx+oc*opp+z*oH*oW+y*oW+xo]
-												wv := wd[wBase+oc*kD*kH*kW+kd*kH*kW+kh*kW+kw]
+											for ocL := range ocg {
+												gv := gd[gIdx+ocL*opp+z*oH*oW+y*oW+xo]
+												wv := wd[wBase+ocL*kD*kH*kW+kd*kH*kW+kh*kW+kw]
 												gx[xIdx] = tAdd(gx[xIdx], tMul(gv, wv))
-												gw[wBase+oc*kD*kH*kW+kd*kH*kW+kh*kW+kw] = tAdd(gw[wBase+oc*kD*kH*kW+kd*kH*kW+kh*kW+kw], tMul(gv, xd[xIdx]))
+												gw[wBase+ocL*kD*kH*kW+kd*kH*kW+kh*kW+kw] = tAdd(gw[wBase+ocL*kD*kH*kW+kd*kH*kW+kh*kW+kw], tMul(gv, xd[xIdx]))
 											}
 										}
 									}
@@ -531,50 +666,4 @@ func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			gbt, err := gotorch.New(gb, c.OutChannels)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
 		})
-}
-
-// convT3dForward is the transposed forward kernel: for every input tap,
-// stamp x[n,ic,i,j,k]·W[ic,oc,tap] into the output volume (scatter, no
-// overlap hazards since each (input,tap) pair writes distinct cells).
-func convT3dForward[T gotorch.DType](wd, xd []T, n, oc, ic, oD, oH, oW, inD, inH, inW, kD, kH, kW, sD, sH, sW, pD, pH, pW int) []T {
-	out := make([]T, n*oc*oD*oH*oW)
-	hw := inD * inH * inW
-	opp := oD * oH * oW
-	for ni := range n {
-		for icI := range ic {
-			for i := range inD {
-				for j := range inH {
-					for k := range inW {
-						xv := xd[(ni*ic+icI)*hw+i*inH*inW+j*inW+k]
-						if xv == zeroT[T]() {
-							continue
-						}
-						wBase := (icI * oc) * kD * kH * kW
-						for kd := range kD {
-							z := i*sD - pD + kd
-							if z < 0 || z >= oD {
-								continue
-							}
-							for kh := range kH {
-								y := j*sH - pH + kh
-								if y < 0 || y >= oH {
-									continue
-								}
-								for kw := range kW {
-									xo := k*sW - pW + kw
-									if xo < 0 || xo >= oW {
-										continue
-									}
-									for ocI := range oc {
-										out[ni*oc*opp+ocI*opp+z*oH*oW+y*oW+xo] = tAdd(out[ni*oc*opp+ocI*opp+z*oH*oW+y*oW+xo], tMul(xv, wd[wBase+ocI*kD*kH*kW+kd*kH*kW+kh*kW+kw]))
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	return out
 }
