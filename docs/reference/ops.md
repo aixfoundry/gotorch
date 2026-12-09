@@ -9,9 +9,9 @@
 - [x] `aten::abs`
 - [x] `aten::abs.out`
 - [ ] `aten::abs_`
-- [ ] `aten::absolute`
-- [ ] `aten::absolute.out`
-- [ ] `aten::absolute_`
+- [x] `aten::absolute`
+- [x] `aten::absolute.out`
+- [x] `aten::absolute_`
 - [x] `aten::acos`
 - [ ] `aten::acos.out`
 - [ ] `aten::acos_`
@@ -21,8 +21,8 @@
 - [x] `aten::add.Scalar`
 - [x] `aten::add.Tensor`
 - [x] `aten::add.out`
-- [ ] `aten::add_.Scalar`
-- [ ] `aten::add_.Tensor`
+- [x] `aten::add_.Scalar`
+- [x] `aten::add_.Tensor`
 - [ ] `aten::addbmm`
 - [ ] `aten::addbmm.out`
 - [ ] `aten::addbmm_`
@@ -40,7 +40,7 @@
 - [x] `aten::addmv`
 - [ ] `aten::addmv.out`
 - [ ] `aten::addmv_`
-- [ ] `aten::addr`
+- [x] `aten::addr`
 - [ ] `aten::addr.out`
 - [ ] `aten::addr_`
 - [x] `aten::adjoint`
@@ -50,26 +50,26 @@
 - [ ] `aten::alpha_dropout_`
 - [x] `aten::angle`
 - [x] `aten::angle.out`
-- [ ] `aten::arccos`
-- [ ] `aten::arccos.out`
+- [x] `aten::arccos`
+- [x] `aten::arccos.out`
 - [ ] `aten::arccos_`
-- [ ] `aten::arccosh`
-- [ ] `aten::arccosh.out`
+- [x] `aten::arccosh`
+- [x] `aten::arccosh.out`
 - [ ] `aten::arccosh_`
-- [ ] `aten::arcsin`
-- [ ] `aten::arcsin.out`
+- [x] `aten::arcsin`
+- [x] `aten::arcsin.out`
 - [ ] `aten::arcsin_`
-- [ ] `aten::arcsinh`
-- [ ] `aten::arcsinh.out`
+- [x] `aten::arcsinh`
+- [x] `aten::arcsinh.out`
 - [ ] `aten::arcsinh_`
-- [ ] `aten::arctan`
-- [ ] `aten::arctan.out`
-- [ ] `aten::arctan2`
+- [x] `aten::arctan`
+- [x] `aten::arctan.out`
+- [x] `aten::arctan2`
 - [ ] `aten::arctan2.out`
 - [ ] `aten::arctan2_`
 - [ ] `aten::arctan_`
-- [ ] `aten::arctanh`
-- [ ] `aten::arctanh.out`
+- [x] `aten::arctanh`
+- [x] `aten::arctanh.out`
 - [ ] `aten::arctanh_`
 - [x] `aten::argwhere`
 - [x] `aten::asin`
@@ -122,7 +122,7 @@
 - [ ] `aten::bmm.dtype`
 - [ ] `aten::bmm.dtype_out`
 - [ ] `aten::bmm.out`
-- [ ] `aten::can_cast`
+- [x] `aten::can_cast`
 - [x] `aten::cartesian_prod`
 - [ ] `aten::ccol_indices`
 - [ ] `aten::ccol_indices_copy`
@@ -141,28 +141,28 @@
 - [ ] `aten::clamp.Tensor`
 - [ ] `aten::clamp.Tensor_out`
 - [ ] `aten::clamp.out`
-- [ ] `aten::clamp_`
+- [x] `aten::clamp_`
 - [ ] `aten::clamp_.Tensor`
 - [x] `aten::clamp_max`
 - [ ] `aten::clamp_max.Tensor`
 - [ ] `aten::clamp_max.Tensor_out`
 - [ ] `aten::clamp_max.out`
-- [ ] `aten::clamp_max_`
+- [x] `aten::clamp_max_`
 - [ ] `aten::clamp_max_.Tensor`
 - [x] `aten::clamp_min`
 - [ ] `aten::clamp_min.Tensor`
 - [ ] `aten::clamp_min.Tensor_out`
 - [ ] `aten::clamp_min.out`
-- [ ] `aten::clamp_min_`
+- [x] `aten::clamp_min_`
 - [ ] `aten::clamp_min_.Tensor`
-- [ ] `aten::clip`
+- [x] `aten::clip`
 - [ ] `aten::clip.Tensor`
 - [ ] `aten::clip.Tensor_out`
 - [ ] `aten::clip.out`
-- [ ] `aten::clip_`
+- [x] `aten::clip_`
 - [ ] `aten::clip_.Tensor`
 - [ ] `aten::coalesce`
-- [ ] `aten::col2im`
+- [x] `aten::col2im`
 - [ ] `aten::col2im.out`
 - [ ] `aten::col_indices`
 - [ ] `aten::col_indices_copy`
@@ -170,9 +170,9 @@
 - [ ] `aten::column_stack.out`
 - [x] `aten::combinations`
 - [x] `aten::conj`
-- [ ] `aten::conj_physical`
-- [ ] `aten::conj_physical.out`
-- [ ] `aten::conj_physical_`
+- [x] `aten::conj_physical`
+- [x] `aten::conj_physical.out`
+- [x] `aten::conj_physical_`
 - [x] `aten::constant_pad_nd`
 - [x] `aten::corrcoef`
 - [x] `aten::cos`
@@ -223,14 +223,14 @@
 - [ ] `aten::div.Tensor_mode`
 - [x] `aten::div.out`
 - [ ] `aten::div.out_mode`
-- [ ] `aten::div_.Scalar`
+- [x] `aten::div_.Scalar`
 - [ ] `aten::div_.Scalar_mode`
-- [ ] `aten::div_.Tensor`
+- [x] `aten::div_.Tensor`
 - [ ] `aten::div_.Tensor_mode`
-- [ ] `aten::divide.Scalar`
-- [ ] `aten::divide.Scalar_mode`
-- [ ] `aten::divide.Tensor`
-- [ ] `aten::divide.Tensor_mode`
+- [x] `aten::divide.Scalar`
+- [x] `aten::divide.Scalar_mode`
+- [x] `aten::divide.Tensor`
+- [x] `aten::divide.Tensor_mode`
 - [ ] `aten::divide.out`
 - [ ] `aten::divide.out_mode`
 - [ ] `aten::divide_.Scalar`
@@ -284,7 +284,7 @@
 - [ ] `aten::feature_dropout_`
 - [ ] `aten::fill.Scalar`
 - [ ] `aten::fill.Tensor`
-- [ ] `aten::fill_.Scalar`
+- [x] `aten::fill_.Scalar`
 - [ ] `aten::fill_.Tensor`
 - [ ] `aten::fill_diagonal_`
 - [ ] `aten::fix`
@@ -360,8 +360,8 @@
 - [ ] `aten::greater_equal.Tensor_out`
 - [ ] `aten::greater_equal_.Scalar`
 - [ ] `aten::greater_equal_.Tensor`
-- [ ] `aten::grid_sampler`
-- [ ] `aten::grid_sampler_2d`
+- [x] `aten::grid_sampler`
+- [x] `aten::grid_sampler_2d`
 - [ ] `aten::grid_sampler_2d_backward`
 - [ ] `aten::grid_sampler_3d`
 - [ ] `aten::grid_sampler_3d_backward`
@@ -401,7 +401,7 @@
 - [ ] `aten::igammac`
 - [ ] `aten::igammac.out`
 - [ ] `aten::igammac_`
-- [ ] `aten::im2col`
+- [x] `aten::im2col`
 - [ ] `aten::im2col.out`
 - [ ] `aten::indices`
 - [ ] `aten::indices_copy`
@@ -508,14 +508,14 @@
 - [x] `aten::mul.Scalar`
 - [x] `aten::mul.Tensor`
 - [x] `aten::mul.out`
-- [ ] `aten::mul_.Scalar`
-- [ ] `aten::mul_.Tensor`
+- [x] `aten::mul_.Scalar`
+- [x] `aten::mul_.Tensor`
 - [ ] `aten::multiply.Scalar`
 - [ ] `aten::multiply.Tensor`
 - [ ] `aten::multiply.out`
 - [ ] `aten::multiply_.Scalar`
 - [ ] `aten::multiply_.Tensor`
-- [ ] `aten::mv`
+- [x] `aten::mv`
 - [ ] `aten::mv.out`
 - [ ] `aten::mvlgamma`
 - [ ] `aten::mvlgamma.out`
@@ -569,10 +569,10 @@
 - [ ] `aten::pow.Tensor_Scalar_out`
 - [x] `aten::pow.Tensor_Tensor`
 - [ ] `aten::pow.Tensor_Tensor_out`
-- [ ] `aten::pow_.Scalar`
-- [ ] `aten::pow_.Tensor`
+- [x] `aten::pow_.Scalar`
+- [x] `aten::pow_.Tensor`
 - [x] `aten::prelu`
-- [ ] `aten::promote_types`
+- [x] `aten::promote_types`
 - [ ] `aten::put`
 - [ ] `aten::put_`
 - [ ] `aten::q_per_channel_axis`
@@ -633,10 +633,10 @@
 - [ ] `aten::replication_pad3d_backward`
 - [ ] `aten::replication_pad3d_backward.grad_input`
 - [ ] `aten::requires_grad_`
-- [ ] `aten::result_type.Scalar`
+- [x] `aten::result_type.Scalar`
 - [ ] `aten::result_type.Scalar_Scalar`
 - [ ] `aten::result_type.Scalar_Tensor`
-- [ ] `aten::result_type.Tensor`
+- [x] `aten::result_type.Tensor`
 - [ ] `aten::retain_grad`
 - [ ] `aten::retains_grad`
 - [ ] `aten::rms_norm`
@@ -708,8 +708,8 @@
 - [x] `aten::sub.Scalar`
 - [x] `aten::sub.Tensor`
 - [x] `aten::sub.out`
-- [ ] `aten::sub_.Scalar`
-- [ ] `aten::sub_.Tensor`
+- [x] `aten::sub_.Scalar`
+- [x] `aten::sub_.Tensor`
 - [ ] `aten::subtract.Scalar`
 - [ ] `aten::subtract.Tensor`
 - [ ] `aten::subtract.out`
@@ -774,7 +774,7 @@
 - [ ] `aten::xlogy.Tensor`
 - [ ] `aten::xlogy_.Scalar_Other`
 - [ ] `aten::xlogy_.Tensor`
-- [ ] `aten::zero_`
+- [x] `aten::zero_`
 
 ## NN 层/激活/归一化（162）
 
@@ -803,7 +803,7 @@
 - [ ] `aten::batch_norm_gather_stats_with_counts`
 - [ ] `aten::batch_norm_stats`
 - [ ] `aten::batch_norm_update_stats`
-- [ ] `aten::bilinear`
+- [x] `aten::bilinear`
 - [x] `aten::conv1d`
 - [ ] `aten::conv1d.padding`
 - [x] `aten::conv2d`
@@ -872,7 +872,7 @@
 - [x] `aten::relu`
 - [x] `aten::relu6`
 - [ ] `aten::relu6_`
-- [ ] `aten::relu_`
+- [x] `aten::relu_`
 - [ ] `aten::rnn_relu.data`
 - [ ] `aten::rnn_relu.input`
 - [ ] `aten::rnn_relu_cell`
@@ -881,7 +881,7 @@
 - [ ] `aten::rnn_tanh_cell`
 - [ ] `aten::scaled_dot_product_attention`
 - [x] `aten::selu`
-- [ ] `aten::selu_`
+- [x] `aten::selu_`
 - [x] `aten::sigmoid`
 - [ ] `aten::sigmoid.out`
 - [ ] `aten::sigmoid_`
@@ -975,7 +975,7 @@
 - [ ] `aten::index.Tensor_out`
 - [x] `aten::index_add`
 - [ ] `aten::index_add.out`
-- [ ] `aten::index_add_`
+- [x] `aten::index_add_`
 - [ ] `aten::index_copy`
 - [ ] `aten::index_copy.out`
 - [ ] `aten::index_copy_`
@@ -1069,7 +1069,7 @@
 - [ ] `aten::take.out`
 - [x] `aten::take_along_dim`
 - [ ] `aten::take_along_dim.out`
-- [ ] `aten::tile`
+- [x] `aten::tile`
 - [x] `aten::transpose.int`
 - [ ] `aten::transpose_`
 - [ ] `aten::transpose_copy.int`
@@ -1427,9 +1427,9 @@
 - [x] `aten::clone`
 - [x] `aten::complex`
 - [x] `aten::complex.out`
-- [ ] `aten::concat`
+- [x] `aten::concat`
 - [ ] `aten::concat.out`
-- [ ] `aten::concatenate`
+- [x] `aten::concatenate`
 - [ ] `aten::concatenate.out`
 - [ ] `aten::copy`
 - [ ] `aten::copy.out`
@@ -1546,7 +1546,7 @@
 - [x] `aten::normal.float_Tensor_out`
 - [x] `aten::normal.float_float`
 - [x] `aten::normal.float_float_out`
-- [ ] `aten::normal_`
+- [x] `aten::normal_`
 - [x] `aten::normal_functional`
 - [ ] `aten::poisson`
 - [x] `aten::rand`
@@ -1575,14 +1575,14 @@
 - [ ] `aten::randn.out`
 - [ ] `aten::randn_like`
 - [ ] `aten::randn_like.generator`
-- [ ] `aten::random_`
+- [x] `aten::random_`
 - [ ] `aten::random_.from`
 - [ ] `aten::random_.to`
 - [x] `aten::randperm`
 - [ ] `aten::randperm.generator`
 - [ ] `aten::randperm.generator_out`
 - [ ] `aten::randperm.out`
-- [ ] `aten::uniform_`
+- [x] `aten::uniform_`
 
 ## 分布式（不做，仅清单）（2）
 
@@ -2063,7 +2063,7 @@
 - [ ] `aten::_add_relu.out`
 - [ ] `aten::_add_relu_.Scalar`
 - [ ] `aten::_add_relu_.Tensor`
-- [ ] `aten::_addmm_activation`
+- [x] `aten::_addmm_activation`
 - [ ] `aten::_addmm_activation.out`
 - [ ] `aten::_aminmax`
 - [ ] `aten::_aminmax.dim`
@@ -2097,7 +2097,7 @@
 - [ ] `aten::_chunk_cat.out`
 - [ ] `aten::_coalesce`
 - [ ] `aten::_coalesced_`
-- [ ] `aten::_compute_linear_combination`
+- [x] `aten::_compute_linear_combination`
 - [ ] `aten::_compute_linear_combination.out`
 - [ ] `aten::_conj`
 - [ ] `aten::_conj_copy`
@@ -2176,136 +2176,136 @@
 - [ ] `aten::_foobar`
 - [x] `aten::_foreach_abs`
 - [x] `aten::_foreach_abs_`
-- [ ] `aten::_foreach_acos`
-- [ ] `aten::_foreach_acos_`
+- [x] `aten::_foreach_acos`
+- [x] `aten::_foreach_acos_`
 - [x] `aten::_foreach_add.List`
 - [x] `aten::_foreach_add.Scalar`
 - [x] `aten::_foreach_add.ScalarList`
-- [ ] `aten::_foreach_add.Tensor`
+- [x] `aten::_foreach_add.Tensor`
 - [x] `aten::_foreach_add_.List`
 - [x] `aten::_foreach_add_.Scalar`
 - [x] `aten::_foreach_add_.ScalarList`
-- [ ] `aten::_foreach_add_.Tensor`
+- [x] `aten::_foreach_add_.Tensor`
 - [ ] `aten::_foreach_addcdiv.Scalar`
 - [ ] `aten::_foreach_addcdiv.ScalarList`
 - [ ] `aten::_foreach_addcdiv.Tensor`
-- [ ] `aten::_foreach_addcdiv_.Scalar`
-- [ ] `aten::_foreach_addcdiv_.ScalarList`
-- [ ] `aten::_foreach_addcdiv_.Tensor`
+- [x] `aten::_foreach_addcdiv_.Scalar`
+- [x] `aten::_foreach_addcdiv_.ScalarList`
+- [x] `aten::_foreach_addcdiv_.Tensor`
 - [ ] `aten::_foreach_addcmul.Scalar`
 - [ ] `aten::_foreach_addcmul.ScalarList`
 - [ ] `aten::_foreach_addcmul.Tensor`
-- [ ] `aten::_foreach_addcmul_.Scalar`
-- [ ] `aten::_foreach_addcmul_.ScalarList`
-- [ ] `aten::_foreach_addcmul_.Tensor`
-- [ ] `aten::_foreach_asin`
-- [ ] `aten::_foreach_asin_`
-- [ ] `aten::_foreach_atan`
-- [ ] `aten::_foreach_atan_`
-- [ ] `aten::_foreach_ceil`
-- [ ] `aten::_foreach_ceil_`
-- [ ] `aten::_foreach_clamp_max.List`
+- [x] `aten::_foreach_addcmul_.Scalar`
+- [x] `aten::_foreach_addcmul_.ScalarList`
+- [x] `aten::_foreach_addcmul_.Tensor`
+- [x] `aten::_foreach_asin`
+- [x] `aten::_foreach_asin_`
+- [x] `aten::_foreach_atan`
+- [x] `aten::_foreach_atan_`
+- [x] `aten::_foreach_ceil`
+- [x] `aten::_foreach_ceil_`
+- [x] `aten::_foreach_clamp_max.List`
 - [x] `aten::_foreach_clamp_max.Scalar`
-- [ ] `aten::_foreach_clamp_max.ScalarList`
-- [ ] `aten::_foreach_clamp_max_.List`
+- [x] `aten::_foreach_clamp_max.ScalarList`
+- [x] `aten::_foreach_clamp_max_.List`
 - [x] `aten::_foreach_clamp_max_.Scalar`
-- [ ] `aten::_foreach_clamp_max_.ScalarList`
-- [ ] `aten::_foreach_clamp_min.List`
+- [x] `aten::_foreach_clamp_max_.ScalarList`
+- [x] `aten::_foreach_clamp_min.List`
 - [x] `aten::_foreach_clamp_min.Scalar`
-- [ ] `aten::_foreach_clamp_min.ScalarList`
-- [ ] `aten::_foreach_clamp_min_.List`
+- [x] `aten::_foreach_clamp_min.ScalarList`
+- [x] `aten::_foreach_clamp_min_.List`
 - [x] `aten::_foreach_clamp_min_.Scalar`
-- [ ] `aten::_foreach_clamp_min_.ScalarList`
-- [ ] `aten::_foreach_clone`
+- [x] `aten::_foreach_clamp_min_.ScalarList`
+- [x] `aten::_foreach_clone`
 - [x] `aten::_foreach_copy`
 - [x] `aten::_foreach_copy_`
-- [ ] `aten::_foreach_cos`
-- [ ] `aten::_foreach_cos_`
-- [ ] `aten::_foreach_cosh`
-- [ ] `aten::_foreach_cosh_`
+- [x] `aten::_foreach_cos`
+- [x] `aten::_foreach_cos_`
+- [x] `aten::_foreach_cosh`
+- [x] `aten::_foreach_cosh_`
 - [ ] `aten::_foreach_div.List`
 - [ ] `aten::_foreach_div.Scalar`
 - [ ] `aten::_foreach_div.ScalarList`
-- [ ] `aten::_foreach_div.Tensor`
+- [x] `aten::_foreach_div.Tensor`
 - [ ] `aten::_foreach_div_.List`
 - [ ] `aten::_foreach_div_.Scalar`
 - [ ] `aten::_foreach_div_.ScalarList`
-- [ ] `aten::_foreach_div_.Tensor`
-- [ ] `aten::_foreach_erf`
-- [ ] `aten::_foreach_erf_`
-- [ ] `aten::_foreach_erfc`
-- [ ] `aten::_foreach_erfc_`
+- [x] `aten::_foreach_div_.Tensor`
+- [x] `aten::_foreach_erf`
+- [x] `aten::_foreach_erf_`
+- [x] `aten::_foreach_erfc`
+- [x] `aten::_foreach_erfc_`
 - [x] `aten::_foreach_exp`
 - [x] `aten::_foreach_exp_`
-- [ ] `aten::_foreach_expm1`
-- [ ] `aten::_foreach_expm1_`
-- [ ] `aten::_foreach_floor`
-- [ ] `aten::_foreach_floor_`
-- [ ] `aten::_foreach_frac`
-- [ ] `aten::_foreach_frac_`
-- [ ] `aten::_foreach_lerp.List`
+- [x] `aten::_foreach_expm1`
+- [x] `aten::_foreach_expm1_`
+- [x] `aten::_foreach_floor`
+- [x] `aten::_foreach_floor_`
+- [x] `aten::_foreach_frac`
+- [x] `aten::_foreach_frac_`
+- [x] `aten::_foreach_lerp.List`
 - [x] `aten::_foreach_lerp.Scalar`
 - [x] `aten::_foreach_lerp.ScalarList`
-- [ ] `aten::_foreach_lerp_.List`
-- [ ] `aten::_foreach_lerp_.Scalar`
-- [ ] `aten::_foreach_lerp_.ScalarList`
-- [ ] `aten::_foreach_lgamma`
-- [ ] `aten::_foreach_lgamma_`
-- [ ] `aten::_foreach_log`
-- [ ] `aten::_foreach_log10`
-- [ ] `aten::_foreach_log10_`
-- [ ] `aten::_foreach_log1p`
-- [ ] `aten::_foreach_log1p_`
-- [ ] `aten::_foreach_log2`
-- [ ] `aten::_foreach_log2_`
-- [ ] `aten::_foreach_log_`
-- [ ] `aten::_foreach_max`
+- [x] `aten::_foreach_lerp_.List`
+- [x] `aten::_foreach_lerp_.Scalar`
+- [x] `aten::_foreach_lerp_.ScalarList`
+- [x] `aten::_foreach_lgamma`
+- [x] `aten::_foreach_lgamma_`
+- [x] `aten::_foreach_log`
+- [x] `aten::_foreach_log10`
+- [x] `aten::_foreach_log10_`
+- [x] `aten::_foreach_log1p`
+- [x] `aten::_foreach_log1p_`
+- [x] `aten::_foreach_log2`
+- [x] `aten::_foreach_log2_`
+- [x] `aten::_foreach_log_`
+- [x] `aten::_foreach_max`
 - [x] `aten::_foreach_maximum.List`
-- [ ] `aten::_foreach_maximum.Scalar`
-- [ ] `aten::_foreach_maximum.ScalarList`
+- [x] `aten::_foreach_maximum.Scalar`
+- [x] `aten::_foreach_maximum.ScalarList`
 - [x] `aten::_foreach_maximum_.List`
-- [ ] `aten::_foreach_maximum_.Scalar`
-- [ ] `aten::_foreach_maximum_.ScalarList`
+- [x] `aten::_foreach_maximum_.Scalar`
+- [x] `aten::_foreach_maximum_.ScalarList`
 - [x] `aten::_foreach_minimum.List`
-- [ ] `aten::_foreach_minimum.Scalar`
-- [ ] `aten::_foreach_minimum.ScalarList`
+- [x] `aten::_foreach_minimum.Scalar`
+- [x] `aten::_foreach_minimum.ScalarList`
 - [x] `aten::_foreach_minimum_.List`
-- [ ] `aten::_foreach_minimum_.Scalar`
-- [ ] `aten::_foreach_minimum_.ScalarList`
-- [ ] `aten::_foreach_mm`
+- [x] `aten::_foreach_minimum_.Scalar`
+- [x] `aten::_foreach_minimum_.ScalarList`
+- [x] `aten::_foreach_mm`
 - [ ] `aten::_foreach_mul.List`
 - [ ] `aten::_foreach_mul.Scalar`
 - [ ] `aten::_foreach_mul.ScalarList`
-- [ ] `aten::_foreach_mul.Tensor`
+- [x] `aten::_foreach_mul.Tensor`
 - [ ] `aten::_foreach_mul_.List`
 - [ ] `aten::_foreach_mul_.Scalar`
 - [ ] `aten::_foreach_mul_.ScalarList`
-- [ ] `aten::_foreach_mul_.Tensor`
-- [ ] `aten::_foreach_neg`
-- [ ] `aten::_foreach_neg_`
+- [x] `aten::_foreach_mul_.Tensor`
+- [x] `aten::_foreach_neg`
+- [x] `aten::_foreach_neg_`
 - [x] `aten::_foreach_norm.Scalar`
-- [ ] `aten::_foreach_pow.List`
-- [ ] `aten::_foreach_pow.Scalar`
-- [ ] `aten::_foreach_pow.ScalarAndTensor`
-- [ ] `aten::_foreach_pow.ScalarList`
-- [ ] `aten::_foreach_pow_.List`
-- [ ] `aten::_foreach_pow_.Scalar`
-- [ ] `aten::_foreach_pow_.ScalarList`
-- [ ] `aten::_foreach_powsum.Scalar`
+- [x] `aten::_foreach_pow.List`
+- [x] `aten::_foreach_pow.Scalar`
+- [x] `aten::_foreach_pow.ScalarAndTensor`
+- [x] `aten::_foreach_pow.ScalarList`
+- [x] `aten::_foreach_pow_.List`
+- [x] `aten::_foreach_pow_.Scalar`
+- [x] `aten::_foreach_pow_.ScalarList`
+- [x] `aten::_foreach_powsum.Scalar`
 - [x] `aten::_foreach_reciprocal`
 - [x] `aten::_foreach_reciprocal_`
-- [ ] `aten::_foreach_round`
-- [ ] `aten::_foreach_round_`
-- [ ] `aten::_foreach_rsqrt`
-- [ ] `aten::_foreach_rsqrt_`
-- [ ] `aten::_foreach_sigmoid`
-- [ ] `aten::_foreach_sigmoid_`
+- [x] `aten::_foreach_round`
+- [x] `aten::_foreach_round_`
+- [x] `aten::_foreach_rsqrt`
+- [x] `aten::_foreach_rsqrt_`
+- [x] `aten::_foreach_sigmoid`
+- [x] `aten::_foreach_sigmoid_`
 - [x] `aten::_foreach_sign`
 - [x] `aten::_foreach_sign_`
-- [ ] `aten::_foreach_sin`
-- [ ] `aten::_foreach_sin_`
-- [ ] `aten::_foreach_sinh`
-- [ ] `aten::_foreach_sinh_`
+- [x] `aten::_foreach_sin`
+- [x] `aten::_foreach_sin_`
+- [x] `aten::_foreach_sinh`
+- [x] `aten::_foreach_sinh_`
 - [x] `aten::_foreach_sqrt`
 - [x] `aten::_foreach_sqrt_`
 - [ ] `aten::_foreach_sub.List`
@@ -2314,12 +2314,12 @@
 - [ ] `aten::_foreach_sub_.List`
 - [ ] `aten::_foreach_sub_.Scalar`
 - [ ] `aten::_foreach_sub_.ScalarList`
-- [ ] `aten::_foreach_tan`
-- [ ] `aten::_foreach_tan_`
-- [ ] `aten::_foreach_tanh`
-- [ ] `aten::_foreach_tanh_`
-- [ ] `aten::_foreach_trunc`
-- [ ] `aten::_foreach_trunc_`
+- [x] `aten::_foreach_tan`
+- [x] `aten::_foreach_tan_`
+- [x] `aten::_foreach_tanh`
+- [x] `aten::_foreach_tanh_`
+- [x] `aten::_foreach_trunc`
+- [x] `aten::_foreach_trunc_`
 - [x] `aten::_foreach_zero_`
 - [ ] `aten::_functional_assert_async.msg`
 - [ ] `aten::_functional_assert_scalar`
