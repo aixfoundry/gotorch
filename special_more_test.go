@@ -1,7 +1,9 @@
 package gotorch
 
 import (
+	"errors"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -928,4 +930,121 @@ func TestSpecialMoreDualForm(t *testing.T) {
 	if errM != nil || errF != nil || pm.Data()[0] != pf.Data()[0] {
 		t.Fatalf("polygamma_n dual form mismatch: %v/%v", errM, errF)
 	}
+}
+
+// TestXlogyScalarInplaceVariants：xlogy 标量与 in-place 变体（torch 2.12.1
+// 探针钉值——xlogy.Scalar_Self / .Scalar_Other / xlogy_.Tensor /
+// xlogy_.Scalar_Other；xlog1py 无 in-place schema，不提供；special_xlogy /
+// special_xlog1py 与 xlogy / xlog1py 同核逐位一致——薄别名钉）。
+func TestXlogyScalarInplaceVariants(t *testing.T) {
+	t.Run("scalarSelf", func(t *testing.T) {
+		y, _ := New([]float64{4.0, 5.0}, 2)
+		got, err := XlogySSelf(2.0, y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: xlogy(2.0, [4,5]) = [2·ln4, 2·ln5] = [2.7726, 3.2189]
+		want := []float64{2.772588722239781, 3.2188758248682006}
+		for i := range want {
+			if math.Abs(got.Data()[i]-want[i]) > 1e-14 {
+				t.Fatalf("SSelf[%d] %v want %v", i, got.Data()[i], want[i])
+			}
+		}
+		m, err := y.XlogySSelf(2.0)
+		if err != nil || !slices.Equal(m.Data(), got.Data()) {
+			t.Fatalf("SSelf method %v %v", m.Data(), err)
+		}
+		// FD：梯度只到 y（∂/∂y = s/y）
+		yl := fdLeafT([]float64{2.0, 3.0}, 2)
+		runFDAll(t, "xlogySSelf", []*Tensor[float64]{yl}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return XlogySSelf(1.5, ls[0])
+		})
+	})
+	t.Run("scalarOther", func(t *testing.T) {
+		x, _ := New([]float64{2.0, 3.0}, 2)
+		got, err := XlogySOther(x, 5.0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: xlogy([2,3], 5.0) = [3.2189, 4.8283]
+		want := []float64{3.2188758248682006, 4.828313737302301}
+		for i := range want {
+			if math.Abs(got.Data()[i]-want[i]) > 1e-14 {
+				t.Fatalf("SOther[%d] %v want %v", i, got.Data()[i], want[i])
+			}
+		}
+		m, err := x.XlogySOther(5.0)
+		if err != nil || !slices.Equal(m.Data(), got.Data()) {
+			t.Fatalf("SOther method %v %v", m.Data(), err)
+		}
+		xl := fdLeafT([]float64{1.5, 2.0}, 2)
+		runFDAll(t, "xlogySOther", []*Tensor[float64]{xl}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return XlogySOther(ls[0], 5.0)
+		})
+	})
+	t.Run("inplace", func(t *testing.T) {
+		x := ipNew(t, []float64{0.0, 1.0, 2.5}, 3)
+		y := ipNew(t, []float64{0.5, 1.0, 3.0}, 3)
+		r, err := XlogyInplace(x, y)
+		if err != nil || r != x {
+			t.Fatalf("xlogy_ %v", err)
+		}
+		// torch: [0,1,2.5].xlogy_([0.5,1,3]) = [0, 0, 2.7465…]
+		ipWant(t, x.Data(), []float64{0, 0, 2.7465307216702746}, 1e-14, "xlogy_")
+		// 方法形态与标量 other 的 in-place
+		x2 := ipNew(t, []float64{1.0, 2.0}, 2)
+		y2 := ipNew(t, []float64{0.5, 1.0}, 2)
+		r2, err := x2.XlogyInplace(y2)
+		if err != nil || r2 != x2 {
+			t.Fatalf("xlogy_ method %v", err)
+		}
+		x3 := ipNew(t, []float64{1.0, 2.0}, 2)
+		if _, err := XlogySOtherInplace(x3, 3.0); err != nil {
+			t.Fatal(err)
+		}
+		// torch: xlogy_.Scalar_Other([1,2], 3.0) = [ln3, 2ln3]
+		ipWant(t, x3.Data(), []float64{1.0986122886681098, 2.1972245773362196}, 1e-13, "xlogy_ scalar")
+		if _, err := x3.XlogySOtherInplace(2.0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("inplaceErrors", func(t *testing.T) {
+		// 图安全：requiresGrad 叶子拒绝（torch 同文案）。
+		leaf := fdLeafT([]float64{1, 2}, 2)
+		y := ipNew(t, []float64{4, 5}, 2)
+		if _, err := XlogyInplace(leaf, y); !errors.Is(err, ErrInplaceGrad) {
+			t.Fatalf("xlogy_ on leaf: want ErrInplaceGrad, got %v", err)
+		}
+		// 广播改形拒绝（torch "output with shape … doesn't match"）。
+		x := ipNew(t, []float64{1, 2}, 2)
+		bc := ipNew(t, []float64{4, 5}, 2, 1)
+		if _, err := XlogyInplace(x, bc); !errors.Is(err, ErrShapeMismatch) {
+			t.Fatalf("xlogy_ shape change: want ErrShapeMismatch, got %v", err)
+		}
+	})
+	t.Run("specialAlias", func(t *testing.T) {
+		x, _ := New([]float64{2.0, 3.0}, 2)
+		y, _ := New([]float64{4.0, 5.0}, 2)
+		s1, err := SpecialXlogy(x, y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b1, err := Xlogy(x, y)
+		if err != nil || !slices.Equal(s1.Data(), b1.Data()) {
+			t.Fatalf("special_xlogy vs xlogy: %v vs %v", s1.Data(), b1.Data())
+		}
+		m1, err := x.SpecialXlogy(y)
+		if err != nil || !slices.Equal(m1.Data(), b1.Data()) {
+			t.Fatalf("special_xlogy method %v", err)
+		}
+		s2, _ := SpecialXlog1py(x, y)
+		b2, err := Xlog1py(x, y)
+		if err != nil || !slices.Equal(s2.Data(), b2.Data()) {
+			t.Fatalf("special_xlog1py vs xlog1py: %v vs %v", s2.Data(), b2.Data())
+		}
+		m2, err := x.SpecialXlog1py(y)
+		if err != nil || !slices.Equal(m2.Data(), b2.Data()) {
+			t.Fatalf("special_xlog1py method %v", err)
+		}
+	})
 }

@@ -169,6 +169,199 @@ func TestFDScatterFamily(t *testing.T) {
 	})
 }
 
+// TestScatterValueFamily：scatter.value 家族（torch 2.12.1 探针钉值——
+// scatter.value / scatter.value_reduce（仅 add/multiply）/ scatter_add_ /
+// scatter_.src；index 与 x 同 rank、非 d 维 size-1 广播；value_reduce 无
+// include_self；torch 对 scatter.value 无梯度（derivative not
+// implemented），本仓库对 x 侧建图是加法增强，FD 验证）。
+func TestScatterValueFamily(t *testing.T) {
+	t.Run("valueForward", func(t *testing.T) {
+		x, _ := New([]float64{0, 0, 0, 0}, 4)
+		idx := int64T(t, []int64{1, 3}, 2)
+		out, err := ScatterValue(x, 0, idx, 5.0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: zeros(4).scatter(0, [1,3], 5.0) = [0,5,0,5]
+		if !approxF(out.Data(), []float64{0, 5, 0, 5}, 0) {
+			t.Fatalf("scatter.value %v", out.Data())
+		}
+		// 双形态
+		m, err := x.ScatterValue(0, idx, 5.0)
+		if err != nil || !slices.Equal(m.Data(), out.Data()) {
+			t.Fatalf("scatter.value method %v %v", m, err)
+		}
+	})
+	t.Run("valueBroadcast", func(t *testing.T) {
+		// torch: zeros(3,2).scatter(1, [[0],[1],[0]], 7.0)
+		//      = [[7,0],[0,7],[7,0]]
+		x, _ := New(make([]float64, 6), 3, 2)
+		idx := int64T(t, []int64{0, 1, 0}, 3, 1)
+		out, err := ScatterValue(x, 1, idx, 7.0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(out.Data(), []float64{7, 0, 0, 7, 7, 0}, 0) {
+			t.Fatalf("scatter.value bc %v", out.Data())
+		}
+	})
+	t.Run("valueGrad", func(t *testing.T) {
+		// torch 对 value 形态无梯度；本仓库 x 侧：写位 0、未写位直传
+		// （torch src 版 scatter 的 x 侧同语义探针 [0,1,0]）。
+		a := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8}, 4)
+		idx := int64T(t, []int64{1, 3}, 2)
+		runFDAll(t, "scatterValue", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ScatterValue(ls[0], 0, idx, 5.0)
+		})
+		// 广播 index 的 FD（写位覆盖展开）
+		b := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6}, 3, 2)
+		idx2 := int64T(t, []int64{0, 1, 0}, 3, 1)
+		runFDAll(t, "scatterValueBc", []*Tensor[float64]{b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ScatterValue(ls[0], 1, idx2, 7.0)
+		})
+	})
+	t.Run("valueReduce", func(t *testing.T) {
+		x, _ := New([]float64{0, 0, 0, 0}, 4)
+		idx := int64T(t, []int64{1, 1}, 2)
+		out, err := ScatterValueReduce(x, 0, idx, 2.0, "add")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: zeros(4).scatter(0, [1,1], 2.0, reduce='add') = [0,4,0,0]
+		if !approxF(out.Data(), []float64{0, 4, 0, 0}, 0) {
+			t.Fatalf("value_reduce add %v", out.Data())
+		}
+		// 与 W38 ScatterReduce(sum, inc=true) 的单元素版本探针 torch.equal
+		// 等价（值由 valueReduce add 用例本身钉住：[0,4,0,0]）。
+		// torch: [1,2].scatter(0, [0], 5.0, reduce='multiply') = [5,2]
+		xm, _ := New([]float64{1, 2}, 2)
+		outM, err := ScatterValueReduce(xm, 0, int64T(t, []int64{0}, 1), 5.0, "multiply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(outM.Data(), []float64{5, 2}, 0) {
+			t.Fatalf("value_reduce multiply %v", outM.Data())
+		}
+		// 方法形态
+		mm, err := xm.ScatterValueReduce(0, int64T(t, []int64{0}, 1), 5.0, "multiply")
+		if err != nil || !slices.Equal(mm.Data(), outM.Data()) {
+			t.Fatalf("value_reduce method %v %v", mm, err)
+		}
+		// multiply 梯度：写位 dx = g·value（FD 验证）
+		ml := fdLeafT([]float64{0.5, 1.5, 2.5}, 3)
+		idxM := int64T(t, []int64{0, 2}, 2)
+		runFDAll(t, "valueReduceMultiply", []*Tensor[float64]{ml}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ScatterValueReduce(ls[0], 0, idxM, 3.0, "multiply")
+		})
+		al := fdLeafT([]float64{0.5, 1.5, 2.5}, 3)
+		runFDAll(t, "valueReduceAdd", []*Tensor[float64]{al}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ScatterValueReduce(ls[0], 0, idxM, 3.0, "add")
+		})
+	})
+	t.Run("reduceErrors", func(t *testing.T) {
+		x, _ := New([]float64{0, 0}, 2)
+		if _, err := ScatterValueReduce(x, 0, int64T(t, []int64{0}, 1), 1.0, "sum"); err == nil {
+			t.Fatal("value_reduce sum must error (torch: add or multiply only)")
+		}
+	})
+	t.Run("inplaceSrcAndAdd", func(t *testing.T) {
+		// scatter_add_：torch [1,2,3].scatter_add_(0,[0,0,2],[10,20,30])
+		// = [31,2,33]（dup 累加；index_add 前向同核探针 [31,32,3] 对比）
+		y, _ := New([]float64{1, 2, 3}, 3)
+		idx := int64T(t, []int64{0, 0, 2}, 3)
+		src := mustSrc3(t)
+		r, err := ScatterAddInplace(y, 0, idx, src)
+		if err != nil || r != y {
+			t.Fatalf("scatter_add_ %v", err)
+		}
+		if !approxF(y.Data(), []float64{31, 2, 33}, 0) {
+			t.Fatalf("scatter_add_ %v", y.Data())
+		}
+		// 方法形态（无变化值再验一次）
+		y2, _ := New([]float64{1, 2}, 2)
+		if _, err := y2.ScatterAddInplace(0, int64T(t, []int64{0, 0}, 2), mustSrc2(t)); err != nil {
+			t.Fatal(err)
+		}
+		// scatter_.src：torch zeros(4).scatter_(0,[1,3],[9,8]) = [0,9,0,8]
+		z, _ := New([]float64{0, 0, 0, 0}, 4)
+		rs, err := ScatterSrcInplace(z, 0, int64T(t, []int64{1, 3}, 2), mustSrc8(t))
+		if err != nil || rs != z {
+			t.Fatalf("scatter_ %v", err)
+		}
+		if !approxF(z.Data(), []float64{0, 9, 0, 8}, 0) {
+			t.Fatalf("scatter_ %v", z.Data())
+		}
+		if _, err := z.ScatterSrcInplace(0, int64T(t, []int64{0}, 1), mustSrc1(t)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("inplaceErrors", func(t *testing.T) {
+		leaf := fdLeafT([]float64{1, 2}, 2)
+		if _, err := ScatterAddInplace(leaf, 0, int64T(t, []int64{0}, 1), mustSrc2(t)); !errors.Is(err, ErrInplaceGrad) {
+			t.Fatalf("scatter_add_ on leaf: want ErrInplaceGrad, got %v", err)
+		}
+		x, _ := New([]float64{1, 2}, 2)
+		if _, err := ScatterAddInplace(x, 0, int64T(t, []int64{5}, 1), mustSrc2(t)); err == nil {
+			t.Fatal("scatter_add_ oob index must error")
+		}
+		if _, err := ScatterAddInplace(x, 0, int64T(t, []int64{0}, 1), mustSrc3(t)); err == nil {
+			t.Fatal("scatter_add_ src shape must error")
+		}
+	})
+	t.Run("valueErrors", func(t *testing.T) {
+		x, _ := New(make([]float64, 6), 3, 2)
+		if _, err := ScatterValue(x, 0, int64T(t, []int64{0}, 1), 1.0); err == nil {
+			t.Fatal("value index rank must error")
+		}
+		if _, err := ScatterValue(x, 0, int64T(t, []int64{9}, 1), 1.0); err == nil {
+			t.Fatal("value oob index must error")
+		}
+		// 非 d 维既不相等也不 size-1（torch "expected index … no larger"）
+		bad, _ := New([]int64{0, 1, 0, 1}, 2, 2)
+		if _, err := ScatterValue(x, 1, bad, 1.0); err == nil {
+			t.Fatal("value non-broadcastable index must error")
+		}
+	})
+}
+
+// mustZeros4/mustSrc2/mustSrc3/mustSrc8: fixtures for the equivalence and
+// in-place probes above.
+func mustSrc2(t *testing.T) *Tensor[float64] {
+	t.Helper()
+	x, err := New([]float64{10, 20}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func mustSrc3(t *testing.T) *Tensor[float64] {
+	t.Helper()
+	x, err := New([]float64{10, 20, 30}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func mustSrc8(t *testing.T) *Tensor[float64] {
+	t.Helper()
+	x, err := New([]float64{9, 8}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func mustSrc1(t *testing.T) *Tensor[float64] {
+	t.Helper()
+	x, err := New([]float64{3}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
 // TestBitwiseOps int64 与 bool 两 dtype 手算精确值。
 func TestBitwiseOps(t *testing.T) {
 	t.Run("int64", func(t *testing.T) {
