@@ -173,3 +173,124 @@ func (m *LPPool2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) 
 	}
 	return gotorch.LPPool2d(x, m.NormType, m.KernelSize[:], stride)
 }
+
+// MaxPool1d is 1-D max pooling (root MaxPool1d; stride zero means
+// stride=kernel). FractionalMaxPool1d is skipped: torch routes the 1D form
+// through the 2D kernel and it trends deprecated — the 2D module exists.
+type MaxPool1d[T gotorch.DType] struct {
+	Module[T]
+	KernelSize int
+	Stride     int // zero stride means stride=kernel
+	Padding    int
+	Dilation   int
+}
+
+// NewMaxPool1d builds the module.
+func NewMaxPool1d[T gotorch.DType](kernel, stride, padding int) (*MaxPool1d[T], error) {
+	if kernel <= 0 {
+		return nil, fmt.Errorf("nn: maxpool1d kernel %d", kernel)
+	}
+	return &MaxPool1d[T]{KernelSize: kernel, Stride: stride, Padding: padding}, nil
+}
+
+// Forward pools x [N,C,L].
+func (m *MaxPool1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	var stride []int
+	if m.Stride != 0 {
+		stride = []int{m.Stride}
+	}
+	return gotorch.MaxPool1d(x, []int{m.KernelSize}, stride, m.Padding, m.Dilation)
+}
+
+// MaxPool1dWithIndices is MaxPool1d returning the argmax indices too
+// (root MaxPool1dWithIndices, F.max_pool1d_with_indices).
+type MaxPool1dWithIndices[T gotorch.DType] struct {
+	Module[T]
+	KernelSize int
+	Stride     int // zero stride means stride=kernel
+	Padding    int
+	Dilation   int
+}
+
+// NewMaxPool1dWithIndices builds the module.
+func NewMaxPool1dWithIndices[T gotorch.DType](kernel, stride, padding int) (*MaxPool1dWithIndices[T], error) {
+	if kernel <= 0 {
+		return nil, fmt.Errorf("nn: maxpool1d kernel %d", kernel)
+	}
+	return &MaxPool1dWithIndices[T]{KernelSize: kernel, Stride: stride, Padding: padding}, nil
+}
+
+// Forward pools x [N,C,L], returning the values and per-plane argmax.
+func (m *MaxPool1dWithIndices[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[int64], error) {
+	var stride []int
+	if m.Stride != 0 {
+		stride = []int{m.Stride}
+	}
+	return gotorch.MaxPool1dWithIndices(x, []int{m.KernelSize}, stride, m.Padding, m.Dilation)
+}
+
+// AvgPool1d is 1-D average pooling (root AvgPool1d with countIncludePad and
+// ceilMode — torch nn.AvgPool1d flags).
+type AvgPool1d[T gotorch.DType] struct {
+	Module[T]
+	KernelSize      int
+	Stride          int // zero stride means stride=kernel
+	Padding         int
+	CountIncludePad bool
+	CeilMode        bool
+}
+
+// NewAvgPool1d builds the module.
+func NewAvgPool1d[T gotorch.DType](kernel, stride, padding int, countIncludePad, ceilMode bool) (*AvgPool1d[T], error) {
+	if kernel <= 0 {
+		return nil, fmt.Errorf("nn: avgpool1d kernel %d", kernel)
+	}
+	return &AvgPool1d[T]{KernelSize: kernel, Stride: stride, Padding: padding, CountIncludePad: countIncludePad, CeilMode: ceilMode}, nil
+}
+
+// Forward pools x [N,C,L].
+func (m *AvgPool1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	var stride []int
+	if m.Stride != 0 {
+		stride = []int{m.Stride}
+	}
+	return gotorch.AvgPool1d(x, []int{m.KernelSize}, stride, m.Padding, m.CountIncludePad, m.CeilMode)
+}
+
+// AdaptiveAvgPool1d pools to a fixed output length (root AdaptiveAvgPool1d).
+type AdaptiveAvgPool1d[T gotorch.DType] struct {
+	Module[T]
+	OutputSize int
+}
+
+// NewAdaptiveAvgPool1d builds the module.
+func NewAdaptiveAvgPool1d[T gotorch.DType](outputSize int) (*AdaptiveAvgPool1d[T], error) {
+	if outputSize <= 0 {
+		return nil, fmt.Errorf("nn: adaptiveavgpool1d output %d", outputSize)
+	}
+	return &AdaptiveAvgPool1d[T]{OutputSize: outputSize}, nil
+}
+
+// Forward pools x [N,C,L] to OutputSize.
+func (m *AdaptiveAvgPool1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.AdaptiveAvgPool1d(x, m.OutputSize)
+}
+
+// AdaptiveMaxPool1d pools to a fixed output length (root AdaptiveMaxPool1d).
+type AdaptiveMaxPool1d[T gotorch.DType] struct {
+	Module[T]
+	OutputSize int
+}
+
+// NewAdaptiveMaxPool1d builds the module.
+func NewAdaptiveMaxPool1d[T gotorch.DType](outputSize int) (*AdaptiveMaxPool1d[T], error) {
+	if outputSize <= 0 {
+		return nil, fmt.Errorf("nn: adaptivemaxpool1d output %d", outputSize)
+	}
+	return &AdaptiveMaxPool1d[T]{OutputSize: outputSize}, nil
+}
+
+// Forward pools x [N,C,L] to OutputSize.
+func (m *AdaptiveMaxPool1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.AdaptiveMaxPool1d(x, m.OutputSize)
+}

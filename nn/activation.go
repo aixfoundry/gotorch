@@ -151,6 +151,31 @@ func (c *CELU[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return x.CELU(c.Alpha)
 }
 
+// Selu applies the self-normalizing scaled ELU (root Selu).
+type Selu[T gotorch.DType] struct{ Module[T] }
+
+// NewSelu builds the activation.
+func NewSelu[T gotorch.DType]() *Selu[T] { return &Selu[T]{} }
+
+// Forward computes λ·(max(0,x)+min(0,α(eˣ−1))).
+func (s *Selu[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return x.Selu()
+}
+
+// Softmin applies softmax over the negated input along Dim (root Softmin).
+type Softmin[T gotorch.DType] struct {
+	Module[T]
+	Dim int
+}
+
+// NewSoftmin builds the activation; dim defaults to -1 (torch softmin).
+func NewSoftmin[T gotorch.DType](dim int) *Softmin[T] { return &Softmin[T]{Dim: dim} }
+
+// Forward computes softmin along Dim.
+func (s *Softmin[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return x.Softmin(s.Dim)
+}
+
 // Softshrink applies the soft shrinkage with the given lambd (root Softshrink).
 type Softshrink[T gotorch.DType] struct {
 	Module[T]

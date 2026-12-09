@@ -452,6 +452,60 @@ func (t *Tensor[T]) CELU(alpha T) (*Tensor[T], error) {
 // CELU is the function form of (*Tensor[T]).CELU.
 func CELU[T DType](t *Tensor[T], alpha T) (*Tensor[T], error) { return t.CELU(alpha) }
 
+// seluKernel is the SELU activation: λ·(max(0,x) + min(0, α(eˣ−1))) with the
+// self-normalizing constants α=1.6732632423543772, λ=1.0507009873554805
+// (functional.py selu:1862, ATen SELU constants).
+func seluKernel(x float64) float64 {
+	if x > 0 {
+		return seluLambda * x
+	}
+	return seluLambda * seluAlpha * math.Expm1(x)
+}
+
+// seluGrad is the SELU derivative: λ for x > 0, λαeˣ for x < 0 (torch
+// derivatives.yaml: grad·(x>0 ? λ : λ·α·eˣ)); at the kink (x = 0) torch
+// returns λα = 1.7580993408473766 (measured 2.12.1 with ones-seed backward).
+func seluGrad(x float64) float64 {
+	if x > 0 {
+		return seluLambda
+	}
+	if x < 0 {
+		return seluLambda * seluAlpha * math.Exp(x)
+	}
+	return seluLambda * seluAlpha
+}
+
+// Selu returns the scaled ELU that keeps mean 0 variance 1 under
+// self-normalization (aten::selu). Backward is the closed-form piecewise
+// derivative.
+func (t *Tensor[T]) Selu() (*Tensor[T], error) {
+	return record("Selu", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, floatFn1[T](seluKernel)) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel2(gv, x, func(gf, xf float64) float64 { return gf * seluGrad(xf) })
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Selu is the function form of (*Tensor[T]).Selu.
+func Selu[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Selu() }
+
+// Softmin returns softmax over the negated input (functional.py softmin:2320:
+// "res - softmax(-input)"): the monotone-decreasing counterpart of softmax.
+// Built as composition — the gradient flows through Neg and Softmax alone.
+func (t *Tensor[T]) Softmin(dim int) (*Tensor[T], error) {
+	neg, err := t.Neg()
+	if err != nil {
+		return nil, err
+	}
+	return neg.Softmax(dim)
+}
+
+// Softmin is the function form of (*Tensor[T]).Softmin.
+func Softmin[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.Softmin(dim) }
+
 // Softshrink is x−lambd for x > lambd, x+lambd for x < −lambd, 0 otherwise
 // (functional.py:2273; the |x| == lambd boundary maps to 0). Backward keeps
 // grad only where |x| > lambd.
