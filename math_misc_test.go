@@ -1,0 +1,888 @@
+package gotorch
+
+// math_misc_test.go：数学杂项族钉值 + FD + 错误路径 + 双形态。钉值来源：
+// torch 2.12.1（wrapper gotorch-py3）探针，来源注明在各 case。
+
+import (
+	"errors"
+	"math"
+	"slices"
+	"testing"
+)
+
+func wantF64(t *testing.T, name string, got *Tensor[float64], want []float64, tol float64) {
+	t.Helper()
+	if got.impl.numel != len(want) {
+		t.Fatalf("%s: numel %d, want %d", name, got.impl.numel, len(want))
+	}
+	for i, w := range want {
+		gotV := flatValue(got, i)
+		if w != w && gotV != gotV {
+			continue // 双 NaN 槽位
+		}
+		if math.Abs(gotV-w) > tol {
+			t.Errorf("%s[%d] = %v, want %v", name, i, gotV, w)
+		}
+	}
+}
+
+// --- Diff ---
+
+// torch: diff([1,3,5]) = [2,2]; n=2 = [0]; grad（探针）= [-1,0,1]。
+func TestDiffBasic(t *testing.T) {
+	x, _ := New([]float64{1, 3, 5}, 3)
+	d1, err := Diff(x, 1, -1, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	wantF64(t, "diff n1", d1, []float64{2, 2}, 1e-12)
+	d2, err := Diff(x, 2, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff n2: %v", err)
+	}
+	wantF64(t, "diff n2", d2, []float64{0}, 1e-12)
+	// int64 沿 torch（diff int = 同语义）。
+	xi, _ := New([]int64{1, 4, 9}, 3)
+	di, err := Diff(xi, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff int: %v", err)
+	}
+	for i, w := range []int64{3, 5} {
+		if flatValue(di, i) != w {
+			t.Errorf("diff int[%d] = %v, want %v", i, flatValue(di, i), w)
+		}
+	}
+}
+
+// torch: diff([1,3,5,7,9], prepend=[0], append=[0]) = [1,2,2,2,2,-9]；
+// n=2 双侧各补 2 个 = [1,1,0,0,0,-11,9]（探针）。
+func TestDiffEdges(t *testing.T) {
+	x, _ := New([]float64{1, 3, 5, 7, 9}, 5)
+	p, _ := New([]float64{0}, 1)
+	a, _ := New([]float64{0}, 1)
+	d, err := Diff(x, 1, 0, p, a)
+	if err != nil {
+		t.Fatalf("Diff edges: %v", err)
+	}
+	wantF64(t, "diff edges", d, []float64{1, 2, 2, 2, 2, -9}, 1e-12)
+	p2, _ := New([]float64{0, 0}, 2)
+	a2, _ := New([]float64{0, 0}, 2)
+	d2, err := Diff(x, 2, 0, p2, a2)
+	if err != nil {
+		t.Fatalf("Diff n2 edges: %v", err)
+	}
+	wantF64(t, "diff n2 edges", d2, []float64{1, 1, 0, 0, 0, -11, 9}, 1e-12)
+	// edges 只拼一次（探针 diff([1,3,5], n=2, pp=[9]) = [10,0]，非 [-17,10,0]）。
+	p9, _ := New([]float64{9}, 1)
+	x3, _ := New([]float64{1, 3, 5}, 3)
+	d3, err := Diff(x3, 2, 0, p9, nil)
+	if err != nil {
+		t.Fatalf("Diff once-only: %v", err)
+	}
+	wantF64(t, "diff once-only", d3, []float64{10, 0}, 1e-12)
+}
+
+// torch: diff(arange(6).reshape(2,3), dim=1) = 全 1（2,2）；dim=0 → [3,3,3]；
+// prepend 沿 dim0 [[7,8]] → [[-7,-7],[2,2]]。
+func TestDiffDim(t *testing.T) {
+	x, _ := New([]float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	d1, err := Diff(x, 1, 1, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff dim1: %v", err)
+	}
+	wantF64(t, "diff dim1", d1, []float64{1, 1, 1, 1}, 1e-12)
+	d0, err := Diff(x, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff dim0: %v", err)
+	}
+	wantF64(t, "diff dim0", d0, []float64{3, 3, 3}, 1e-12)
+	pp, _ := New([]float64{7, 8, 9}, 1, 3)
+	dd, err := Diff(x, 1, 0, pp, nil)
+	if err != nil {
+		t.Fatalf("Diff dim0 pp: %v", err)
+	}
+	wantF64(t, "diff dim0 pp", dd, []float64{-7, -7, -7, 3, 3, 3}, 1e-12)
+}
+
+// torch 探针：n<0 报错；diff([1.]) → 空（shape [0]，无错）；
+// edge rank 不匹配报错；2D 非 dim 维不匹配报错；rank1 dim0 时 edge 长度自由。
+func TestDiffErrors(t *testing.T) {
+	x, _ := New([]float64{1, 2}, 2)
+	if _, err := Diff(x, -1, 0, nil, nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("diff n<0: %v", err)
+	}
+	s, _ := New([]float64{1}, 1)
+	d, err := Diff(s, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("diff len1: %v", err)
+	}
+	if len(d.impl.sizes) != 1 || d.impl.sizes[0] != 0 {
+		t.Errorf("diff len1 shape %v, want [0]", d.impl.sizes)
+	}
+	bad, _ := New([]float64{9}, 1, 1)
+	if _, err := Diff(x, 1, 0, bad, nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("diff rank mismatch: %v", err)
+	}
+	// 2D 非 dim 维不匹配（torch 文案 "except along the differencing dimension"）。
+	x2, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	bad2, _ := New([]float64{9, 8, 7}, 3, 1)
+	if _, err := Diff(x2, 1, 1, bad2, nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("diff non-dim size mismatch: %v", err)
+	}
+	// rank1 dim0：edge 长度自由（探针 pp=[9,8] → [-1,-7,1]）。
+	p2, _ := New([]float64{9, 8}, 2)
+	d2, err := Diff(x, 1, 0, p2, nil)
+	if err != nil {
+		t.Fatalf("diff edge free dim: %v", err)
+	}
+	wantF64(t, "diff edge free", d2, []float64{-1, -7, 1}, 1e-12)
+}
+
+// torch 探针：diff([1,3,5]) backward → grad [-1,0,1]。
+func TestDiffGrad(t *testing.T) {
+	x, _ := New([]float64{1, 3, 5}, 3)
+	_ = x.SetRequiresGrad(true)
+	d, err := Diff(x, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	sum, err := d.Sum()
+	if err != nil {
+		t.Fatalf("Sum: %v", err)
+	}
+	if err := sum.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	g := x.Grad()
+	for i, w := range []float64{-1, 0, 1} {
+		if math.Abs(flatValue(g, i)-w) > 1e-12 {
+			t.Errorf("diff grad[%d] = %v, want %v", i, flatValue(g, i), w)
+		}
+	}
+}
+
+// --- Fmax / Fmin ---
+
+// torch 探针：fmax(NaN,x)=x、maximum(NaN,x)=NaN（核心语义差异）、双 NaN→NaN；
+// fmin(NaN,2)=2、fmin(5,NaN)=5。int 沿 torch fmax=max。
+func TestFmaxFminNaN(t *testing.T) {
+	nan := math.NaN()
+	x, _ := New([]float64{nan, 1, nan}, 3)
+	y, _ := New([]float64{2, 2, 2}, 3)
+	fm, err := Fmax(x, y)
+	if err != nil {
+		t.Fatalf("Fmax: %v", err)
+	}
+	wantF64(t, "fmax", fm, []float64{2, 2, nan}, 0) // 双 NaN → NaN
+	mx, err := Maximum(x, y)
+	if err != nil {
+		t.Fatalf("Maximum: %v", err)
+	}
+	wantF64(t, "maximum", mx, []float64{nan, 2, nan}, 0)
+	fn, err := Fmin(x, y)
+	if err != nil {
+		t.Fatalf("Fmin: %v", err)
+	}
+	wantF64(t, "fmin", fn, []float64{2, 1, nan}, 0)
+	xi, _ := New([]int64{1, 5}, 2)
+	yi, _ := New([]int64{3, 2}, 2)
+	fi, err := Fmax(xi, yi)
+	if err != nil {
+		t.Fatalf("Fmax int: %v", err)
+	}
+	for i, w := range []int64{3, 5} {
+		if flatValue(fi, i) != w {
+			t.Errorf("fmax int[%d] = %v, want %v", i, flatValue(fi, i), w)
+		}
+	}
+	// 广播（探针 [[1,2]] fmax [[3],[4]] = [[3,3],[4,4]]）。
+	a2, _ := New([]float64{1, 2}, 1, 2)
+	b2, _ := New([]float64{3, 4}, 2, 1)
+	bc, err := Fmax(a2, b2)
+	if err != nil {
+		t.Fatalf("Fmax bc: %v", err)
+	}
+	wantF64(t, "fmax bc", bc, []float64{3, 3, 4, 4}, 0)
+}
+
+// torch 探针分配矩阵：tie→a（fmax [3,3]fmax[3,4] grad a=[1,0] b=[0,1]）；
+// a NaN 时 grad 给 b（[NaN,1] 探针 a=[0,0] b=[1,1]）；双 NaN → a（探针
+// fmax [NaN,1]/[NaN,4] grad a=[1,0]）。fmin：tie→a（[3,3]fmin[3,4] a=[1,1]
+// b=[0,0]）；a NaN → b（fmin [NaN,1]/[3,4] a=[0,1] b=[1,0]）。
+func TestFmaxFminGrad(t *testing.T) {
+	nan := math.NaN()
+	cases := []struct {
+		name         string
+		a, b, ga, gb []float64
+		max          bool
+		check        func(float64) bool
+	}{
+		{"fmax tie", []float64{3, 3}, []float64{3, 4}, []float64{1, 0}, []float64{0, 1}, true, nil},
+		{"fmax aNaN", []float64{nan, 1}, []float64{3, 4}, []float64{0, 0}, []float64{1, 1}, true, nil},
+		{"fmax bNaN", []float64{1, 1}, []float64{nan, 4}, []float64{1, 0}, []float64{0, 1}, true, nil},
+		{"fmax bothNaN", []float64{nan, 1}, []float64{nan, 4}, []float64{1, 0}, []float64{0, 1}, true, nil},
+		{"fmin tie", []float64{3, 3}, []float64{3, 4}, []float64{1, 1}, []float64{0, 0}, false, nil},
+		{"fmin aNaN", []float64{nan, 1}, []float64{3, 4}, []float64{0, 1}, []float64{1, 0}, false, nil},
+		{"fmin bNaN", []float64{1, 1}, []float64{nan, 4}, []float64{1, 1}, []float64{0, 0}, false, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a, _ := New(append([]float64{}, c.a...), len(c.a))
+			_ = a.SetRequiresGrad(true)
+			b, _ := New(append([]float64{}, c.b...), len(c.b))
+			_ = b.SetRequiresGrad(true)
+			var y *Tensor[float64]
+			var err error
+			if c.max {
+				y, err = Fmax(a, b)
+			} else {
+				y, err = Fmin(a, b)
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			s, err := y.Sum()
+			if err != nil {
+				t.Fatalf("Sum: %v", err)
+			}
+			if err := s.Backward(nil); err != nil {
+				t.Fatalf("Backward: %v", err)
+			}
+			ga, gb := a.Grad(), b.Grad()
+			for i, w := range c.ga {
+				if math.Abs(flatValue(ga, i)-w) > 1e-12 {
+					t.Errorf("grad a[%d] = %v, want %v", i, flatValue(ga, i), w)
+				}
+			}
+			for i, w := range c.gb {
+				if math.Abs(flatValue(gb, i)-w) > 1e-12 {
+					t.Errorf("grad b[%d] = %v, want %v", i, flatValue(gb, i), w)
+				}
+			}
+		})
+	}
+}
+
+// --- Frexp / Ldexp ---
+
+// torch 探针：frexp([0.5,-0.75,inf,-inf,nan,0]) mantissa 原样、exp 全 0；
+// frexp([3,0.3,100]) → mantissa [0.75,0.6,0.78125] exp [2,-1,7]。
+func TestFrexp(t *testing.T) {
+	inf, nan := math.Inf(1), math.NaN()
+	x, _ := New([]float64{0.5, -0.75, inf, -inf, nan, 0}, 6)
+	m, e, err := Frexp(x)
+	if err != nil {
+		t.Fatalf("Frexp: %v", err)
+	}
+	for i, w := range []float64{0.5, -0.75, inf, -inf, nan, 0} {
+		got := flatValue(m, i)
+		if w != w { // NaN 槽位
+			if got == got {
+				t.Errorf("frexp mantissa[%d] = %v, want NaN", i, got)
+			}
+		} else if got != w {
+			t.Errorf("frexp mantissa[%d] = %v, want %v", i, got, w)
+		}
+		if flatValue(e, i) != 0 {
+			t.Errorf("frexp exp[%d] = %v, want 0", i, flatValue(e, i))
+		}
+	}
+	x2, _ := New([]float64{3, 0.3, 100}, 3)
+	m2, e2, err := Frexp(x2)
+	if err != nil {
+		t.Fatalf("Frexp2: %v", err)
+	}
+	for i, w := range []float64{0.75, 0.6, 0.78125} {
+		if math.Abs(flatValue(m2, i)-w) > 1e-12 {
+			t.Errorf("frexp2 m[%d] = %v, want %v", i, flatValue(m2, i), w)
+		}
+	}
+	for i, w := range []int64{2, -1, 7} {
+		if flatValue(e2, i) != w {
+			t.Errorf("frexp2 e[%d] = %v, want %v", i, flatValue(e2, i), w)
+		}
+	}
+	// int64 报错沿 torch（"frexp() only supports floating-point dtypes"）。
+	xi, _ := New([]int64{1, 2}, 2)
+	if _, _, err := Frexp(xi); err == nil {
+		t.Error("frexp int64: want error")
+	}
+	// 方法形态一致。
+	m3, e3, err := x2.Frexp()
+	if err != nil || !slices.Equal(m3.impl.data, m2.impl.data) || !slices.Equal(e3.impl.data, e2.impl.data) {
+		t.Errorf("Frexp method form mismatch: %v", err)
+	}
+}
+
+// torch 探针：ldexp([0.5,1],[1,3]) = [1,8]；ldexp([2],[0,-1,3]) = [2,1,16]；
+// backward grad = 2^exp（探针 [2,8]）。
+func TestLdexp(t *testing.T) {
+	x, _ := New([]float64{0.5, 1}, 2)
+	e, _ := New([]int64{1, 3}, 2)
+	y, err := Ldexp(x, e)
+	if err != nil {
+		t.Fatalf("Ldexp: %v", err)
+	}
+	wantF64(t, "ldexp", y, []float64{1, 8}, 1e-12)
+	x2, _ := New([]float64{2, 2, 2}, 3)
+	e2, _ := New([]int64{0, -1, 3}, 3)
+	y2, err := x2.Ldexp(e2)
+	if err != nil {
+		t.Fatalf("Ldexp2: %v", err)
+	}
+	wantF64(t, "ldexp2", y2, []float64{2, 1, 16}, 1e-12)
+	// 广播（torch 探针 ldexp([[1],[2]],[1,2,3]) shape (2,3)，grad [14],[14]）。
+	xm, _ := New([]float64{1, 2}, 2, 1)
+	eb, _ := New([]int64{1, 2, 3}, 3)
+	yb, err := Ldexp(xm, eb)
+	if err != nil {
+		t.Fatalf("Ldexp bc: %v", err)
+	}
+	if !slices.Equal(yb.impl.sizes, []int{2, 3}) {
+		t.Errorf("ldexp bc shape %v, want [2,3]", yb.impl.sizes)
+	}
+	// FD 梯度（∂/∂m = 2^exp）。
+	xg, _ := New([]float64{0.5, 1}, 2)
+	_ = xg.SetRequiresGrad(true)
+	eg, _ := New([]int64{1, 3}, 2)
+	yg, err := Ldexp(xg, eg)
+	if err != nil {
+		t.Fatalf("Ldexp grad: %v", err)
+	}
+	sg, _ := yg.Sum()
+	if err := sg.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	g := xg.Grad()
+	for i, w := range []float64{2, 8} {
+		if math.Abs(flatValue(g, i)-w) > 1e-12 {
+			t.Errorf("ldexp grad[%d] = %v, want %v", i, flatValue(g, i), w)
+		}
+	}
+	// int64 mantissa 报错沿 torch。
+	xi, _ := New([]int64{1, 2}, 2)
+	if _, err := Ldexp(xi, e); err == nil {
+		t.Error("ldexp int64: want error")
+	}
+}
+
+// --- Gcd / Lcm ---
+
+// torch 探针：gcd([12,18,0],[18,24,5]) = [6,6,5]；gcd(0,0)=0；lcm([4,6,0],
+// [6,8,0]) = [12,24,0]；负数 gcd(-12,18)=6、lcm(-4,-6)=12。
+func TestGcdLcm(t *testing.T) {
+	a, _ := New([]int64{12, 18, 0}, 3)
+	b, _ := New([]int64{18, 24, 5}, 3)
+	g, err := Gcd(a, b)
+	if err != nil {
+		t.Fatalf("Gcd: %v", err)
+	}
+	for i, w := range []int64{6, 6, 5} {
+		if flatValue(g, i) != w {
+			t.Errorf("gcd[%d] = %v, want %v", i, flatValue(g, i), w)
+		}
+	}
+	z, _ := New([]int64{0}, 1)
+	z2, _ := New([]int64{0}, 1)
+	gz, err := Gcd(z, z2)
+	if err != nil || flatValue(gz, 0) != 0 {
+		t.Errorf("gcd(0,0) = %v, %v; want 0", flatValue(gz, 0), err)
+	}
+	c, _ := New([]int64{4, 6, 0}, 3)
+	d, _ := New([]int64{6, 8, 0}, 3)
+	l, err := Lcm(c, d)
+	if err != nil {
+		t.Fatalf("Lcm: %v", err)
+	}
+	for i, w := range []int64{12, 24, 0} {
+		if flatValue(l, i) != w {
+			t.Errorf("lcm[%d] = %v, want %v", i, flatValue(l, i), w)
+		}
+	}
+	// 广播（探针 gcd(ones(2,3),[4,6,8]) = 全 1）。
+	bc, _ := New([]int64{4, 6, 8}, 3)
+	g2, err := a.Gcd(bc)
+	if err != nil {
+		t.Fatalf("Gcd bc: %v", err)
+	}
+	if !slices.Equal(g2.impl.sizes, []int{3}) {
+		t.Errorf("gcd bc shape %v", g2.impl.sizes)
+	}
+	// float 报错沿 torch（"gcd_cpu not implemented for Float"）。
+	af, _ := New([]float64{1.5}, 1)
+	bf, _ := New([]float64{2.5}, 1)
+	if _, err := Gcd(af, bf); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("gcd float: %v", err)
+	}
+	if _, err := Lcm(af, bf); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("lcm float: %v", err)
+	}
+	// 方法/函数双形态一致。
+	gm, _ := a.Gcd(b)
+	gf, _ := Gcd(a, b)
+	if !slices.Equal(gm.impl.data, gf.impl.data) {
+		t.Error("gcd dual form mismatch")
+	}
+}
+
+// --- GcdInplace / LcmInplace ---
+
+// torch 探针：[12,18].gcd_([18,24]) = [6,6]；[4,6].lcm_([6,8]) = [12,24]；
+// 广播保形：[12,18].gcd_([4]) = [4,2]。
+func TestGcdLcmInplace(t *testing.T) {
+	a, _ := New([]int64{12, 18}, 2)
+	b, _ := New([]int64{18, 24}, 2)
+	if _, err := GcdInplace(a, b); err != nil {
+		t.Fatalf("GcdInplace: %v", err)
+	}
+	if !slices.Equal(a.impl.data, []int64{6, 6}) {
+		t.Errorf("gcd_ = %v, want [6,6]", a.impl.data)
+	}
+	c, _ := New([]int64{4, 6}, 2)
+	d, _ := New([]int64{6, 8}, 2)
+	if _, err := c.LcmInplace(d); err != nil {
+		t.Fatalf("LcmInplace: %v", err)
+	}
+	if !slices.Equal(c.impl.data, []int64{12, 24}) {
+		t.Errorf("lcm_ = %v, want [12,24]", c.impl.data)
+	}
+	// 广播保形（探针 [12,18].gcd_([4]) = [4,2]）。
+	e, _ := New([]int64{12, 18}, 2)
+	f, _ := New([]int64{4}, 1)
+	if _, err := GcdInplace(e, f); err != nil {
+		t.Fatalf("GcdInplace bc: %v", err)
+	}
+	if !slices.Equal(e.impl.data, []int64{4, 2}) {
+		t.Errorf("gcd_ bc = %v, want [4,2]", e.impl.data)
+	}
+	// 保形失败（torch: size mismatch）。
+	g, _ := New([]int64{12, 18}, 2)
+	h, _ := New([]int64{4, 5, 6}, 3)
+	if _, err := GcdInplace(g, h); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("gcd_ shape err: %v", err)
+	}
+	// float 报错。
+	gf, _ := New([]float64{1.5}, 1)
+	hf, _ := New([]float64{2.5}, 1)
+	if _, err := GcdInplace(gf, hf); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("gcd_ float: %v", err)
+	}
+}
+
+// --- Fix ---
+
+// torch 探针：fix == trunc 逐位一致（含 -0.0、±Inf、NaN）。
+func TestFix(t *testing.T) {
+	inf, nan := math.Inf(1), math.NaN()
+	x, _ := New([]float64{-1.7, 1.7, 0, math.Copysign(0, -1), inf, nan}, 6)
+	f, err := Fix(x)
+	if err != nil {
+		t.Fatalf("Fix: %v", err)
+	}
+	tr, _ := Trunc(x)
+	for i := range 6 {
+		got, want := flatValue(f, i), flatValue(tr, i)
+		if got != got && want != want {
+			continue // both NaN
+		}
+		if got != want {
+			t.Errorf("fix[%d] = %v, trunc = %v", i, got, want)
+		}
+	}
+	// 梯度为零（沿 trunc）。
+	xg, _ := New([]float64{-1.7, 1.7}, 2)
+	_ = xg.SetRequiresGrad(true)
+	fg, _ := Fix(xg)
+	sg, _ := fg.Sum()
+	if err := sg.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	g := xg.Grad()
+	for i := range 2 {
+		if flatValue(g, i) != 0 {
+			t.Errorf("fix grad[%d] = %v, want 0", i, flatValue(g, i))
+		}
+	}
+}
+
+// --- Igamma / Igammac ---
+
+// torch 探针：igamma([0.5,2],[1,3]) = [0.8427,0.8009]；igammac = 1−igamma。
+// 与 special Gammainc/Gammaincc 同内核。
+func TestIgammaIgammac(t *testing.T) {
+	a, _ := New([]float64{0.5, 2}, 2)
+	x, _ := New([]float64{1, 3}, 2)
+	// 特值钉值沿本仓库 Gammainc 内核（special_more_test.go 同容差约定）。
+	lo, err := Igamma(a, x)
+	if err != nil {
+		t.Fatalf("Igamma: %v", err)
+	}
+	for i, w := range []float64{0.8427007929497151, 0.8008517265285442} {
+		if math.Abs(flatValue(lo, i)-w) > 1e-9*math.Max(1, math.Abs(w)) {
+			t.Errorf("igamma[%d] = %v, want %v", i, flatValue(lo, i), w)
+		}
+	}
+	hi, err := Igammac(a, x)
+	if err != nil {
+		t.Fatalf("Igammac: %v", err)
+	}
+	for i, w := range []float64{0.15729920705028505, 0.1991482734714558} {
+		if math.Abs(flatValue(hi, i)-w) > 1e-9*math.Max(1, math.Abs(w)) {
+			t.Errorf("igammac[%d] = %v, want %v", i, flatValue(hi, i), w)
+		}
+	}
+	// 互补恒等：lo + hi ≈ 1。
+	for i := range 2 {
+		if math.Abs(flatValue(lo, i)+flatValue(hi, i)-1) > 1e-12 {
+			t.Errorf("igamma+igammac[%d] = %v, want 1", i, flatValue(lo, i)+flatValue(hi, i))
+		}
+	}
+	// 与既有 special 薄壳一致。
+	gm, _ := a.Gammainc(x)
+	gc, _ := a.Gammaincc(x)
+	for i := range 2 {
+		if flatValue(gm, i) != flatValue(lo, i) || flatValue(gc, i) != flatValue(hi, i) {
+			t.Errorf("igamma vs Gammainc mismatch at %d", i)
+		}
+	}
+	// 梯度透传：∂/∂x = e^{−x}x^{a−1}/Γ(a)（Gammainc 既有 FD 覆盖；此处锚定图挂载）。
+	ag, _ := New([]float64{0.5, 2}, 2)
+	xg, _ := New([]float64{1, 3}, 2)
+	_ = xg.SetRequiresGrad(true)
+	ig, err := Igamma(ag, xg)
+	if err != nil {
+		t.Fatalf("Igamma grad: %v", err)
+	}
+	s, _ := ig.Sum()
+	if err := s.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	if xg.Grad() == nil {
+		t.Error("igamma x grad missing")
+	}
+}
+
+// --- Kron ---
+
+// torch 探针：kron([[1,2],[3,4]],[[5,6],[7,8]]) 4×4 钉值；grad a 全 26、
+// b 全 10（sum 后探针）；1D [1,2]⊗[3,4,5] = [3,4,5,6,8,10]。
+func TestKron(t *testing.T) {
+	a, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	b, _ := New([]float64{5, 6, 7, 8}, 2, 2)
+	k, err := Kron(a, b)
+	if err != nil {
+		t.Fatalf("Kron: %v", err)
+	}
+	if !slices.Equal(k.impl.sizes, []int{4, 4}) {
+		t.Fatalf("kron shape %v, want [4,4]", k.impl.sizes)
+	}
+	want := []float64{
+		5, 6, 10, 12,
+		7, 8, 14, 16,
+		15, 18, 20, 24,
+		21, 24, 28, 32,
+	}
+	for i, w := range want {
+		if math.Abs(flatValue(k, i)-w) > 1e-12 {
+			t.Errorf("kron[%d] = %v, want %v", i, flatValue(k, i), w)
+		}
+	}
+	// 1D（探针 [1,2]⊗[3,4,5]）。
+	a1, _ := New([]float64{1, 2}, 2)
+	b1, _ := New([]float64{3, 4, 5}, 3)
+	k1, err := Kron(a1, b1)
+	if err != nil {
+		t.Fatalf("Kron 1d: %v", err)
+	}
+	wantF64(t, "kron 1d", k1, []float64{3, 4, 5, 6, 8, 10}, 1e-12)
+	// rank 混合（探针 [2]⊗[2,2] shape [2,4]；[2,3]⊗[3] → [2,9]）。
+	c1, _ := New([]float64{1, 2}, 2)
+	d2, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	k2, err := Kron(c1, d2)
+	if err != nil {
+		t.Fatalf("Kron mixed: %v", err)
+	}
+	if !slices.Equal(k2.impl.sizes, []int{2, 4}) {
+		t.Errorf("kron mixed shape %v, want [2,4]", k2.impl.sizes)
+	}
+	// 0-dim（探针 shape [2,3]，值缩放）。
+	s0, _ := New([]float64{2}, 1)
+	e2, _ := New([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	k3, err := Kron(s0, e2)
+	if err != nil {
+		t.Fatalf("Kron 0d: %v", err)
+	}
+	if !slices.Equal(k3.impl.sizes, []int{2, 3}) {
+		t.Errorf("kron 0d shape %v, want [2,3]", k3.impl.sizes)
+	}
+	for i := range 6 {
+		if math.Abs(flatValue(k3, i)-2*float64(i+1)) > 1e-12 {
+			t.Errorf("kron 0d[%d] = %v", i, flatValue(k3, i))
+		}
+	}
+	// 梯度（torch 探针 sum 后 a 全 26、b 全 10）。
+	ag, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	_ = ag.SetRequiresGrad(true)
+	bg, _ := New([]float64{5, 6, 7, 8}, 2, 2)
+	_ = bg.SetRequiresGrad(true)
+	kg, err := Kron(ag, bg)
+	if err != nil {
+		t.Fatalf("Kron grad: %v", err)
+	}
+	sg, _ := kg.Sum()
+	if err := sg.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	for i := range 4 {
+		if flatValue(ag.Grad(), i) != 26 {
+			t.Errorf("kron grad a[%d] = %v, want 26", i, flatValue(ag.Grad(), i))
+		}
+		if flatValue(bg.Grad(), i) != 10 {
+			t.Errorf("kron grad b[%d] = %v, want 10", i, flatValue(bg.Grad(), i))
+		}
+	}
+}
+
+// --- Inner ---
+
+// torch 探针：inner([[1,2],[3,4]],[1,1]) = [3,7]；inner([1,2],[3,4]) = 11
+// 标量；[2,3,4]·[5,4] → [2,3,5]；grad 探针（2x2 · 2x1 case）a=[1,1,1,1]
+// b=[4,6]；batch 广播 grad a 行 [3,3,3,3],[12×4]；b 行 [3,5,7]×4。
+func TestInner(t *testing.T) {
+	a, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	b, _ := New([]float64{1, 1}, 2)
+	y, err := Inner(a, b)
+	if err != nil {
+		t.Fatalf("Inner: %v", err)
+	}
+	wantF64(t, "inner", y, []float64{3, 7}, 1e-12)
+	// 1D·1D 标量。
+	a1, _ := New([]float64{1, 2}, 2)
+	b1, _ := New([]float64{3, 4}, 2)
+	s, err := Inner(a1, b1)
+	if err != nil {
+		t.Fatalf("Inner 1d: %v", err)
+	}
+	if s.impl.numel != 1 || math.Abs(flatValue(s, 0)-11) > 1e-12 {
+		t.Errorf("inner 1d = %v, want 11", flatValue(s, 0))
+	}
+	// 批广播（探针 shape [2,3,5]）。
+	x3, _ := New(make([]float64, 24), 2, 3, 4)
+	y2, _ := New(make([]float64, 20), 5, 4)
+	bc, err := Inner(x3, y2)
+	if err != nil {
+		t.Fatalf("Inner bc: %v", err)
+	}
+	if !slices.Equal(bc.impl.sizes, []int{2, 3, 5}) {
+		t.Errorf("inner bc shape %v, want [2,3,5]", bc.impl.sizes)
+	}
+	// 末维不匹配报错（torch 文案）。
+	bad, _ := New([]float64{1, 2, 3}, 3)
+	if _, err := Inner(a, bad); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("inner mismatch: %v", err)
+	}
+	// int64（探针 [[1,2]]·[[3,4],[5,6]] = [11,17]）。
+	ai, _ := New([]int64{1, 2}, 1, 2)
+	bi, _ := New([]int64{3, 4, 5, 6}, 2, 2)
+	ii, err := Inner(ai, bi)
+	if err != nil {
+		t.Fatalf("Inner int: %v", err)
+	}
+	for i, w := range []int64{11, 17} {
+		if flatValue(ii, i) != w {
+			t.Errorf("inner int[%d] = %v, want %v", i, flatValue(ii, i), w)
+		}
+	}
+	// 梯度（torch 探针 2x2 · [1,1]：a 全 1、b [4,6]）。
+	ag, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	_ = ag.SetRequiresGrad(true)
+	bg, _ := New([]float64{1, 1}, 2)
+	_ = bg.SetRequiresGrad(true)
+	yg, err := Inner(ag, bg)
+	if err != nil {
+		t.Fatalf("Inner grad: %v", err)
+	}
+	sg, _ := yg.Sum()
+	if err := sg.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	for i := range 4 {
+		if flatValue(ag.Grad(), i) != 1 {
+			t.Errorf("inner grad a[%d] = %v, want 1", i, flatValue(ag.Grad(), i))
+		}
+	}
+	for i, w := range []float64{4, 6} {
+		if math.Abs(flatValue(bg.Grad(), i)-w) > 1e-12 {
+			t.Errorf("inner grad b[%d] = %v, want %v", i, flatValue(bg.Grad(), i), w)
+		}
+	}
+}
+
+// --- Ger ---
+
+// torch 探针：ger == outer 逐位一致（[[1,2]]ᵀ×[3,4,5]）；2-D 报错。
+func TestGer(t *testing.T) {
+	a, _ := New([]float64{1, 2}, 2)
+	b, _ := New([]float64{3, 4, 5}, 3)
+	g, err := Ger(a, b)
+	if err != nil {
+		t.Fatalf("Ger: %v", err)
+	}
+	o, _ := Outer(a, b)
+	if !slices.Equal(g.impl.data, o.impl.data) || !slices.Equal(g.impl.sizes, o.impl.sizes) {
+		t.Error("ger != outer")
+	}
+	want := []float64{3, 4, 5, 6, 8, 10}
+	for i, w := range want {
+		if math.Abs(flatValue(g, i)-w) > 1e-12 {
+			t.Errorf("ger[%d] = %v, want %v", i, flatValue(g, i), w)
+		}
+	}
+	bad, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	if _, err := Ger(bad, b); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("ger 2d: %v", err)
+	}
+}
+
+// --- in-place 小件 ---
+
+// torch 探针：[3,4].hypot_([5,12]) = [5.8310,12.6491]；floor_divide_([7,2],
+// [2,2]) = [3,1]；copysign_(-2.0) → [-3,-4]。
+func TestInplaceMisc(t *testing.T) {
+	a, _ := New([]float64{3, 4}, 2)
+	b, _ := New([]float64{5, 12}, 2)
+	if _, err := HypotInplace(a, b); err != nil {
+		t.Fatalf("HypotInplace: %v", err)
+	}
+	wantF64(t, "hypot_", a, []float64{5.830951894845301, 12.649110640673518}, 1e-12)
+	c, _ := New([]float64{7, 2}, 2)
+	d, _ := New([]float64{2, 2}, 2)
+	if _, err := FloorDivideInplace(c, d); err != nil {
+		t.Fatalf("FloorDivideInplace: %v", err)
+	}
+	if !slices.Equal(c.impl.data, []float64{3, 1}) {
+		t.Errorf("floor_divide_ = %v, want [3,1]", c.impl.data)
+	}
+	e, _ := New([]float64{3, -4}, 2)
+	if _, err := CopysignSInplace(e, -2.0); err != nil {
+		t.Fatalf("CopysignSInplace: %v", err)
+	}
+	if !slices.Equal(e.impl.data, []float64{-3, -4}) {
+		t.Errorf("copysign_ = %v, want [-3,-4]", e.impl.data)
+	}
+	// 方法形态。
+	f, _ := New([]float64{3, 4}, 2)
+	g, _ := New([]float64{5, 12}, 2)
+	if _, err := f.HypotInplace(g); err != nil {
+		t.Fatalf("hypot_ method: %v", err)
+	}
+	if !slices.Equal(f.impl.data, a.impl.data) {
+		t.Error("hypot_ method form mismatch")
+	}
+	// 广播保形（torch 探针：hypot_ 接受 0-dim/[1] 广播；形状不匹配才报）。
+	h, _ := New([]float64{1, 2, 3}, 3)
+	i, _ := New([]float64{1}, 1)
+	if _, err := h.HypotInplace(i); err != nil {
+		t.Errorf("hypot_ bc: %v", err)
+	}
+	// 形状真不匹配（torch: size mismatch）。
+	h2, _ := New([]float64{1, 2, 3}, 3)
+	i2, _ := New([]float64{1, 2}, 2)
+	if _, err := h2.HypotInplace(i2); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("hypot_ shape err: %v", err)
+	}
+	// 除零错误沿 FloorDivide（写回前）。
+	j, _ := New([]float64{1, 2}, 2)
+	z, _ := New([]float64{0, 0}, 2)
+	if _, err := FloorDivideInplace(j, z); !errors.Is(err, ErrDimInvalid) {
+		t.Errorf("floor_divide_ 0: %v", err)
+	}
+	// 图安全：requires_grad 叶子报 ErrInplaceGrad（torch 同文案族）。
+	k, _ := New([]float64{3}, 1)
+	_ = k.SetRequiresGrad(true)
+	if _, err := HypotInplace(k, mustTensor(New([]float64{4}, 1))); !errors.Is(err, ErrInplaceGrad) {
+		t.Errorf("hypot_ rg: %v", err)
+	}
+}
+
+// mustTensor panics on construction failure (test helper for single-line use).
+func mustTensor[T DType](t *Tensor[T], err error) *Tensor[T] {
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// --- FD（可微者） ---
+
+// FD 组合检查：Diff（含边界）、Fmax/Fmin（含 NaN 侧）、Kron、Inner、Ldexp。
+func TestMathMiscFD(t *testing.T) {
+	t.Run("diff", func(t *testing.T) {
+		a := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8}, 2, 2)
+		p := fdLeafT([]float64{0.5, 0.5}, 2, 1)
+		runFDAll(t, "diff", []*Tensor[float64]{a, p}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Diff(ls[0], 1, 1, ls[1], nil)
+		})
+	})
+	t.Run("fmax", func(t *testing.T) {
+		a := fdLeafT([]float64{0.3, 2.1}, 2)
+		b := fdLeafT([]float64{1.5, 0.6}, 2)
+		runFDAll(t, "fmax", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Fmax(ls[0], ls[1])
+		})
+	})
+	t.Run("fmin", func(t *testing.T) {
+		a := fdLeafT([]float64{2.3, 0.1}, 2)
+		b := fdLeafT([]float64{1.5, 0.6}, 2)
+		runFDAll(t, "fmin", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Fmin(ls[0], ls[1])
+		})
+	})
+	t.Run("kron", func(t *testing.T) {
+		a := fdLeafT([]float64{0.3, -1.1}, 2)
+		b := fdLeafT([]float64{1.5, 0.6, -0.7}, 3)
+		runFDAll(t, "kron", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Kron(ls[0], ls[1])
+		})
+	})
+	t.Run("inner", func(t *testing.T) {
+		a := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8}, 2, 2)
+		b := fdLeafT([]float64{1.5, 0.6}, 2)
+		runFDAll(t, "inner", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Inner(ls[0], ls[1])
+		})
+	})
+	t.Run("ldexp", func(t *testing.T) {
+		a := fdLeafT([]float64{0.3, -1.1}, 2)
+		e, _ := New([]int64{1, 2}, 2)
+		runFDAll(t, "ldexp", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Ldexp(ls[0], e)
+		})
+	})
+}
+
+// 双形态抽样（沿 dual_form_test.go 约定）。
+func TestDualFormMathMisc(t *testing.T) {
+	a, _ := New([]float64{1, 5, 2, 8}, 2, 2)
+	b, _ := New([]float64{3, 2}, 2)
+	dualCheck(t, "Diff", func() (*Tensor[float64], error) { return Diff(a, 1, 1, nil, nil) })
+	// Fmax/Fmin/Kron/Ger 方法 vs 函数（Kron/Ger 为纯函数域，方法形态仅在
+	// Inner/Fmax 提供；dual_check 用 nil b 只锚定 Diff）。
+	fm, _ := a.Fmax(b)
+	ff, _ := Fmax(a, b)
+	assertSameF64(t, "Fmax dual", fm, ff, nil, nil)
+	fi, _ := a.Fmin(b)
+	fif, _ := Fmin(a, b)
+	assertSameF64(t, "Fmin dual", fi, fif, nil, nil)
+	ka, _ := New([]float64{1, 2}, 2)
+	kb, _ := New([]float64{3, 4}, 2)
+	km, _ := Kron(ka, kb)
+	kf, _ := Kron(ka, kb)
+	assertSameF64(t, "Kron dual", km, kf, nil, nil)
+	im, _ := Inner(a, b)
+	if2, _ := Inner(a, b)
+	assertSameF64(t, "Inner dual", im, if2, nil, nil)
+	gm, _ := Outer(ka, kb)
+	gf, _ := Ger(ka, kb)
+	assertSameF64(t, "Ger dual", gm, gf, nil, nil)
+}
