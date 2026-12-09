@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestFDArgsortKthValue(t *testing.T) {
+	// KthValue picks a single element: FD over the selected coordinate.
+	data := []float64{0.3, 1.1, -0.2, 0.8, 1.5, 0.6}
+	t.Run("kthDim1", func(t *testing.T) {
+		a := fdLeafT(data, 2, 3)
+		runFDAll(t, "kthDim1", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			v, _, err := ls[0].KthValue(2, 1)
+			return v, err
+		})
+	})
+	t.Run("kthDim0", func(t *testing.T) {
+		a := fdLeafT(data, 3, 2)
+		runFDAll(t, "kthDim0", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			v, _, err := ls[0].KthValue(3, 0)
+			return v, err
+		})
+	})
+	t.Run("msort", func(t *testing.T) {
+		a := fdLeafT(data, 2, 3)
+		runFDAll(t, "msort", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Msort()
+		})
+	})
+}
+
 func TestTopKForward(t *testing.T) {
 	x, _ := New([]float64{1, 4, 2, 3, 8, 5, 7, 6}, 2, 4)
 	vals, idx, err := x.TopK(2, 1)

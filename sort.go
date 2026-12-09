@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -18,7 +19,7 @@ func (t *Tensor[T]) TopK(k, dim int) (values *Tensor[T], indices *Tensor[int64],
 	if k < 0 || k > t.impl.sizes[d] {
 		return nil, nil, fmt.Errorf("%w: topk k=%d for dim size %d", ErrShapeMismatch, k, t.impl.sizes[d])
 	}
-	values, indices, err = t.sortRecorded("TopK", d, k, true)
+	values, indices, err = t.sortRecorded("TopK", d, k, true, append(append([]int(nil), t.impl.sizes[:d]...), append([]int{k}, t.impl.sizes[d+1:]...)...))
 	return values, indices, err
 }
 
@@ -36,7 +37,9 @@ func (t *Tensor[T]) Sort(dim int, descending bool) (values *Tensor[T], indices *
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: sort dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	values, indices, err = t.sortRecorded("Sort", d, t.impl.sizes[d], descending)
+	outSizes := append([]int(nil), t.impl.sizes...)
+	outSizes[d] = t.impl.sizes[d]
+	values, indices, err = t.sortRecorded("Sort", d, t.impl.sizes[d], descending, outSizes)
 	return values, indices, err
 }
 
@@ -46,11 +49,13 @@ func Sort[T DType](t *Tensor[T], dim int, descending bool) (values *Tensor[T], i
 }
 
 // sortRecorded builds the values graph node and hands back the indices.
-func (t *Tensor[T]) sortRecorded(name string, d, k int, descending bool) (*Tensor[T], *Tensor[int64], error) {
+// outSizes is the values' shape (TopK/Sort keep k along d; KthValue passes
+// the dim-removed shape so only the k-th entry survives in lane k-1).
+func (t *Tensor[T]) sortRecorded(name string, d, k int, descending bool, outSizes []int) (*Tensor[T], *Tensor[int64], error) {
 	var idx *Tensor[int64]
 	values, err := record(name, []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			v, ix := sortForward(t, k, d, descending)
+			v, ix := sortForward(t, k, d, descending, outSizes)
 			idx = ix
 			return v, nil
 		},
@@ -63,16 +68,49 @@ func (t *Tensor[T]) sortRecorded(name string, d, k int, descending bool) (*Tenso
 	return values, idx, nil
 }
 
-// sortForward sorts every lane along dim d, keeping the first k positions.
-func sortForward[T DType](t *Tensor[T], k, d int, descending bool) (*Tensor[T], *Tensor[int64]) {
+// sortForward sorts every lane along dim d, writing the first k sorted
+// entries into outSizes (a caller may collapse d to shrink the output, e.g.
+// KthValue's dim-removed [.. k ..] tail layout — entry k-1 of each lane is
+// written at collapsed position k-1).
+func sortForward[T DType](t *Tensor[T], k, d int, descending bool, outSizes []int) (*Tensor[T], *Tensor[int64]) {
 	sizes := t.impl.sizes
 	laneLen := sizes[d]
-	outSizes := append([]int(nil), sizes...)
-	outSizes[d] = k
 	inBases := laneBases(t.impl.offset, sizes, t.impl.strides, d)
 	outStrides := contigStrides(outSizes)
-	outBases := laneBases(0, outSizes, outStrides, d)
-	sd, osd := t.impl.strides[d], outStrides[d]
+	// KthValue's outSizes drops d entirely: enumerate output lanes by the
+	// same row-major order laneBases would produce (via the input lane
+	// index), with a fixed k entries per lane.
+	osd := 1
+	if len(outSizes) > len(sizes)-1 { // d kept (TopK/Sort): stride along d
+		osd = outStrides[d]
+	}
+	outBases := make([]int, len(inBases))
+	// enumerate output lanes over outSizes with the d slot pinned to 0
+	// (TopK/Sort keep d sized k; KthValue drops it) — row-major like the
+	// input lanes.
+	outLane := make([]int, len(outSizes))
+	for lane := range inBases {
+		off := 0
+		for i := range outSizes {
+			off += outLane[i] * outStrides[i]
+		}
+		outBases[lane] = off
+		od := make([]int, 0, len(outSizes))
+		for i := range outSizes {
+			if len(outSizes) > len(sizes)-1 && i == d {
+				continue
+			}
+			od = append(od, i)
+		}
+		for i := len(od) - 1; i >= 0; i-- {
+			outLane[od[i]]++
+			if outLane[od[i]] < outSizes[od[i]] {
+				break
+			}
+			outLane[od[i]] = 0
+		}
+	}
+	sd := t.impl.strides[d]
 	data := make([]T, product(outSizes))
 	ix := make([]int64, product(outSizes))
 	for lane, base := range inBases {
@@ -93,7 +131,9 @@ func sortForward[T DType](t *Tensor[T], k, d int, descending bool) (*Tensor[T], 
 }
 
 // sortedLane returns the first k positions of vals in the requested order.
-// Ties keep their original order (stable sort).
+// Ties keep their original order (stable sort). Ascending uses the NaN-aware
+// uniqLess (torch pins NaN last in KthValue: [1,nan,0] k=3 -> nan@3; plain
+// ltAny would strand NaN mid-order for descending and kthvalue paths).
 func sortedLane[T DType](vals []T, descending bool, k int) []int {
 	order := make([]int, len(vals))
 	for i := range order {
@@ -105,7 +145,7 @@ func sortedLane[T DType](vals []T, descending bool, k int) []int {
 		})
 	} else {
 		sort.SliceStable(order, func(a, b int) bool {
-			return ltAny(any(vals[order[a]]), any(vals[order[b]]))
+			return uniqLess(any(vals[order[a]]), any(vals[order[b]]))
 		})
 	}
 	return order[:k]
@@ -134,6 +174,263 @@ func scatterByIndices[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, 
 	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
 	_ = out.impl.setSizesAndStrides(inSizes, nil)
 	return out
+}
+
+// kthScatterGrad routes KthValue's (dim-removed) gradient back to the
+// selected element: output lane L maps to input lane L with the d slot
+// inserted at coordinate idx[L].
+func kthScatterGrad[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, d int) *Tensor[T] {
+	outStrides := contigStrides(inSizes)
+	idxLanes := product(idx.impl.sizes)
+	gg := g.contiguousInto()
+	data := make([]T, product(inSizes))
+	// enumerate input lanes over inSizes with the d slot pinned to 0, in the
+	// same row-major order as g's lanes.
+	lane := make([]int, len(inSizes))
+	for L := range idxLanes {
+		off := 0
+		for i := range inSizes {
+			off += lane[i] * outStrides[i]
+		}
+		pos := int(idx.impl.data[idx.impl.offset+L])
+		data[off+pos*outStrides[d]] = gg.impl.data[gg.impl.offset+L]
+		// increment the non-d coordinates
+		for i := len(inSizes) - 1; i >= 0; i-- {
+			if i == d {
+				continue
+			}
+			lane[i]++
+			if lane[i] < inSizes[i] {
+				break
+			}
+			lane[i] = 0
+		}
+	}
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = out.impl.setSizesAndStrides(inSizes, nil)
+	return out
+}
+
+// Argsort returns only the indices that sort each lane along dim
+// (aten::argsort — Sort's index-only form), reusing the sort kernel. stable
+// matches torch CPU behavior: ties keep original order (the default CPU sort
+// is stable, so stable=false produces the same indices).
+// Indices are not differentiable.
+func (t *Tensor[T]) Argsort(dim int, descending bool, stable bool) (*Tensor[int64], error) {
+	_, indices, err := t.Sort(dim, descending)
+	if err != nil {
+		return nil, err
+	}
+	return indices, nil
+}
+
+// Argsort is the function form of (*Tensor[T]).Argsort.
+func Argsort[T DType](t *Tensor[T], dim int, descending bool, stable bool) (*Tensor[int64], error) {
+	return t.Argsort(dim, descending, stable)
+}
+
+// Msort sorts the rows of a 2-or-more-dim tensor along dim 0 (aten::msort,
+// equivalent to Sort(dim=0).values). Values are differentiable.
+func Msort[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	if len(t.impl.sizes) < 1 {
+		return nil, fmt.Errorf("%w: msort of rank-0 tensor", ErrShapeMismatch)
+	}
+	values, _, err := t.Sort(0, false)
+	return values, err
+}
+
+// Msort is the method form of Msort.
+func (t *Tensor[T]) Msort() (*Tensor[T], error) { return Msort(t) }
+
+// KthValue returns the k-th smallest value along dim (reduced, like torch:
+// the dim is removed) and its int64 index (aten::kthvalue). Ties resolve by
+// the stable ascending order torch CPU uses (probe pin: [3,1,3,1] k=2 ->
+// 1.0@3, [3,1,3,2,1] k=1 -> 1.0@4); NaN sorts after all numbers, so a NaN
+// k-th returns the last NaN's index. The value is differentiable (gradient
+// flows to the selected element); the index is not.
+func (t *Tensor[T]) KthValue(k, dim int) (values *Tensor[T], indices *Tensor[int64], err error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, nil, fmt.Errorf("%w: kthvalue dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	if k < 1 || k > t.impl.sizes[d] {
+		return nil, nil, fmt.Errorf("%w: kthvalue(): selected number k out of range for dimension %d", ErrShapeMismatch, d)
+	}
+	outSizes := append([]int(nil), t.impl.sizes...)
+	outSizes = append(outSizes[:d], outSizes[d+1:]...)
+	return t.kthRecorded(d, k, outSizes)
+}
+
+// kthRecorded builds KthValue's graph node: each input lane's k-th smallest
+// entry lands in the single output slot per (dim-removed) lane; backward
+// routes the gradient to that entry's source position.
+func (t *Tensor[T]) kthRecorded(d, k int, outSizes []int) (*Tensor[T], *Tensor[int64], error) {
+	var idx *Tensor[int64]
+	values, err := record("KthValue", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			v, ix := kthForward(t, k, d, outSizes)
+			idx = ix
+			return v, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{kthScatterGrad(g, idx, t.impl.sizes, d)}, nil
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return values, idx, nil
+}
+
+// kthForward selects the k-th smallest of every lane along d (stable
+// ascending, NaN last) into one output slot per dim-removed lane.
+func kthForward[T DType](t *Tensor[T], k, d int, outSizes []int) (*Tensor[T], *Tensor[int64]) {
+	sizes := t.impl.sizes
+	laneLen := sizes[d]
+	inBases := laneBases(t.impl.offset, sizes, t.impl.strides, d)
+	outStrides := contigStrides(outSizes)
+	outBases := make([]int, len(inBases))
+	outLane := make([]int, len(outSizes))
+	for lane := range inBases {
+		off := 0
+		for i := range outSizes {
+			off += outLane[i] * outStrides[i]
+		}
+		outBases[lane] = off
+		increment(outLane, outSizes)
+	}
+	sd := t.impl.strides[d]
+	data := make([]T, product(outSizes))
+	ix := make([]int64, product(outSizes))
+	for lane, base := range inBases {
+		vals := make([]T, laneLen)
+		for j := range laneLen {
+			vals[j] = t.impl.data[base+j*sd]
+		}
+		src := sortedLane(vals, false, k)[k-1]
+		data[outBases[lane]] = vals[src]
+		ix[outBases[lane]] = int64(src)
+	}
+	values := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = values.impl.setSizesAndStrides(outSizes, nil)
+	indices := &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+	_ = indices.impl.setSizesAndStrides(outSizes, nil)
+	return values, indices
+}
+
+// KthValue is the function form of (*Tensor[T]).KthValue.
+func KthValue[T DType](t *Tensor[T], k, dim int) (values *Tensor[T], indices *Tensor[int64], err error) {
+	return t.KthValue(k, dim)
+}
+
+// SearchSorted finds, for each value, the insertion position in the sorted
+// sequence along the last dim (aten::searchsorted). right=false is
+// "left" (first position where seq[j] >= v), right=true is "right" (first
+// position where seq[j] > v). Both tensors must have equal rank with all
+// dims except the last matching. sorter optionally holds the indices that
+// sort the (possibly unsorted) sequence — probes seq[sorter[j]]. Not
+// differentiable (integer output).
+func (t *Tensor[T]) SearchSorted(sortedSequence *Tensor[T], values *Tensor[T], right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
+	return searchSortedKernel(sortedSequence, values, right, sorter)
+}
+
+// SearchSorted is the function form of (*Tensor[T]).SearchSorted.
+func SearchSorted[T DType](sortedSequence *Tensor[T], values *Tensor[T], right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
+	return searchSortedKernel(sortedSequence, values, right, sorter)
+}
+
+// searchSortedKernel is the shared SearchSorted body.
+func searchSortedKernel[T DType](seq *Tensor[T], values *Tensor[T], right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
+	n := len(seq.impl.sizes)
+	if n == 0 {
+		return nil, fmt.Errorf("%w: searchsorted boundaries tensor must be at least 1-D", ErrShapeMismatch)
+	}
+	if len(values.impl.sizes) != n {
+		return nil, fmt.Errorf("%w: searchsorted values rank %d, want %d", ErrShapeMismatch, len(values.impl.sizes), n)
+	}
+	for i := range n - 1 {
+		if values.impl.sizes[i] != seq.impl.sizes[i] {
+			return nil, fmt.Errorf("%w: searchsorted values %v vs boundaries %v", ErrShapeMismatch, values.impl.sizes, seq.impl.sizes)
+		}
+	}
+	var sortIdx []int64
+	if sorter != nil {
+		if !slices.Equal(sorter.impl.sizes, seq.impl.sizes) {
+			return nil, fmt.Errorf("%w: searchsorted sorter %v, want %v", ErrShapeMismatch, sorter.impl.sizes, seq.impl.sizes)
+		}
+		sortIdx = indexInts(sorter)
+	}
+	laneLen := seq.impl.sizes[n-1]
+	lanes := product(seq.impl.sizes) / max(laneLen, 1)
+	seqBases := laneBases(seq.impl.offset, seq.impl.sizes, seq.impl.strides, n-1)
+	valBases := laneBases(values.impl.offset, values.impl.sizes, values.impl.strides, n-1)
+	sd, vd := seq.impl.strides[n-1], values.impl.strides[n-1]
+	ix := make([]int64, product(values.impl.sizes))
+	valLaneLen := values.impl.sizes[n-1]
+	for lane := range lanes {
+		for j := range valLaneLen {
+			v := values.impl.data[valBases[lane]+j*vd]
+			ix[lane*valLaneLen+j] = int64(searchLane(seq, sortIdx, seqBases[lane], sd, laneLen, v, right))
+		}
+	}
+	out := &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+	_ = out.impl.setSizesAndStrides(values.impl.sizes, nil)
+	return out, nil
+}
+
+// searchLane binary-searches one lane of seq (storage base of element 0 is
+// base, stride sd) for v. With a sorter the comparison probes
+// seq[sorter[lane,j]]. Pins from torch 2.12.1 CPU: a NaN value in a clean
+// sequence inserts at laneEnd (NaN compares greater than everything); a
+// sequence containing NaNs is documented-undefined input — torch returns
+// laneEnd for every probe there, which plain NaN comparisons reproduce.
+func searchLane[T DType](seq *Tensor[T], sortIdx []int64, base, sd, laneLen int, v T, right bool) int {
+	lo, hi := 0, laneLen
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		sv := seq.impl.data[base+mid*sd]
+		if sortIdx != nil {
+			sv = seq.impl.data[base+int(sortIdx[mid])*sd]
+		}
+		switch {
+		case ssLess(any(sv), any(v)):
+			lo = mid + 1
+		case ssLess(any(v), any(sv)):
+			hi = mid
+		default:
+			if right {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+	}
+	return lo
+}
+
+// ssLess is the torch searchsorted bisect predicate, pinned by probes
+// (torch 2.12.1 CPU): a NaN on either side compares "less" — a NaN value
+// inserts at laneEnd in both modes, and any probe against a NaN element in
+// the sequence advances right (torch returns laneEnd for every value once
+// the sequence contains NaNs).
+func ssLess(a, b any) bool {
+	return isNaNAny(a) || isNaNAny(b) || ltAny(a, b)
+}
+
+// uniqLess is the ascending sort order shared by Unique (torch CPU pin):
+// numbers compare naturally, NaN sorts after every number and NaNs keep
+// their original relative order (stable); bools order false < true.
+func uniqLess(a, b any) bool {
+	if isNaNAny(a) {
+		return false
+	}
+	if isNaNAny(b) {
+		return true
+	}
+	if ab, ok := a.(bool); ok {
+		return !ab && b.(bool)
+	}
+	return ltAny(a, b)
 }
 
 // laneBases returns the storage offsets of each lane's dim-d element 0,
