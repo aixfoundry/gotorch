@@ -169,6 +169,9 @@ func reduceKeep[T DType](t *Tensor[T], dims []int, keep bool, f func(T, T) T) (*
 	outNumel := product(sizes)
 	data := make([]T, outNumel)
 	first := make([]bool, outNumel)
+	for i := range first {
+		first[i] = true
+	}
 	idx := make([]int, n)
 	flat := 0
 	for v := range t.iterSeq() {
