@@ -29,6 +29,16 @@ func arith[T DType]() numOps[T] {
 			binary(func(a, b int64) int64 { return a - b }),
 			binary(func(a, b int64) int64 { return a * b }),
 			binary(func(a, b int64) int64 { return a / b }))
+	case []complex128:
+		return wrapOps[T, complex128](binary(func(a, b complex128) complex128 { return a + b }),
+			binary(func(a, b complex128) complex128 { return a - b }),
+			binary(func(a, b complex128) complex128 { return a * b }),
+			binary(func(a, b complex128) complex128 { return a / b }))
+	case []complex64:
+		return wrapOps[T, complex64](binary(func(a, b complex64) complex64 { return a + b }),
+			binary(func(a, b complex64) complex64 { return a - b }),
+			binary(func(a, b complex64) complex64 { return a * b }),
+			binary(func(a, b complex64) complex64 { return a / b }))
 	default:
 
 		panic(fmt.Errorf("%w: arithmetic on bool", ErrShapeMismatch))
@@ -36,7 +46,7 @@ func arith[T DType]() numOps[T] {
 }
 
 // wrapOps upcasts concrete kernels into the generic struct.
-func wrapOps[T DType, F float32 | float64 | int64](add, sub, mul, div func(F, F) F) numOps[T] {
+func wrapOps[T DType, F float32 | float64 | int64 | complex64 | complex128](add, sub, mul, div func(F, F) F) numOps[T] {
 	return numOps[T]{
 		add: func(a, b T) T { return any(add(any(a).(F), any(b).(F))).(T) },
 		sub: func(a, b T) T { return any(sub(any(a).(F), any(b).(F))).(T) },
@@ -46,7 +56,9 @@ func wrapOps[T DType, F float32 | float64 | int64](add, sub, mul, div func(F, F)
 }
 
 // binary adapts a concrete op to the generic signature.
-func binary[F float32 | float64 | int64](f func(F, F) F) func(F, F) F { return f }
+func binary[F float32 | float64 | int64 | complex64 | complex128](f func(F, F) F) func(F, F) F {
+	return f
+}
 
 // divScalar returns a closure dividing each input by den (numeric T).
 func divScalar[T DType](den int) func(T) T {

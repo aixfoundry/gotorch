@@ -19,9 +19,13 @@ var ErrDimInvalid = errors.New("gotorch: invalid dimension")
 var ErrViewIncompatible = errors.New("gotorch: view not compatible")
 
 // DType is the compile-time dtype constraint; runtime dtype info is carried
-// by the type parameter, no ScalarType table (docs/01-tensor.md).
+// by the type parameter, no ScalarType table (docs/01-tensor.md). Complex
+// dtypes (complex64/complex128, matching torch complex storage) are admitted
+// so the FFT family can return complex tensors; elementwise arithmetic on
+// complex falls back to runtime rejection in arith-based kernels (the FFT
+// kernels themselves use math/cmplx directly).
 type DType interface {
-	~float32 | ~float64 | ~int64 | ~bool
+	~float32 | ~float64 | ~int64 | ~bool | ~complex64 | ~complex128
 }
 
 // Tensor is a lightweight handle; sharing impl is view semantics.
