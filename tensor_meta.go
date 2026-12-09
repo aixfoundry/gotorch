@@ -1,0 +1,603 @@
+package gotorch
+
+import (
+	"fmt"
+	"slices"
+)
+
+// tensor_meta.go：tensor 元信息/predicate（返回 bool，非张量——torch 属性探针钉）
+// + bookkeeping 族（detach/alias/copy_ 家族）+ functional 薄壳（gru_cell/linear/
+// eq_ 等 in-place 比较）。Detach 等不进 autograd.go：直接用 autograd 的
+// requiresGradOf/impl.gradFn 判据构造无图句柄。全部双形态按 AGENTS。
+
+// ---------------------------------------------------------------------------
+// predicate 族（aten::is_*；torch 函数态 torch.is_* 存在，故提供双形态）
+// ---------------------------------------------------------------------------
+
+// IsComplex reports whether the dtype is complex (aten::is_complex; probe:
+// float32 → false, complex128 → true).
+func (t *Tensor[T]) IsComplex() bool { return !isRealType[T]() }
+
+// IsComplex is the function form of (*Tensor[T]).IsComplex.
+func IsComplex[T DType](t *Tensor[T]) bool { return t.IsComplex() }
+
+// IsConj reports the conj-view flag. 本仓库 Conj 物化共轭值、不携带 view 标志，
+// 恒 false（torch 探针：默认张量 is_conj() == False，仅 conj 视图置位——
+// 报告项：INTERNAL 近似）。
+func (t *Tensor[T]) IsConj() bool { return false }
+
+// IsConj is the function form of (*Tensor[T]).IsConj.
+func IsConj[T DType](t *Tensor[T]) bool { return t.IsConj() }
+
+// IsNeg reports the neg-view flag. torch 2.12.1 探针：neg()/neg_() 后
+// is_neg() 仍 False（值语义探针否定）→ 恒 false（报告项：INTERNAL 近似）。
+func (t *Tensor[T]) IsNeg() bool { return false }
+
+// IsNeg is the function form of (*Tensor[T]).IsNeg.
+func IsNeg[T DType](t *Tensor[T]) bool { return t.IsNeg() }
+
+// IsFloatingPoint reports a real floating dtype（complex 计 false，torch 探针）.
+func (t *Tensor[T]) IsFloatingPoint() bool {
+	switch any(zeroTyped[T]()).(type) {
+	case float32, float64:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsFloatingPoint is the function form of (*Tensor[T]).IsFloatingPoint.
+func IsFloatingPoint[T DType](t *Tensor[T]) bool { return t.IsFloatingPoint() }
+
+// IsSigned reports a signed dtype（bool → false，torch 探针）.
+func (t *Tensor[T]) IsSigned() bool {
+	_, isBool := any(zeroTyped[T]()).(bool)
+	return !isBool
+}
+
+// IsSigned is the function form of (*Tensor[T]).IsSigned.
+func IsSigned[T DType](t *Tensor[T]) bool { return t.IsSigned() }
+
+// IsReal reports a non-complex dtype（aten::is_real；torch 无同名 Python
+// 属性，探针确认，仅 aten 层存在）.
+func (t *Tensor[T]) IsReal() bool { return isRealType[T]() }
+
+// IsReal is the function form of (*Tensor[T]).IsReal.
+func IsReal[T DType](t *Tensor[T]) bool { return t.IsReal() }
+
+// IsNonzero reports the truthiness of a 0-dim tensor (aten::is_nonzero;
+// NaN 为非零——torch 探针；>1 元素报错 "Boolean value of Tensor with more
+// than one value is ambiguous").
+func (t *Tensor[T]) IsNonzero() (bool, error) {
+	if t.impl.numel != 1 {
+		return false, fmt.Errorf("%w: IsNonzero on tensor with %d elements (0-dim only)", ErrShapeMismatch, t.impl.numel)
+	}
+	return !eqAny(any(flatValue(t, 0)), any(zeroTyped[T]())), nil
+}
+
+// IsNonzero is the function form of (*Tensor[T]).IsNonzero.
+func IsNonzero[T DType](t *Tensor[T]) (bool, error) { return t.IsNonzero() }
+
+// IsSameSize reports identical shapes (aten::is_same_size; probe: 0-dim
+// vs 0-dim true, 0-dim vs [1] false).
+func (t *Tensor[T]) IsSameSize(other *Tensor[T]) bool {
+	return slices.Equal(t.impl.sizes, other.impl.sizes)
+}
+
+// IsSameSize is the function form of (*Tensor[T]).IsSameSize.
+func IsSameSize[T DType](a, b *Tensor[T]) bool { return a.IsSameSize(b) }
+
+// IsSetTo reports whether other shares t's storage at the same offset with
+// the same sizes and strides (aten::is_set_to; probes: t vs t true,
+// narrow[1:4] vs narrow[1:4] true, narrow vs base false, different backing
+// arrays with identical shapes false, transposed shape false).
+func (t *Tensor[T]) IsSetTo(other *Tensor[T]) bool {
+	if len(t.impl.data) > 0 && len(other.impl.data) > 0 && &t.impl.data[0] != &other.impl.data[0] {
+		return false
+	}
+	// 空 storage 无法取地址，退化为形状/offset 判据（numel==0 边界，torch 未钉）。
+	return t.impl.offset == other.impl.offset &&
+		slices.Equal(t.impl.sizes, other.impl.sizes) &&
+		slices.Equal(t.impl.strides, other.impl.strides)
+}
+
+// IsSetTo is the function form of (*Tensor[T]).IsSetTo.
+func IsSetTo[T DType](a, b *Tensor[T]) bool { return a.IsSetTo(b) }
+
+// Ndim returns the rank（aten::dim 的 Go 语义；方法名避开既有 Dim(i) 取维长）.
+func (t *Tensor[T]) Ndim() int { return len(t.impl.sizes) }
+
+// GetDevice returns the device ordinal: -1 on CPU（torch 探针：CPU 张量
+// get_device() == -1，不是 0——任务描述与探针不一致，按探针钉）.
+func (t *Tensor[T]) GetDevice() int { return -1 }
+
+// ---------------------------------------------------------------------------
+// bookkeeping（detach/alias/copy_ 家族）
+// ---------------------------------------------------------------------------
+
+// Detach returns a handle sharing t's storage with the graph cut
+// (aten::detach; probes: same storage, requires_grad false, grad_fn nil;
+// 写穿会影响原张量).
+func (t *Tensor[T]) Detach() *Tensor[T] {
+	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
+	// setSizesAndStrides 不会失败：复制自合法张量。
+	_ = res.setSizesAndStrides(t.impl.sizes, t.impl.strides)
+	return &Tensor[T]{impl: res}
+}
+
+// Detach is the function form of (*Tensor[T]).Detach.
+func Detach[T DType](t *Tensor[T]) *Tensor[T] { return t.Detach() }
+
+// DetachInplace clears the graph flags on t itself and returns self
+// (aten::detach_; probe: 非 leaf 也合法、返回 self、图被切断).
+func (t *Tensor[T]) DetachInplace() *Tensor[T] {
+	t.impl.gradFn = nil
+	t.impl.requiresGrad = false
+	return t
+}
+
+// DetachInplace is the function form of (*Tensor[T]).DetachInplace.
+func DetachInplace[T DType](t *Tensor[T]) *Tensor[T] { return t.DetachInplace() }
+
+// DetachCopy returns an untracked value copy（torch detach().clone() 语义，
+// 独立 storage）.
+func (t *Tensor[T]) DetachCopy() *Tensor[T] { return &Tensor[T]{impl: t.cloneImpl()} }
+
+// DetachCopy is the function form of (*Tensor[T]).DetachCopy.
+func DetachCopy[T DType](t *Tensor[T]) *Tensor[T] { return t.DetachCopy() }
+
+// Alias returns t itself (aten::alias; probe `a is t` → True 恒等).
+func (t *Tensor[T]) Alias() *Tensor[T] { return t }
+
+// Alias is the function form of (*Tensor[T]).Alias.
+func Alias[T DType](t *Tensor[T]) *Tensor[T] { return t }
+
+// AliasCopy returns an independent copy (aten::alias_copy == clone).
+func (t *Tensor[T]) AliasCopy() *Tensor[T] { return t.Clone() }
+
+// AliasCopy is the function form of (*Tensor[T]).AliasCopy.
+func AliasCopy[T DType](t *Tensor[T]) *Tensor[T] { return t.AliasCopy() }
+
+// CopyInplace copies src into t with broadcasting (aten::copy_; probes:
+// [1]→[3]、[3]→[2,3]、(2,1)→(2,3) 广播；缩形报错；自拷贝安全。跨 dtype
+// 版本未支持——泛型参数已钉死同 dtype，报告项).
+func CopyInplace[T DType](t, src *Tensor[T]) (*Tensor[T], error) {
+	if err := inplaceGuard("copy_", t); err != nil {
+		return nil, err
+	}
+	shape, err := broadcastShapes(t.impl.sizes, src.impl.sizes)
+	if err != nil {
+		return nil, err
+	}
+	if !shapeEq(shape, t.impl.sizes) {
+		return nil, fmt.Errorf("%w: copy_: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, t.impl.sizes, shape)
+	}
+	inplaceCopy(t, &Tensor[T]{impl: broadcastImpls(shape, src)})
+	return t, nil
+}
+
+// CopyInplace is the method form of CopyInplace.
+func (t *Tensor[T]) CopyInplace(src *Tensor[T]) (*Tensor[T], error) { return CopyInplace(t, src) }
+
+// CopyFrom writes src's values into t in place（aten 内部件 _copy_from 的
+// 薄壳：同形状、无广播、无图处理——doc 注明内部部件）.
+func CopyFrom[T DType](t, src *Tensor[T]) (*Tensor[T], error) {
+	if !shapeEq(t.impl.sizes, src.impl.sizes) {
+		return nil, fmt.Errorf("%w: copy_from: %v vs %v", ErrShapeMismatch, t.impl.sizes, src.impl.sizes)
+	}
+	inplaceCopy(t, src)
+	return t, nil
+}
+
+// CopyFrom is the method form of CopyFrom.
+func (t *Tensor[T]) CopyFrom(src *Tensor[T]) (*Tensor[T], error) { return CopyFrom(t, src) }
+
+// CopyFromAndResize copies src's values and resizes t to src's shape
+// （aten 内部件 _copy_from_and_resize 薄壳。差异注明：本仓库共享 impl 的视图
+// 会跟着换存储，torch 视图保旧存储；图标志清除）.
+func CopyFromAndResize[T DType](t, src *Tensor[T]) (*Tensor[T], error) {
+	data := make([]T, 0, src.impl.numel)
+	for v := range src.iterSeq() {
+		data = append(data, v)
+	}
+	t.impl.data = data
+	if err := t.impl.setSizesAndStrides(src.impl.sizes, nil); err != nil {
+		return nil, err
+	}
+	t.impl.offset = 0
+	t.impl.gradFn = nil
+	t.impl.requiresGrad = false
+	return t, nil
+}
+
+// CopyFromAndResize is the method form of CopyFromAndResize.
+func (t *Tensor[T]) CopyFromAndResize(src *Tensor[T]) (*Tensor[T], error) {
+	return CopyFromAndResize(t, src)
+}
+
+// AsStridedInplace re-strides t in place (aten::as_strided_; probe: 数据
+// 指针不变、返回 self、越界报 setStorage 错). 复用 W45 as_strided 校验判据。
+func AsStridedInplace[T DType](t *Tensor[T], sizes, strides []int, offset int) (*Tensor[T], error) {
+	if err := asStridedCheck(t, sizes, strides, offset); err != nil {
+		return nil, err
+	}
+	if err := t.impl.setSizesAndStrides(sizes, strides); err != nil {
+		return nil, err
+	}
+	t.impl.offset += offset
+	return t, nil
+}
+
+// AsStridedInplace is the method form of AsStridedInplace.
+func (t *Tensor[T]) AsStridedInplace(sizes, strides []int, offset int) (*Tensor[T], error) {
+	return AsStridedInplace(t, sizes, strides, offset)
+}
+
+// ExpandCopy returns a materialized contiguous copy of the expand view
+// (aten::expand_copy; probe FD: 每个源元素梯度为展开倍数——sumToShape).
+func (t *Tensor[T]) ExpandCopy(sizes ...int) (*Tensor[T], error) {
+	src := t.impl.sizes
+	return record("ExpandCopy", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			e, err := t.expandInto(sizes)
+			if err != nil {
+				return nil, err
+			}
+			return &Tensor[T]{impl: e.cloneImpl()}, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := sumToShape(g, src)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// ExpandCopy is the function form of (*Tensor[T]).ExpandCopy.
+func ExpandCopy[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) {
+	return t.ExpandCopy(sizes...)
+}
+
+// DiagonalCopy returns a copy of the diagonal (aten::diagonal_copy; 与
+// Diagonal 同核物化，torch Python 层未暴露、仅 aten 存在——探针确认).
+func (t *Tensor[T]) DiagonalCopy(offset, dim1, dim2 int) (*Tensor[T], error) {
+	return t.Diagonal(offset, dim1, dim2)
+}
+
+// DiagonalCopy is the function form of (*Tensor[T]).DiagonalCopy.
+func DiagonalCopy[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
+	return t.DiagonalCopy(offset, dim1, dim2)
+}
+
+// DiagonalScatter writes src onto the diagonal of a copy of t and returns
+// the new tensor (aten::diagonal_scatter; probes: src 须等于 diagonal 切片
+// 形状 keptSizes+[diagLen]；可微——g 对角位清零直传、src 梯度为对角收集).
+func (t *Tensor[T]) DiagonalScatter(src *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d1, d2 := normDim(dim1, n), normDim(dim2, n)
+	if d1 < 0 || d2 < 0 {
+		return nil, fmt.Errorf("%w: diagonal_scatter dims %d,%d of rank %d", ErrDimInvalid, dim1, dim2, n)
+	}
+	if d1 == d2 {
+		return nil, fmt.Errorf("%w: diagonal_scatter dims %d and %d identical", ErrDimInvalid, dim1, dim2)
+	}
+	rowOff, colOff := 0, 0
+	if offset >= 0 {
+		colOff = offset
+	} else {
+		rowOff = -offset
+	}
+	diagLen := min(t.impl.sizes[d1]-rowOff, t.impl.sizes[d2]-colOff)
+	if diagLen < 0 {
+		diagLen = 0
+	}
+	kept := make([]int, 0, n-2)
+	for i := range n {
+		if i != d1 && i != d2 {
+			kept = append(kept, i)
+		}
+	}
+	keptSizes := make([]int, len(kept))
+	for j, k := range kept {
+		keptSizes[j] = t.impl.sizes[k]
+	}
+	want := append(append([]int(nil), keptSizes...), diagLen)
+	if !shapeEq(src.impl.sizes, want) {
+		return nil, fmt.Errorf("%w: diagonal_scatter expected src to have a size equal to the slice of self %v, got %v", ErrShapeMismatch, want, src.impl.sizes)
+	}
+	keptStrides := make([]int, len(kept))
+	for j, k := range kept {
+		keptStrides[j] = t.impl.strides[k]
+	}
+	_ = keptStrides
+	return record("DiagonalScatter", []*Tensor[T]{t, src},
+		func() (*Tensor[T], error) {
+			out := t.Clone()
+			cs := contigStrides(t.impl.sizes)
+			cKept := make([]int, len(kept))
+			for j, k := range kept {
+				cKept[j] = cs[k]
+			}
+			sc := src.contiguousInto()
+			flat := 0
+			diagEnumerate(keptSizes, cKept, diagLen, func(base, i, f int) {
+				out.impl.data[out.impl.offset+base+(i+rowOff)*cs[d1]+(i+colOff)*cs[d2]] = sc.impl.data[flat]
+				flat++
+			})
+			return out, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gc := g.contiguousInto()
+			gx := gc.Clone()
+			gsrc := make([]T, product(want))
+			cs := contigStrides(t.impl.sizes)
+			cKept := make([]int, len(kept))
+			for j, k := range kept {
+				cKept[j] = cs[k]
+			}
+			var zero T
+			flat := 0
+			diagEnumerate(keptSizes, cKept, diagLen, func(base, i, f int) {
+				p := base + (i+rowOff)*cs[d1] + (i+colOff)*cs[d2]
+				gsrc[flat] = gc.impl.data[gc.impl.offset+p]
+				gx.impl.data[gx.impl.offset+p] = zero
+				flat++
+			})
+			gsrcT, err := tensorFrom(gsrc, want)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gx, gsrcT}, nil
+		})
+}
+
+// DiagonalScatter is the function form of (*Tensor[T]).DiagonalScatter.
+func DiagonalScatter[T DType](t, src *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
+	return t.DiagonalScatter(src, offset, dim1, dim2)
+}
+
+// FillScalar returns a new tensor of t's sizes filled with v（aten::fill 的
+// 函数态薄壳；fill 无导数，不建图）.
+func FillScalar[T DType](t *Tensor[T], v T) (*Tensor[T], error) {
+	return Full(v, t.impl.sizes...)
+}
+
+// FillScalar is the method form of FillScalar.
+func (t *Tensor[T]) FillScalar(v T) (*Tensor[T], error) { return FillScalar(t, v) }
+
+// FillDiagonal fills the diagonal in place and returns self (aten::
+// fill_diagonal_; probes: ≥3 维要求各维等长并写 t[p,p,…,p]；1-D 报错；
+// 2D 允许矩形，dseg=min(m,n)，wrap=true 时对角段起点行 0, dseg+1, 2(dseg+1)…
+// 列每段回到 0；nD 忽略 wrap——torch 探针 3,3,3 wrap 与 nowrap 同值).
+func FillDiagonal[T DType](t *Tensor[T], v T, wrap bool) (*Tensor[T], error) {
+	if err := inplaceGuard("fill_diagonal_", t); err != nil {
+		return nil, err
+	}
+	n := len(t.impl.sizes)
+	if n < 2 {
+		return nil, fmt.Errorf("%w: fill_diagonal requires at least 2 dimensions", ErrDimInvalid)
+	}
+	if n > 2 {
+		// nD（≥3）要求各维等长（torch 探针 [2,3,4] 报错）；2D 允许矩形。
+		for i := 1; i < n; i++ {
+			if t.impl.sizes[i] != t.impl.sizes[0] {
+				return nil, fmt.Errorf("%w: fill_diagonal: all dimensions of input must be of equal length, got %v", ErrShapeMismatch, t.impl.sizes)
+			}
+		}
+	}
+	if n == 2 {
+		m, cols := t.impl.sizes[0], t.impl.sizes[1]
+		d := min(m, cols)
+		if wrap {
+			for start := 0; start < m; start += d + 1 {
+				for i := range d {
+					if r := start + i; r < m {
+						t.writeFlat(r*cols+i, v)
+					}
+				}
+			}
+			return t, nil
+		}
+		for i := range d {
+			t.writeFlat(i*cols+i, v)
+		}
+		return t, nil
+	}
+	idx := make([]int, n)
+	for p := range t.impl.sizes[0] {
+		off := t.impl.offset
+		for j := range idx {
+			idx[j] = p
+			off += p * t.impl.strides[j]
+		}
+		t.impl.data[off] = v
+	}
+	return t, nil
+}
+
+// FillDiagonal is the method form of FillDiagonal.
+func (t *Tensor[T]) FillDiagonal(v T, wrap bool) (*Tensor[T], error) {
+	return FillDiagonal(t, v, wrap)
+}
+
+// ---------------------------------------------------------------------------
+// functional 薄壳（gru_cell / linear / eq_ 族 in-place 比较）
+// ---------------------------------------------------------------------------
+
+// GruCell runs one GRU step (torch._VF.gru_cell; rnn.py:1777 pins):
+// r=σ(gi_r+gh_r), z=σ(gi_z+gh_z), n=tanh(gi_n+r⊙gh_n), h'=(h−n)⊙z+n.
+// input [*, in]、h0 [*, H]（batched——torch 1-D 报错，探针钉）；bIh/bHh 可为
+// nil（torch 默认 None）。可微：Add/Mul/Sub/Sigmoid/Tanh 组合建图。
+func GruCell[T DType](input, h0, wIh, wHh, bIh, bHh *Tensor[T]) (*Tensor[T], error) {
+	if len(input.impl.sizes) < 2 || len(h0.impl.sizes) < 2 {
+		return nil, fmt.Errorf("%w: gru_cell expects batched 2-D input and hidden", ErrDimInvalid)
+	}
+	h := h0.impl.sizes[len(h0.impl.sizes)-1]
+	wit, err := wIh.T()
+	if err != nil {
+		return nil, err
+	}
+	gi, err := MatMul(input, wit)
+	if err != nil {
+		return nil, err
+	}
+	if bIh != nil {
+		gi, err = gi.Add(bIh)
+		if err != nil {
+			return nil, err
+		}
+	}
+	wht, err := wHh.T()
+	if err != nil {
+		return nil, err
+	}
+	hh, err := MatMul(h0, wht)
+	if err != nil {
+		return nil, err
+	}
+	if bHh != nil {
+		hh, err = hh.Add(bHh)
+		if err != nil {
+			return nil, err
+		}
+	}
+	gi3, err := gi.Split([]int{h, h, h}, -1)
+	if err != nil {
+		return nil, err
+	}
+	gh3, err := hh.Split([]int{h, h, h}, -1)
+	if err != nil {
+		return nil, err
+	}
+	r, err := gi3[0].Add(gh3[0])
+	if err != nil {
+		return nil, err
+	}
+	r, err = Sigmoid(r)
+	if err != nil {
+		return nil, err
+	}
+	z, err := gi3[1].Add(gh3[1])
+	if err != nil {
+		return nil, err
+	}
+	z, err = Sigmoid(z)
+	if err != nil {
+		return nil, err
+	}
+	rn, err := r.Mul(gh3[2])
+	if err != nil {
+		return nil, err
+	}
+	n, err := gi3[2].Add(rn)
+	if err != nil {
+		return nil, err
+	}
+	n, err = Tanh(n)
+	if err != nil {
+		return nil, err
+	}
+	hn, err := h0.Sub(n)
+	if err != nil {
+		return nil, err
+	}
+	hz, err := hn.Mul(z)
+	if err != nil {
+		return nil, err
+	}
+	return hz.Add(n)
+}
+
+// Linear is the functional affine map y = x @ Wᵀ + b (aten::linear;
+// F.linear 探针钉: weight [out,in] 转置视图直接进 matmul)。bias 可为 nil。
+// 可微：MatMul/Add 组合建图。
+func Linear[T DType](input, weight, bias *Tensor[T]) (*Tensor[T], error) {
+	wt, err := weight.T()
+	if err != nil {
+		return nil, err
+	}
+	out, err := MatMul(input, wt)
+	if err != nil {
+		return nil, err
+	}
+	if bias != nil {
+		out, err = out.Add(bias)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// boolToT maps a bool tensor to T's 0/1 values（eq_ 写回探针钉：int 写 0/1、
+// float 写 0.0/1.0、bool 写 true/false——torch 2.12.1 in-place 比较全部合法）.
+func boolToT[T DType](b *Tensor[bool]) *Tensor[T] {
+	data := make([]T, b.impl.numel)
+	for i, v := range b.impl.data {
+		if v {
+			data[i] = oneTyped[T]()
+		} else {
+			data[i] = zeroTyped[T]()
+		}
+	}
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	// setSizesAndStrides 不会失败：shape 复制自合法张量。
+	_ = res.impl.setSizesAndStrides(b.impl.sizes, nil)
+	return res
+}
+
+// EqInplace computes t==other elementwise and writes 0/1 back in place
+// (aten::eq_; probes: 广播须保持 self 形状，缩形报错；int/float/bool 目标均合法).
+func EqInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("eq_", t, func() (*Tensor[T], error) {
+		b, err := t.Eq(other)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// EqInplace is the method form of EqInplace.
+func (t *Tensor[T]) EqInplace(other *Tensor[T]) (*Tensor[T], error) { return EqInplace(t, other) }
+
+// GeInplace is the in-place >= counterpart (aten::ge_).
+func GeInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("ge_", t, func() (*Tensor[T], error) {
+		b, err := t.Ge(other)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// GeInplace is the method form of GeInplace.
+func (t *Tensor[T]) GeInplace(other *Tensor[T]) (*Tensor[T], error) { return GeInplace(t, other) }
+
+// GtInplace is the in-place > counterpart (aten::gt_; probe: float 写 0.0/1.0).
+func GtInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("gt_", t, func() (*Tensor[T], error) {
+		b, err := t.Gt(other)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// GtInplace is the method form of GtInplace.
+func (t *Tensor[T]) GtInplace(other *Tensor[T]) (*Tensor[T], error) { return GtInplace(t, other) }
+
+// LeInplace is the in-place <= counterpart (aten::le_; probe: 跨 int other
+// 合法，float self 写 0.0/1.0).
+func LeInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("le_", t, func() (*Tensor[T], error) {
+		b, err := t.Le(other)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// LeInplace is the method form of LeInplace.
+func (t *Tensor[T]) LeInplace(other *Tensor[T]) (*Tensor[T], error) { return LeInplace(t, other) }
