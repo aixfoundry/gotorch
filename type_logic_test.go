@@ -1,0 +1,187 @@
+package gotorch
+
+// type_logic_test.go：ResultType/CanCast/PromoteTypes 全组合表驱动测试。
+// 期望值由真 torch 2.12.1（wrapper /home/pana/.local/share/gotorch-pylibs/
+// gotorch-py3）探针生成：torch.result_type / can_cast / promote_types 对
+// bool/int64/float32/float64/complex64/complex128 全 36 组合。
+import "testing"
+
+// rtFloat64 探针期望：ResultType 在 float64 实例化下的 6×6 结果（dtype 名）。
+// 行=第二操作数 bool/int64/f32/f64/c64/c128，列=第一操作数同序。
+var rtFloat64 = [6][6]string{
+	{"bool", "int64", "float32", "float64", "complex64", "complex128"},                   // bool ×
+	{"int64", "int64", "float32", "float64", "complex64", "complex128"},                  // int64 ×
+	{"float32", "float32", "float32", "float64", "complex64", "complex128"},              // float32 ×
+	{"float64", "float64", "float64", "float64", "complex128", "complex128"},             // float64 ×
+	{"complex64", "complex64", "complex64", "complex128", "complex64", "complex128"},     // complex64 ×
+	{"complex128", "complex128", "complex128", "complex128", "complex128", "complex128"}, // complex128 ×
+}
+
+// cc 探针期望：CanCast[a][b]，同序。
+var cc = [6][6]bool{
+	{true, true, true, true, true, true},
+	{false, true, true, true, true, true},
+	{false, false, true, true, true, true},
+	{false, false, true, true, true, true},
+	{false, false, false, false, true, true},
+	{false, false, false, false, true, true},
+}
+
+type dtypeCase struct {
+	name string
+	rank any // 零值用于分派
+}
+
+var dtypeCases = []dtypeCase{
+	{"bool", bool(false)},
+	{"int64", int64(0)},
+	{"float32", float32(0)},
+	{"float64", float64(0)},
+	{"complex64", complex64(0)},
+	{"complex128", complex128(0)},
+}
+
+// dispatchResultType 逐 dtype 显式实例化 ResultType（返回 dtype 名字符串）。
+func dispatchResultType(rank1, rank2 any) string {
+	switch rank1.(type) {
+	case bool:
+		return dispatchRT2[bool](rank2)
+	case int64:
+		return dispatchRT2[int64](rank2)
+	case float32:
+		return dispatchRT2[float32](rank2)
+	case float64:
+		return dispatchRT2[float64](rank2)
+	case complex64:
+		return dispatchRT2[complex64](rank2)
+	case complex128:
+		return dispatchRT2[complex128](rank2)
+	}
+	return "unknown"
+}
+
+func dispatchRT2[T DType](rank2 any) string {
+	switch rank2.(type) {
+	case bool:
+		return ResultType[T, bool]()
+	case int64:
+		return ResultType[T, int64]()
+	case float32:
+		return ResultType[T, float32]()
+	case float64:
+		return ResultType[T, float64]()
+	case complex64:
+		return ResultType[T, complex64]()
+	case complex128:
+		return ResultType[T, complex128]()
+	}
+	return "unknown"
+}
+
+func dispatchCanCast(rank1, rank2 any) bool {
+	switch rank1.(type) {
+	case bool:
+		return dispatchCC2[bool](rank2)
+	case int64:
+		return dispatchCC2[int64](rank2)
+	case float32:
+		return dispatchCC2[float32](rank2)
+	case float64:
+		return dispatchCC2[float64](rank2)
+	case complex64:
+		return dispatchCC2[complex64](rank2)
+	case complex128:
+		return dispatchCC2[complex128](rank2)
+	}
+	return false
+}
+
+func dispatchCC2[T DType](rank2 any) bool {
+	switch rank2.(type) {
+	case bool:
+		return CanCast[T, bool]()
+	case int64:
+		return CanCast[T, int64]()
+	case float32:
+		return CanCast[T, float32]()
+	case float64:
+		return CanCast[T, float64]()
+	case complex64:
+		return CanCast[T, complex64]()
+	case complex128:
+		return CanCast[T, complex128]()
+	}
+	return false
+}
+
+func dispatchPromote(rank1, rank2 any) string {
+	switch rank1.(type) {
+	case bool:
+		return dispatchPT2[bool](rank2)
+	case int64:
+		return dispatchPT2[int64](rank2)
+	case float32:
+		return dispatchPT2[float32](rank2)
+	case float64:
+		return dispatchPT2[float64](rank2)
+	case complex64:
+		return dispatchPT2[complex64](rank2)
+	case complex128:
+		return dispatchPT2[complex128](rank2)
+	}
+	return "unknown"
+}
+
+func dispatchPT2[T DType](rank2 any) string {
+	switch rank2.(type) {
+	case bool:
+		return PromoteTypes[T, bool]()
+	case int64:
+		return PromoteTypes[T, int64]()
+	case float32:
+		return PromoteTypes[T, float32]()
+	case float64:
+		return PromoteTypes[T, float64]()
+	case complex64:
+		return PromoteTypes[T, complex64]()
+	case complex128:
+		return PromoteTypes[T, complex128]()
+	}
+	return "unknown"
+}
+
+func TestResultTypeFullTable(t *testing.T) {
+	for i, c1 := range dtypeCases {
+		for j, c2 := range dtypeCases {
+			got := dispatchResultType(c1.rank, c2.rank)
+			if got != rtFloat64[i][j] {
+				t.Errorf("ResultType(%s, %s) = %s, want %s (torch probe)",
+					c1.name, c2.name, got, rtFloat64[i][j])
+			}
+		}
+	}
+}
+
+func TestCanCastFullTable(t *testing.T) {
+	for i, c1 := range dtypeCases {
+		for j, c2 := range dtypeCases {
+			got := dispatchCanCast(c1.rank, c2.rank)
+			if got != cc[i][j] {
+				t.Errorf("CanCast(%s, %s) = %v, want %v (torch probe)",
+					c1.name, c2.name, got, cc[i][j])
+			}
+		}
+	}
+}
+
+func TestPromoteTypesMatchesResultType(t *testing.T) {
+	for i, c1 := range dtypeCases {
+		for j, c2 := range dtypeCases {
+			got := dispatchPromote(c1.rank, c2.rank)
+			if got != rtFloat64[i][j] {
+				t.Errorf("PromoteTypes(%s, %s) = %s, want %s",
+					c1.name, c2.name, got, rtFloat64[i][j])
+			}
+		}
+	}
+}
