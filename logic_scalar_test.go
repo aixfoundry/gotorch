@@ -491,3 +491,71 @@ var equalRef = []struct {
 	{"allclose_f", []float64{1.0, 2.0}, []float64{1.0, 2.5}, []int{2}, false, 1e-5, 1e-8, true},
 	{"allclose_tol", []float64{1.0, 2.0}, []float64{1.0, 2.5}, []int{2}, true, 0.3, 0.1, true},
 }
+
+// W64 位移族补缺测试（bitwise_*_shift 的 .Scalar_Tensor 与 `_` 形态）。
+// 钉值 torch 2.12.1：bitwise_left_shift(1,[1,2])→[2,4]、
+// bitwise_right_shift(16,[1,2])→[8,4]、x<<_ 2→[4,8,12]、
+// x>>_ [1,2,2]→[0,0,0]、[-16,8]>>_ 2→[-4,2]（符号扩展）、
+// 负计数→0（越界钉 0 语义）；float 报 "lshift_cpu not implemented"。
+func TestBitwiseShiftW64Variants(t *testing.T) {
+	b := i64X(t, []int64{1, 2}, 2)
+	ls, err := BitwiseLeftShiftST(b, 1)
+	if err != nil || !slices.Equal(ls.Data(), []int64{2, 4}) {
+		t.Fatalf("bls.ST pin [2,4]: %v %v", ls, err)
+	}
+	lm, _ := b.BitwiseLeftShiftST(1)
+	if !slices.Equal(lm.Data(), ls.Data()) {
+		t.Fatal("bls.ST method form mismatch")
+	}
+	rs, err := BitwiseRightShiftST(i64X(t, []int64{1, 2}, 2), 16)
+	if err != nil || !slices.Equal(rs.Data(), []int64{8, 4}) {
+		t.Fatalf("brs.ST pin [8,4]: %v %v", rs, err)
+	}
+	brs, err := BitwiseRightShiftST(i64X(t, []int64{1, 2}, 2), 16)
+	if err != nil || !slices.Equal(brs.Data(), []int64{8, 4}) {
+		t.Fatalf("brs.ST pin [8,4]: %v %v", brs, err)
+	}
+	brm, _ := i64X(t, []int64{1, 2}, 2).BitwiseRightShiftST(16)
+	if !slices.Equal(brm.Data(), brs.Data()) {
+		t.Fatal("brs.ST method form mismatch")
+	}
+	// 非 int64 报错（checkIntT）。
+	if _, err := BitwiseLeftShiftST(f64X(t, []float64{1, 2}, 2), 1); err == nil {
+		t.Fatal("bls.ST float must error")
+	}
+	// in-place：标量与张量形态（torch: x<<_ 2→[4,8,12]）。
+	x := i64X(t, []int64{1, 2, 3}, 3)
+	ret, err := x.BitwiseLeftShiftSInplace(2)
+	if err != nil || ret != x || !slices.Equal(x.Data(), []int64{4, 8, 12}) {
+		t.Fatalf("bls_ S pin [4,8,12]: %v %v", x.Data(), err)
+	}
+	y := i64X(t, []int64{1, 2, 3}, 3)
+	if _, err := y.BitwiseRightShiftTInplace(i64X(t, []int64{1, 2, 2}, 3)); err != nil || !slices.Equal(y.Data(), []int64{0, 0, 0}) {
+		t.Fatalf("brs_ T pin [0,0,0]: %v %v", y.Data(), err)
+	}
+	// 符号扩展（torch: [-16,8] >>_ 2 → [-4,2]）。
+	neg := i64X(t, []int64{-16, 8}, 2)
+	if _, err := neg.BitwiseRightShiftSInplace(2); err != nil || !slices.Equal(neg.Data(), []int64{-4, 2}) {
+		t.Fatalf("brs_ sign-ext pin [-4,2]: %v %v", neg.Data(), err)
+	}
+	// 越界计数 → 0（torch 钉值）。
+	z := i64X(t, []int64{1, 2}, 2)
+	if _, err := z.BitwiseLeftShiftSInplace(-1); err != nil || !slices.Equal(z.Data(), []int64{0, 0}) {
+		t.Fatalf("bls_ neg count pin [0,0]: %v %v", z.Data(), err)
+	}
+	// 张量形态左移 in-place。
+	lt := i64X(t, []int64{1, 1}, 2)
+	if _, err := lt.BitwiseLeftShiftTInplace(i64X(t, []int64{3, 5}, 2)); err != nil || !slices.Equal(lt.Data(), []int64{8, 32}) {
+		t.Fatalf("bls_ T pin [8,32]: %v %v", lt.Data(), err)
+	}
+	// 缩形报错 + 图守卫。
+	sh := i64X(t, []int64{1}, 1)
+	if _, err := sh.BitwiseLeftShiftTInplace(i64X(t, []int64{2, 3}, 2)); err == nil {
+		t.Fatal("bls_ shrink must error")
+	}
+	g := i64X(t, []int64{1, 2}, 2)
+	_ = g.SetRequiresGrad(true)
+	if _, err := g.BitwiseRightShiftSInplace(1); err == nil {
+		t.Fatal("brs_ on grad-tracked tensor must error")
+	}
+}

@@ -1454,3 +1454,67 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 func (t *Tensor[T]) ChunkCat(others []*Tensor[T], numChunks, dim int) (*Tensor[T], error) {
 	return ChunkCat(append([]*Tensor[T]{t}, others...), numChunks, dim)
 }
+
+// ---------------------------------------------------------------------------
+// W64 小变体收口（randint 单边界 / float_power 剩余形态 / remainder·fmod
+// 标量族）。全部复用既有内核，双形态按 AGENTS。
+// ---------------------------------------------------------------------------
+
+// RandintLow returns an int64 tensor of the given sizes with values in
+// [0, high) (aten::randint 单边界重载). Reproducibility and the empty-interval
+// error match Randint (torch: `random_ expects 'from' to be less than 'to'`).
+func RandintLow(high int64, sizes ...int) (*Tensor[int64], error) {
+	return Randint(0, high, sizes...)
+}
+
+// RandintLikeLow fills a tensor like like (same shape) with values in [0, high)
+// (aten::randint_like 的单边界重载). Same int64-dtype note as RandintLike.
+func RandintLikeLow[T DType](like *Tensor[T], high int64) (*Tensor[int64], error) {
+	return RandintLow(high, like.Shape()...)
+}
+
+// FloatPowerTS raises a scalar base to each element of e with float_power
+// semantics (aten::float_power.Scalar, s^e). torch 提升到 f64——本仓库 DType
+// 编译期定长，f64 内核写回 T（与 FloatPowerS 同一已记录 divergence）。可微性
+// 挂在 e（d/de = g·s^e·ln s），标量底数为常数——复用 FloatPower 的 Tensor
+// 节点即可：把 s 包成 0-dim 张量走 FloatPower（对 s 侧求 0 梯度并丢弃）。
+func FloatPowerTS[T DType](e *Tensor[T], s float64) (*Tensor[T], error) {
+	return FloatPower(scalarTensor(fromFloat64[T](s)), e)
+}
+
+// FloatPowerTS is the method form of FloatPowerTS (exponent receiver).
+func (e *Tensor[T]) FloatPowerTS(s float64) (*Tensor[T], error) { return FloatPowerTS(e, s) }
+
+// FloatPowerTInplace raises t to e elementwise in place
+// (aten::float_power_.Tensor). torch 拒绝非 f64 self（`the base given to
+// float_power_ has dtype Float but the operation's result requires dtype
+// Double`——2.12.1 探针钉）；本仓库 DType 定长，沿用 FloatPowerSInplace 的
+// 写回 divergence：任意 T 均以 f64 内核算完写回，f32 截断、int64 截断。
+func FloatPowerTInplace[T DType](t, e *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("float_power_", t, func() (*Tensor[T], error) { return FloatPower(t, e) })
+}
+
+// FloatPowerTInplace is the method form of FloatPowerTInplace.
+func (t *Tensor[T]) FloatPowerTInplace(e *Tensor[T]) (*Tensor[T], error) {
+	return FloatPowerTInplace(t, e)
+}
+
+// RemainderS returns the elementwise floor remainder against a scalar
+// (aten::remainder.Scalar) by broadcasting it as a 0-dim tensor through
+// Remainder 的完整 backward（da=g、db=-g·floor(a/b)，标量侧梯度入图后被
+// 丢弃——logic_scalar.go 的 *.Scalar 家族语义）.
+func RemainderS[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return t.Remainder(scalarTensor(s))
+}
+
+// RemainderS is the method form of RemainderS.
+func (t *Tensor[T]) RemainderS(s T) (*Tensor[T], error) { return t.Remainder(scalarTensor(s)) }
+
+// FmodS returns the elementwise truncated remainder against a scalar
+// (aten::fmod.Scalar)；backward 与 Fmod 一致（仅被除数取 g）.
+func FmodS[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return t.Fmod(scalarTensor(s))
+}
+
+// FmodS is the method form of FmodS.
+func (t *Tensor[T]) FmodS(s T) (*Tensor[T], error) { return t.Fmod(scalarTensor(s)) }

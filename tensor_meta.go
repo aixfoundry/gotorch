@@ -601,3 +601,172 @@ func LeInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
 
 // LeInplace is the method form of LeInplace.
 func (t *Tensor[T]) LeInplace(other *Tensor[T]) (*Tensor[T], error) { return LeInplace(t, other) }
+
+// ---------------------------------------------------------------------------
+// W64 in-place 比较族补全（aten::ne_/lt_/gt_.Scalar/greater_equal_…——W60 已
+// 提供 eq_/ge_/gt_.Tensor/le_.Tensor，本组补齐剩余重载）。写回 self dtype 的
+// 0/1（bool self 合法，torch 2.12.1 探针钉），广播缩形报错与图守卫在
+// inplaceWrite。
+// ---------------------------------------------------------------------------
+
+// NeInplace writes t!=other as 0/1 in place (aten::ne_.Tensor).
+func NeInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("ne_", t, func() (*Tensor[T], error) {
+		b, err := t.Ne(other)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// NeInplace is the method form of NeInplace.
+func (t *Tensor[T]) NeInplace(other *Tensor[T]) (*Tensor[T], error) { return NeInplace(t, other) }
+
+// LtInplace writes t<other as 0/1 in place (aten::lt_.Tensor).
+func LtInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("lt_", t, func() (*Tensor[T], error) {
+		b, err := t.Lt(other)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// LtInplace is the method form of LtInplace.
+func (t *Tensor[T]) LtInplace(other *Tensor[T]) (*Tensor[T], error) { return LtInplace(t, other) }
+
+// GtSInplace writes t>s as 0/1 in place (aten::greater_.Scalar，torch 别名 gt_.
+// Scalar——greater_ 家族是 gt_ 的别名，见 native_functions.yaml `greater, alias
+// for torch.gt`).
+func GtSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("gt_", t, func() (*Tensor[T], error) {
+		b, err := t.GtS(s)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// GtSInplace is the method form of GtSInplace.
+func (t *Tensor[T]) GtSInplace(s T) (*Tensor[T], error) { return GtSInplace(t, s) }
+
+// GeSInplace writes t>=s as 0/1 in place (aten::greater_equal_.Scalar，
+// torch 别名 ge_.Scalar).
+func GeSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("ge_", t, func() (*Tensor[T], error) {
+		b, err := t.GeS(s)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// GeSInplace is the method form of GeSInplace.
+func (t *Tensor[T]) GeSInplace(s T) (*Tensor[T], error) { return GeSInplace(t, s) }
+
+// EqSInplace writes t==s as 0/1 in place (aten::eq_.Scalar).
+func EqSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("eq_", t, func() (*Tensor[T], error) {
+		b, err := t.EqS(s)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// EqSInplace is the method form of EqSInplace.
+func (t *Tensor[T]) EqSInplace(s T) (*Tensor[T], error) { return EqSInplace(t, s) }
+
+// NeSInplace writes t!=s as 0/1 in place (aten::ne_.Scalar).
+func NeSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("ne_", t, func() (*Tensor[T], error) {
+		b, err := t.NeS(s)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// NeSInplace is the method form of NeSInplace.
+func (t *Tensor[T]) NeSInplace(s T) (*Tensor[T], error) { return NeSInplace(t, s) }
+
+// LtSInplace writes t<s as 0/1 in place (aten::lt_.Scalar).
+func LtSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("lt_", t, func() (*Tensor[T], error) {
+		b, err := t.LtS(s)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// LtSInplace is the method form of LtSInplace.
+func (t *Tensor[T]) LtSInplace(s T) (*Tensor[T], error) { return LtSInplace(t, s) }
+
+// LeSInplace writes t<=s as 0/1 in place (aten::le_.Scalar).
+func LeSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("le_", t, func() (*Tensor[T], error) {
+		b, err := t.LeS(s)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](b), nil
+	})
+}
+
+// LeSInplace is the method form of LeSInplace.
+func (t *Tensor[T]) LeSInplace(s T) (*Tensor[T], error) { return LeSInplace(t, s) }
+
+// ---------------------------------------------------------------------------
+// W64 in-place 数学薄壳（heaviside_/deg2rad_/i0_/nan_to_num_）。arccos_ 不另设：
+// aten arccos_ 即 acos_ 的别名（native_functions.yaml `arccos, alias of acos`），
+// 已有 AcosInplace 覆盖。
+// ---------------------------------------------------------------------------
+
+// HeavisideInplace applies the step function in place (aten::heaviside_).
+// 非可微（Heaviside 不建图），仅写回.
+func HeavisideInplace[T DType](t, values *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("heaviside_", t, func() (*Tensor[T], error) { return t.Heaviside(values) })
+}
+
+// HeavisideInplace is the method form of HeavisideInplace.
+func (t *Tensor[T]) HeavisideInplace(values *Tensor[T]) (*Tensor[T], error) {
+	return HeavisideInplace(t, values)
+}
+
+// Deg2RadInplace converts degrees to radians in place (aten::deg2rad_).
+// torch 拒绝 int self（`result type Float can't be cast to the desired output
+// type Long` 探针钉）；本仓库 int64 T 沿 Deg2Rad 的截断写回 divergence.
+func Deg2RadInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("deg2rad_", t, t.Deg2Rad)
+}
+
+// Deg2RadInplace is the method form of Deg2RadInplace.
+func (t *Tensor[T]) Deg2RadInplace() (*Tensor[T], error) { return Deg2RadInplace(t) }
+
+// I0Inplace applies the Bessel I0 in place (aten::i0_)；I0 前向专用（零梯度），
+// in-place 只写值.
+func I0Inplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("i0_", t, t.I0)
+}
+
+// I0Inplace is the method form of I0Inplace.
+func (t *Tensor[T]) I0Inplace() (*Tensor[T], error) { return I0Inplace(t) }
+
+// NanToNumInplace replaces NaN/±Inf in place (aten::nan_to_num_)；参数语义与
+// NanToNum 相同（nil 用各 dtype 的默认替换值）.
+func NanToNumInplace[T DType](t *Tensor[T], nan, posinf, neginf *float64) (*Tensor[T], error) {
+	return inplaceWrite("nan_to_num_", t, func() (*Tensor[T], error) { return t.NanToNum(nan, posinf, neginf) })
+}
+
+// NanToNumInplace is the method form of NanToNumInplace.
+func (t *Tensor[T]) NanToNumInplace(nan, posinf, neginf *float64) (*Tensor[T], error) {
+	return NanToNumInplace(t, nan, posinf, neginf)
+}
