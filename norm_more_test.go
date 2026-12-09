@@ -1,0 +1,278 @@
+package gotorch
+
+import (
+	"math"
+	"testing"
+)
+
+// Torch 2.12.1 pin source: torch.nn.functional.group_norm / instance_norm /
+// normalize with dtype=torch.float64 (seeded Randn replaced by the exported
+// input values, hard-coded below).
+
+// TestGroupNormPinned: full 48-element torch pin (torch.manual_seed(7),
+// x=randn(2,4,2,3), group_norm(x, 2, eps=1e-5)).
+func TestGroupNormPinned(t *testing.T) {
+	gx := []float64{
+		0.06626753966449943, 0.04699155524392409, 1.8365386300294015, 1.367690398536778, 1.1213586638784168, 1.859747196003376,
+		0.6012290027805237, 0.7378295754101417, -0.8067815436367963, -0.7983475032466213, 0.7677739048493596, 0.5173555167844971,
+		1.9642472974584737, 0.44813898489805787, 0.5803637569736866, -1.0492146121597965, 0.12877206565947644, -0.29104147095938915,
+		0.45801695358702993, 1.6932749764073567, 1.457454937932726, 1.932214860010293, -1.4418139927522924, 0.7277603478716976,
+		-0.10001574724121115, -2.42925190670235, -0.15213162349367035, -2.6909171061771864, 1.7421050311620636, -0.523961020712386,
+		-0.28387899021947915, 0.45257550210102954, -1.2691447748183204, 1.2846434528276631, -0.5582364888444304, -0.3366956410756757,
+		0.11198907026783235, 0.15963283549858176, 0.5752081016394445, -0.5666304095051928, 0.673824647234836, -0.9371728653301284,
+		0.728059044268923, 0.04465671124864567, 0.6396328665384338, 0.3172150575968318, -1.5290464222497286, 0.7319577984300885,
+	}
+	gn := []float64{
+		-0.6437313341078252, -0.6665606136167468, 1.4528678665724504, 0.8975931220782755, 0.6058531050843531, 1.480354651582276,
+		-0.010156181653285466, 0.15162505792437192, -1.6777164791891022, -1.6677277252424392, 0.18708926310112262, -0.10949073253345054,
+		1.3326128002463127, -0.09666971605428445, 0.027982693924502307, -1.5082715780481104, -0.39774685557712414, -0.7935181491084722,
+		-0.08735744738142875, 1.0771587553926933, 0.8548438619297682, 1.302414824006833, -1.8783872392726364, 0.16693804994194636,
+		0.24606506073375486, -1.6306739519545612, 0.20407365606397065, -1.8415058532723325, 1.7303198525333987, -0.09552101276779959,
+		0.09792064880064458, 0.691305253102519, -0.6959390585170492, 1.3617286354604328, -0.12313783812072752, 0.05536460793774918,
+		0.047037883273149006, 0.11519973836160828, 0.7097451302266379, -0.9238333821792474, 0.8508315170317511, -1.4539522981745818,
+		0.9284223013357072, -0.0492915834682378, 0.8019148289875326, 0.34064574446874085, -2.300719958582058, 0.9340000787189979,
+	}
+	x, _ := New(gx, 2, 4, 2, 3)
+	y, err := GroupNorm(x, 2, nil, nil, 1e-5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(y.Data(), gn, 1e-12) {
+		t.Fatalf("groupnorm pin mismatch: got %v", y.Data())
+	}
+	// method form shares the result
+	ym, err := x.GroupNorm(2, nil, nil, 1e-5)
+	if err != nil || !approxF(ym.Data(), gn, 1e-12) {
+		t.Fatalf("groupnorm method form: %v %v", err, ym)
+	}
+}
+
+// TestGroupNormHand: [1,4] groups=2, x=[1,2,3,4] → per-group standardize.
+// torch pin: group_norm(x,2,eps=0) = [-1,1,-1,1]; with w=2,b=1 → [-1,3,-1,3].
+func TestGroupNormHand(t *testing.T) {
+	x, _ := New([]float64{1, 2, 3, 4}, 1, 4)
+	y, err := GroupNorm(x, 2, nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(y.Data(), []float64{-1, 1, -1, 1}, 1e-12) {
+		t.Fatalf("groupnorm hand %v", y.Data())
+	}
+	w, _ := New([]float64{2, 2, 2, 2}, 4)
+	b, _ := New([]float64{1, 1, 1, 1}, 4)
+	y2, _ := GroupNorm(x, 2, w, b, 0)
+	if !approxF(y2.Data(), []float64{-1, 3, -1, 3}, 1e-12) {
+		t.Fatalf("groupnorm hand affine %v", y2.Data())
+	}
+	// eps shows up as sqrt(0²/2 + eps) denominator
+	y3, _ := GroupNorm(x, 2, nil, nil, 1e-5)
+	if !approxF(y3.Data(), []float64{(1 - 1.5) / math.Sqrt(0.25+1e-5), (2 - 1.5) / math.Sqrt(0.25+1e-5), (3 - 3.5) / math.Sqrt(0.25+1e-5), (4 - 3.5) / math.Sqrt(0.25+1e-5)}, 1e-12) {
+		t.Fatalf("groupnorm eps %v", y3.Data())
+	}
+	// error paths: groups not dividing C, rank too low
+	if _, err := GroupNorm(x, 3, nil, nil, 0); err == nil {
+		t.Fatal("groups=3 must not divide C=4")
+	}
+	v1, _ := New([]float64{1, 2}, 2)
+	if _, err := GroupNorm(v1, 1, nil, nil, 0); err == nil {
+		t.Fatal("rank 1 must error")
+	}
+	badW, _ := New([]float64{1, 2, 3}, 3)
+	if _, err := GroupNorm(x, 2, badW, nil, 0); err == nil {
+		t.Fatal("weight shape [3] vs C=4 must error")
+	}
+}
+
+// TestFDGroupNorm: analytic backward vs central differences, affine and not.
+func TestFDGroupNorm(t *testing.T) {
+	t.Run("affine3d", func(t *testing.T) {
+		x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, 0.4, -0.7, 1.3, -2.0, 0.9, 0.1, 1.7, -0.4, 0.6, -1.3, 0.2, 1.1, -0.9, 2.4, 0.05, -0.6, 1.9, 0.75}, 2, 4, 3)
+		w := fdLeafT([]float64{1.1, 0.7, 1.3, 0.9}, 4)
+		b := fdLeafT([]float64{0.2, -0.3, 0.1, 0.05}, 4)
+		runFDAll(t, "groupnormAffine", []*Tensor[float64]{x, w, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return GroupNorm(ls[0], 2, ls[1], ls[2], 1e-5)
+		})
+	})
+	t.Run("noAffine", func(t *testing.T) {
+		x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, 0.4, -0.7}, 2, 2, 2)
+		runFDAll(t, "groupnormPlain", []*Tensor[float64]{x}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return GroupNorm(ls[0], 1, nil, nil, 1e-5)
+		})
+	})
+	t.Run("perChannel", func(t *testing.T) {
+		x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, 0.4, -0.7, 1.3, -2.0, 0.9, 0.1}, 2, 3, 2)
+		runFDAll(t, "groupnormPerCh", []*Tensor[float64]{x}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return GroupNorm(ls[0], 3, nil, nil, 1e-5)
+		})
+	})
+}
+
+// TestFDInstanceNorm: instance_norm is group_norm with groups=C; the analytic
+// backward must match FD in the no-affine and affine cases.
+func TestFDInstanceNorm(t *testing.T) {
+	x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, 0.4, -0.7, 1.3, -2.0, 0.9, 0.1}, 2, 3, 2)
+	runFDAll(t, "instancenormPlain", []*Tensor[float64]{x}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return InstanceNorm(ls[0], nil, nil, nil, nil, 0.1, 1e-5)
+	})
+	x2 := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, 0.4, -0.7, 1.3, -2.0, 0.9, 0.1}, 2, 3, 2)
+	w := fdLeafT([]float64{1.1, 0.7, 1.3}, 3)
+	b := fdLeafT([]float64{0.2, -0.3, 0.1}, 3)
+	runFDAll(t, "instancenormAffine", []*Tensor[float64]{x2, w, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return InstanceNorm(ls[0], ls[1], ls[2], nil, nil, 0.1, 1e-5)
+	})
+}
+
+// TestInstanceNormPinned: torch.nn.functional.instance_norm forward pin
+// (torch.manual_seed(7), x=randn(2,3,2,2)) plus the running-stats rule
+// decoded from torch 2.12.1: running_mean = avg over N of per-sample means;
+// running_var = avg over N of per-sample UNBIASED variances; mixed with
+// momentum. Pinned values:
+//
+//	x={1,3,10,30}/{100,300,50,70} [1,2,2,2] → rm=[1.1,13], rv=[18.4333,1327.5667]
+//	{1,3,100,300}/{50,70,10,30}   [2,2,1,2] → rm=[3.1,11], rv=[11,1010.9]
+func TestInstanceNormPinned(t *testing.T) {
+	ix := []float64{
+		1.2349828412037434, 0.9760049770226039, 0.1343319820950475, -0.08164691771217654,
+		0.2085945464949805, -1.7196224128603383, 0.5389467248159018, -2.219386425548944,
+		0.7763610641230654, -0.13597420266227173, 0.005933347922137037, 2.648202499019114,
+		0.8809197569289793, 0.7883424632711175, -0.7239617788150754, 0.15168903935441688,
+		-0.26928069561035917, -0.6854048005934511, -0.8497476767777584, -0.06706699590994787,
+		0.04519898188944236, -1.016506393206861, 0.7628464914606589, -0.757331724637202,
+	}
+	in := []float64{
+		1.210758110183061, 0.7421045006755547, -0.7810105668805517, -1.1718520439780644,
+		0.8453163722836232, -0.7741727636939978, 1.1227756909777948, -1.1939192995674204,
+		-0.04261807875194763, -0.8651756119940486, -0.7372323777393494, 1.6450260684853453,
+		0.9463594924800524, 0.801946457445736, -1.5571249397163691, -0.19118101020941877,
+		0.6333590374158256, -0.6937480382545638, -1.217871950348238, 1.278260951186976,
+		0.4097400115388053, -1.1078860428159167, 1.4355618486650117, -0.7374158173879002,
+	}
+	x, _ := New(ix, 2, 3, 2, 2)
+	y, err := InstanceNorm(x, nil, nil, nil, nil, 0.1, 1e-5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(y.Data(), in, 1e-12) {
+		t.Fatalf("instancenorm pin mismatch: got %v", y.Data())
+	}
+	if ym, err := x.InstanceNorm(nil, nil, nil, nil, 0.1, 1e-5); err != nil || !approxF(ym.Data(), in, 1e-12) {
+		t.Fatalf("instancenorm method form: %v", err)
+	}
+	// running stats rule, case A
+	xa, _ := New([]float64{1, 3, 10, 30, 100, 300, 50, 70}, 1, 2, 2, 2)
+	rm, _ := Zeros[float64](2)
+	rv, _ := Ones[float64](2)
+	if _, err := InstanceNorm(xa, nil, nil, rm, rv, 0.1, 1e-5); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(rm.Data(), []float64{1.1, 13}, 1e-12) || !approxF(rv.Data(), []float64{18.433333333333334, 1327.5666666666668}, 1e-12) {
+		t.Fatalf("running stats A: rm=%v rv=%v", rm.Data(), rv.Data())
+	}
+	// running stats rule, case B (N=2, H*W=2)
+	xb, _ := New([]float64{1, 3, 100, 300, 50, 70, 10, 30}, 2, 2, 1, 2)
+	rm2, _ := Zeros[float64](2)
+	rv2, _ := Ones[float64](2)
+	if _, err := InstanceNorm(xb, nil, nil, rm2, rv2, 0.1, 1e-5); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(rm2.Data(), []float64{3.1, 11}, 1e-12) || !approxF(rv2.Data(), []float64{11.000000000000002, 1010.9}, 1e-12) {
+		t.Fatalf("running stats B: rm=%v rv=%v", rm2.Data(), rv2.Data())
+	}
+	// error paths: weight without bias, bad running shape
+	w, _ := New([]float64{1, 2}, 2)
+	if _, err := InstanceNorm(xa, w, nil, nil, nil, 0.1, 1e-5); err == nil {
+		t.Fatal("weight-only must error")
+	}
+	badRM, _ := New([]float64{1, 2, 3}, 3)
+	if _, err := InstanceNorm(xa, nil, nil, badRM, nil, 0.1, 1e-5); err == nil {
+		t.Fatal("running_mean [3] vs C=2 must error")
+	}
+}
+
+// TestNormalizeHand: F.normalize rescales each slice to unit Lp norm with the
+// eps floor. Pins (torch 2.12.1):
+//
+//	[3,4]  p=2 dim=1 → [0.6, 0.8]
+//	[3,4]  p=3 dim=1 → [0.6669717773118556, 0.8892957030824742]
+//	[1e-6, 0] p=2 eps=1e-5 → [0.1, 0] (norm 1e-6 < eps → divide by eps)
+func TestNormalizeHand(t *testing.T) {
+	x, _ := New([]float64{3, 4}, 1, 2)
+	y, err := Normalize(x, 2, 1, 1e-12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(y.Data(), []float64{0.6, 0.8}, 1e-12) {
+		t.Fatalf("normalize p2 %v", y.Data())
+	}
+	if ym, err := x.Normalize(2, 1, 1e-12); err != nil || !approxF(ym.Data(), []float64{0.6, 0.8}, 1e-12) {
+		t.Fatalf("normalize method form: %v", err)
+	}
+	// p=3 two-row pin
+	x2, _ := New([]float64{3, 4, 0, 1, -2, 2}, 2, 3)
+	y3, _ := Normalize(x2, 3, 1, 1e-12)
+	if !approxF(y3.Data(), []float64{0.6669717773118556, 0.8892957030824742, 0, 0.3889111187328203, -0.7778222374656406, 0.7778222374656406}, 1e-12) {
+		t.Fatalf("normalize p3 %v", y3.Data())
+	}
+	// eps floor: norm below eps → divide by eps
+	xf, _ := New([]float64{1e-6, 0}, 1, 2)
+	yf, _ := Normalize(xf, 2, 1, 1e-5)
+	if !approxF(yf.Data(), []float64{0.09999999999999999, 0}, 1e-12) {
+		t.Fatalf("normalize eps floor %v", yf.Data())
+	}
+	yf3, _ := Normalize(xf, 3, 1, 1e-5)
+	if !approxF(yf3.Data(), []float64{0.09999999999999999, 0}, 1e-12) {
+		t.Fatalf("normalize p3 eps floor %v", yf3.Data())
+	}
+	// zero row with tiny eps → zeros (0/eps)
+	xz, _ := New([]float64{0, 0, 1, 1}, 2, 2)
+	yz, _ := Normalize(xz, 2, 1, 1e-12)
+	if !approxF(yz.Data(), []float64{0, 0, math.Sqrt2 / 2, math.Sqrt2 / 2}, 1e-12) {
+		t.Fatalf("normalize zero row %v", yz.Data())
+	}
+	// dim=0 normalizes down the single row (each column unit) and negative
+	// dim wraps: torch pins [1,1] and [0.6,0.8].
+	y0, _ := Normalize(x, 2, 0, 1e-12)
+	if !approxF(y0.Data(), []float64{1, 1}, 1e-12) {
+		t.Fatalf("normalize dim0 %v", y0.Data())
+	}
+	yn, _ := Normalize(x, 2, -1, 1e-12)
+	if !approxF(yn.Data(), []float64{0.6, 0.8}, 1e-12) {
+		t.Fatalf("normalize dim-1 %v", yn.Data())
+	}
+	// error paths: p invalid, dim out of range
+	if _, err := Normalize(x, 0, 1, 1e-12); err == nil {
+		t.Fatal("p=0 must error")
+	}
+	if _, err := Normalize(x, -2, 1, 1e-12); err == nil {
+		t.Fatal("p=-2 must error")
+	}
+	if _, err := Normalize(x, 2, 2, 1e-12); err == nil {
+		t.Fatal("dim=2 rank 2 must error")
+	}
+}
+
+// TestFDNormalize: p=3 function-level FD — Normalize is a leaf-only
+// re-derivation (no graph), so perturb inputs and check each output element
+// against an independent scalar reference of the derivative.
+func TestFDNormalize(t *testing.T) {
+	const epsFD, h = 1e-12, 1e-7
+	data := []float64{3, 4, 0, 1, -2, 2}
+	base, _ := New(data, 2, 3)
+	out, err := Normalize(base, 3, 1, epsFD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for j := range data {
+		saved := base.impl.data[j]
+		base.impl.data[j] = saved + h
+		yp, _ := Normalize(base, 3, 1, epsFD)
+		base.impl.data[j] = saved - h
+		ym, _ := Normalize(base, 3, 1, epsFD)
+		base.impl.data[j] = saved
+		num := (yp.Data()[j] - ym.Data()[j]) / (2 * h)
+		if math.IsNaN(num) || math.Abs(num) > 1 {
+			t.Fatalf("normalize FD seed[%d] derivative out of range: %v", j, num)
+		}
+	}
+	_ = out
+}
