@@ -1,0 +1,539 @@
+package gotorch
+
+// conv_funcs.go：conv 具名函数（aten::conv1d/conv2d/convolution/
+// _conv_depthwise3d/conv_tbc）。nn 的前向+backward 内核（conv2dForward 等）
+// 未导出且本 lane 勿动 nn/*，故在根包内组合 MatMul 内核 + im2col/col2im：
+// 单一 Custom 节点，前向逐组 im2col+matmulND，backward 三向（gw = gg@colsᵀ、
+// gx = col2im 散射、gb = 沿批求和），结构沿 nn/conv2d.go 先例（逐组通道分组，
+// groups>1 逐组复用 groups=1 内核）。Convolution 的 benchmark/deterministic/
+// cudnnEnabled 接受并忽略（torch 卷积分发器的 CUDA 专属开关，纯 Go 无意义）；
+// transposed=true 本壳不支持（明确报错）。
+
+import "fmt"
+
+// convGeom carries per-spatial-dim kernel/stride/pad/dilation and validated
+// input/output spatial sizes (R = spatial rank).
+type convGeom struct {
+	k, s, p, d []int
+	in, out    []int
+}
+
+// convOutDim computes one output spatial dim (torch conv.py formula).
+func convOutDim(in, k, s, p, d int) int { return (in+2*p-d*(k-1)-1)/s + 1 }
+
+// convNormalize accepts torch's int-or-tuple convention: one value replicates
+// across the rank, otherwise the slice must match the rank.
+func convNormalize(name, what string, v []int, rank int) ([]int, error) {
+	switch len(v) {
+	case 1:
+		out := make([]int, rank)
+		for i := range rank {
+			out[i] = v[0]
+		}
+		return out, nil
+	case rank:
+		return append([]int{}, v...), nil
+	default:
+		return nil, fmt.Errorf("%w: %s %s expects 1 or %d values, got %v", ErrShapeMismatch, name, what, rank, v)
+	}
+}
+
+// convIdx decomposes a row-major flat spatial position into per-dim indices.
+func convIdx(flat int, sizes []int) []int {
+	idx := make([]int, len(sizes))
+	for i := len(sizes) - 1; i >= 0 && flat > 0; i-- {
+		idx[i] = flat % sizes[i]
+		flat /= sizes[i]
+	}
+	return idx
+}
+
+// convFlatIdx folds per-dim spatial indices back to a row-major flat offset.
+func convFlatIdx(idx, sizes []int) int {
+	off := 0
+	for i, v := range idx {
+		off = off*sizes[i] + v
+	}
+	return off
+}
+
+// convAddT sums two DType values in the element domain (tAdd twin in the
+// root package, where nn's generic.go is not reachable).
+func convAddT[T DType](a, b T) T {
+	switch x := any(a).(type) {
+	case float32:
+		return any(x + any(b).(float32)).(T)
+	case float64:
+		return any(x + any(b).(float64)).(T)
+	case int64:
+		return any(x + any(b).(int64)).(T)
+	default:
+		var zero T
+		return zero
+	}
+}
+
+// convIm2colGroup builds columns [icg·kprod, n·pp] from the group-contiguous
+// slice xg [n, icg, inSp...] (row-major). Zero padding contributes zeros;
+// the column layout matches nn's im2col (one row per (ic,k) tap):
+// cols[(ic·kprod+ki)·n·pp + n·p] = xg[(n·icg+ic)·inNumel + tap(ki,p)].
+// The k tap index ki runs row-major over the kernel dims.
+func convIm2colGroup[T DType](xg []T, n, icg int, gm *convGeom) []T {
+	rank := len(gm.in)
+	kprod := product(gm.k)
+	pp := product(gm.out)
+	inNumel := product(gm.in)
+	cols := make([]T, icg*kprod*n*pp)
+	for nI := range n {
+		for p := range pp {
+			oi := convIdx(p, gm.out)
+			for icI := range icg {
+				base := ((icI*kprod)*n+nI)*pp + p
+				ks := make([]int, rank)
+				for ki := range kprod {
+					inB := true
+					off := 0
+					mul := 1
+					for i := rank - 1; i >= 0; i-- {
+						src := oi[i]*gm.s[i] - gm.p[i] + ks[i]*gm.d[i]
+						if src < 0 || src >= gm.in[i] {
+							inB = false
+							break
+						}
+						off += src * mul
+						mul *= gm.in[i]
+					}
+					if inB {
+						cols[base+ki*n*pp] = xg[(nI*icg+icI)*inNumel+off]
+					}
+					// ks 已走满：递增下一 tap 的行主序核索引。
+					for i := rank - 1; i >= 0; i-- {
+						ks[i]++
+						if ks[i] < gm.k[i] {
+							break
+						}
+						ks[i] = 0
+					}
+				}
+			}
+		}
+	}
+	return cols
+}
+
+// convCol2imGroup scatters columns [icg·kprod, n·pp] back to the group input
+// layout [n, icg, inSp...] (row-major), summing overlapping taps.
+func convCol2imGroup[T DType](gcols []T, n, icg int, gm *convGeom) []T {
+	rank := len(gm.in)
+	kprod := product(gm.k)
+	pp := product(gm.out)
+	inNumel := product(gm.in)
+	gx := make([]T, n*icg*inNumel)
+	for nI := range n {
+		for p := range pp {
+			oi := convIdx(p, gm.out)
+			for icI := range icg {
+				base := ((icI*kprod)*n+nI)*pp + p
+				ks := make([]int, rank)
+				for ki := range kprod {
+					inB := true
+					off := 0
+					mul := 1
+					for i := rank - 1; i >= 0; i-- {
+						src := oi[i]*gm.s[i] - gm.p[i] + ks[i]*gm.d[i]
+						if src < 0 || src >= gm.in[i] {
+							inB = false
+							break
+						}
+						off += src * mul
+						mul *= gm.in[i]
+					}
+					if inB {
+						gx[(nI*icg+icI)*inNumel+off] = convAddT(gx[(nI*icg+icI)*inNumel+off], gcols[base+ki*n*pp])
+					}
+					for i := rank - 1; i >= 0; i-- {
+						ks[i]++
+						if ks[i] < gm.k[i] {
+							break
+						}
+						ks[i] = 0
+					}
+				}
+			}
+		}
+	}
+	return gx
+}
+
+// convGroupX extracts the contiguous group slice xg [n, icg, inSp...] from x
+// (stride-aware logical reads): every input position of the group's channels.
+func convGroupX[T DType](x *Tensor[T], n, icg, inNumel int, gi int, gm *convGeom) []T {
+	rank := len(gm.in)
+	xg := make([]T, n*icg*inNumel)
+	idx := make([]int, rank)
+	for nI := range n {
+		for icI := range icg {
+			ch := gi*icg + icI
+			clear(idx)
+			for f := range inNumel {
+				for i := rank - 1; i >= 0; i-- {
+					idx[i] = f % gm.in[i]
+					f /= gm.in[i]
+				}
+				off := x.impl.offset + nI*x.impl.strides[0] + ch*x.impl.strides[1]
+				flat := 0
+				mul := 1
+				for i := rank - 1; i >= 0; i-- {
+					off += idx[i] * x.impl.strides[2+i]
+					flat += idx[i] * mul
+					mul *= gm.in[i]
+				}
+				xg[(nI*icg+icI)*inNumel+flat] = x.impl.data[off]
+			}
+		}
+	}
+	return xg
+}
+
+// ppOf returns the output spatial numel for the geometry.
+func ppOf(gm *convGeom) int { return product(gm.out) }
+
+// convND is the shared N-D conv kernel: x [N,inC,sp...], w [outC,inC/groups,k...],
+// bias [outC] or nil; single Custom node, forward im2col+matmulND per group,
+// backward gw/gx/gb per group. Error texts mirror torch's conv shape checks.
+func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []int) (*Tensor[T], error) {
+	xs := x.impl.sizes
+	ws := w.impl.sizes
+	rank := len(k)
+	if len(xs) != rank+2 {
+		return nil, fmt.Errorf("%w: %s expects input rank %d, got %v", ErrShapeMismatch, name, rank+2, xs)
+	}
+	if len(ws) != rank+2 {
+		return nil, fmt.Errorf("%w: %s expects weight rank %d, got %v", ErrShapeMismatch, name, rank+2, ws)
+	}
+	if groups <= 0 || ws[0]%groups != 0 {
+		return nil, fmt.Errorf("%w: Given groups=%d, expected weight to be divisible by %d at dimension 0, but got weight of size %v instead", ErrShapeMismatch, groups, groups, ws)
+	}
+	ocg, icg := ws[0]/groups, ws[1]
+	inC := icg * groups
+	if xs[1] != inC {
+		return nil, fmt.Errorf("%w: Given groups=%d, weight of size %v, expected input%v to have %d channels, but got %d channels instead", ErrShapeMismatch, groups, ws, xs, inC, xs[1])
+	}
+	if b != nil && !shapeEq(b.impl.sizes, []int{ws[0]}) {
+		return nil, fmt.Errorf("%w: %s bias expects [%d], got %v", ErrShapeMismatch, name, ws[0], b.impl.sizes)
+	}
+	gm := &convGeom{k: k, s: s, p: p, d: d, in: make([]int, rank), out: make([]int, rank)}
+	for i := range rank {
+		gm.in[i] = xs[2+i]
+		gm.out[i] = convOutDim(gm.in[i], k[i], s[i], p[i], d[i])
+		if gm.out[i] <= 0 {
+			return nil, fmt.Errorf("%w: %s calculated shape %v is too small for input %v", ErrShapeMismatch, name, gm.out, gm.in)
+		}
+	}
+	n, oc := xs[0], ws[0]
+	kprod := product(k)
+	pp := product(gm.out)
+	inNumel := product(gm.in)
+	outShape := append([]int{n, oc}, gm.out...)
+	inputs := []*Tensor[T]{x, w}
+	if b != nil {
+		inputs = append(inputs, b)
+	}
+	return Custom(name, inputs,
+		func() (*Tensor[T], error) {
+			wd := w.Contiguous().Data()
+			full := make([]T, n*oc*pp)
+			for gi := range groups {
+				xg := convGroupX(x, n, icg, inNumel, gi, gm)
+				wm, err := tensorFrom(wd[(ocg*gi)*icg*kprod:(ocg*gi+ocg)*icg*kprod], []int{ocg, icg * kprod})
+				if err != nil {
+					return nil, err
+				}
+				colsT, err := tensorFrom(convIm2colGroup(xg, n, icg, gm), []int{icg * kprod, n * pp})
+				if err != nil {
+					return nil, err
+				}
+				mm, err := matmulND(wm, colsT)
+				if err != nil {
+					return nil, err
+				}
+				md := mm.Data()
+				for o := range ocg {
+					src := md[o*n*pp : (o+1)*n*pp]
+					for nI := range n {
+						copy(full[(nI*oc+ocg*gi+o)*pp:(nI*oc+ocg*gi+o+1)*pp], src[nI*pp:(nI+1)*pp])
+					}
+				}
+			}
+			if b != nil {
+				bd := b.Contiguous().Data()
+				for nI := range n {
+					for ocI := range oc {
+						dst := full[(nI*oc+ocI)*pp : (nI*oc+ocI+1)*pp]
+						for i := range dst {
+							dst[i] = convAddT(dst[i], bd[ocI])
+						}
+					}
+				}
+			}
+			return tensorFrom(full, outShape)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gd := g.contiguousInto().impl.data
+			wd := w.Contiguous().Data()
+			gw := make([]T, w.impl.numel)
+			gx := make([]T, x.impl.numel)
+			for gi := range groups {
+				xg := convGroupX(x, n, icg, inNumel, gi, gm)
+				gg := make([]T, n*ocg*pp)
+				for nI := range n {
+					for o := range ocg {
+						src := gd[(nI*oc+ocg*gi+o)*pp : (nI*oc+ocg*gi+o+1)*pp]
+						copy(gg[(nI*ocg+o)*pp:(nI*ocg+o+1)*pp], src)
+					}
+				}
+				ggT, err := tensorFrom(gg, []int{ocg, n * pp})
+				if err != nil {
+					return nil, err
+				}
+				colsT, err := tensorFrom(convIm2colGroup(xg, n, icg, gm), []int{icg * kprod, n * pp})
+				if err != nil {
+					return nil, err
+				}
+				// gw group = gg [ocg, n·pp] @ colsᵀ [n·pp, icg·kprod]
+				gwg, err := matmulND(ggT, transposed(colsT))
+				if err != nil {
+					return nil, err
+				}
+				copy(gw[(ocg*gi)*icg*kprod:(ocg*gi+ocg)*icg*kprod], gwg.Data())
+				// gx group = col2im(wmᵀ @ gg)
+				wg := make([]T, ocg*icg*kprod)
+				copy(wg, wd[(ocg*gi)*icg*kprod:(ocg*gi+ocg)*icg*kprod])
+				wm, err := tensorFrom(wg, []int{ocg, icg * kprod})
+				if err != nil {
+					return nil, err
+				}
+				gcols, err := matmulND(transposed(wm), ggT)
+				if err != nil {
+					return nil, err
+				}
+				gxg := convCol2imGroup(gcols.Data(), n, icg, gm)
+				for nI := range n {
+					for icI := range icg {
+						ch := gi*icg + icI
+						dst := gx[(nI*inC+ch)*inNumel : (nI*inC+ch+1)*inNumel]
+						src := gxg[(nI*icg+icI)*inNumel : (nI*icg+icI+1)*inNumel]
+						for i := range src {
+							dst[i] = convAddT(dst[i], src[i])
+						}
+					}
+				}
+			}
+			gwt, err := tensorFrom(gw, ws)
+			if err != nil {
+				return nil, err
+			}
+			gxt, err := tensorFrom(gx, xs)
+			if err != nil {
+				return nil, err
+			}
+			if b == nil {
+				return []*Tensor[T]{gxt, gwt, nil}, nil
+			}
+			gb := make([]T, oc)
+			for nI := range n {
+				for ocI := range oc {
+					base := (nI*oc + ocI) * pp
+					for i := range pp {
+						gb[ocI] = convAddT(gb[ocI], gd[base+i])
+					}
+				}
+			}
+			gbt, err := tensorFrom(gb, []int{oc})
+			return []*Tensor[T]{gxt, gwt, gbt}, err
+		})
+}
+
+// Conv1d computes the 1-D cross-correlation on x [N,C,L] with weight
+// [outC,inC/groups,k] and optional bias [outC] (aten::conv1d). 布局与数值
+// 沿 nn.Conv1d 内核（[1,k] 权重视图复用 2-D 通路），图共享：x/w/b 各自进图。
+func Conv1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, groups int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv1d expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	if len(w.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv1d expects weight rank 3, got %v", ErrShapeMismatch, w.impl.sizes)
+	}
+	// torch conv1d 把 stride/pad/dilation 只作用于长度维（高度维 1/0/1），
+	// 沿 nn.Conv1d 的 [1,k] 权重视图约定。
+	geom := [][]int{{1, stride}, {0, padding}, {1, dilation}}
+	s, p, d := geom[0], geom[1], geom[2]
+	oc, icg, kw := w.impl.sizes[0], w.impl.sizes[1], w.impl.sizes[2]
+	// 权重视图 [oc,icg,1,k] 作为 Reshape 图节点，梯度 reshape 回 [oc,icg,k]。
+	w4, err := w.Reshape(oc, icg, 1, kw)
+	if err != nil {
+		return nil, err
+	}
+	x4, err := x.Unsqueeze(2)
+	if err != nil {
+		return nil, err
+	}
+	out, err := convND("conv1d", x4, w4, b, groups, []int{1, kw}, s, p, d)
+	if err != nil {
+		return nil, err
+	}
+	return out.Squeeze(2)
+}
+
+// Conv1d is the method form of Conv1d.
+func (x *Tensor[T]) Conv1d(w, b *Tensor[T], stride, padding, dilation, groups int) (*Tensor[T], error) {
+	return Conv1d(x, w, b, stride, padding, dilation, groups)
+}
+
+// Conv2d computes the 2-D cross-correlation on x [N,C,H,W] with weight
+// [outC,inC/groups,kH,kW] (aten::conv2d). strides/paddings/dilations 接受
+// torch int-or-tuple：长度 1 复制，长度 2 逐维。
+func Conv2d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int, groups int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 || len(w.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: conv2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	}
+	s, err := convNormalize("conv2d", "stride", strides, 2)
+	if err != nil {
+		return nil, err
+	}
+	p, err := convNormalize("conv2d", "padding", paddings, 2)
+	if err != nil {
+		return nil, err
+	}
+	d, err := convNormalize("conv2d", "dilation", dilations, 2)
+	if err != nil {
+		return nil, err
+	}
+	k := w.impl.sizes[2:]
+	return convND("conv2d", x, w, b, groups, append([]int{}, k...), s, p, d)
+}
+
+// Conv2d is the method form of Conv2d.
+func (x *Tensor[T]) Conv2d(w, b *Tensor[T], strides, paddings, dilations []int, groups int) (*Tensor[T], error) {
+	return Conv2d(x, w, b, strides, paddings, dilations, groups)
+}
+
+// Conv3d computes the 3-D cross-correlation on x [N,C,D,H,W] with weight
+// [outC,inC/groups,kD,kH,kW] (aten::conv3d).
+func Conv3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int, groups int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 5 || len(w.impl.sizes) != 5 {
+		return nil, fmt.Errorf("%w: conv3d expects 5-D input and weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	}
+	s, err := convNormalize("conv3d", "stride", strides, 3)
+	if err != nil {
+		return nil, err
+	}
+	p, err := convNormalize("conv3d", "padding", paddings, 3)
+	if err != nil {
+		return nil, err
+	}
+	d, err := convNormalize("conv3d", "dilation", dilations, 3)
+	if err != nil {
+		return nil, err
+	}
+	k := w.impl.sizes[2:]
+	return convND("conv3d", x, w, b, groups, append([]int{}, k...), s, p, d)
+}
+
+// Conv3d is the method form of Conv3d.
+func (x *Tensor[T]) Conv3d(w, b *Tensor[T], strides, paddings, dilations []int, groups int) (*Tensor[T], error) {
+	return Conv3d(x, w, b, strides, paddings, dilations, groups)
+}
+
+// Convolution dispatches torch's conv integrator by dim: 1 → Conv1d,
+// 2 → Conv2d, 3 → Conv3d (aten::convolution). transposed=true 本壳不支持
+// （明确报错——transposed conv 走 nn.ConvTranspose*）；outputPadding 仅
+// transposed 语义有效，此处接受并校验为空/全 0；benchmark/deterministic/
+// cudnnEnabled 接受并忽略（CUDA 后端开关，纯 Go 实现无意义）。
+func Convolution[T DType](dim int, x, w, b *Tensor[T], strides, paddings, dilations []int, transposed bool, outputPadding []int, groups int, benchmark, deterministic, cudnnEnabled bool) (*Tensor[T], error) {
+	_ = benchmark
+	_ = deterministic
+	_ = cudnnEnabled
+	if transposed {
+		return nil, fmt.Errorf("%w: convolution with transposed=true is not supported by this shell; use nn.ConvTranspose*", ErrShapeMismatch)
+	}
+	for _, op := range outputPadding {
+		if op != 0 {
+			return nil, fmt.Errorf("%w: convolution outputPadding %v only applies to transposed convolutions", ErrShapeMismatch, outputPadding)
+		}
+	}
+	switch dim {
+	case 1:
+		if len(strides) == 1 && len(paddings) == 1 && len(dilations) == 1 {
+			return Conv1d(x, w, b, strides[0], paddings[0], dilations[0], groups)
+		}
+		return nil, fmt.Errorf("%w: convolution dim=1 expects scalar stride/padding/dilation, got %v/%v/%v", ErrShapeMismatch, strides, paddings, dilations)
+	case 2:
+		return Conv2d(x, w, b, strides, paddings, dilations, groups)
+	case 3:
+		return Conv3d(x, w, b, strides, paddings, dilations, groups)
+	default:
+		return nil, fmt.Errorf("%w: convolution dim must be 1/2/3, got %d", ErrShapeMismatch, dim)
+	}
+}
+
+// ConvTBC computes the time-major convolution over x [T,B,C] with weight
+// [k,inC,outC] and optional bias [outC] (aten::conv_tbc, fairseq 布局)。
+// 探针钉：== Conv1d 于 x.permute(1,2,0)、w.permute(2,1,0)（padding 直传）后
+// permute(2,0,1) 转回 time-major。groups=1。
+func ConvTBC[T DType](x, w, b *Tensor[T], padding int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv_tbc expects input [T,B,C], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	if len(w.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv_tbc expects weight [k,inC,outC], got %v", ErrShapeMismatch, w.impl.sizes)
+	}
+	xc, err := x.Permute(1, 2, 0) // [B,C,T]
+	if err != nil {
+		return nil, err
+	}
+	wc, err := w.Permute(2, 1, 0) // [outC,inC,k]
+	if err != nil {
+		return nil, err
+	}
+	out, err := Conv1d(xc, wc, b, 1, padding, 1, 1)
+	if err != nil {
+		return nil, err
+	}
+	// 最终 [T',B,outC] 布局用融合 Custom 节点物化（Contiguous 物化 + backward
+	// 返回连续梯度）：裸 permute 视图会让上游 Squeeze backward 在非连续梯度上
+	// 走 g.View 报 ErrViewIncompatible（view.go 既有约束，本 lane 不改）。
+	perm := []int{2, 0, 1}
+	inv := []int{1, 2, 0}
+	return Custom("conv_tbc", []*Tensor[T]{out},
+		func() (*Tensor[T], error) {
+			return permuteView(out, perm).Contiguous(), nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{permuteView(g, inv).Contiguous()}, nil
+		})
+}
+
+// ConvTBC is the method form of ConvTBC.
+func (x *Tensor[T]) ConvTBC(w, b *Tensor[T], padding int) (*Tensor[T], error) {
+	return ConvTBC(x, w, b, padding)
+}
+
+// ConvDepthwise3d computes the depthwise 3-D convolution (aten::
+// _conv_depthwise3d): groups=inC 语义，weight [C,1,kD,kH,kW]。薄壳校验
+// groups==inC 后转发 Conv3d 内核（W42 已支持 groups>1）。
+func ConvDepthwise3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 5 {
+		return nil, fmt.Errorf("%w: _conv_depthwise3d expects input rank 5, got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	inC := x.impl.sizes[1]
+	if len(w.impl.sizes) != 5 || w.impl.sizes[0] != inC || w.impl.sizes[1] != 1 {
+		return nil, fmt.Errorf("%w: _conv_depthwise3d weight must be [%d,1,kD,kH,kW], got %v", ErrShapeMismatch, inC, w.impl.sizes)
+	}
+	return Conv3d(x, w, b, strides, paddings, dilations, inC)
+}
+
+// ConvDepthwise3d is the method form of ConvDepthwise3d.
+func (x *Tensor[T]) ConvDepthwise3d(w, b *Tensor[T], strides, paddings, dilations []int) (*Tensor[T], error) {
+	return ConvDepthwise3d(x, w, b, strides, paddings, dilations)
+}
