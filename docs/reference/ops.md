@@ -46,7 +46,7 @@
 - [ ] `aten::adjoint`
 - [ ] `aten::affine_grid_generator`
 - [ ] `aten::affine_grid_generator_backward`
-- [ ] `aten::alpha_dropout`
+- [x] `aten::alpha_dropout`
 - [ ] `aten::alpha_dropout_`
 - [ ] `aten::angle`
 - [ ] `aten::angle.out`
@@ -93,7 +93,7 @@
 - [ ] `aten::atleast_2d.Sequence`
 - [ ] `aten::atleast_3d`
 - [ ] `aten::atleast_3d.Sequence`
-- [ ] `aten::avg_pool1d`
+- [x] `aten::avg_pool1d`
 - [x] `aten::avg_pool2d`
 - [ ] `aten::avg_pool2d.out`
 - [ ] `aten::avg_pool2d_backward`
@@ -107,7 +107,7 @@
 - [ ] `aten::baddbmm.dtype_out`
 - [ ] `aten::baddbmm.out`
 - [ ] `aten::baddbmm_`
-- [ ] `aten::bartlett_window`
+- [x] `aten::bartlett_window`
 - [ ] `aten::bartlett_window.periodic`
 - [x] `aten::binary_cross_entropy`
 - [ ] `aten::binary_cross_entropy.out`
@@ -115,7 +115,7 @@
 - [ ] `aten::binary_cross_entropy_backward.grad_input`
 - [x] `aten::binary_cross_entropy_with_logits`
 - [ ] `aten::binomial`
-- [ ] `aten::blackman_window`
+- [x] `aten::blackman_window`
 - [ ] `aten::blackman_window.periodic`
 - [ ] `aten::block_diag`
 - [ ] `aten::bmm`
@@ -365,11 +365,11 @@
 - [ ] `aten::grid_sampler_2d_backward`
 - [ ] `aten::grid_sampler_3d`
 - [ ] `aten::grid_sampler_3d_backward`
-- [ ] `aten::hamming_window`
+- [x] `aten::hamming_window`
 - [ ] `aten::hamming_window.periodic`
 - [ ] `aten::hamming_window.periodic_alpha`
 - [ ] `aten::hamming_window.periodic_alpha_beta`
-- [ ] `aten::hann_window`
+- [x] `aten::hann_window`
 - [ ] `aten::hann_window.periodic`
 - [x] `aten::hardswish`
 - [ ] `aten::hardswish.out`
@@ -778,13 +778,13 @@
 
 ## NN 层/激活/归一化（162）
 
-- [ ] `aten::adaptive_avg_pool1d`
+- [x] `aten::adaptive_avg_pool1d`
 - [x] `aten::adaptive_avg_pool2d`
 - [ ] `aten::adaptive_avg_pool2d.out`
 - [x] `aten::adaptive_avg_pool3d`
 - [ ] `aten::adaptive_avg_pool3d.out`
 - [ ] `aten::adaptive_avg_pool3d_backward.grad_input`
-- [ ] `aten::adaptive_max_pool1d`
+- [x] `aten::adaptive_max_pool1d`
 - [x] `aten::adaptive_max_pool2d`
 - [ ] `aten::adaptive_max_pool2d.out`
 - [ ] `aten::adaptive_max_pool2d_backward`
@@ -829,14 +829,14 @@
 - [ ] `aten::embedding_dense_backward`
 - [ ] `aten::embedding_renorm_`
 - [ ] `aten::embedding_sparse_backward`
-- [ ] `aten::feature_alpha_dropout`
+- [x] `aten::feature_alpha_dropout`
 - [ ] `aten::feature_alpha_dropout_`
 - [x] `aten::gelu`
 - [ ] `aten::gelu.out`
 - [ ] `aten::gelu_`
 - [ ] `aten::gelu_backward`
 - [ ] `aten::gelu_backward.grad_input`
-- [ ] `aten::group_norm`
+- [x] `aten::group_norm`
 - [ ] `aten::gru.data`
 - [ ] `aten::gru.input`
 - [ ] `aten::gru_cell`
@@ -849,7 +849,7 @@
 - [ ] `aten::hardsigmoid_`
 - [ ] `aten::hardsigmoid_backward`
 - [ ] `aten::hardsigmoid_backward.grad_input`
-- [ ] `aten::instance_norm`
+- [x] `aten::instance_norm`
 - [x] `aten::layer_norm`
 - [ ] `aten::linear`
 - [ ] `aten::linear.out`
@@ -880,7 +880,7 @@
 - [ ] `aten::rnn_tanh.input`
 - [ ] `aten::rnn_tanh_cell`
 - [ ] `aten::scaled_dot_product_attention`
-- [ ] `aten::selu`
+- [x] `aten::selu`
 - [ ] `aten::selu_`
 - [x] `aten::sigmoid`
 - [ ] `aten::sigmoid.out`
@@ -931,12 +931,12 @@
 - [ ] `aten::upsample_nearest2d.vec`
 - [ ] `aten::upsample_nearest2d_backward`
 - [ ] `aten::upsample_nearest2d_backward.grad_input`
-- [ ] `aten::upsample_nearest3d`
+- [x] `aten::upsample_nearest3d`
 - [ ] `aten::upsample_nearest3d.out`
 - [ ] `aten::upsample_nearest3d.vec`
 - [ ] `aten::upsample_nearest3d_backward`
 - [ ] `aten::upsample_nearest3d_backward.grad_input`
-- [ ] `aten::upsample_trilinear3d`
+- [x] `aten::upsample_trilinear3d`
 - [ ] `aten::upsample_trilinear3d.out`
 - [ ] `aten::upsample_trilinear3d.vec`
 - [ ] `aten::upsample_trilinear3d_backward`
@@ -1144,7 +1144,7 @@
 - [ ] `aten::histogramdd`
 - [ ] `aten::histogramdd.TensorList_bins`
 - [ ] `aten::histogramdd.int_bins`
-- [ ] `aten::kthvalue`
+- [x] `aten::kthvalue`
 - [ ] `aten::kthvalue.values`
 - [x] `aten::logcumsumexp`
 - [ ] `aten::logcumsumexp.out`
@@ -1154,8 +1154,8 @@
 - [ ] `aten::max.other`
 - [ ] `aten::max.out`
 - [ ] `aten::max.unary_out`
-- [ ] `aten::max_pool1d`
-- [ ] `aten::max_pool1d_with_indices`
+- [x] `aten::max_pool1d`
+- [x] `aten::max_pool1d_with_indices`
 - [x] `aten::max_pool2d`
 - [ ] `aten::max_pool2d_backward`
 - [x] `aten::max_pool2d_with_indices`
@@ -1190,7 +1190,7 @@
 - [ ] `aten::minimum.out`
 - [x] `aten::mode`
 - [ ] `aten::mode.values`
-- [ ] `aten::msort`
+- [x] `aten::msort`
 - [ ] `aten::msort.out`
 - [ ] `aten::norm.Scalar`
 - [x] `aten::norm.ScalarOpt_dim`
@@ -1218,7 +1218,7 @@
 - [ ] `aten::sum.IntList_out`
 - [x] `aten::sum.dim_IntList`
 - [ ] `aten::sum_to_size`
-- [ ] `aten::unique_consecutive`
+- [x] `aten::unique_consecutive`
 - [ ] `aten::unique_dim`
 - [ ] `aten::unique_dim_consecutive`
 - [x] `aten::var`
@@ -1233,7 +1233,7 @@
 ## 比较/逻辑/掩码（182）
 
 - [x] `aten::allclose`
-- [ ] `aten::argsort`
+- [x] `aten::argsort`
 - [ ] `aten::argsort.stable`
 - [ ] `aten::argsort.stable_out`
 - [x] `aten::bitwise_and.Scalar`
@@ -1790,47 +1790,47 @@
 
 ## 谱变换 FFT（45）
 
-- [ ] `aten::fft_fft`
+- [x] `aten::fft_fft`
 - [ ] `aten::fft_fft.out`
-- [ ] `aten::fft_fft2`
+- [x] `aten::fft_fft2`
 - [ ] `aten::fft_fft2.out`
-- [ ] `aten::fft_fftfreq`
+- [x] `aten::fft_fftfreq`
 - [ ] `aten::fft_fftfreq.out`
-- [ ] `aten::fft_fftn`
+- [x] `aten::fft_fftn`
 - [ ] `aten::fft_fftn.out`
-- [ ] `aten::fft_fftshift`
-- [ ] `aten::fft_hfft`
+- [x] `aten::fft_fftshift`
+- [x] `aten::fft_hfft`
 - [ ] `aten::fft_hfft.out`
-- [ ] `aten::fft_hfft2`
+- [x] `aten::fft_hfft2`
 - [ ] `aten::fft_hfft2.out`
 - [ ] `aten::fft_hfftn`
 - [ ] `aten::fft_hfftn.out`
-- [ ] `aten::fft_ifft`
+- [x] `aten::fft_ifft`
 - [ ] `aten::fft_ifft.out`
-- [ ] `aten::fft_ifft2`
+- [x] `aten::fft_ifft2`
 - [ ] `aten::fft_ifft2.out`
-- [ ] `aten::fft_ifftn`
+- [x] `aten::fft_ifftn`
 - [ ] `aten::fft_ifftn.out`
-- [ ] `aten::fft_ifftshift`
-- [ ] `aten::fft_ihfft`
+- [x] `aten::fft_ifftshift`
+- [x] `aten::fft_ihfft`
 - [ ] `aten::fft_ihfft.out`
-- [ ] `aten::fft_ihfft2`
+- [x] `aten::fft_ihfft2`
 - [ ] `aten::fft_ihfft2.out`
 - [ ] `aten::fft_ihfftn`
 - [ ] `aten::fft_ihfftn.out`
-- [ ] `aten::fft_irfft`
+- [x] `aten::fft_irfft`
 - [ ] `aten::fft_irfft.out`
-- [ ] `aten::fft_irfft2`
+- [x] `aten::fft_irfft2`
 - [ ] `aten::fft_irfft2.out`
-- [ ] `aten::fft_irfftn`
+- [x] `aten::fft_irfftn`
 - [ ] `aten::fft_irfftn.out`
-- [ ] `aten::fft_rfft`
+- [x] `aten::fft_rfft`
 - [ ] `aten::fft_rfft.out`
-- [ ] `aten::fft_rfft2`
+- [x] `aten::fft_rfft2`
 - [ ] `aten::fft_rfft2.out`
-- [ ] `aten::fft_rfftfreq`
+- [x] `aten::fft_rfftfreq`
 - [ ] `aten::fft_rfftfreq.out`
-- [ ] `aten::fft_rfftn`
+- [x] `aten::fft_rfftn`
 - [ ] `aten::fft_rfftn.out`
 - [ ] `aten::istft`
 - [ ] `aten::stft`

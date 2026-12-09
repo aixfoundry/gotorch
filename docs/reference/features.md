@@ -5,15 +5,15 @@
 
 ## nn.Module 类（163）
 
-- [ ] `AdaptiveAvgPool1d`
+- [ xAdaptiveAvgPool1d
 - [x] `AdaptiveAvgPool2d`
 - [ xAdaptiveAvgPool3d
 - [ ] `AdaptiveLogSoftmaxWithLoss`
-- [ ] `AdaptiveMaxPool1d`
+- [ xAdaptiveMaxPool1d
 - [ ] `AdaptiveMaxPool2d`
 - [ xAdaptiveMaxPool3d
-- [ ] `AlphaDropout`
-- [ ] `AvgPool1d`
+- [ xAlphaDropout
+- [ xAvgPool1d
 - [x] `AvgPool2d`
 - [ xAvgPool3d
 - [x] `BCELoss`
@@ -43,13 +43,13 @@
 - [x] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
 - [x] `Dropout`
-- [ ] `Dropout1d`
-- [ ] `Dropout2d`
-- [ ] `Dropout3d`
+- [ xDropout1d
+- [ xDropout2d
+- [ xDropout3d
 - [ ] `ELU`
 - [x] `Embedding`
 - [ xEmbeddingBag
-- [ ] `FeatureAlphaDropout`
+- [ xFeatureAlphaDropout
 - [x] `Flatten`
 - [ ] `Fold`
 - [ xFractionalMaxPool2d
@@ -59,7 +59,7 @@
 - [x] `GRU`
 - [x] `GRUCell`
 - [x] `GaussianNLLLoss`
-- [ ] `GroupNorm`
+- [ xGroupNorm
 - [x] `Hardshrink`
 - [ ] `Hardsigmoid`
 - [ ] `Hardswish`
@@ -67,9 +67,9 @@
 - [x] `HingeEmbeddingLoss`
 - [x] `HuberLoss`
 - [ ] `Identity`
-- [ ] `InstanceNorm1d`
-- [ ] `InstanceNorm2d`
-- [ ] `InstanceNorm3d`
+- [ xInstanceNorm1d
+- [ xInstanceNorm2d
+- [ xInstanceNorm3d
 - [x] `KLDivLoss`
 - [x] `L1Loss`
 - [x] `LPPool1d`
@@ -99,7 +99,7 @@
 - [x] `LogSoftmax`
 - [x] `MSELoss`
 - [x] `MarginRankingLoss`
-- [ ] `MaxPool1d`
+- [ xMaxPool1d
 - [x] `MaxPool2d`
 - [ xMaxPool3d
 - [x] `MaxUnpool1d`
