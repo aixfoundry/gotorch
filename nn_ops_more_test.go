@@ -595,6 +595,292 @@ func TestGridSample(t *testing.T) {
 	})
 }
 
+// TestGridSampler3d: torch pins for forward + both gradients across the
+// three padding modes and both alignCorners states (5-D trilinear, grid
+// last dim ordered (d,h,w) — pinned via axis-only probes).
+func TestGridSampler3d(t *testing.T) {
+	x := []float64{0, 1, 2, 3, 4, 5, 6, 7}
+	grid := []float64{-0.5, 0.5, 0.0, 0.6, -0.7, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, -1.2}
+	cases := []struct {
+		pm        string
+		ac        bool
+		out       []float64
+		gx, ggrid []float64
+	}{
+		{"zeros", true,
+			[]float64{3.75, 3.1, 5.3, 1.35},
+			[]float64{0.41625, 0.60875, 0.53375, 0.39125, 0.41625, 0.60875, 0.53375, 0.39125},
+			[]float64{0.5, 1.0, 2.0, 0.5, 1.0, 2.0, 0.5, 1.0, 2.0, 0.45, 0.9, 0.75}},
+		{"zeros", false,
+			[]float64{4.0, 2.16, 3.3, 0.45},
+			[]float64{0.075, 0.435, 0.575, 0.075, 0.15, 0.51, 0.65, 0.15},
+			[]float64{1.0, -4.0, 4.0, -2.4, 2.7, 2.88, 0.6, 1.2, -5.5, 0.3, 0.6, 1.5}},
+		{"border", true,
+			[]float64{3.75, 3.1, 5.3, 1.5},
+			[]float64{0.44125, 0.63375, 0.55875, 0.41625, 0.41625, 0.60875, 0.53375, 0.39125},
+			[]float64{0.5, 1.0, 2.0, 0.5, 1.0, 2.0, 0.5, 1.0, 2.0, 0.5, 1.0, 0.0}},
+		{"border", false,
+			[]float64{4.0, 3.0, 5.5, 1.5},
+			[]float64{0.25, 0.75, 0.75, 0.25, 0.25, 0.75, 0.75, 0.25},
+			[]float64{0.0, -0.0, 4.0, -0.0, 0.0, 4.0, 1.0, 2.0, -0.0, 1.0, 2.0, 0.0}},
+		{"reflection", true,
+			[]float64{3.75, 3.1, 5.3, 1.9},
+			[]float64{0.41625, 0.60875, 0.53375, 0.39125, 0.44125, 0.63375, 0.55875, 0.41625},
+			[]float64{0.5, 1.0, 2.0, 0.5, 1.0, 2.0, 0.5, 1.0, 2.0, 0.5, 1.0, -2.0}},
+		{"reflection", false,
+			[]float64{4.0, 3.0, 5.5, 1.5},
+			[]float64{0.25, 0.75, 0.75, 0.25, 0.25, 0.75, 0.75, 0.25},
+			[]float64{0.0, -0.0, 4.0, -0.0, 0.0, 4.0, 1.0, 2.0, -0.0, 1.0, 2.0, -0.0}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.pm+"/ac", func(t *testing.T) {
+			xt := moreF64(t, x, 1, 1, 2, 2, 2)
+			gt := moreF64(t, grid, 1, 1, 2, 2, 3)
+			y, err := GridSampler3d(xt, gt, tc.pm, tc.ac)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moreCheck(t, "fwd", y.Data(), tc.out, 1e-9)
+			gu, _ := New([]float64{1, 1, 1, 1}, 1, 1, 1, 2, 2)
+			if err := y.Backward(gu); err != nil {
+				t.Fatal(err)
+			}
+			moreCheck(t, "gx", xt.Grad().Data(), tc.gx, 1e-9)
+			moreCheck(t, "ggrid", gt.Grad().Data(), tc.ggrid, 1e-9)
+		})
+	}
+
+	t.Run("axisOrderProbe", func(t *testing.T) {
+		// torch pin: the first grid component drives W (value = w), the
+		// third drives D (value = d); axis-only inputs at g=0.5, ac=true.
+		wOnly := make([]float64, 8) // value = w
+		for d := range 2 {
+			for h := range 2 {
+				wOnly[(d*2+h)*2+1] = 1
+			}
+		}
+		dOnly := make([]float64, 8) // value = d (1 on the d=1 planes)
+		copy(dOnly[4:], []float64{1, 1, 1, 1})
+		oneCell := func(xv []float64, comps []float64) float64 {
+			xt, _ := New(xv, 1, 1, 2, 2, 2)
+			g, _ := New(comps, 1, 1, 1, 1, 3)
+			y, err := GridSampler3d(xt, g, "zeros", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return y.Data()[0]
+		}
+		if v := oneCell(wOnly, []float64{0.5, 0, 0}); math.Abs(v-0.75) > 1e-9 {
+			t.Fatalf("w-axis via first comp %v want 0.75", v)
+		}
+		if v := oneCell(wOnly, []float64{0, 0, 0.5}); math.Abs(v-0.5) > 1e-9 {
+			t.Fatalf("w-axis via third comp %v want 0.5 (must not vary)", v)
+		}
+		if v := oneCell(dOnly, []float64{0, 0, 0.5}); math.Abs(v-0.75) > 1e-9 {
+			t.Fatalf("d-axis via third comp %v want 0.75", v)
+		}
+	})
+
+	t.Run("reflectionFold", func(t *testing.T) {
+		// torch pins: 2-size axis (img [0,1] = value w), g folds — model
+		// identical to the pinned 4-D reflection (t=g·half+half, period
+		// 2·span, ac=F re-centers −0.5).
+		wOnly := make([]float64, 8)
+		for d := range 2 {
+			for h := range 2 {
+				wOnly[(d*2+h)*2+1] = 1
+			}
+		}
+		one := func(g float64, ac bool) float64 {
+			xt, _ := New(wOnly, 1, 1, 2, 2, 2)
+			gt, _ := New([]float64{g, 0, 0}, 1, 1, 1, 1, 3)
+			y, err := GridSampler3d(xt, gt, "reflection", ac)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return y.Data()[0]
+		}
+		// torch pins (W axis, sz=2): value=w weight.
+		if v := one(-3, true); math.Abs(v-1.0) > 1e-9 {
+			t.Fatalf("refl ac=T g=-3 → %v want 1", v)
+		}
+		if v := one(-1, true); math.Abs(v-0.0) > 1e-9 {
+			t.Fatalf("refl ac=T g=-1 → %v want 0", v)
+		}
+		if v := one(1.5, true); math.Abs(v-0.75) > 1e-9 {
+			t.Fatalf("refl ac=T g=1.5 → %v want 0.75", v)
+		}
+		if v := one(-3, false); math.Abs(v-1.0) > 1e-9 {
+			t.Fatalf("refl ac=F g=-3 → %v want 1", v)
+		}
+		if v := one(0.5, false); math.Abs(v-1.0) > 1e-9 {
+			t.Fatalf("refl ac=F g=0.5 → %v want 1", v)
+		}
+		if v := one(-0.5, false); math.Abs(v-0.0) > 1e-9 {
+			t.Fatalf("refl ac=F g=-0.5 → %v want 0", v)
+		}
+	})
+
+	t.Run("errorPaths", func(t *testing.T) {
+		x5, _ := New(make([]float64, 8), 1, 1, 2, 2, 2)
+		g5, _ := New(make([]float64, 12), 1, 1, 2, 2, 3)
+		if _, err := GridSampler3d(x5, g5, "bogus", true); err == nil {
+			t.Fatal("bad padding mode should error")
+		}
+		g6, _ := New(make([]float64, 48), 2, 2, 2, 2, 3)
+		if _, err := GridSampler3d(x5, g6, "zeros", true); err == nil {
+			t.Fatal("batch mismatch should error")
+		}
+		g4, _ := New(make([]float64, 8), 1, 2, 2, 2)
+		if _, err := GridSampler3d(x5, g4, "zeros", true); err == nil {
+			t.Fatal("4-D grid should error on 5-D input")
+		}
+	})
+
+	t.Run("dualForm", func(t *testing.T) {
+		x5, _ := New(x, 1, 1, 2, 2, 2)
+		g5, err := New(grid, 1, 1, 2, 2, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		yf, err := GridSampler3d(x5, g5, "zeros", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ym, err := x5.GridSampler3d(g5, "zeros", true)
+		if err != nil || !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatalf("dual form mismatch err=%v", err)
+		}
+	})
+
+	t.Run("finiteDifference", func(t *testing.T) {
+		// interior grid points, both leaves (input & grid gradients).
+		runFDAll(t, "grid_sampler3d", []*Tensor[float64]{
+			moreF64(t, x, 1, 1, 2, 2, 2),
+			moreF64(t, []float64{-0.4, 0.5, -0.3, 0.6, -0.7, 0.1, -0.1, 0.2, 0.8, 0.0, 0.0, -0.9}, 1, 1, 2, 2, 3),
+		}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return GridSampler3d(ls[0], ls[1], "zeros", true)
+		})
+		runFDAll(t, "grid_sampler3d_reflection", []*Tensor[float64]{
+			moreF64(t, x, 1, 1, 2, 2, 2),
+			// interior points off the reflection fold kinks and off the
+			// sz−1 clip boundary (0.5 on a 2-size axis lands exactly on
+			// the boundary where the analytic grad is one-sided).
+			moreF64(t, []float64{-0.4, 0.4, -0.3, 0.6, -0.7, 0.1, -0.1, 0.2, 0.8, 0.0, 0.0, -0.6}, 1, 1, 2, 2, 3),
+		}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return GridSampler3d(ls[0], ls[1], "reflection", false)
+		})
+	})
+}
+
+// TestConvTranspose1d: torch 2.12.1 pins for the forward and all three
+// gradients (F.conv_transpose1d autograd), groups, bias, stride/pad/op/dil.
+func TestConvTranspose1d(t *testing.T) {
+	t.Run("torchPinned", func(t *testing.T) {
+		// torch: F.conv_transpose1d(arange(3).view(1,1,3), ones(1,1,2))
+		x, _ := New([]float64{0, 1, 2}, 1, 1, 3)
+		w, _ := New([]float64{1, 1}, 1, 1, 2)
+		y, err := ConvTranspose1d(x, w, nil, 1, 0, 1, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "simple", y.Data(), []float64{0, 1, 3, 2}, 1e-12)
+		// stride 2, pad 1, op 1: [0,1,1,2,2]
+		y2, err := ConvTranspose1d(x, w, nil, 2, 1, 1, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "s2p1op1", y2.Data(), []float64{0, 1, 1, 2, 2}, 1e-12)
+		// dilation 2: taps at y=i*1+{0,2} → [0,1,2,1,2]
+		y3, err := ConvTranspose1d(x, w, nil, 1, 0, 2, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "dil2", y3.Data(), []float64{0, 1, 2, 1, 2}, 1e-12)
+		// in=2, out=3, k=2, stride 2, pad 1, op 1 (torch pin [14,18,22,...])
+		x4, _ := New([]float64{0, 1, 2, 3}, 1, 2, 2)
+		w4, _ := New([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 3, 2)
+		y4, err := ConvTranspose1d(x4, w4, nil, 2, 1, 1, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "full", y4.Data(),
+			[]float64{14, 18, 22, 18, 26, 30, 22, 34, 38}, 1e-12)
+		// groups=2: torch pin [0,0,1,0,2,3,8,22,15,12,32,21]
+		wg2, _ := New([]float64{0, 1, 2, 3, 4, 5, 6, 7}, 2, 2, 2)
+		y5, err := ConvTranspose1d(x4, wg2, nil, 1, 0, 1, 0, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "groups2", y5.Data(),
+			[]float64{0, 0, 1, 0, 2, 3, 8, 22, 15, 12, 32, 21}, 1e-12)
+		// bias [1,-1,0.5] (torch pin [13,33,23,15,43,29,20.5,56.5,38.5])
+		b, _ := New([]float64{1, -1, 0.5}, 3)
+		y6, err := ConvTranspose1d(x4, w4, b, 1, 0, 1, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "bias", y6.Data(),
+			[]float64{13, 33, 23, 15, 43, 29, 20.5, 56.5, 38.5}, 1e-12)
+	})
+
+	t.Run("gradientsMatchTorch", func(t *testing.T) {
+		// torch autograd pins: x=[0,1,2,3] in=2 L=2, w=arange(12) [2,3,2],
+		// b=[1,-1,0.5], stride 2 pad 1 op 1, upstream ones.
+		xt := moreF64(t, []float64{0, 1, 2, 3}, 1, 2, 2)
+		wt := moreF64(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 3, 2)
+		bt := moreF64(t, []float64{1, -1, 0.5}, 3)
+		y, err := ConvTranspose1d(xt, wt, bt, 2, 1, 1, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := y.Backward(OnesValue(y)); err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "gx", xt.Grad().Data(), []float64{9, 15, 27, 51}, 1e-12)
+		moreCheck(t, "gw", wt.Grad().Data(),
+			[]float64{1, 1, 1, 1, 1, 1, 3, 5, 3, 5, 3, 5}, 1e-12)
+		moreCheck(t, "gb", bt.Grad().Data(), []float64{3, 3, 3}, 1e-12)
+	})
+
+	t.Run("fd", func(t *testing.T) {
+		xt := fdLeaf64([]float64{0.5, -1, 2, 0.25, -0.5, 1.5}, 1, 2, 3)
+		wt := fdLeaf64([]float64{0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7, -0.8, 0.9, -1, 1.1, -1.2}, 2, 3, 2)
+		runFDAll(t, "convT1d", []*Tensor[float64]{xt, wt}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ConvTranspose1d(ls[0], ls[1], nil, 2, 1, 1, 1, 1)
+		})
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		x, _ := New([]float64{0, 1, 2}, 1, 1, 3)
+		w, _ := New([]float64{1, 1}, 1, 1, 2)
+		if _, err := ConvTranspose1d(x, w, nil, 0, 0, 1, 0, 1); err == nil {
+			t.Fatal("stride 0 must error")
+		}
+		wg, _ := New(make([]float64, 6), 3, 2, 1)
+		if _, err := ConvTranspose1d(x, wg, nil, 1, 0, 1, 0, 2); err == nil {
+			t.Fatal("groups not dividing inC must error")
+		}
+		badB, _ := New([]float64{1, 2}, 2)
+		if _, err := ConvTranspose1d(x, w, badB, 1, 0, 1, 0, 1); err == nil {
+			t.Fatal("bias size mismatch must error")
+		}
+	})
+
+	t.Run("dualForm", func(t *testing.T) {
+		x, _ := New([]float64{0, 1, 2}, 1, 1, 3)
+		w, _ := New([]float64{1, 1}, 1, 1, 2)
+		yf, err := ConvTranspose1d(x, w, nil, 1, 0, 1, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ym, err := x.ConvTranspose1d(w, nil, 1, 0, 1, 0, 1)
+		if err != nil || !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatalf("dual form mismatch err=%v", err)
+		}
+	})
+}
+
 // TestFoldIm2col: torch pins for Fold (col2im, overlapping windows sum),
 // Im2col, round-trip, gradients, and error paths.
 func TestFoldIm2col(t *testing.T) {

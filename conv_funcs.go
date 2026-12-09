@@ -445,6 +445,148 @@ func (x *Tensor[T]) Conv3d(w, b *Tensor[T], strides, paddings, dilations []int, 
 	return Conv3d(x, w, b, strides, paddings, dilations, groups)
 }
 
+// ConvTranspose1d computes the transposed 1-D convolution (aten::
+// conv_transpose1d, F.conv_transpose1d): out[n,oc,y] = Σ_{ic,tap}
+// x[n,ic,i]·W[ic,oc,tap] where i·s−p+tap·d = y, groups>1 slices channels per
+// group, and the output length is (L−1)·s − 2p + d·(k−1) + outputPadding + 1.
+// One record node carries all three gradients (analytic col2im-style
+// scatter / gather, pinned against torch 2.12.1). Weight follows the torch
+// transposed-conv layout [inC, outC/groups, k].
+func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, outputPadding, groups int) (*Tensor[T], error) {
+	xs, ws := x.impl.sizes, w.impl.sizes
+	if len(xs) != 3 || len(ws) != 3 {
+		return nil, fmt.Errorf("%w: conv_transpose1d expects 3-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)
+	}
+	if groups <= 0 || ws[0]%groups != 0 {
+		return nil, fmt.Errorf("%w: Given groups=%d, expected weight to be divisible by %d at dimension 0, but got weight of size %v instead", ErrShapeMismatch, groups, groups, ws)
+	}
+	icg, ocg := ws[0]/groups, ws[1]
+	inC := icg * groups
+	if xs[1] != inC {
+		return nil, fmt.Errorf("%w: Given groups=%d, weight of size %v, expected input%v to have %d channels, but got %d channels instead", ErrShapeMismatch, groups, ws, xs, inC, xs[1])
+	}
+	if stride < 1 || dilation < 1 || padding < 0 || outputPadding < 0 {
+		return nil, fmt.Errorf("%w: conv_transpose1d stride %d padding %d dilation %d outputPadding %d", ErrShapeMismatch, stride, padding, dilation, outputPadding)
+	}
+	if b != nil && !shapeEq(b.impl.sizes, []int{ws[1] * groups}) {
+		return nil, fmt.Errorf("%w: conv_transpose1d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.impl.sizes)
+	}
+	n, l := xs[0], xs[2]
+	k := ws[2]
+	oL := (l-1)*stride - 2*padding + dilation*(k-1) + outputPadding + 1
+	if oL <= 0 {
+		return nil, fmt.Errorf("%w: conv_transpose1d output size %d too small (input %v weight %v)", ErrShapeMismatch, oL, xs, ws)
+	}
+	xc := x.contiguousInto().impl.data
+	wc := w.contiguousInto().impl.data
+	var bc []T
+	if b != nil {
+		bc = b.contiguousInto().impl.data
+	}
+	inL := l
+	outL := oL
+	g := groups
+	inputs := []*Tensor[T]{x, w}
+	if b != nil {
+		inputs = append(inputs, b)
+	}
+	return record("ConvTranspose1d", inputs,
+		func() (*Tensor[T], error) {
+			data := make([]T, n*g*ocg*outL)
+			add := arith[T]().add
+			for ni := range n {
+				for gi := range g {
+					for i := range inL {
+						for ic := range icg {
+							xv := xc[(ni*inC+gi*icg+ic)*inL+i]
+							for tap := range k {
+								y := i*stride - padding + tap*dilation
+								if y < 0 || y >= outL {
+									continue
+								}
+								for oc := range ocg {
+									off := (ni*g*ocg+gi*ocg+oc)*outL + y
+									data[off] = add(data[off], scaleFloat(xv, asFloat64(wc[((gi*icg+ic)*ocg+oc)*k+tap])))
+								}
+							}
+						}
+					}
+				}
+			}
+			if bc != nil {
+				for ni := range n {
+					for oc := range g * ocg {
+						for y := range outL {
+							off := (ni*g*ocg+oc)*outL + y
+							data[off] = add(data[off], bc[oc])
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, g * ocg, outL})
+		},
+		func(gd, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gdC := gd.contiguousInto().impl.data
+			gx := make([]T, len(xc))
+			gw := make([]T, len(wc))
+			var gb []T
+			if bc != nil {
+				gb = make([]T, len(bc))
+			}
+			add := arith[T]().add
+			for ni := range n {
+				for gi := range g {
+					for i := range inL {
+						for tap := range k {
+							y := i*stride - padding + tap*dilation
+							if y < 0 || y >= outL {
+								continue
+							}
+							for oc := range ocg {
+								gv := gdC[(ni*g*ocg+gi*ocg+oc)*outL+y]
+								for ic := range icg {
+									gx[(ni*inC+gi*icg+ic)*inL+i] = add(gx[(ni*inC+gi*icg+ic)*inL+i],
+										scaleFloat(gv, asFloat64(wc[((gi*icg+ic)*ocg+oc)*k+tap])))
+									gw[((gi*icg+ic)*ocg+oc)*k+tap] = add(gw[((gi*icg+ic)*ocg+oc)*k+tap],
+										scaleFloat(gv, asFloat64(xc[(ni*inC+gi*icg+ic)*inL+i])))
+								}
+							}
+						}
+					}
+				}
+				if gb != nil {
+					for oc := range g * ocg {
+						for y := range outL {
+							gb[oc] = add(gb[oc], gdC[(ni*g*ocg+oc)*outL+y])
+						}
+					}
+				}
+			}
+			gxt, err := tensorFrom(gx, xs)
+			if err != nil {
+				return nil, err
+			}
+			gwt, err := tensorFrom(gw, ws)
+			if err != nil {
+				return nil, err
+			}
+			gouts := []*Tensor[T]{gxt, gwt}
+			if gb != nil {
+				gbt, err := tensorFrom(gb, []int{g * ocg})
+				if err != nil {
+					return nil, err
+				}
+				gouts = append(gouts, gbt)
+			}
+			return gouts, nil
+		})
+}
+
+// ConvTranspose1d is the method form of ConvTranspose1d (receiver input x).
+func (x *Tensor[T]) ConvTranspose1d(w, b *Tensor[T], stride, padding, dilation, outputPadding, groups int) (*Tensor[T], error) {
+	return ConvTranspose1d(x, w, b, stride, padding, dilation, outputPadding, groups)
+}
+
 // Convolution dispatches torch's conv integrator by dim: 1 → Conv1d,
 // 2 → Conv2d, 3 → Conv3d (aten::convolution). transposed=true 本壳不支持
 // （明确报错——transposed conv 走 nn.ConvTranspose*）；outputPadding 仅

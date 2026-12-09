@@ -69,7 +69,7 @@ func FractionalMaxPool2d[T DType](x *Tensor[T], kernel []int, outputSize []int, 
 				samples = randomSamples
 			} else {
 				// draw U[0],U[1] per plane from the root RNG (Seed controls it)
-				s, ferr := randUniformPlaneSamples[T](n * c)
+				s, ferr := randUniformPlaneSamples[T](n*c, 2)
 				if ferr != nil {
 					return nil, ferr
 				}
@@ -93,19 +93,25 @@ func (x *Tensor[T]) FractionalMaxPool2d(kernel []int, outputSize []int, randomSa
 	return FractionalMaxPool2d(x, kernel, outputSize, randomSamples)
 }
 
-// randUniformPlaneSamples draws 2 uniform U[0,1) samples per plane from the
-// root RNG (gotorch Seed) as a [planes,2] tensor.
-func randUniformPlaneSamples[T DType](planes int) (*Tensor[T], error) {
-	data := make([]T, planes*2)
+// randUniformPlaneSamples draws width uniform U[0,1) samples per plane from
+// the root RNG (gotorch Seed) as a [planes,width] tensor.
+func randUniformPlaneSamples[T DType](planes, width int) (*Tensor[T], error) {
+	data := make([]T, planes*width)
 	for i := range data {
 		data[i] = fromFloat64[T](rootRand.Float64())
 	}
-	return tensorFrom(data, []int{planes, 2})
+	return tensorFrom(data, []int{planes, width})
 }
 
 // slices3D reports whether sizes is [≥n, c, 2].
 func slices3D(sizes []int, n, c int) bool {
 	return len(sizes) == 3 && sizes[0] >= n && sizes[1] == c && sizes[2] == 2
+}
+
+// slicesSamples reports whether sizes is [≥n, c, width] (per-plane random
+// samples of a fractional max pool).
+func slicesSamples(sizes []int, n, c, width int) bool {
+	return len(sizes) == 3 && sizes[0] >= n && sizes[1] == c && sizes[2] == width
 }
 
 // fracPoolForward pools and records per-output argmax flat indices. The
@@ -161,4 +167,143 @@ func isNaNAny(v any) bool {
 	default:
 		return false
 	}
+}
+
+// FractionalMaxPool3dWithIndices is 3-D fractional max pooling over
+// [N,C,D,H,W] (aten::fractional_max_pool3d with return_indices): the same
+// ATen generate_intervals formula as the 2-D form, one axis each —
+// samples[0] drives D, samples[1] H, samples[2] W (torch 2.12.1 probes
+// pinned sample[k]→(D,H,W); see FractionalMaxPool2d for the interval math). kernel and outputSize are [D,H,W]; outputSize+k−1 must fit
+// the input per axis. _randomSamples may be nil: then the three U values are
+// drawn from the root RNG (gotorch Seed). Indices are int64 per-plane flat
+// positions ([0,D·H·W)), first-seen on ties.
+//
+// Backward scatters the gradient onto each window's first-seen argmax;
+// windows may overlap, so gradients accumulate.
+func FractionalMaxPool3dWithIndices[T DType](x *Tensor[T], kernel, outputSize []int, randomSamples *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
+	if len(x.impl.sizes) != 5 {
+		return nil, nil, fmt.Errorf("%w: fractional_max_pool3d expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	if len(kernel) != 3 || kernel[0] <= 0 || kernel[1] <= 0 || kernel[2] <= 0 {
+		return nil, nil, fmt.Errorf("%w: fractional_max_pool3d kernel %v", ErrShapeMismatch, kernel)
+	}
+	if len(outputSize) != 3 || outputSize[0] <= 0 || outputSize[1] <= 0 || outputSize[2] <= 0 {
+		return nil, nil, fmt.Errorf("%w: fractional_max_pool3d outputSize %v", ErrShapeMismatch, outputSize)
+	}
+	kD, kH, kW := kernel[0], kernel[1], kernel[2]
+	n, c, d, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3], x.impl.sizes[4]
+	oD, oH, oW := outputSize[0], outputSize[1], outputSize[2]
+	if oD+kD-1 > d || oH+kH-1 > h || oW+kW-1 > w {
+		return nil, nil, fmt.Errorf("%w: fractional_max_pool3d pool %v too large relative to input %v",
+			ErrShapeMismatch, kernel, []int{d, h, w})
+	}
+	// ATen: samples [N,C,3], same dtype as input, C must match, N ≥ batch.
+	if randomSamples != nil {
+		if !slicesSamples(randomSamples.impl.sizes, n, c, 3) {
+			return nil, nil, fmt.Errorf("%w: fractional_max_pool3d _random_samples %v want [≥%d,%d,3]",
+				ErrShapeMismatch, randomSamples.impl.sizes, n, c)
+		}
+	}
+	src := x.impl.sizes
+	var arg []int
+	var idx *Tensor[int64]
+	out, err := record("FractionalMaxPool3d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			var samples *Tensor[T]
+			if randomSamples != nil {
+				samples = randomSamples
+			} else {
+				// draw U[0..2] per plane from the root RNG (Seed controls it)
+				s, ferr := randUniformPlaneSamples[T](n*c, 3)
+				if ferr != nil {
+					return nil, ferr
+				}
+				samples = s
+			}
+			o, a, ferr := fracPool3dForward(x, samples, kD, kH, kW, oD, oH, oW)
+			if ferr != nil {
+				return nil, ferr
+			}
+			arg = a
+			ix := make([]int64, len(a))
+			for i, v := range a {
+				ix[i] = int64(v)
+			}
+			idx, ferr = tensorFrom(ix, []int{n, c, oD, oH, oW})
+			return o, ferr
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, idx, nil
+}
+
+// FractionalMaxPool3dWithIndices is the method form.
+func (x *Tensor[T]) FractionalMaxPool3dWithIndices(kernel, outputSize []int, randomSamples *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
+	return FractionalMaxPool3dWithIndices(x, kernel, outputSize, randomSamples)
+}
+
+// FractionalMaxPool3d is 3-D fractional max pooling over [N,C,D,H,W]
+// (aten::fractional_max_pool3d): the value-only form of
+// FractionalMaxPool3dWithIndices.
+func FractionalMaxPool3d[T DType](x *Tensor[T], kernel, outputSize []int, randomSamples *Tensor[T]) (*Tensor[T], error) {
+	out, _, err := FractionalMaxPool3dWithIndices(x, kernel, outputSize, randomSamples)
+	return out, err
+}
+
+// FractionalMaxPool3d is the method form of FractionalMaxPool3d.
+func (x *Tensor[T]) FractionalMaxPool3d(kernel, outputSize []int, randomSamples *Tensor[T]) (*Tensor[T], error) {
+	return FractionalMaxPool3d(x, kernel, outputSize, randomSamples)
+}
+
+// fracPool3dForward pools and records per-output argmax logical flat indices
+// into x. Interval tables reuse the ATen float64 arithmetic pinned for the
+// 2-D kernel; sample[k] maps to the (W,H,D) axes (torch 2.12.1 probe).
+func fracPool3dForward[T DType](x, samples *Tensor[T], kD, kH, kW, oD, oH, oW int) (*Tensor[T], []int, error) {
+	n, c, d, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3], x.impl.sizes[4]
+	outNum := n * c * oD * oH * oW
+	data := make([]T, outNum)
+	arg := make([]int, outNum)
+	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	on := 0
+	for ni := range n {
+		for ci := range c {
+			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			so := samples.impl.offset + (ni*c+ci)*3
+			dInts := fracIntervals(samples.impl.data[so], d, oD, kD)   // sample[0] → D
+			hInts := fracIntervals(samples.impl.data[so+1], h, oH, kH) // sample[1] → H
+			wInts := fracIntervals(samples.impl.data[so+2], w, oW, kW) // sample[2] → W
+			for od := range oD {
+				ds := dInts[od]
+				for oh := range oH {
+					hs := hInts[oh]
+					for ow := range oW {
+						ws := wInts[ow]
+						var best T
+						bestFlat := -1
+						seen := false
+						for i := range kD {
+							for j := range kH {
+								for k := range kW {
+									v := x.impl.data[base+(ds+i)*sd+(hs+j)*sh+(ws+k)*sw]
+									// ATen takes val > maxVal || isnan(val): NaN wins;
+									// indices are per-plane flat ([0,D·H·W), torch pin).
+									if !seen || gtAny(any(v), any(best)) || isNaNAny(v) {
+										best, bestFlat, seen = v, ((ds+i)*h+hs+j)*w+ws+k, true
+									}
+								}
+							}
+						}
+						data[on], arg[on] = best, bestFlat
+						on++
+					}
+				}
+			}
+		}
+	}
+	out, err := tensorFrom(data, []int{n, c, oD, oH, oW})
+	return out, arg, err
 }

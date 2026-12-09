@@ -678,3 +678,196 @@ func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []i
 func (input *Tensor[T]) Im2col(kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
 	return Im2col(input, kernelSize, stride, padding, dilation)
 }
+
+// GridSampler3d samples x [N,C,D,H,W] at grid [N,OD,OH,OW,3] with
+// trilinear interpolation (aten::grid_sampler, 5-D). The grid's last dim
+// holds normalized coordinates ordered (x, y, z) driving the (W, H, D)
+// axes respectively (ATen get_value_bounded: x↔W, y↔H, z↔D — torch
+// 2.12.1 axis probes). Padding modes, alignCorners, and both gradients
+// follow the pinned GridSample (4-D) semantics generalized to three axes:
+// input grad scatter-adds the 8 corner weights; the grid grad per axis
+// uses the difference of the interpolated edge pairs with the mode's
+// masked/clamped derivative.
+func gridSampler3dImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCorners bool) (*Tensor[T], error) {
+	if paddingMode != "zeros" && paddingMode != "border" && paddingMode != "reflection" {
+		return nil, fmt.Errorf("%w: grid_sampler padding_mode %q (want zeros, border or reflection)", ErrDimInvalid, paddingMode)
+	}
+	xs, gs := x.impl.sizes, grid.impl.sizes
+	if len(xs) != 5 || len(gs) != 5 {
+		return nil, fmt.Errorf("%w: grid_sampler expects 5-D input and grid, got %v and %v", ErrShapeMismatch, xs, gs)
+	}
+	if gs[0] != xs[0] || gs[4] != 3 {
+		return nil, fmt.Errorf("%w: grid_sampler input %v vs grid %v (batch must match, last grid dim is 3)", ErrShapeMismatch, xs, gs)
+	}
+	n, c, d, h, w := xs[0], xs[1], xs[2], xs[3], xs[4]
+	od, oh, ow := gs[1], gs[2], gs[3]
+	xd := x.contiguousInto().impl.data
+	gd := grid.contiguousInto().impl.data
+	dsD, dsH, dsW := gridScale(d, alignCorners), gridScale(h, alignCorners), gridScale(w, alignCorners)
+	out := make([]T, n*c*od*oh*ow)
+	for ni := range n {
+		for i := range od {
+			for j := range oh {
+				for k := range ow {
+					gbase := gd[(ni*od*oh+i*oh+j)*ow*3+k*3:]
+					cx, _, _ := gridSampleCoord(gbase[0], w, paddingMode, alignCorners)
+					cy, _, _ := gridSampleCoord(gbase[1], h, paddingMode, alignCorners)
+					cd, _, _ := gridSampleCoord(gbase[2], d, paddingMode, alignCorners)
+					z0, z1, y0, y1, x0, x1, wz0, wz1, wy0, wy1, wx0, wx1 := gridSampleCorners3d[T](cd, cy, cx, d, h, w, paddingMode)
+					fz0, fz1 := gridClipIdx(z0, d), gridClipIdx(z1, d)
+					fy0, fy1 := gridClipIdx(y0, h), gridClipIdx(y1, h)
+					fx0, fx1 := gridClipIdx(x0, w), gridClipIdx(x1, w)
+					for ci := range c {
+						xbase := xd[(ni*c+ci)*d*h*w:]
+						v := asFloat64(xbase[(fz0*h+fy0)*w+fx0])*wx0*wy0*wz0 +
+							asFloat64(xbase[(fz0*h+fy0)*w+fx1])*wx1*wy0*wz0 +
+							asFloat64(xbase[(fz0*h+fy1)*w+fx0])*wx0*wy1*wz0 +
+							asFloat64(xbase[(fz0*h+fy1)*w+fx1])*wx1*wy1*wz0 +
+							asFloat64(xbase[(fz1*h+fy0)*w+fx0])*wx0*wy0*wz1 +
+							asFloat64(xbase[(fz1*h+fy0)*w+fx1])*wx1*wy0*wz1 +
+							asFloat64(xbase[(fz1*h+fy1)*w+fx0])*wx0*wy1*wz1 +
+							asFloat64(xbase[(fz1*h+fy1)*w+fx1])*wx1*wy1*wz1
+						out[((ni*c+ci)*od+i)*oh*ow+j*ow+k] = fromFloat64[T](v)
+					}
+				}
+			}
+		}
+	}
+	res, err := tensorFrom(out, []int{n, c, od, oh, ow})
+	if err != nil {
+		return nil, err
+	}
+	return record("GridSampler3d", []*Tensor[T]{x, grid},
+		func() (*Tensor[T], error) { return res, nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ggIn := g.contiguousInto().impl.data
+			gx := make([]T, len(xd))
+			gg := make([]T, len(gd))
+			for ni := range n {
+				for i := range od {
+					for j := range oh {
+						for k := range ow {
+							o3 := (ni*od*oh+i*oh+j)*ow*3 + k*3
+							gxc, gyc, gzc := gd[o3], gd[o3+1], gd[o3+2]
+							cx, sgnx, mx := gridSampleCoord(gxc, w, paddingMode, alignCorners)
+							cy, sgny, my := gridSampleCoord(gyc, h, paddingMode, alignCorners)
+							cd, sgnd, md := gridSampleCoord(gzc, d, paddingMode, alignCorners)
+							// border/reflection: 轴需要截断或折叠时该轴无导数。
+							if paddingMode != "zeros" {
+								mx = gridAxisMasked[float64](cx, w, alignCorners)
+								my = gridAxisMasked[float64](cy, h, alignCorners)
+								md = gridAxisMasked[float64](cd, d, alignCorners)
+							}
+							z0, z1, y0, y1, x0, x1, wz0, wz1, wy0, wy1, wx0, wx1 := gridSampleCorners3d[T](cd, cy, cx, d, h, w, paddingMode)
+							fz0, fz1 := gridClipIdx(z0, d), gridClipIdx(z1, d)
+							fy0, fy1 := gridClipIdx(y0, h), gridClipIdx(y1, h)
+							fx0, fx1 := gridClipIdx(x0, w), gridClipIdx(x1, w)
+							for ci := range c {
+								xbase := xd[(ni*c+ci)*d*h*w:]
+								gv := func(z, y, xx int) float64 {
+									if paddingMode == "zeros" {
+										if z < 0 || z > d-1 || y < 0 || y > h-1 || xx < 0 || xx > w-1 {
+											return 0
+										}
+									} else {
+										z = min(max(z, 0), d-1)
+										y = min(max(y, 0), h-1)
+										xx = min(max(xx, 0), w-1)
+									}
+									return asFloat64(xbase[(z*h+y)*w+xx])
+								}
+								og := asFloat64(ggIn[((ni*c+ci)*od+i)*oh*ow+j*ow+k])
+								// 输入梯度：八角权重散加（对齐 torch 2.12.1）。
+								xo := (ni*c + ci) * d * h * w
+								for _, tap := range [...]struct {
+									off int
+									wgt float64
+								}{
+									{xo + (fz0*h+fy0)*w + fx0, wx0 * wy0 * wz0},
+									{xo + (fz0*h+fy0)*w + fx1, wx1 * wy0 * wz0},
+									{xo + (fz0*h+fy1)*w + fx0, wx0 * wy1 * wz0},
+									{xo + (fz0*h+fy1)*w + fx1, wx1 * wy1 * wz0},
+									{xo + (fz1*h+fy0)*w + fx0, wx0 * wy0 * wz1},
+									{xo + (fz1*h+fy0)*w + fx1, wx1 * wy0 * wz1},
+									{xo + (fz1*h+fy1)*w + fx0, wx0 * wy1 * wz1},
+									{xo + (fz1*h+fy1)*w + fx1, wx1 * wy1 * wz1},
+								} {
+									gx[tap.off] = fromFloat64[T](asFloat64(gx[tap.off]) + og*tap.wgt)
+								}
+								// 网格梯度（逐轴）：∂val/∂c_axis = 另两轴插值下
+								// 相邻两层之差；掩码轴整体置 0（torch 钉值）。
+								dd := wy0*(wx0*(gv(z1, y0, x0)-gv(z0, y0, x0))+wx1*(gv(z1, y0, x1)-gv(z0, y0, x1))) +
+									wy1*(wx0*(gv(z1, y1, x0)-gv(z0, y1, x0))+wx1*(gv(z1, y1, x1)-gv(z0, y1, x1)))
+								dy := wx0*(wz0*(gv(z0, y1, x0)-gv(z0, y0, x0))+wz1*(gv(z1, y1, x0)-gv(z1, y0, x0))) +
+									wx1*(wz0*(gv(z0, y1, x1)-gv(z0, y0, x1))+wz1*(gv(z1, y1, x1)-gv(z1, y0, x1)))
+								dx := wz0*(wy0*(gv(z0, y0, x1)-gv(z0, y0, x0))+wy1*(gv(z0, y1, x1)-gv(z0, y1, x0))) +
+									wz1*(wy0*(gv(z1, y0, x1)-gv(z1, y0, x0))+wy1*(gv(z1, y1, x1)-gv(z1, y1, x0)))
+								if paddingMode != "zeros" && md {
+									dd = 0
+								}
+								if paddingMode != "zeros" && my {
+									dy = 0
+								}
+								if paddingMode != "zeros" && mx {
+									dx = 0
+								}
+								gg[o3] = fromFloat64[T](asFloat64(gg[o3]) + og*dx*sgnx*dsW)
+								gg[o3+1] = fromFloat64[T](asFloat64(gg[o3+1]) + og*dy*sgny*dsH)
+								gg[o3+2] = fromFloat64[T](asFloat64(gg[o3+2]) + og*dd*sgnd*dsD)
+							}
+						}
+					}
+				}
+			}
+			gxT, err := tensorFrom(gx, xs)
+			if err != nil {
+				return nil, err
+			}
+			ggT, err := tensorFrom(gg, gs)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gxT, ggT}, nil
+		})
+}
+
+// gridSampleCorners3d fetches the eight interpolated taps of one output
+// cell: clipped corner indices plus the per-axis corner weights (same
+// zeros-mode weight dropping as the 4-D form).
+func gridSampleCorners3d[T DType](cz, cy, cx float64, d, h, w int, mode string) (z0, z1, y0, y1, x0, x1 int, wz0, wz1, wy0, wy1, wx0, wx1 float64) {
+	iz, iy, ix := int(math.Floor(cz)), int(math.Floor(cy)), int(math.Floor(cx))
+	fz, fy, fx := cz-math.Floor(cz), cy-math.Floor(cy), cx-math.Floor(cx)
+	z0, z1, y0, y1, x0, x1 = iz, iz+1, iy, iy+1, ix, ix+1
+	wz0, wz1, wy0, wy1, wx0, wx1 = 1-fz, fz, 1-fy, fy, 1-fx, fx
+	if mode == "zeros" {
+		if z0 < 0 || z0 > d-1 {
+			wz0 = 0
+		}
+		if z1 < 0 || z1 > d-1 {
+			wz1 = 0
+		}
+		if y0 < 0 || y0 > h-1 {
+			wy0 = 0
+		}
+		if y1 < 0 || y1 > h-1 {
+			wy1 = 0
+		}
+		if x0 < 0 || x0 > w-1 {
+			wx0 = 0
+		}
+		if x1 < 0 || x1 > w-1 {
+			wx1 = 0
+		}
+	}
+	return
+}
+
+// GridSampler3d is the function form of (*Tensor[T]).GridSampler3d.
+func GridSampler3d[T DType](x, grid *Tensor[T], paddingMode string, alignCorners bool) (*Tensor[T], error) {
+	return x.GridSampler3d(grid, paddingMode, alignCorners)
+}
+
+// GridSampler3d is the method form of GridSampler3d (receiver input x).
+func (x *Tensor[T]) GridSampler3d(grid *Tensor[T], paddingMode string, alignCorners bool) (*Tensor[T], error) {
+	return gridSampler3dImpl(x, grid, paddingMode, alignCorners)
+}

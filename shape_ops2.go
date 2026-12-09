@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"fmt"
+	"slices"
 )
 
 // Batch-33 shape/combine/index family. 形状类算子直接组合既有可微基元
@@ -538,4 +539,192 @@ func (t *Tensor[T]) DiagEmbed(offset, dim1, dim2 int) (*Tensor[T], error) {
 // DiagEmbed is the function form of (*Tensor[T]).DiagEmbed.
 func DiagEmbed[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
 	return t.DiagEmbed(offset, dim1, dim2)
+}
+
+// splitAtBounds slices t along dim at the given boundaries, folding
+// negatives against the dim size and clamping to it (torch indices-form
+// probes: sum != size is legal — the tail part absorbs/clamps, possibly
+// producing empty sections).
+func splitAtBounds[T DType](t *Tensor[T], dim, dimSize int, bounds []int) ([]*Tensor[T], error) {
+	out := make([]*Tensor[T], 0, len(bounds)+1)
+	start := 0
+	for _, b := range bounds {
+		if b < 0 {
+			b += dimSize
+		}
+		e := min(b, dimSize)
+		part, err := t.Narrow(dim, start, e-start)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part)
+		start = e
+	}
+	part, err := t.Narrow(dim, start, dimSize-start)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, part), nil
+}
+
+// splitRankCheck enforces the minimum rank of the h/d split family and
+// returns the split dim (2 for dsplit, 1 for hsplit).
+func splitRankCheck[T DType](t *Tensor[T], name string, minRank, dim int) (int, error) {
+	n := len(t.impl.sizes)
+	if n < minRank {
+		return 0, fmt.Errorf("%w: %s requires a tensor with at least %d dimension, but got a tensor with %d dimensions!", ErrShapeMismatch, name, minRank, n)
+	}
+	return dim, nil
+}
+
+// splitIntCheck enforces divisibility for the int form (torch error text).
+func splitIntCheck(size, sections, dim int) error {
+	if size%sections != 0 {
+		return fmt.Errorf("%w: attempted to split along dimension %d, but the size of the dimension %d is not divisible by the split_size %d!", ErrShapeMismatch, dim, size, sections)
+	}
+	return nil
+}
+
+// HSplitInt splits t along dim 1 into `sections` equal parts
+// (aten::hsplit int form): rank ≥2 required, dim 1 divisible by sections.
+func HSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
+	dim, err := splitRankCheck(t, "torch.hsplit", 2, 1)
+	if err != nil {
+		return nil, err
+	}
+	if err := splitIntCheck(t.impl.sizes[dim], sections, dim); err != nil {
+		return nil, err
+	}
+	return t.TensorSplit(sections, dim)
+}
+
+// HSplitInt is the method form of HSplitInt.
+func (t *Tensor[T]) HSplitInt(sections int) ([]*Tensor[T], error) { return HSplitInt(t, sections) }
+
+// HSplitArray splits t along dim 1 at the given boundaries
+// (aten::hsplit indices form). Negative entries fold against the dim size
+// (torch semantics); boundaries are clamped to the dim size and may leave
+// empty sections (torch 2.12.1 probes: sum ≠ size is legal — trailing
+// empty part absorbs the remainder).
+func HSplitArray[T DType](t *Tensor[T], sections []int) ([]*Tensor[T], error) {
+	dim, err := splitRankCheck(t, "torch.hsplit", 2, 1)
+	if err != nil {
+		return nil, err
+	}
+	return splitAtBounds(t, dim, t.impl.sizes[dim], sections)
+}
+
+// HSplitArray is the method form of HSplitArray.
+func (t *Tensor[T]) HSplitArray(sections []int) ([]*Tensor[T], error) {
+	return HSplitArray(t, sections)
+}
+
+// DSplitInt splits t along dim 2 into `sections` equal parts
+// (aten::dsplit int form): rank ≥3 required, dim 2 divisible by sections.
+func DSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
+	dim, err := splitRankCheck(t, "torch.dsplit", 3, 2)
+	if err != nil {
+		return nil, err
+	}
+	if err := splitIntCheck(t.impl.sizes[dim], sections, dim); err != nil {
+		return nil, err
+	}
+	return t.TensorSplit(sections, dim)
+}
+
+// DSplitInt is the method form of DSplitInt.
+func (t *Tensor[T]) DSplitInt(sections int) ([]*Tensor[T], error) { return DSplitInt(t, sections) }
+
+// DSplitArray splits t along dim 2 at the given boundaries
+// (aten::dsplit indices form), same boundary semantics as HSplitArray.
+func DSplitArray[T DType](t *Tensor[T], sections []int) ([]*Tensor[T], error) {
+	dim, err := splitRankCheck(t, "torch.dsplit", 3, 2)
+	if err != nil {
+		return nil, err
+	}
+	return splitAtBounds(t, dim, t.impl.sizes[dim], sections)
+}
+
+// DSplitArray is the method form of DSplitArray.
+func (t *Tensor[T]) DSplitArray(sections []int) ([]*Tensor[T], error) {
+	return DSplitArray(t, sections)
+}
+
+// SqueezeCopy squeezes size-1 dims (all of them, or the one given dim) and
+// materializes the result (aten::squeeze with a copy semantic — the aten
+// name exists as a historical alias; torch's squeeze is a view, this shell
+// returns a fresh contiguous tensor). Gradient unsqueezes back.
+func SqueezeCopy[T DType](t *Tensor[T], dim ...int) (*Tensor[T], error) {
+	return t.Squeeze(dim...)
+}
+
+// SqueezeCopy is the method form of SqueezeCopy.
+func (t *Tensor[T]) SqueezeCopy(dim ...int) (*Tensor[T], error) { return t.Squeeze(dim...) }
+
+// MovedimIntlist is the list-overload of movedim (aten::movedim.intlist):
+// moves each source dim to the matching destination slot. torch requires
+// equal lengths and rejects repeated sources (pinned error texts).
+// Remaining sources fill the unfilled destination slots in input order.
+func MovedimIntlist[T DType](t *Tensor[T], source, destination []int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	if len(source) != len(destination) {
+		return nil, fmt.Errorf("%w: movedim: Invalid source or destination dims: source (%v dims) should contain the same number of dims as destination (%v dims)", ErrDimInvalid, source, destination)
+	}
+	srcs := make([]int, len(source))
+	seen := make([]bool, n)
+	for i, s := range source {
+		sd := normDim(s, n)
+		if sd < 0 {
+			return nil, fmt.Errorf("%w: movedim source %v of rank %d", ErrDimInvalid, source, n)
+		}
+		if seen[sd] {
+			return nil, fmt.Errorf("%w: movedim: repeated dim in `source` (%v)", ErrDimInvalid, source)
+		}
+		seen[sd] = true
+		srcs[i] = sd
+	}
+	dests := make([]int, len(destination))
+	for i, d := range destination {
+		dd := normDim(d, n)
+		if dd < 0 {
+			return nil, fmt.Errorf("%w: movedim destination %v of rank %d", ErrDimInvalid, destination, n)
+		}
+		dests[i] = dd
+	}
+	// scatter: out[dests[i]] = srcs[i]; then walk unfilled output slots in
+	// order, handing them the unplaced sources in input order (torch pin:
+	// movedim(t,[1,2],[2,0]) == permute(t,2,0,1)).
+	out := make([]int, n)
+	for i := range out {
+		out[i] = -1
+	}
+	for i, d := range dests {
+		out[d] = srcs[i]
+	}
+	next := 0
+	for i := range out {
+		if out[i] != -1 {
+			continue
+		}
+		for next < n && seen[next] && placedAt(out, next) {
+			next++
+		}
+		out[i] = next
+		next++
+	}
+	return t.Permute(out...)
+}
+
+// placedAt reports whether dim v already sits somewhere in perm.
+func placedAt(perm []int, v int) bool { return slices.Contains(perm, v) }
+
+// MovedimIntlist is the method form of MovedimIntlist.
+func (t *Tensor[T]) MovedimIntlist(source, destination []int) (*Tensor[T], error) {
+	return MovedimIntlist(t, source, destination)
+}
+
+// MeshgridIndexing builds coordinate grids with an explicit indexing mode
+// (aten::meshgrid's indexing keyword as a named variant of Meshgrid).
+func MeshgridIndexing[T DType](tensors []*Tensor[T], indexing string) ([]*Tensor[T], error) {
+	return Meshgrid(tensors, indexing)
 }

@@ -605,3 +605,238 @@ func TestShapeOps2DualForm(t *testing.T) {
 		t.Fatal("MaskedScatter dual form mismatch")
 	}
 }
+
+// TestHSplitDSplit: torch 2.12.1 pins for the int and indices (array)
+// forms of hsplit/dsplit, error paths, and gradient flow.
+func TestHSplitDSplit(t *testing.T) {
+	t.Run("torchPinned", func(t *testing.T) {
+		// hsplit(arange(12).view(2,6), 2) → two [2,3]
+		t6 := arangeT(t, 12, 2, 6)
+		parts, err := HSplitInt(t6, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(parts) != 2 {
+			t.Fatalf("hsplit parts %d", len(parts))
+		}
+		moreCheck(t, "h0", parts[0].Contiguous().Data(), []float64{0, 1, 2, 6, 7, 8}, 1e-12)
+		moreCheck(t, "h1", parts[1].Contiguous().Data(), []float64{3, 4, 5, 9, 10, 11}, 1e-12)
+		// hsplit([1,2,3]) → [1],[2],[3]-then-rest(3)
+		pa, err := HSplitArray(t6, []int{1, 2, 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pa) != 4 {
+			t.Fatalf("hsplit array parts %d", len(pa))
+		}
+		moreCheck(t, "ha0", pa[0].Contiguous().Data(), []float64{0, 6}, 1e-12)
+		moreCheck(t, "ha1", pa[1].Contiguous().Data(), []float64{1, 7}, 1e-12)
+		moreCheck(t, "ha2", pa[2].Contiguous().Data(), []float64{2, 8}, 1e-12)
+		moreCheck(t, "ha3", pa[3].Contiguous().Data(), []float64{3, 4, 5, 9, 10, 11}, 1e-12)
+		// dsplit(arange(24).view(2,3,4), 2)
+		t3 := arangeT(t, 24, 2, 3, 4)
+		dp, err := DSplitInt(t3, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "d0", dp[0].Contiguous().Data(), []float64{0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21}, 1e-12)
+		moreCheck(t, "d1", dp[1].Contiguous().Data(), []float64{2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23}, 1e-12)
+		// dsplit([1,3]) → sizes 1,2,1 along dim2 (torch probe)
+		da, err := DSplitArray(t3, []int{1, 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(da) != 3 {
+			t.Fatalf("dsplit array parts %d", len(da))
+		}
+		moreCheck(t, "da0", da[0].Contiguous().Data(), []float64{0, 4, 8, 12, 16, 20}, 1e-12)
+		moreCheck(t, "da1", da[1].Contiguous().Data(), []float64{1, 2, 5, 6, 9, 10, 13, 14, 17, 18, 21, 22}, 1e-12)
+		moreCheck(t, "da2", da[2].Contiguous().Data(), []float64{3, 7, 11, 15, 19, 23}, 1e-12)
+		// negative boundary folds against the dim size (torch: [1,-1])
+		na, err := HSplitArray(t6, []int{1, -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(na) != 3 || na[0].Shape()[1] != 1 || na[1].Shape()[1] != 4 || na[2].Shape()[1] != 1 {
+			t.Fatalf("hsplit negative bounds shapes %v", []int{na[0].Shape()[1], na[1].Shape()[1], na[2].Shape()[1]})
+		}
+	})
+
+	t.Run("errorPaths", func(t *testing.T) {
+		t6 := arangeT(t, 12, 2, 6)
+		if _, err := HSplitInt(t6, 4); err == nil {
+			t.Fatal("hsplit non-divisible sections must error")
+		}
+		t1 := arangeT(t, 4)
+		if _, err := HSplitInt(t1, 2); err == nil {
+			t.Fatal("hsplit on 1-D must error (torch allows it, gotorch pins rank≥2)")
+		}
+		t3 := arangeT(t, 24, 2, 3, 4)
+		if _, err := DSplitInt(t3, 3); err == nil {
+			t.Fatal("dsplit non-divisible sections must error")
+		}
+		if _, err := DSplitInt(t6, 2); err == nil {
+			t.Fatal("dsplit on 2-D must error")
+		}
+	})
+
+	t.Run("gradient", func(t *testing.T) {
+		// splits are Narrow views: backward assembles the gradient.
+		t6 := moreF64(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, 2, 6)
+		parts, err := HSplitInt(t6, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := parts[0].Mul(parts[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range parts[1:] {
+			pp, err := p.Mul(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum, err = sum.Add(pp)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		sl, err := sum.Sum()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sl.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "gh", t6.Grad().Data(), []float64{2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24}, 1e-12)
+	})
+
+	t.Run("dualForm", func(t *testing.T) {
+		t6 := arangeT(t, 12, 2, 6)
+		pf, _ := HSplitInt(t6, 2)
+		pm, _ := t6.HSplitInt(2)
+		if len(pf) != len(pm) || !slices.Equal(pf[0].Data(), pm[0].Data()) {
+			t.Fatal("HSplitInt dual form mismatch")
+		}
+		pf2, _ := HSplitArray(t6, []int{1, 3})
+		pm2, _ := t6.HSplitArray([]int{1, 3})
+		if len(pf2) != len(pm2) || !slices.Equal(pf2[0].Data(), pm2[0].Data()) {
+			t.Fatal("HSplitArray dual form mismatch")
+		}
+		t3 := arangeT(t, 24, 2, 3, 4)
+		df, _ := DSplitInt(t3, 2)
+		dm, _ := t3.DSplitInt(2)
+		if len(df) != len(dm) || !slices.Equal(df[1].Data(), dm[1].Data()) {
+			t.Fatal("DSplitInt dual form mismatch")
+		}
+		dfa, _ := DSplitArray(t3, []int{1, 3})
+		dma, _ := t3.DSplitArray([]int{1, 3})
+		if len(dfa) != len(dma) || !slices.Equal(dfa[2].Data(), dma[2].Data()) {
+			t.Fatal("DSplitArray dual form mismatch")
+		}
+	})
+}
+
+// TestSqueezeCopyMeshgridIndexingMovedimList: view/split variant shells —
+// SqueezeCopy materialization, MeshgridIndexing xy swap (torch pinned),
+// MovedimIntlist vs torch movedim list overload.
+func TestSqueezeCopyMeshgridIndexingMovedimList(t *testing.T) {
+	t.Run("squeezeCopy", func(t *testing.T) {
+		x := arangeT(t, 6, 1, 2, 1, 3)
+		y, err := SqueezeCopy(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eqShape(t, "squeezeCopy", y.Shape(), 2, 3)
+		moreCheck(t, "sc", y.Data(), []float64{0, 1, 2, 3, 4, 5}, 1e-12)
+		// materialized: gradient flows like Squeeze
+		xt := moreF64(t, []float64{1, 2, 3, 4}, 1, 2, 1, 2)
+		yc, err := xt.SqueezeCopy()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := yc.Mul(yc)
+		sl, _ := s.Sum()
+		if err := sl.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "gc", xt.Grad().Data(), []float64{2, 4, 6, 8}, 1e-12)
+	})
+
+	t.Run("meshgridIndexingXY", func(t *testing.T) {
+		// torch: meshgrid([1,2],[3,4,5], indexing='xy') → shapes [3,2],[3,2]
+		a, _ := New([]float64{1, 2}, 2)
+		b, _ := New([]float64{3, 4, 5}, 3)
+		g, err := MeshgridIndexing([]*Tensor[float64]{a, b}, "xy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eqShape(t, "xy0", g[0].Shape(), 3, 2)
+		eqShape(t, "xy1", g[1].Shape(), 3, 2)
+		moreCheck(t, "xy0d", g[0].Data(), []float64{1, 2, 1, 2, 1, 2}, 1e-12)
+		moreCheck(t, "xy1d", g[1].Data(), []float64{3, 3, 4, 4, 5, 5}, 1e-12)
+		// 'ij' keeps the default
+		gi, err := MeshgridIndexing([]*Tensor[float64]{a, b}, "ij")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eqShape(t, "ij0", gi[0].Shape(), 2, 3)
+		// error path
+		if _, err := MeshgridIndexing([]*Tensor[float64]{a, b}, "bogus"); err == nil {
+			t.Fatal("bad indexing must error")
+		}
+	})
+
+	t.Run("movedimIntlist", func(t *testing.T) {
+		// torch pins: movedim(t,[1,2],[2,0]) → shape [4,2,3] with perm
+		// (2,0,1); movedim(t,[1,0],[0,1]) → [3,2,4].
+		t3 := arangeT(t, 24, 2, 3, 4)
+		m1, err := MovedimIntlist(t3, []int{1, 2}, []int{2, 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eqShape(t, "m1", m1.Shape(), 4, 2, 3)
+		ref1, _ := t3.Permute(2, 0, 1)
+		if !slices.Equal(m1.Data(), ref1.Data()) {
+			t.Fatal("movedim [1,2]→[2,0] != permute(2,0,1)")
+		}
+		m2, err := MovedimIntlist(t3, []int{1, 0}, []int{0, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eqShape(t, "m2", m2.Shape(), 3, 2, 4)
+		ref2, _ := t3.Permute(1, 0, 2)
+		if !slices.Equal(m2.Data(), ref2.Data()) {
+			t.Fatal("movedim [1,0]→[0,1] != permute(1,0,2)")
+		}
+		// error paths (torch pinned texts)
+		if _, err := MovedimIntlist(t3, []int{1, 1}, []int{0, 1}); err == nil {
+			t.Fatal("repeated source must error")
+		}
+		if _, err := MovedimIntlist(t3, []int{1}, []int{0, 1}); err == nil {
+			t.Fatal("length mismatch must error")
+		}
+		// gradient: inverse move
+		xt := moreF64(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+		mv, err := xt.MovedimIntlist([]int{0}, []int{1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eqShape(t, "mv", mv.Shape(), 3, 2)
+		s, _ := mv.Mul(mv)
+		sl, _ := s.Sum()
+		if err := sl.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "gm", xt.Grad().Data(), []float64{2, 4, 6, 8, 10, 12}, 1e-12)
+	})
+
+	t.Run("dualForm", func(t *testing.T) {
+		x := arangeT(t, 6, 1, 2, 1, 3)
+		yf, _ := SqueezeCopy(x)
+		ym, _ := x.SqueezeCopy()
+		if !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatal("SqueezeCopy dual form mismatch")
+		}
+	})
+}
