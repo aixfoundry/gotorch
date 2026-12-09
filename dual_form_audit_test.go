@@ -39,3 +39,66 @@ func TestAuditDualFormCombineEinsum(t *testing.T) {
 		t.Fatal("Meshgrid dual form mismatch")
 	}
 }
+
+// TestAuditDualFormW62：W62 批次双形态抽样（方法 vs 包级函数逐位一致）。
+func TestAuditDualFormW62(t *testing.T) {
+	x, _ := New([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+
+	// VarMean / StdMean（双返回）。
+	vmM, vmMM, errM := x.VarMean([]int{1}, true, false)
+	vmF, vmMF, errF := VarMean(x, []int{1}, true, false)
+	if errM != nil || errF != nil ||
+		!slices.Equal(vmM.impl.data, vmF.impl.data) ||
+		!slices.Equal(vmMM.impl.data, vmMF.impl.data) {
+		t.Fatal("VarMean dual form mismatch")
+	}
+	smM, smMM, errM := x.StdMean(nil, false, true)
+	smF, smMF, errF := StdMean(x, nil, false, true)
+	if errM != nil || errF != nil ||
+		!slices.Equal(smM.impl.data, smF.impl.data) ||
+		!slices.Equal(smMM.impl.data, smMF.impl.data) {
+		t.Fatal("StdMean dual form mismatch")
+	}
+
+	// NanMedianDim（双返回 values/indices）。
+	nvM, niM, errM := x.NanMedianDim(1, false)
+	nvF, niF, errF := NanMedianDim(x, 1, false)
+	if errM != nil || errF != nil ||
+		!slices.Equal(nvM.impl.data, nvF.impl.data) ||
+		!slices.Equal(niM.impl.data, niF.impl.data) {
+		t.Fatal("NanMedianDim dual form mismatch")
+	}
+
+	// LogDet（方阵 fixture）。
+	sq, _ := New([]float64{4, 1, 2, 3}, 2, 2)
+	ldM, errM := sq.LogDet()
+	ldF, errF := LogDet(sq)
+	if errM != nil || errF != nil || !slices.Equal(ldM.impl.data, ldF.impl.data) {
+		t.Fatal("LogDet dual form mismatch")
+	}
+
+	// special 尾巴。
+	sp, _ := New([]float64{-0.8, 0.3, 1.7}, 3)
+	lsM, errM := sp.LogSigmoid()
+	lsF, errF := LogSigmoid(sp)
+	if errM != nil || errF != nil || !slices.Equal(lsM.impl.data, lsF.impl.data) {
+		t.Fatal("LogSigmoid dual form mismatch")
+	}
+	li, _ := New([]float64{0.25, 0.5}, 2)
+	liM, errM := LogitInplace(li)
+	li2, _ := New([]float64{0.25, 0.5}, 2)
+	liF, errF := LogitInplace(li2)
+	if errM != nil || errF != nil || !slices.Equal(liM.impl.data, liF.impl.data) {
+		t.Fatal("LogitInplace dual form mismatch")
+	}
+	lpM, errM := li.LogitS(0.1)
+	lpF, errF := LogitS(li, 0.1)
+	if errM != nil || errF != nil || !slices.Equal(lpM.impl.data, lpF.impl.data) {
+		t.Fatal("LogitS dual form mismatch")
+	}
+	mvM, errM := li.MvLgamma(2)
+	mvF, errF := MvLgamma(li, 2)
+	if errM != nil || errF != nil || !slices.Equal(mvM.impl.data, mvF.impl.data) {
+		t.Fatal("MvLgamma dual form mismatch")
+	}
+}
