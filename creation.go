@@ -200,3 +200,91 @@ func RandPerm(n int) (*Tensor[int64], error) {
 	}
 	return tensorFrom(data, []int{n})
 }
+
+// ---------------------------------------------------------------------------
+// W60 creation 补缺（empty 族 + FullLike）。Empty 不初始化（zero 值初始化
+// 复用 Zeros 的零值 make 语义——Go make 本即零值，torch empty 未定义值）。
+// ---------------------------------------------------------------------------
+
+// Empty returns an uninitialized tensor of the given sizes（Go make 的零值
+// 初始化是 torch empty 的合法实现：torch 只保证 shape/dtype，值未定义）.
+func Empty[T DType](sizes ...int) (*Tensor[T], error) {
+	return Zeros[T](sizes...)
+}
+
+// EmptyLike returns an uninitialized tensor with t's sizes（aten::empty_like）.
+func EmptyLike[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return Zeros[T](t.impl.sizes...)
+}
+
+// EmptyLike is the method form of EmptyLike.
+func (t *Tensor[T]) EmptyLike() (*Tensor[T], error) { return EmptyLike(t) }
+
+// FullLike returns a tensor with t's sizes filled with value（aten::full_like；
+// torch 探针 full_like(t, 7) 值钉）.
+func FullLike[T DType](t *Tensor[T], value T) (*Tensor[T], error) {
+	return Full(value, t.impl.sizes...)
+}
+
+// FullLike is the method form of FullLike.
+func (t *Tensor[T]) FullLike(value T) (*Tensor[T], error) { return FullLike(t, value) }
+
+// EmptyPermuted returns an uninitialized tensor with sizes and strides
+// permuted per permutation（aten::empty_permuted；探针钉 [2,3,5]/[1,2,0] →
+// strides (1,10,2)：out.stride[k] = 原布局把维度 perm[k] 排到 stride 位序
+// 后的重排 strides——等价于先按 perm 重排 sizes 再取 contiguous strides，
+// 再把 sizes 转回原序。非法 permutation（重复维）报错——torch 探针钉）.
+func EmptyPermuted[T DType](sizes []int, permutation []int) (*Tensor[T], error) {
+	n := len(sizes)
+	if len(permutation) != n {
+		return nil, fmt.Errorf("%w: empty_permuted %d permutation dims for %d sizes", ErrShapeMismatch, len(permutation), n)
+	}
+	seen := make([]bool, n)
+	for _, p := range permutation {
+		if p < 0 || p >= n || seen[p] {
+			return nil, fmt.Errorf("%w: empty_permuted: Duplicate dim not allowed in permutation %v", ErrShapeMismatch, permutation)
+		}
+		seen[p] = true
+	}
+	// permSizes[k] = sizes[perm[k]]；contiguous strides of that layout。
+	permSizes := make([]int, n)
+	for k, p := range permutation {
+		permSizes[k] = sizes[p]
+	}
+	cs := contigStrides(permSizes)
+	strides := make([]int, n)
+	for k := range n {
+		strides[permutation[k]] = cs[k]
+	}
+	impl := &tensorImpl[T]{data: make([]T, product(sizes))}
+	if err := impl.setSizesAndStrides(sizes, strides); err != nil {
+		return nil, err
+	}
+	return &Tensor[T]{impl: impl}, nil
+}
+
+// EmptyStrided returns an uninitialized tensor with explicit strides
+// （aten::empty_strided；offset 是内部部件参数，Python 层无——砍掉，报告项）.
+func EmptyStrided[T DType](sizes, strides []int) (*Tensor[T], error) {
+	if len(sizes) != len(strides) {
+		return nil, fmt.Errorf("%w: empty_strided %d strides for %d sizes", ErrShapeMismatch, len(strides), len(sizes))
+	}
+	for _, st := range strides {
+		if st < 0 {
+			return nil, fmt.Errorf("%w: empty_strided negative stride %d", ErrShapeMismatch, st)
+		}
+	}
+	// storage span：offset=0 的 as_strided 判据（per-dim max 不够，取 sum）。
+	need := 0
+	for i := range sizes {
+		if sizes[i] > 0 {
+			need += (sizes[i] - 1) * strides[i]
+		}
+	}
+	need++
+	impl := &tensorImpl[T]{data: make([]T, need)}
+	if err := impl.setSizesAndStrides(sizes, strides); err != nil {
+		return nil, err
+	}
+	return &Tensor[T]{impl: impl}, nil
+}

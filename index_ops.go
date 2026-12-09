@@ -449,3 +449,280 @@ func scatterValueApply[T DType](sizes []int, ind []int64, d int, dst *Tensor[T],
 	}
 	return targets
 }
+
+// ---------------------------------------------------------------------------
+// W60 index 家族变体（index_copy / index_fill 张量值 / index_put_ / index_reduce）
+// 探针钉（torch 2.12.1 CPU）：
+//   - index_copy: src 沿 d 的大小 == index 长度；out-of-bounds 报错；
+//     重复 index "last write wins"（[0,0]→[9,8] 得 8）；梯度：src 位置写 g、
+//     其余 passthrough（index_copy grad [0,1,1] 探针）
+//   - index_fill: 值为标量（张量版仅 0-D value 合法，per-index 报错）；
+//     重复 index 无所谓；梯度被填位清零（[1,0,1] 探针）
+//   - index_put_: 复用 W45 IndexPut 内核 + inplace 写回（dup+accumulate 累加）
+//   - index_reduce: reduce ∈ prod/mean/amax/amin（sum 拒绝——探针报错）；
+//     src 形状 == index 形状 == self 去掉 d 维后加 index 长（1-D 时 src 与
+//     index 等长）；语义同 W38 ScatterReduce 内核（include_self 种子/mean 计数），
+//     但 index_reduce 只支持 N-D index 匹配 self 秩，故薄壳复用 ScatterReduce
+//     的 scatterReduceForward/scatterReduceBackward。
+// ---------------------------------------------------------------------------
+
+// indexCopyForward writes src[i] at position index[i] along d of a clone of
+// x (last write wins on duplicates, per the torch probe). src's shape is x's
+// with dim d replaced by len(ind).
+func indexCopyForward[T DType](x *Tensor[T], d int, ind []int64, src *Tensor[T]) *Tensor[T] {
+	out := x.Clone()
+	cs := contigStrides(x.impl.sizes)
+	sc := src.contiguousInto()
+	scs := contigStrides(src.impl.sizes)
+	coords := make([]int, len(x.impl.sizes))
+	for range product(sc.impl.sizes) {
+		pos, sPos := 0, 0
+		for i := range coords {
+			sPos += coords[i] * scs[i]
+			if i == d {
+				pos += int(ind[coords[i]]) * cs[d]
+			} else {
+				pos += coords[i] * cs[i]
+			}
+		}
+		out.impl.data[out.impl.offset+pos] = sc.impl.data[sc.impl.offset+sPos]
+		increment(coords, sc.impl.sizes)
+	}
+	return out
+}
+
+// IndexCopy copies src into a new tensor at index positions along dim
+// (aten::index_copy; 不同iable：gx 被写位清零、gsrc 逐位取 g).
+func IndexCopy[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
+	return x.IndexCopy(dim, index, src)
+}
+
+// IndexCopy is the method form of IndexCopy.
+func (x *Tensor[T]) IndexCopy(dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
+	n := len(x.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: index_copy dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	if len(index.impl.sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_copy index rank %d", ErrShapeMismatch, len(index.impl.sizes))
+	}
+	ind := indexInts(index)
+	size := x.impl.sizes[d]
+	for _, iv := range ind {
+		if iv < 0 || int(iv) >= size {
+			return nil, fmt.Errorf("%w: index_copy: index %d is out of bounds for dimension %d with size %d", ErrDimInvalid, iv, d, size)
+		}
+	}
+	if len(src.impl.sizes) != n {
+		return nil, fmt.Errorf("%w: index_copy src rank %d, want %d", ErrShapeMismatch, len(src.impl.sizes), n)
+	}
+	for i := range n {
+		if i != d && src.impl.sizes[i] != x.impl.sizes[i] {
+			return nil, fmt.Errorf("%w: index_copy: expected src %v to match self %v apart from dimension %d", ErrShapeMismatch, src.impl.sizes, x.impl.sizes, d)
+		}
+	}
+	if src.impl.sizes[d] != len(ind) {
+		return nil, fmt.Errorf("%w: index_copy src dim %d size %d, want index length %d", ErrShapeMismatch, d, src.impl.sizes[d], len(ind))
+	}
+	return record("IndexCopy", []*Tensor[T]{x, src},
+		func() (*Tensor[T], error) { return indexCopyForward(x, d, ind, src), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// contig 坐标法：src 逻辑坐标 → x 写位（contig strides）；gx 被
+			// 写位清零、其余透传，gsrc 按其逻辑序收集（torch 探针钉）。
+			gc := g.contiguousInto()
+			var zero T
+			gx := g.Clone()
+			gxData := make([]T, x.impl.numel)
+			copy(gxData, gc.impl.data[gc.impl.offset:gc.impl.offset+x.impl.numel])
+			gsd := make([]T, src.impl.numel)
+			coords := make([]int, n)
+			xcs := contigStrides(x.impl.sizes)
+			for range product(src.impl.sizes) {
+				xPos, sPos, gPos := 0, 0, 0
+				for i := range coords {
+					gPos += coords[i] * gc.impl.strides[i]
+					sPos += coords[i] * src.impl.strides[i]
+					if i == d {
+						xPos += int(ind[coords[i]]) * xcs[d]
+					} else {
+						xPos += coords[i] * xcs[i]
+					}
+				}
+				gv := gc.impl.data[gc.impl.offset+gPos]
+				gxData[xPos] = zero
+				gsd[sPos] = gv
+				increment(coords, src.impl.sizes)
+			}
+			gx = &Tensor[T]{impl: contigImpl(gxData, x.impl.sizes)}
+			gsrc, err := tensorFrom(gsd, src.impl.sizes)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gx, gsrc}, nil
+		})
+}
+
+// IndexCopyInplace writes src into t at index positions along dim in place
+// (aten::index_copy_; torch 返回 self；图守卫照 inplace_ops.go).
+func IndexCopyInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
+	if err := inplaceGuard("index_copy_", t); err != nil {
+		return nil, err
+	}
+	out, err := t.IndexCopy(dim, index, src)
+	if err != nil {
+		return nil, err
+	}
+	inplaceCopy(t, out)
+	return t, nil
+}
+
+// IndexCopyInplace is the method form of IndexCopyInplace.
+func (t *Tensor[T]) IndexCopyInplace(dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
+	return IndexCopyInplace(t, dim, index, src)
+}
+
+// IndexFillDim fills positions along dim with a tensor value (aten::
+// index_fill_.Tensor; probe: 仅 0-D value 合法、per-index 张量报错——签名
+// 收 value T 与标量版 IndexFill 值域相同，区别在 index 张量已支持任意 1-D，
+// 这里补 in-place 变体 + 显式命名).
+func IndexFillDim[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return t.IndexFill(dim, index, value)
+}
+
+// IndexFillDim is the method form of IndexFillDim.
+func (t *Tensor[T]) IndexFillDim(dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return t.IndexFill(dim, index, value)
+}
+
+// IndexFillInplace fills positions along dim with value in place
+// (aten::index_fill_; 返回 self).
+func IndexFillInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	if err := inplaceGuard("index_fill_", t); err != nil {
+		return nil, err
+	}
+	out, err := t.IndexFill(dim, index, value)
+	if err != nil {
+		return nil, err
+	}
+	inplaceCopy(t, out)
+	return t, nil
+}
+
+// IndexFillInplace is the method form of IndexFillInplace.
+func (t *Tensor[T]) IndexFillInplace(dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return IndexFillInplace(t, dim, index, value)
+}
+
+// IndexPutInplace writes values at index positions in place (aten::
+// index_put_; probe: accumulate=true 重复位累加 [2,3]→5、返回 self). 复用
+// W45 IndexPut 前向内核，写回 t.
+func IndexPutInplace[T DType](t *Tensor[T], indices []*Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	if err := inplaceGuard("index_put_", t); err != nil {
+		return nil, err
+	}
+	out, err := t.IndexPut(indices, values, accumulate)
+	if err != nil {
+		return nil, err
+	}
+	inplaceCopy(t, out)
+	return t, nil
+}
+
+// IndexPutInplace is the method form of IndexPutInplace.
+func (t *Tensor[T]) IndexPutInplace(indices []*Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	return IndexPutInplace(t, indices, values, accumulate)
+}
+
+// IndexReduce combines src into x at index positions along dim with
+// prod/mean/amax/amin (aten::index_reduce; sum 拒绝——torch 探针报
+// "Expected reduce to be one of prod, mean, amax or amin"). include_self
+// 种子/mean 计数语义与 W38 ScatterReduce 相同，薄壳复用其内核（探针钉：
+// dup mean inc=true (10+1+2+3)/4、amax inc=false 纯 src 值）。
+func IndexReduce[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
+	return x.IndexReduce(dim, index, src, reduce, includeSelf)
+}
+
+// IndexReduce is the method form of IndexReduce.
+func (x *Tensor[T]) IndexReduce(dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
+	n := len(x.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: index_reduce dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	// index_reduce 用 amax/amin，ScatterReduce 内核用 max/min（torch 两名同义）。
+	scatterReduce := reduce
+	switch reduce {
+	case "amax":
+		scatterReduce = "max"
+	case "amin":
+		scatterReduce = "min"
+	case "prod", "mean":
+	default:
+		return nil, fmt.Errorf("%w: index_reduce(): Expected reduce to be one of prod, mean, amax or amin but got %s", ErrDimInvalid, reduce)
+	}
+	if len(index.impl.sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_reduce index rank %d", ErrShapeMismatch, len(index.impl.sizes))
+	}
+	ind := indexInts(index)
+	size := x.impl.sizes[d]
+	for _, iv := range ind {
+		if iv < 0 || int(iv) >= size {
+			return nil, fmt.Errorf("%w: index_reduce: index %d is out of bounds for dimension %d with size %d", ErrDimInvalid, iv, d, size)
+		}
+	}
+	// src 形状：与 index 等长的 d 维 + 其余维同 x（torch 校验报错钉）。
+	if len(src.impl.sizes) != n {
+		return nil, fmt.Errorf("%w: index_reduce src rank %d, want %d", ErrShapeMismatch, len(src.impl.sizes), n)
+	}
+	for i := range n {
+		if i != d && src.impl.sizes[i] != x.impl.sizes[i] {
+			return nil, fmt.Errorf("%w: index_reduce: source tensor shape must match self tensor shape, excluding the specified dimension. Got self.shape = %v source.shape = %v", ErrShapeMismatch, x.impl.sizes, src.impl.sizes)
+		}
+	}
+	if src.impl.sizes[d] != len(ind) {
+		return nil, fmt.Errorf("%w: index_reduce_: Number of indices (%d) should be equal to source.size(dim): (%d), for dim: %d", ErrShapeMismatch, len(ind), src.impl.sizes[d], d)
+	}
+	// index_reduce 是 ScatterReduce 的 1-D index 特例：index 沿非 d 维广播
+	// 到 x 形后即可复用 ScatterReduce 的校验与内核（prod/mean/amax/amin 的
+	// include_self/mean 计数语义两核一致——探针钉）。
+	idxND := &Tensor[int64]{impl: &tensorImpl[int64]{}}
+	// setSizesAndStrides 不会失败：index 来自合法张量。
+	_ = idxND.impl.setSizesAndStrides(index.impl.sizes, nil)
+	idxND.impl.data = ind
+	// ScatterReduce 要求 index 形状 == src 形状 == x 秩；index_reduce 的
+	// 1-D index 形不满足时构造广播视图：index 沿非 d 维广播到 x 形。
+	broadcastIdx := make([]int, n)
+	broadcastIdx[d] = len(ind)
+	for i := range n {
+		if i != d {
+			broadcastIdx[i] = x.impl.sizes[i]
+		}
+	}
+	idxB := broadcastImpls(broadcastIdx, idxND)
+	idxView := &Tensor[int64]{impl: idxB}
+	srcB := src
+	if !shapeEq(src.impl.sizes, broadcastIdx) {
+		srcB = &Tensor[T]{impl: broadcastImpls(broadcastIdx, src)}
+	}
+	return ScatterReduce(x, dim, idxView, srcB, scatterReduce, includeSelf)
+}
+
+// IndexReduceInplace combines src into t at index positions along dim in
+// place (aten::index_reduce_; 返回 self).
+func IndexReduceInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
+	if err := inplaceGuard("index_reduce_", t); err != nil {
+		return nil, err
+	}
+	out, err := t.IndexReduce(dim, index, src, reduce, includeSelf)
+	if err != nil {
+		return nil, err
+	}
+	inplaceCopy(t, out)
+	return t, nil
+}
+
+// IndexReduceInplace is the method form of IndexReduceInplace.
+func (t *Tensor[T]) IndexReduceInplace(dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
+	return IndexReduceInplace(t, dim, index, src, reduce, includeSelf)
+}
