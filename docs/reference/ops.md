@@ -187,19 +187,19 @@
 - [ ] `aten::cross.out`
 - [ ] `aten::crow_indices`
 - [ ] `aten::crow_indices_copy`
-- [ ] `aten::cudnn_affine_grid_generator`
-- [ ] `aten::cudnn_affine_grid_generator_backward`
-- [ ] `aten::cudnn_batch_norm`
-- [ ] `aten::cudnn_batch_norm.out`
-- [ ] `aten::cudnn_batch_norm_backward`
-- [ ] `aten::cudnn_convolution`
-- [ ] `aten::cudnn_convolution.out`
-- [ ] `aten::cudnn_convolution_add_relu`
-- [ ] `aten::cudnn_convolution_relu`
-- [ ] `aten::cudnn_convolution_transpose`
-- [ ] `aten::cudnn_grid_sampler`
-- [ ] `aten::cudnn_grid_sampler_backward`
-- [ ] `aten::cudnn_is_acceptable`
+- [ ] `aten::cudnn_affine_grid_generator` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_affine_grid_generator_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_batch_norm` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_batch_norm.out` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_batch_norm_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_convolution` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_convolution.out` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_convolution_add_relu` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_convolution_relu` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_convolution_transpose` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_grid_sampler` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_grid_sampler_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::cudnn_is_acceptable` — N/A(平台/量化/稀疏)
 - [x] `aten::cumulative_trapezoid.dx`
 - [x] `aten::cumulative_trapezoid.x`
 - [ ] `aten::data`
@@ -207,8 +207,8 @@
 - [ ] `aten::deg2rad.out`
 - [ ] `aten::deg2rad_`
 - [ ] `aten::dense_dim`
-- [ ] `aten::dequantize.self`
-- [ ] `aten::dequantize.tensors`
+- [ ] `aten::dequantize.self` — N/A(平台/量化/稀疏)
+- [ ] `aten::dequantize.tensors` — N/A(平台/量化/稀疏)
 - [x] `aten::det`
 - [ ] `aten::diff`
 - [ ] `aten::diff.out`
@@ -265,21 +265,21 @@
 - [x] `aten::expm1`
 - [ ] `aten::expm1.out`
 - [ ] `aten::expm1_`
-- [ ] `aten::fake_quantize_per_channel_affine`
-- [ ] `aten::fake_quantize_per_channel_affine_cachemask`
-- [ ] `aten::fake_quantize_per_channel_affine_cachemask_backward`
-- [ ] `aten::fake_quantize_per_tensor_affine`
-- [ ] `aten::fake_quantize_per_tensor_affine.tensor_qparams`
-- [ ] `aten::fake_quantize_per_tensor_affine_cachemask`
-- [ ] `aten::fake_quantize_per_tensor_affine_cachemask_backward`
-- [ ] `aten::fbgemm_linear_fp16_weight`
-- [ ] `aten::fbgemm_linear_fp16_weight.out`
-- [ ] `aten::fbgemm_linear_fp16_weight_fp32_activation`
-- [ ] `aten::fbgemm_linear_fp16_weight_fp32_activation.out`
-- [ ] `aten::fbgemm_linear_int8_weight`
-- [ ] `aten::fbgemm_linear_int8_weight_fp32_activation`
-- [ ] `aten::fbgemm_linear_quantize_weight`
-- [ ] `aten::fbgemm_pack_gemm_matrix_fp16`
+- [ ] `aten::fake_quantize_per_channel_affine` — N/A(平台/量化/稀疏)
+- [ ] `aten::fake_quantize_per_channel_affine_cachemask` — N/A(平台/量化/稀疏)
+- [ ] `aten::fake_quantize_per_channel_affine_cachemask_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::fake_quantize_per_tensor_affine` — N/A(平台/量化/稀疏)
+- [ ] `aten::fake_quantize_per_tensor_affine.tensor_qparams` — N/A(平台/量化/稀疏)
+- [ ] `aten::fake_quantize_per_tensor_affine_cachemask` — N/A(平台/量化/稀疏)
+- [ ] `aten::fake_quantize_per_tensor_affine_cachemask_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_fp16_weight` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_fp16_weight.out` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_fp16_weight_fp32_activation` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_fp16_weight_fp32_activation.out` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_int8_weight` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_int8_weight_fp32_activation` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_linear_quantize_weight` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_pack_gemm_matrix_fp16` — N/A(平台/量化/稀疏)
 - [ ] `aten::feature_dropout`
 - [ ] `aten::feature_dropout_`
 - [ ] `aten::fill.Scalar`
@@ -472,15 +472,15 @@
 - [ ] `aten::matmul_backward`
 - [x] `aten::meshgrid`
 - [ ] `aten::meshgrid.indexing`
-- [ ] `aten::miopen_batch_norm`
-- [ ] `aten::miopen_batch_norm_backward`
-- [ ] `aten::miopen_convolution`
-- [ ] `aten::miopen_convolution_add_relu`
-- [ ] `aten::miopen_convolution_relu`
-- [ ] `aten::miopen_convolution_transpose`
-- [ ] `aten::miopen_depthwise_convolution`
-- [ ] `aten::miopen_rnn`
-- [ ] `aten::miopen_rnn_backward`
+- [ ] `aten::miopen_batch_norm` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_batch_norm_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_convolution` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_convolution_add_relu` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_convolution_relu` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_convolution_transpose` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_depthwise_convolution` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_rnn` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_rnn_backward` — N/A(平台/量化/稀疏)
 - [ ] `aten::mkldnn_adaptive_avg_pool2d`
 - [ ] `aten::mkldnn_adaptive_avg_pool2d.out`
 - [ ] `aten::mkldnn_adaptive_avg_pool2d_backward`
@@ -585,11 +585,11 @@
 - [ ] `aten::quantile.out`
 - [ ] `aten::quantile.scalar`
 - [ ] `aten::quantile.scalar_out`
-- [ ] `aten::quantize_per_channel`
-- [ ] `aten::quantize_per_tensor`
-- [ ] `aten::quantize_per_tensor.tensor_qparams`
-- [ ] `aten::quantize_per_tensor.tensors`
-- [ ] `aten::quantize_per_tensor_dynamic`
+- [ ] `aten::quantize_per_channel` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantize_per_tensor` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantize_per_tensor.tensor_qparams` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantize_per_tensor.tensors` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantize_per_tensor_dynamic` — N/A(平台/量化/稀疏)
 - [x] `aten::rad2deg`
 - [ ] `aten::rad2deg.out`
 - [ ] `aten::rad2deg_`
@@ -794,15 +794,15 @@
 - [ ] `aten::adaptive_max_pool3d_backward`
 - [ ] `aten::adaptive_max_pool3d_backward.grad_input`
 - [x] `aten::batch_norm`
-- [ ] `aten::batch_norm_backward`
-- [ ] `aten::batch_norm_backward_elemt`
-- [ ] `aten::batch_norm_backward_reduce`
-- [ ] `aten::batch_norm_elemt`
-- [ ] `aten::batch_norm_elemt.out`
-- [ ] `aten::batch_norm_gather_stats`
-- [ ] `aten::batch_norm_gather_stats_with_counts`
-- [ ] `aten::batch_norm_stats`
-- [ ] `aten::batch_norm_update_stats`
+- [ ] `aten::batch_norm_backward` — N/A(内部件)
+- [ ] `aten::batch_norm_backward_elemt` — N/A(内部件)
+- [ ] `aten::batch_norm_backward_reduce` — N/A(内部件)
+- [ ] `aten::batch_norm_elemt` — N/A(内部件)
+- [ ] `aten::batch_norm_elemt.out` — N/A(内部件)
+- [ ] `aten::batch_norm_gather_stats` — N/A(内部件)
+- [ ] `aten::batch_norm_gather_stats_with_counts` — N/A(内部件)
+- [ ] `aten::batch_norm_stats` — N/A(内部件)
+- [ ] `aten::batch_norm_update_stats` — N/A(内部件)
 - [x] `aten::bilinear`
 - [x] `aten::conv1d`
 - [ ] `aten::conv1d.padding`
@@ -1734,8 +1734,8 @@
 - [x] `aten::kl_div`
 - [x] `aten::l1_loss`
 - [x] `aten::margin_ranking_loss`
-- [ ] `aten::miopen_ctc_loss`
-- [ ] `aten::miopen_ctc_loss.Tensor`
+- [ ] `aten::miopen_ctc_loss` — N/A(平台/量化/稀疏)
+- [ ] `aten::miopen_ctc_loss.Tensor` — N/A(平台/量化/稀疏)
 - [x] `aten::mse_loss`
 - [ ] `aten::mse_loss.out`
 - [ ] `aten::mse_loss_backward`
@@ -1776,17 +1776,17 @@
 
 ## 量化（不做，仅清单）（11）
 
-- [ ] `aten::empty_quantized`
-- [ ] `aten::fbgemm_pack_quantized_matrix`
-- [ ] `aten::fbgemm_pack_quantized_matrix.KN`
-- [ ] `aten::quantized_batch_norm`
-- [ ] `aten::quantized_gru_cell`
-- [ ] `aten::quantized_lstm_cell`
-- [ ] `aten::quantized_max_pool1d`
-- [ ] `aten::quantized_max_pool2d`
-- [ ] `aten::quantized_max_pool3d`
-- [ ] `aten::quantized_rnn_relu_cell`
-- [ ] `aten::quantized_rnn_tanh_cell`
+- [ ] `aten::empty_quantized` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_pack_quantized_matrix` — N/A(平台/量化/稀疏)
+- [ ] `aten::fbgemm_pack_quantized_matrix.KN` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_batch_norm` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_gru_cell` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_lstm_cell` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_max_pool1d` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_max_pool2d` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_max_pool3d` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_rnn_relu_cell` — N/A(平台/量化/稀疏)
+- [ ] `aten::quantized_rnn_tanh_cell` — N/A(平台/量化/稀疏)
 
 ## 谱变换 FFT（45）
 
@@ -2057,7 +2057,7 @@
 - [ ] `aten::_adaptive_avg_pool2d_backward`
 - [ ] `aten::_adaptive_avg_pool3d`
 - [ ] `aten::_adaptive_avg_pool3d_backward`
-- [ ] `aten::_add_batch_dim`
+- [ ] `aten::_add_batch_dim` — N/A(内部件)
 - [ ] `aten::_add_relu.Scalar`
 - [ ] `aten::_add_relu.Tensor`
 - [ ] `aten::_add_relu.out`
@@ -2069,18 +2069,18 @@
 - [ ] `aten::_aminmax.dim`
 - [ ] `aten::_amp_foreach_non_finite_check_and_unscale_`
 - [ ] `aten::_amp_update_scale_`
-- [ ] `aten::_assert_async`
-- [ ] `aten::_assert_async.msg`
-- [ ] `aten::_assert_scalar`
-- [ ] `aten::_assert_tensor_metadata`
-- [ ] `aten::_autocast_to_full_precision`
-- [ ] `aten::_autocast_to_reduced_precision`
+- [ ] `aten::_assert_async` — N/A(内部件)
+- [ ] `aten::_assert_async.msg` — N/A(内部件)
+- [ ] `aten::_assert_scalar` — N/A(内部件)
+- [ ] `aten::_assert_tensor_metadata` — N/A(内部件)
+- [ ] `aten::_autocast_to_full_precision` — N/A(内部件)
+- [ ] `aten::_autocast_to_reduced_precision` — N/A(内部件)
 - [ ] `aten::_backward`
-- [ ] `aten::_batch_norm_impl_index`
-- [ ] `aten::_batch_norm_impl_index_backward`
-- [ ] `aten::_batch_norm_no_update`
-- [ ] `aten::_batch_norm_with_update`
-- [ ] `aten::_batch_norm_with_update.out`
+- [ ] `aten::_batch_norm_impl_index` — N/A(内部件)
+- [ ] `aten::_batch_norm_impl_index_backward` — N/A(内部件)
+- [ ] `aten::_batch_norm_no_update` — N/A(内部件)
+- [ ] `aten::_batch_norm_with_update` — N/A(内部件)
+- [ ] `aten::_batch_norm_with_update.out` — N/A(内部件)
 - [x] `aten::_cast_Byte`
 - [x] `aten::_cast_Char`
 - [x] `aten::_cast_Double`
@@ -2092,28 +2092,28 @@
 - [ ] `aten::_cdist_backward`
 - [ ] `aten::_cdist_forward`
 - [ ] `aten::_cholesky_solve_helper`
-- [ ] `aten::_choose_qparams_per_tensor`
+- [ ] `aten::_choose_qparams_per_tensor` — N/A(内部件)
 - [ ] `aten::_chunk_cat`
 - [ ] `aten::_chunk_cat.out`
-- [ ] `aten::_coalesce`
-- [ ] `aten::_coalesced_`
+- [ ] `aten::_coalesce` — N/A(内部件)
+- [ ] `aten::_coalesced_` — N/A(内部件)
 - [x] `aten::_compute_linear_combination`
 - [ ] `aten::_compute_linear_combination.out`
 - [ ] `aten::_conj`
 - [ ] `aten::_conj_copy`
 - [ ] `aten::_conj_physical`
-- [ ] `aten::_conv_depthwise2d`
-- [ ] `aten::_conv_depthwise2d.out`
+- [ ] `aten::_conv_depthwise2d` — N/A(内部件)
+- [ ] `aten::_conv_depthwise2d.out` — N/A(内部件)
 - [ ] `aten::_convert_indices_from_coo_to_csr`
 - [ ] `aten::_convert_indices_from_coo_to_csr.out`
 - [ ] `aten::_convert_indices_from_csr_to_coo`
 - [ ] `aten::_convert_indices_from_csr_to_coo.out`
-- [ ] `aten::_convert_weight_to_int4pack`
-- [ ] `aten::_convert_weight_to_int4pack_for_cpu`
-- [ ] `aten::_convolution`
-- [ ] `aten::_convolution.deprecated`
-- [ ] `aten::_convolution_double_backward`
-- [ ] `aten::_convolution_mode`
+- [ ] `aten::_convert_weight_to_int4pack` — N/A(平台/量化/稀疏)
+- [ ] `aten::_convert_weight_to_int4pack_for_cpu` — N/A(平台/量化/稀疏)
+- [ ] `aten::_convolution` — N/A(内部件)
+- [ ] `aten::_convolution.deprecated` — N/A(内部件)
+- [ ] `aten::_convolution_double_backward` — N/A(内部件)
+- [ ] `aten::_convolution_mode` — N/A(内部件)
 - [ ] `aten::_copy_from`
 - [ ] `aten::_copy_from_and_resize`
 - [ ] `aten::_cslt_compress`
@@ -2136,7 +2136,7 @@
 - [ ] `aten::_cufft_get_plan_cache_max_size`
 - [ ] `aten::_cufft_get_plan_cache_size`
 - [ ] `aten::_cufft_set_plan_cache_max_size`
-- [ ] `aten::_cummax_helper`
+- [ ] `aten::_cummax_helper` — N/A(内部件)
 - [ ] `aten::_cummin_helper`
 - [ ] `aten::_debug_has_internal_overlap`
 - [ ] `aten::_dimI`
@@ -2154,24 +2154,24 @@
 - [ ] `aten::_embedding_bag_forward_only`
 - [ ] `aten::_embedding_bag_per_sample_weights_backward`
 - [ ] `aten::_embedding_bag_sparse_backward`
-- [ ] `aten::_empty_affine_quantized`
-- [ ] `aten::_empty_per_channel_affine_quantized`
+- [ ] `aten::_empty_affine_quantized` — N/A(平台/量化/稀疏)
+- [ ] `aten::_empty_per_channel_affine_quantized` — N/A(平台/量化/稀疏)
 - [ ] `aten::_euclidean_dist`
-- [ ] `aten::_fake_quantize_learnable_per_channel_affine`
-- [ ] `aten::_fake_quantize_learnable_per_channel_affine_backward`
-- [ ] `aten::_fake_quantize_learnable_per_tensor_affine`
-- [ ] `aten::_fake_quantize_learnable_per_tensor_affine_backward`
-- [ ] `aten::_fake_quantize_per_tensor_affine_cachemask_tensor_qparams`
-- [ ] `aten::_fft_c2c`
-- [ ] `aten::_fft_c2c.out`
-- [ ] `aten::_fft_c2r`
-- [ ] `aten::_fft_c2r.out`
-- [ ] `aten::_fft_r2c`
-- [ ] `aten::_fft_r2c.out`
+- [ ] `aten::_fake_quantize_learnable_per_channel_affine` — N/A(平台/量化/稀疏)
+- [ ] `aten::_fake_quantize_learnable_per_channel_affine_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::_fake_quantize_learnable_per_tensor_affine` — N/A(平台/量化/稀疏)
+- [ ] `aten::_fake_quantize_learnable_per_tensor_affine_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::_fake_quantize_per_tensor_affine_cachemask_tensor_qparams` — N/A(平台/量化/稀疏)
+- [ ] `aten::_fft_c2c` — N/A(内部件)
+- [ ] `aten::_fft_c2c.out` — N/A(内部件)
+- [ ] `aten::_fft_c2r` — N/A(内部件)
+- [ ] `aten::_fft_c2r.out` — N/A(内部件)
+- [ ] `aten::_fft_r2c` — N/A(内部件)
+- [ ] `aten::_fft_r2c.out` — N/A(内部件)
 - [ ] `aten::_fill_mem_eff_dropout_mask_`
 - [ ] `aten::_flash_attention_backward`
 - [ ] `aten::_flash_attention_forward`
-- [ ] `aten::_flash_attention_forward.quantized`
+- [ ] `aten::_flash_attention_forward.quantized` — N/A(平台/量化/稀疏)
 - [ ] `aten::_flash_attention_forward_no_dropout_inplace`
 - [ ] `aten::_foobar`
 - [x] `aten::_foreach_abs`
@@ -2325,19 +2325,19 @@
 - [ ] `aten::_functional_assert_scalar`
 - [ ] `aten::_functional_sym_constrain_range`
 - [ ] `aten::_functional_sym_constrain_range_for_size`
-- [ ] `aten::_fused_adagrad_`
-- [ ] `aten::_fused_adagrad_.tensor_lr`
-- [ ] `aten::_fused_adam_`
-- [ ] `aten::_fused_adam_.tensor_lr`
-- [ ] `aten::_fused_adamw_`
-- [ ] `aten::_fused_adamw_.tensor_lr`
-- [ ] `aten::_fused_dropout`
-- [ ] `aten::_fused_moving_avg_obs_fq_helper`
-- [ ] `aten::_fused_rms_norm`
-- [ ] `aten::_fused_rms_norm_backward`
-- [ ] `aten::_fused_sdp_choice`
-- [ ] `aten::_fused_sgd_`
-- [ ] `aten::_fused_sgd_.tensor_lr`
+- [ ] `aten::_fused_adagrad_` — N/A(内部件)
+- [ ] `aten::_fused_adagrad_.tensor_lr` — N/A(内部件)
+- [ ] `aten::_fused_adam_` — N/A(内部件)
+- [ ] `aten::_fused_adam_.tensor_lr` — N/A(内部件)
+- [ ] `aten::_fused_adamw_` — N/A(内部件)
+- [ ] `aten::_fused_adamw_.tensor_lr` — N/A(内部件)
+- [ ] `aten::_fused_dropout` — N/A(内部件)
+- [ ] `aten::_fused_moving_avg_obs_fq_helper` — N/A(内部件)
+- [ ] `aten::_fused_rms_norm` — N/A(内部件)
+- [ ] `aten::_fused_rms_norm_backward` — N/A(内部件)
+- [ ] `aten::_fused_sdp_choice` — N/A(内部件)
+- [ ] `aten::_fused_sgd_` — N/A(内部件)
+- [ ] `aten::_fused_sgd_.tensor_lr` — N/A(内部件)
 - [ ] `aten::_fw_primal`
 - [ ] `aten::_fw_primal_copy`
 - [ ] `aten::_gather_sparse_backward`
@@ -2384,8 +2384,8 @@
 - [ ] `aten::_make_dep_token`
 - [ ] `aten::_make_dual`
 - [ ] `aten::_make_dual_copy`
-- [ ] `aten::_make_per_channel_quantized_tensor`
-- [ ] `aten::_make_per_tensor_quantized_tensor`
+- [ ] `aten::_make_per_channel_quantized_tensor` — N/A(平台/量化/稀疏)
+- [ ] `aten::_make_per_tensor_quantized_tensor` — N/A(平台/量化/稀疏)
 - [ ] `aten::_masked_scale`
 - [ ] `aten::_masked_softmax`
 - [ ] `aten::_masked_softmax_backward`
@@ -2403,40 +2403,40 @@
 - [ ] `aten::_native_multi_head_attention`
 - [ ] `aten::_neg_view`
 - [ ] `aten::_neg_view_copy`
-- [ ] `aten::_nested_compute_contiguous_strides_offsets`
-- [ ] `aten::_nested_from_padded`
-- [ ] `aten::_nested_from_padded_and_nested_example`
-- [ ] `aten::_nested_from_padded_tensor`
-- [ ] `aten::_nested_get_jagged_dummy`
-- [ ] `aten::_nested_get_lengths`
-- [ ] `aten::_nested_get_max_seqlen`
-- [ ] `aten::_nested_get_min_seqlen`
-- [ ] `aten::_nested_get_offsets`
-- [ ] `aten::_nested_get_ragged_idx`
-- [ ] `aten::_nested_get_values`
-- [ ] `aten::_nested_get_values_copy`
-- [ ] `aten::_nested_select_backward`
-- [ ] `aten::_nested_sum_backward`
-- [ ] `aten::_nested_tensor_from_mask`
-- [ ] `aten::_nested_tensor_from_mask_left_aligned`
-- [ ] `aten::_nested_tensor_from_tensor_list`
-- [ ] `aten::_nested_tensor_size`
-- [ ] `aten::_nested_tensor_softmax_with_shape`
-- [ ] `aten::_nested_tensor_storage_offsets`
-- [ ] `aten::_nested_tensor_strides`
-- [ ] `aten::_nested_view_from_buffer`
-- [ ] `aten::_nested_view_from_buffer_copy`
-- [ ] `aten::_nested_view_from_jagged`
-- [ ] `aten::_nested_view_from_jagged_copy`
+- [ ] `aten::_nested_compute_contiguous_strides_offsets` — N/A(内部件)
+- [ ] `aten::_nested_from_padded` — N/A(内部件)
+- [ ] `aten::_nested_from_padded_and_nested_example` — N/A(内部件)
+- [ ] `aten::_nested_from_padded_tensor` — N/A(内部件)
+- [ ] `aten::_nested_get_jagged_dummy` — N/A(内部件)
+- [ ] `aten::_nested_get_lengths` — N/A(内部件)
+- [ ] `aten::_nested_get_max_seqlen` — N/A(内部件)
+- [ ] `aten::_nested_get_min_seqlen` — N/A(内部件)
+- [ ] `aten::_nested_get_offsets` — N/A(内部件)
+- [ ] `aten::_nested_get_ragged_idx` — N/A(内部件)
+- [ ] `aten::_nested_get_values` — N/A(内部件)
+- [ ] `aten::_nested_get_values_copy` — N/A(内部件)
+- [ ] `aten::_nested_select_backward` — N/A(内部件)
+- [ ] `aten::_nested_sum_backward` — N/A(内部件)
+- [ ] `aten::_nested_tensor_from_mask` — N/A(内部件)
+- [ ] `aten::_nested_tensor_from_mask_left_aligned` — N/A(内部件)
+- [ ] `aten::_nested_tensor_from_tensor_list` — N/A(内部件)
+- [ ] `aten::_nested_tensor_size` — N/A(内部件)
+- [ ] `aten::_nested_tensor_softmax_with_shape` — N/A(内部件)
+- [ ] `aten::_nested_tensor_storage_offsets` — N/A(内部件)
+- [ ] `aten::_nested_tensor_strides` — N/A(内部件)
+- [ ] `aten::_nested_view_from_buffer` — N/A(内部件)
+- [ ] `aten::_nested_view_from_buffer_copy` — N/A(内部件)
+- [ ] `aten::_nested_view_from_jagged` — N/A(内部件)
+- [ ] `aten::_nested_view_from_jagged_copy` — N/A(内部件)
 - [ ] `aten::_new_zeros_with_same_feature_meta`
-- [ ] `aten::_nnpack_available`
-- [ ] `aten::_nnpack_spatial_convolution`
+- [ ] `aten::_nnpack_available` — N/A(平台/量化/稀疏)
+- [ ] `aten::_nnpack_spatial_convolution` — N/A(平台/量化/稀疏)
 - [ ] `aten::_nnz`
-- [ ] `aten::_pack_padded_sequence`
-- [ ] `aten::_pack_padded_sequence_backward`
+- [ ] `aten::_pack_padded_sequence` — N/A(内部件)
+- [ ] `aten::_pack_padded_sequence_backward` — N/A(内部件)
 - [ ] `aten::_pad_circular`
 - [ ] `aten::_pad_enum`
-- [ ] `aten::_pad_packed_sequence`
+- [ ] `aten::_pad_packed_sequence` — N/A(内部件)
 - [ ] `aten::_padded_dense_to_jagged_forward`
 - [ ] `aten::_pdist_backward`
 - [ ] `aten::_pdist_forward`
@@ -2453,9 +2453,9 @@
 - [ ] `aten::_prelu_kernel_backward`
 - [ ] `aten::_print`
 - [ ] `aten::_propagate_xla_data`
-- [ ] `aten::_quantize_tensor`
-- [ ] `aten::_quantize_tensor_dual`
-- [ ] `aten::_remove_batch_dim`
+- [ ] `aten::_quantize_tensor` — N/A(平台/量化/稀疏)
+- [ ] `aten::_quantize_tensor_dual` — N/A(平台/量化/稀疏)
+- [ ] `aten::_remove_batch_dim` — N/A(内部件)
 - [ ] `aten::_reshape_alias`
 - [ ] `aten::_reshape_alias_copy`
 - [ ] `aten::_reshape_copy`
@@ -2475,7 +2475,7 @@
 - [ ] `aten::_scaled_dot_product_efficient_attention`
 - [ ] `aten::_scaled_dot_product_efficient_attention_backward`
 - [ ] `aten::_scaled_dot_product_flash_attention`
-- [ ] `aten::_scaled_dot_product_flash_attention.quantized`
+- [ ] `aten::_scaled_dot_product_flash_attention.quantized` — N/A(平台/量化/稀疏)
 - [ ] `aten::_scaled_dot_product_flash_attention_backward`
 - [ ] `aten::_scaled_dot_product_flash_attention_for_cpu`
 - [ ] `aten::_scaled_dot_product_flash_attention_for_cpu_backward`
@@ -2502,45 +2502,45 @@
 - [ ] `aten::_softmax.out`
 - [ ] `aten::_softmax_backward_data`
 - [ ] `aten::_softmax_backward_data.out`
-- [ ] `aten::_sparse_addmm`
-- [ ] `aten::_sparse_broadcast_to`
-- [ ] `aten::_sparse_broadcast_to_copy`
-- [ ] `aten::_sparse_bsc_tensor_unsafe`
-- [ ] `aten::_sparse_bsr_tensor_unsafe`
-- [ ] `aten::_sparse_compressed_tensor_unsafe`
-- [ ] `aten::_sparse_compressed_tensor_with_dims`
-- [ ] `aten::_sparse_coo_tensor_unsafe`
-- [ ] `aten::_sparse_coo_tensor_with_dims`
-- [ ] `aten::_sparse_coo_tensor_with_dims_and_tensors`
-- [ ] `aten::_sparse_csc_tensor_unsafe`
-- [ ] `aten::_sparse_csr_prod.dim_dtype`
-- [ ] `aten::_sparse_csr_sum.dim_dtype`
-- [ ] `aten::_sparse_csr_tensor_unsafe`
-- [ ] `aten::_sparse_log_softmax`
-- [ ] `aten::_sparse_log_softmax.int`
-- [ ] `aten::_sparse_log_softmax_backward_data`
-- [ ] `aten::_sparse_mask_projection`
-- [ ] `aten::_sparse_mm`
-- [ ] `aten::_sparse_mm.reduce`
-- [ ] `aten::_sparse_mm_reduce_impl`
-- [ ] `aten::_sparse_mm_reduce_impl_backward`
-- [ ] `aten::_sparse_semi_structured_addmm`
-- [ ] `aten::_sparse_semi_structured_apply`
-- [ ] `aten::_sparse_semi_structured_apply_dense`
-- [ ] `aten::_sparse_semi_structured_linear`
-- [ ] `aten::_sparse_semi_structured_mm`
-- [ ] `aten::_sparse_semi_structured_tile`
-- [ ] `aten::_sparse_softmax`
-- [ ] `aten::_sparse_softmax.int`
-- [ ] `aten::_sparse_softmax_backward_data`
-- [ ] `aten::_sparse_sparse_matmul`
-- [ ] `aten::_sparse_sum`
-- [ ] `aten::_sparse_sum.dim`
-- [ ] `aten::_sparse_sum.dim_dtype`
-- [ ] `aten::_sparse_sum.dtype`
-- [ ] `aten::_sparse_sum_backward`
+- [ ] `aten::_sparse_addmm` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_broadcast_to` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_broadcast_to_copy` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_bsc_tensor_unsafe` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_bsr_tensor_unsafe` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_compressed_tensor_unsafe` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_compressed_tensor_with_dims` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_coo_tensor_unsafe` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_coo_tensor_with_dims` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_coo_tensor_with_dims_and_tensors` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_csc_tensor_unsafe` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_csr_prod.dim_dtype` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_csr_sum.dim_dtype` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_csr_tensor_unsafe` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_log_softmax` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_log_softmax.int` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_log_softmax_backward_data` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_mask_projection` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_mm` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_mm.reduce` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_mm_reduce_impl` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_mm_reduce_impl_backward` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_semi_structured_addmm` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_semi_structured_apply` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_semi_structured_apply_dense` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_semi_structured_linear` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_semi_structured_mm` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_semi_structured_tile` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_softmax` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_softmax.int` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_softmax_backward_data` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_sparse_matmul` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_sum` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_sum.dim` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_sum.dim_dtype` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_sum.dtype` — N/A(平台/量化/稀疏)
+- [ ] `aten::_sparse_sum_backward` — N/A(平台/量化/稀疏)
 - [ ] `aten::_spdiags`
-- [ ] `aten::_spsolve`
+- [ ] `aten::_spsolve` — N/A(内部件)
 - [ ] `aten::_stack`
 - [ ] `aten::_stack.out`
 - [ ] `aten::_standard_gamma`
@@ -2560,23 +2560,23 @@
 - [ ] `aten::_test_serialization_subcmul`
 - [ ] `aten::_test_string_default`
 - [ ] `aten::_test_warn_in_autograd`
-- [ ] `aten::_thnn_differentiable_gru_cell_backward`
-- [ ] `aten::_thnn_differentiable_lstm_cell_backward`
-- [ ] `aten::_thnn_fused_gru_cell`
-- [ ] `aten::_thnn_fused_gru_cell_backward`
-- [ ] `aten::_thnn_fused_lstm_cell`
-- [ ] `aten::_thnn_fused_lstm_cell_backward`
-- [ ] `aten::_thnn_fused_lstm_cell_backward_impl`
+- [ ] `aten::_thnn_differentiable_gru_cell_backward` — N/A(内部件)
+- [ ] `aten::_thnn_differentiable_lstm_cell_backward` — N/A(内部件)
+- [ ] `aten::_thnn_fused_gru_cell` — N/A(内部件)
+- [ ] `aten::_thnn_fused_gru_cell_backward` — N/A(内部件)
+- [ ] `aten::_thnn_fused_lstm_cell` — N/A(内部件)
+- [ ] `aten::_thnn_fused_lstm_cell_backward` — N/A(内部件)
+- [ ] `aten::_thnn_fused_lstm_cell_backward_impl` — N/A(内部件)
 - [ ] `aten::_to_copy`
 - [ ] `aten::_to_cpu`
-- [ ] `aten::_to_dense`
-- [ ] `aten::_to_sparse`
-- [ ] `aten::_to_sparse.sparse_dim`
-- [ ] `aten::_to_sparse_bsc`
-- [ ] `aten::_to_sparse_bsr`
-- [ ] `aten::_to_sparse_csc`
-- [ ] `aten::_to_sparse_csr`
-- [ ] `aten::_to_sparse_semi_structured`
+- [ ] `aten::_to_dense` — N/A(内部件)
+- [ ] `aten::_to_sparse` — N/A(内部件)
+- [ ] `aten::_to_sparse.sparse_dim` — N/A(内部件)
+- [ ] `aten::_to_sparse_bsc` — N/A(内部件)
+- [ ] `aten::_to_sparse_bsr` — N/A(内部件)
+- [ ] `aten::_to_sparse_csc` — N/A(内部件)
+- [ ] `aten::_to_sparse_csr` — N/A(内部件)
+- [ ] `aten::_to_sparse_semi_structured` — N/A(内部件)
 - [ ] `aten::_transform_bias_rescale_qkv`
 - [ ] `aten::_transformer_encoder_layer_fwd`
 - [ ] `aten::_trilinear`
@@ -2638,14 +2638,14 @@
 - [ ] `aten::_values`
 - [ ] `aten::_values_copy`
 - [ ] `aten::_version`
-- [ ] `aten::_weight_int4pack_mm`
-- [ ] `aten::_weight_int4pack_mm_for_cpu`
-- [ ] `aten::_weight_int4pack_mm_with_scales_and_zeros`
-- [ ] `aten::_weight_int8pack_mm`
-- [ ] `aten::_weight_norm`
-- [ ] `aten::_weight_norm_differentiable_backward`
-- [ ] `aten::_weight_norm_interface`
-- [ ] `aten::_weight_norm_interface_backward`
+- [ ] `aten::_weight_int4pack_mm` — N/A(平台/量化/稀疏)
+- [ ] `aten::_weight_int4pack_mm_for_cpu` — N/A(平台/量化/稀疏)
+- [ ] `aten::_weight_int4pack_mm_with_scales_and_zeros` — N/A(平台/量化/稀疏)
+- [ ] `aten::_weight_int8pack_mm` — N/A(平台/量化/稀疏)
+- [ ] `aten::_weight_norm` — N/A(内部件)
+- [ ] `aten::_weight_norm_differentiable_backward` — N/A(内部件)
+- [ ] `aten::_weight_norm_interface` — N/A(内部件)
+- [ ] `aten::_weight_norm_interface_backward` — N/A(内部件)
 - [ ] `aten::_wrapped_linear_prepack`
-- [ ] `aten::_wrapped_quantized_linear_prepacked`
+- [ ] `aten::_wrapped_quantized_linear_prepacked` — N/A(平台/量化/稀疏)
 
