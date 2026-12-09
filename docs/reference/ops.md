@@ -43,7 +43,7 @@
 - [ ] `aten::addr`
 - [ ] `aten::addr.out`
 - [ ] `aten::addr_`
-- [ ] `aten::adjoint`
+- [x] `aten::adjoint`
 - [ ] `aten::affine_grid_generator`
 - [ ] `aten::affine_grid_generator_backward`
 - [x] `aten::alpha_dropout`
@@ -209,7 +209,7 @@
 - [ ] `aten::dense_dim`
 - [ ] `aten::dequantize.self`
 - [ ] `aten::dequantize.tensors`
-- [ ] `aten::det`
+- [x] `aten::det`
 - [ ] `aten::diff`
 - [ ] `aten::diff.out`
 - [x] `aten::digamma`
@@ -409,8 +409,8 @@
 - [ ] `aten::inner`
 - [ ] `aten::inner.out`
 - [ ] `aten::int_repr`
-- [ ] `aten::inverse`
-- [ ] `aten::inverse.out`
+- [x] `aten::inverse`
+- [x] `aten::inverse.out`
 - [x] `aten::isfinite`
 - [x] `aten::isnan`
 - [x] `aten::isneginf`
@@ -1591,125 +1591,125 @@
 
 ## 线性代数（128）
 
-- [ ] `aten::cholesky_inverse`
-- [ ] `aten::cholesky_inverse.out`
-- [ ] `aten::cholesky_solve`
-- [ ] `aten::cholesky_solve.out`
+- [x] `aten::cholesky_inverse`
+- [x] `aten::cholesky_inverse.out`
+- [x] `aten::cholesky_solve`
+- [x] `aten::cholesky_solve.out`
 - [x] `aten::cumprod`
 - [ ] `aten::cumprod.out`
 - [ ] `aten::cumprod_`
 - [ ] `aten::cumprod_backward`
-- [ ] `aten::geqrf`
+- [x] `aten::geqrf`
 - [ ] `aten::geqrf.a`
 - [ ] `aten::linalg__powsum`
-- [ ] `aten::linalg_cholesky`
+- [x] `aten::linalg_cholesky`
 - [ ] `aten::linalg_cholesky.out`
-- [ ] `aten::linalg_cholesky_ex`
-- [ ] `aten::linalg_cholesky_ex.L`
-- [ ] `aten::linalg_cond`
+- [x] `aten::linalg_cholesky_ex`
+- [x] `aten::linalg_cholesky_ex.L`
+- [x] `aten::linalg_cond`
 - [ ] `aten::linalg_cond.out`
-- [ ] `aten::linalg_cond.p_str`
+- [x] `aten::linalg_cond.p_str`
 - [ ] `aten::linalg_cond.p_str_out`
-- [ ] `aten::linalg_cross`
+- [x] `aten::linalg_cross`
 - [ ] `aten::linalg_cross.out`
-- [ ] `aten::linalg_det`
+- [x] `aten::linalg_det`
 - [ ] `aten::linalg_det.out`
-- [ ] `aten::linalg_diagonal`
-- [ ] `aten::linalg_eig`
+- [x] `aten::linalg_diagonal`
+- [x] `aten::linalg_eig`
 - [ ] `aten::linalg_eig.out`
-- [ ] `aten::linalg_eigh`
-- [ ] `aten::linalg_eigh.eigvals`
-- [ ] `aten::linalg_eigvals`
+- [x] `aten::linalg_eigh`
+- [x] `aten::linalg_eigh.eigvals`
+- [x] `aten::linalg_eigvals`
 - [ ] `aten::linalg_eigvals.out`
-- [ ] `aten::linalg_eigvalsh`
+- [x] `aten::linalg_eigvalsh`
 - [ ] `aten::linalg_eigvalsh.out`
-- [ ] `aten::linalg_householder_product`
+- [x] `aten::linalg_householder_product`
 - [ ] `aten::linalg_householder_product.out`
-- [ ] `aten::linalg_inv`
+- [x] `aten::linalg_inv`
 - [ ] `aten::linalg_inv.out`
-- [ ] `aten::linalg_inv_ex`
-- [ ] `aten::linalg_inv_ex.inverse`
-- [ ] `aten::linalg_ldl_factor`
+- [x] `aten::linalg_inv_ex`
+- [x] `aten::linalg_inv_ex.inverse`
+- [x] `aten::linalg_ldl_factor`
 - [ ] `aten::linalg_ldl_factor.out`
-- [ ] `aten::linalg_ldl_factor_ex`
+- [x] `aten::linalg_ldl_factor_ex`
 - [ ] `aten::linalg_ldl_factor_ex.out`
-- [ ] `aten::linalg_ldl_solve`
+- [x] `aten::linalg_ldl_solve`
 - [ ] `aten::linalg_ldl_solve.out`
-- [ ] `aten::linalg_lstsq`
+- [x] `aten::linalg_lstsq`
 - [ ] `aten::linalg_lstsq.out`
-- [ ] `aten::linalg_lu`
+- [x] `aten::linalg_lu`
 - [ ] `aten::linalg_lu.out`
-- [ ] `aten::linalg_lu_factor`
+- [x] `aten::linalg_lu_factor`
 - [ ] `aten::linalg_lu_factor.out`
-- [ ] `aten::linalg_lu_factor_ex`
+- [x] `aten::linalg_lu_factor_ex`
 - [ ] `aten::linalg_lu_factor_ex.out`
-- [ ] `aten::linalg_lu_solve`
+- [x] `aten::linalg_lu_solve`
 - [ ] `aten::linalg_lu_solve.out`
-- [ ] `aten::linalg_matmul`
-- [ ] `aten::linalg_matmul.out`
-- [ ] `aten::linalg_matrix_exp`
-- [ ] `aten::linalg_matrix_norm`
+- [x] `aten::linalg_matmul`
+- [x] `aten::linalg_matmul.out`
+- [x] `aten::linalg_matrix_exp`
+- [x] `aten::linalg_matrix_norm`
 - [ ] `aten::linalg_matrix_norm.out`
-- [ ] `aten::linalg_matrix_norm.str_ord`
+- [x] `aten::linalg_matrix_norm.str_ord`
 - [ ] `aten::linalg_matrix_norm.str_ord_out`
-- [ ] `aten::linalg_matrix_power`
+- [x] `aten::linalg_matrix_power`
 - [ ] `aten::linalg_matrix_power.out`
-- [ ] `aten::linalg_matrix_rank`
-- [ ] `aten::linalg_matrix_rank.atol_rtol_float`
+- [x] `aten::linalg_matrix_rank`
+- [x] `aten::linalg_matrix_rank.atol_rtol_float`
 - [ ] `aten::linalg_matrix_rank.atol_rtol_float_out`
-- [ ] `aten::linalg_matrix_rank.atol_rtol_tensor`
+- [x] `aten::linalg_matrix_rank.atol_rtol_tensor`
 - [ ] `aten::linalg_matrix_rank.atol_rtol_tensor_out`
 - [ ] `aten::linalg_matrix_rank.out`
 - [ ] `aten::linalg_matrix_rank.out_tol_tensor`
-- [ ] `aten::linalg_matrix_rank.tol_tensor`
+- [x] `aten::linalg_matrix_rank.tol_tensor`
 - [ ] `aten::linalg_matrix_sqrth`
-- [ ] `aten::linalg_multi_dot`
-- [ ] `aten::linalg_multi_dot.out`
-- [ ] `aten::linalg_norm`
-- [ ] `aten::linalg_norm.ord_str`
-- [ ] `aten::linalg_norm.ord_str_out`
+- [x] `aten::linalg_multi_dot`
+- [x] `aten::linalg_multi_dot.out`
+- [x] `aten::linalg_norm`
+- [x] `aten::linalg_norm.ord_str`
+- [x] `aten::linalg_norm.ord_str_out`
 - [ ] `aten::linalg_norm.out`
-- [ ] `aten::linalg_pinv`
-- [ ] `aten::linalg_pinv.atol_rtol_float`
+- [x] `aten::linalg_pinv`
+- [x] `aten::linalg_pinv.atol_rtol_float`
 - [ ] `aten::linalg_pinv.atol_rtol_float_out`
 - [ ] `aten::linalg_pinv.atol_rtol_tensor`
 - [ ] `aten::linalg_pinv.atol_rtol_tensor_out`
 - [ ] `aten::linalg_pinv.out`
-- [ ] `aten::linalg_pinv.out_rcond_tensor`
-- [ ] `aten::linalg_pinv.rcond_tensor`
+- [x] `aten::linalg_pinv.out_rcond_tensor`
+- [x] `aten::linalg_pinv.rcond_tensor`
 - [ ] `aten::linalg_polar`
 - [ ] `aten::linalg_polar.out`
-- [ ] `aten::linalg_qr`
+- [x] `aten::linalg_qr`
 - [ ] `aten::linalg_qr.out`
-- [ ] `aten::linalg_slogdet`
+- [x] `aten::linalg_slogdet`
 - [ ] `aten::linalg_slogdet.out`
-- [ ] `aten::linalg_solve`
+- [x] `aten::linalg_solve`
 - [ ] `aten::linalg_solve.out`
-- [ ] `aten::linalg_solve_ex`
+- [x] `aten::linalg_solve_ex`
 - [ ] `aten::linalg_solve_ex.out`
-- [ ] `aten::linalg_solve_triangular`
+- [x] `aten::linalg_solve_triangular`
 - [ ] `aten::linalg_solve_triangular.out`
-- [ ] `aten::linalg_svd`
-- [ ] `aten::linalg_svd.U`
-- [ ] `aten::linalg_svdvals`
+- [x] `aten::linalg_svd`
+- [x] `aten::linalg_svd.U`
+- [x] `aten::linalg_svdvals`
 - [ ] `aten::linalg_svdvals.out`
-- [ ] `aten::linalg_tensorinv`
+- [x] `aten::linalg_tensorinv`
 - [ ] `aten::linalg_tensorinv.out`
-- [ ] `aten::linalg_tensorsolve`
+- [x] `aten::linalg_tensorsolve`
 - [ ] `aten::linalg_tensorsolve.out`
-- [ ] `aten::linalg_vander`
-- [ ] `aten::linalg_vecdot`
-- [ ] `aten::linalg_vecdot.out`
-- [ ] `aten::linalg_vector_norm`
-- [ ] `aten::linalg_vector_norm.out`
+- [x] `aten::linalg_vander`
+- [x] `aten::linalg_vecdot`
+- [x] `aten::linalg_vecdot.out`
+- [x] `aten::linalg_vector_norm`
+- [x] `aten::linalg_vector_norm.out`
 - [ ] `aten::lu_solve`
 - [ ] `aten::lu_solve.out`
 - [ ] `aten::lu_unpack`
 - [ ] `aten::lu_unpack.out`
 - [ ] `aten::matrix_H`
-- [ ] `aten::matrix_exp`
+- [x] `aten::matrix_exp`
 - [ ] `aten::matrix_exp_backward`
-- [ ] `aten::matrix_power`
+- [x] `aten::matrix_power`
 - [ ] `aten::matrix_power.out`
 - [ ] `aten::orgqr`
 - [ ] `aten::orgqr.out`
@@ -1860,35 +1860,35 @@
 
 ## 特殊数学函数 (torch.special)（170）
 
-- [ ] `aten::special_airy_ai`
+- [x] `aten::special_airy_ai`
 - [ ] `aten::special_airy_ai.out`
-- [ ] `aten::special_bessel_j0`
+- [x] `aten::special_bessel_j0`
 - [ ] `aten::special_bessel_j0.out`
-- [ ] `aten::special_bessel_j1`
+- [x] `aten::special_bessel_j1`
 - [ ] `aten::special_bessel_j1.out`
-- [ ] `aten::special_bessel_y0`
+- [x] `aten::special_bessel_y0`
 - [ ] `aten::special_bessel_y0.out`
-- [ ] `aten::special_bessel_y1`
+- [x] `aten::special_bessel_y1`
 - [ ] `aten::special_bessel_y1.out`
-- [ ] `aten::special_chebyshev_polynomial_t`
+- [x] `aten::special_chebyshev_polynomial_t`
 - [ ] `aten::special_chebyshev_polynomial_t.n_scalar`
 - [ ] `aten::special_chebyshev_polynomial_t.n_scalar_out`
 - [ ] `aten::special_chebyshev_polynomial_t.out`
 - [ ] `aten::special_chebyshev_polynomial_t.x_scalar`
 - [ ] `aten::special_chebyshev_polynomial_t.x_scalar_out`
-- [ ] `aten::special_chebyshev_polynomial_u`
+- [x] `aten::special_chebyshev_polynomial_u`
 - [ ] `aten::special_chebyshev_polynomial_u.n_scalar`
 - [ ] `aten::special_chebyshev_polynomial_u.n_scalar_out`
 - [ ] `aten::special_chebyshev_polynomial_u.out`
 - [ ] `aten::special_chebyshev_polynomial_u.x_scalar`
 - [ ] `aten::special_chebyshev_polynomial_u.x_scalar_out`
-- [ ] `aten::special_chebyshev_polynomial_v`
+- [x] `aten::special_chebyshev_polynomial_v`
 - [ ] `aten::special_chebyshev_polynomial_v.n_scalar`
 - [ ] `aten::special_chebyshev_polynomial_v.n_scalar_out`
 - [ ] `aten::special_chebyshev_polynomial_v.out`
 - [ ] `aten::special_chebyshev_polynomial_v.x_scalar`
 - [ ] `aten::special_chebyshev_polynomial_v.x_scalar_out`
-- [ ] `aten::special_chebyshev_polynomial_w`
+- [x] `aten::special_chebyshev_polynomial_w`
 - [ ] `aten::special_chebyshev_polynomial_w.n_scalar`
 - [ ] `aten::special_chebyshev_polynomial_w.n_scalar_out`
 - [ ] `aten::special_chebyshev_polynomial_w.out`
@@ -1902,29 +1902,29 @@
 - [ ] `aten::special_erf.out`
 - [ ] `aten::special_erfc`
 - [ ] `aten::special_erfc.out`
-- [ ] `aten::special_erfcx`
+- [x] `aten::special_erfcx`
 - [ ] `aten::special_erfcx.out`
 - [ ] `aten::special_erfinv`
 - [ ] `aten::special_erfinv.out`
 - [ ] `aten::special_exp2`
 - [ ] `aten::special_exp2.out`
-- [ ] `aten::special_expit`
+- [x] `aten::special_expit`
 - [ ] `aten::special_expit.out`
 - [ ] `aten::special_expm1`
 - [ ] `aten::special_expm1.out`
-- [ ] `aten::special_gammainc`
+- [x] `aten::special_gammainc`
 - [ ] `aten::special_gammainc.out`
-- [ ] `aten::special_gammaincc`
+- [x] `aten::special_gammaincc`
 - [ ] `aten::special_gammaincc.out`
-- [ ] `aten::special_gammaln`
+- [x] `aten::special_gammaln`
 - [ ] `aten::special_gammaln.out`
-- [ ] `aten::special_hermite_polynomial_h`
+- [x] `aten::special_hermite_polynomial_h`
 - [ ] `aten::special_hermite_polynomial_h.n_scalar`
 - [ ] `aten::special_hermite_polynomial_h.n_scalar_out`
 - [ ] `aten::special_hermite_polynomial_h.out`
 - [ ] `aten::special_hermite_polynomial_h.x_scalar`
 - [ ] `aten::special_hermite_polynomial_h.x_scalar_out`
-- [ ] `aten::special_hermite_polynomial_he`
+- [x] `aten::special_hermite_polynomial_he`
 - [ ] `aten::special_hermite_polynomial_he.n_scalar`
 - [ ] `aten::special_hermite_polynomial_he.n_scalar_out`
 - [ ] `aten::special_hermite_polynomial_he.out`
@@ -1938,13 +1938,13 @@
 - [ ] `aten::special_i1.out`
 - [ ] `aten::special_i1e`
 - [ ] `aten::special_i1e.out`
-- [ ] `aten::special_laguerre_polynomial_l`
+- [x] `aten::special_laguerre_polynomial_l`
 - [ ] `aten::special_laguerre_polynomial_l.n_scalar`
 - [ ] `aten::special_laguerre_polynomial_l.n_scalar_out`
 - [ ] `aten::special_laguerre_polynomial_l.out`
 - [ ] `aten::special_laguerre_polynomial_l.x_scalar`
 - [ ] `aten::special_laguerre_polynomial_l.x_scalar_out`
-- [ ] `aten::special_legendre_polynomial_p`
+- [x] `aten::special_legendre_polynomial_p`
 - [ ] `aten::special_legendre_polynomial_p.n_scalar`
 - [ ] `aten::special_legendre_polynomial_p.n_scalar_out`
 - [ ] `aten::special_legendre_polynomial_p.out`
@@ -1952,7 +1952,7 @@
 - [ ] `aten::special_legendre_polynomial_p.x_scalar_out`
 - [ ] `aten::special_log1p`
 - [ ] `aten::special_log1p.out`
-- [ ] `aten::special_log_ndtr`
+- [x] `aten::special_log_ndtr`
 - [ ] `aten::special_log_ndtr.out`
 - [ ] `aten::special_log_softmax`
 - [ ] `aten::special_logit`
@@ -1963,19 +1963,19 @@
 - [ ] `aten::special_modified_bessel_i0.out`
 - [ ] `aten::special_modified_bessel_i1`
 - [ ] `aten::special_modified_bessel_i1.out`
-- [ ] `aten::special_modified_bessel_k0`
+- [x] `aten::special_modified_bessel_k0`
 - [ ] `aten::special_modified_bessel_k0.out`
-- [ ] `aten::special_modified_bessel_k1`
+- [x] `aten::special_modified_bessel_k1`
 - [ ] `aten::special_modified_bessel_k1.out`
 - [x] `aten::special_multigammaln`
 - [ ] `aten::special_multigammaln.out`
-- [ ] `aten::special_ndtr`
+- [x] `aten::special_ndtr`
 - [ ] `aten::special_ndtr.out`
 - [ ] `aten::special_ndtri`
 - [ ] `aten::special_ndtri.out`
-- [ ] `aten::special_polygamma`
+- [x] `aten::special_polygamma`
 - [ ] `aten::special_polygamma.out`
-- [ ] `aten::special_psi`
+- [x] `aten::special_psi`
 - [ ] `aten::special_psi.out`
 - [ ] `aten::special_round`
 - [ ] `aten::special_round.out`
@@ -1983,25 +1983,25 @@
 - [ ] `aten::special_scaled_modified_bessel_k0.out`
 - [ ] `aten::special_scaled_modified_bessel_k1`
 - [ ] `aten::special_scaled_modified_bessel_k1.out`
-- [ ] `aten::special_shifted_chebyshev_polynomial_t`
+- [x] `aten::special_shifted_chebyshev_polynomial_t`
 - [ ] `aten::special_shifted_chebyshev_polynomial_t.n_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_t.n_scalar_out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_t.out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_t.x_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_t.x_scalar_out`
-- [ ] `aten::special_shifted_chebyshev_polynomial_u`
+- [x] `aten::special_shifted_chebyshev_polynomial_u`
 - [ ] `aten::special_shifted_chebyshev_polynomial_u.n_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_u.n_scalar_out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_u.out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_u.x_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_u.x_scalar_out`
-- [ ] `aten::special_shifted_chebyshev_polynomial_v`
+- [x] `aten::special_shifted_chebyshev_polynomial_v`
 - [ ] `aten::special_shifted_chebyshev_polynomial_v.n_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_v.n_scalar_out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_v.out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_v.x_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_v.x_scalar_out`
-- [ ] `aten::special_shifted_chebyshev_polynomial_w`
+- [x] `aten::special_shifted_chebyshev_polynomial_w`
 - [ ] `aten::special_shifted_chebyshev_polynomial_w.n_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_w.n_scalar_out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_w.out`
@@ -2010,15 +2010,15 @@
 - [ ] `aten::special_sinc`
 - [ ] `aten::special_sinc.out`
 - [ ] `aten::special_softmax`
-- [ ] `aten::special_spherical_bessel_j0`
+- [x] `aten::special_spherical_bessel_j0`
 - [ ] `aten::special_spherical_bessel_j0.out`
-- [ ] `aten::special_xlog1py`
+- [x] `aten::special_xlog1py`
 - [ ] `aten::special_xlog1py.other_scalar`
 - [ ] `aten::special_xlog1py.other_scalar_out`
 - [ ] `aten::special_xlog1py.out`
 - [ ] `aten::special_xlog1py.self_scalar`
 - [ ] `aten::special_xlog1py.self_scalar_out`
-- [ ] `aten::special_xlogy`
+- [x] `aten::special_xlogy`
 - [ ] `aten::special_xlogy.other_scalar`
 - [ ] `aten::special_xlogy.other_scalar_out`
 - [ ] `aten::special_xlogy.out`
