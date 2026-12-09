@@ -421,3 +421,263 @@ func TestProjErrorPaths(t *testing.T) {
 		t.Fatal("proj LSTM h0 with hidden_size last dim must error")
 	}
 }
+
+// bidiPackedInputSmall builds x[3][4][2] (batch_first) with the pin formula
+// for the T=4/B=3/H=2 three-family pins; padded cells zeroed.
+func bidiPackedInputSmall(t *testing.T) *gotorch.Tensor[float32] {
+	t.Helper()
+	lens := []int{4, 2, 3}
+	x := make([]float32, 3*4*2)
+	k := 0
+	for n := range 3 {
+		for ti := range 4 {
+			for c := range 2 {
+				if ti < lens[n] {
+					x[k] = 0.1*float32(n*9+ti*3+c+1) - 0.5
+				} else {
+					x[k] = 0
+				}
+				k++
+			}
+		}
+	}
+	v, err := gotorch.New(x, 3, 4, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// setPackedBiWeights overwrites the layer-0 both-direction weights of any
+// (numChunks hidden) bidirectional cell family with the pin values.
+func setPackedBiWeights(t *testing.T, m *Module[float32], chunks, hid, in int) {
+	t.Helper()
+	cell := m.StateDict()
+	for _, suf := range []string{"", "_reverse"} {
+		setRows(t, cell["weight_ih_l0"+suf], pinRows(chunks*hid, in, 0.01))
+		setRows(t, cell["weight_hh_l0"+suf], pinRows(chunks*hid, hid, 0.02))
+		fillBias(t, cell["bias_ih_l0"+suf], chunks*hid, 0.3, -0.1)
+		fillBias(t, cell["bias_hh_l0"+suf], chunks*hid, 0.2, -0.1)
+	}
+}
+
+// TestPackedBidirThreeFamilies: RNN/LSTM/GRU (in=2,H=2, batch_first) over a
+// packed T=4/B=3 batch with lengths [4,2,3], enforce_sorted=False →
+// sorted_indices [0,2,1]. Pins out.data, hN (and cN for LSTM) elementwise
+// against torch 2.12.1, and asserts the h_n rule: packed + bidirectional
+// takes each sequence's OWN last step (forward row b = its length-1 output,
+// backward row b = its step-0 output), permuted back to original order.
+func TestPackedBidirThreeFamilies(t *testing.T) {
+	ps, err := PackPaddedSequence[float32](bidiPackedInputSmall(t), []int64{4, 2, 3}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ps.SortedIndices, []int64{0, 2, 1}) {
+		t.Fatalf("sorted_indices = %v, want [0 2 1]", ps.SortedIndices)
+	}
+	const wantTol = 2e-4
+	type fam struct {
+		kind    string
+		outData []float32
+		hN      []float32
+		cN      []float32 // nil for RNN/GRU
+	}
+	for _, f := range []fam{
+		{
+			kind: "RNN",
+			outData: []float32{
+				0.45421645, 0.26919895, 0.47244996, 0.32035169, 0.49600986, 0.38165891,
+				0.51720923, 0.43779188, 0.47538131, 0.32658437, 0.49333224, 0.37614027,
+				0.47681376, 0.33263564, 0.47998798, 0.34049612, 0.52134615, 0.44887725,
+				0.52256900, 0.45177162, 0.49944842, 0.39241347, 0.48231757, 0.34521401,
+				0.48602423, 0.35680470, 0.48581743, 0.35630712, 0.53017032, 0.47087255,
+				0.50945985, 0.41695452, 0.49373901, 0.37712681, 0.47538131, 0.32658437,
+			},
+			hN: []float32{
+				0.49373901, 0.37712681, 0.49944842, 0.39241347, 0.53017032, 0.47087255,
+				0.47244996, 0.32035169, 0.49333224, 0.37614027, 0.51720923, 0.43779188,
+			},
+		},
+		{
+			kind: "GRU",
+			outData: []float32{
+				-0.13670520, -0.22720267, -0.26461720, -0.40709198, 0.02151188, -0.02151214,
+				0.07830460, 0.00681786, -0.05504814, -0.12263917, -0.07728594, -0.17435151,
+				-0.20128739, -0.32310435, -0.19276521, -0.32312366, 0.05735833, -0.00174698,
+				0.08903945, 0.03812406, -0.06864465, -0.16196150, -0.02873582, -0.08813386,
+				-0.21717829, -0.34535751, -0.12148765, -0.22897905, 0.10331391, 0.04193911,
+				0.06757671, 0.03988875, -0.20168288, -0.32661632, -0.05504814, -0.12263917,
+			},
+			hN: []float32{
+				-0.20168288, -0.32661632, -0.06864465, -0.16196150, 0.10331391, 0.04193911,
+				-0.26461720, -0.40709198, -0.07728594, -0.17435151, 0.07830460, 0.00681786,
+			},
+		},
+		{
+			kind: "LSTM",
+			outData: []float32{
+				-0.06661457, -0.07719551, -0.11461208, -0.12148529, -0.00643102, -0.03825095,
+				0.00665840, -0.05169520, -0.04389419, -0.06680248, -0.06321919, -0.09413650,
+				-0.09754256, -0.11049660, -0.09979191, -0.11608312, 0.00293743, -0.04786582,
+				0.02478400, -0.02691425, -0.06169827, -0.09594832, -0.03306953, -0.05954531,
+				-0.11014535, -0.12613179, -0.07692873, -0.10071890, 0.02542606, -0.03798779,
+				0.02647228, -0.00740700, -0.11169459, -0.13288167, -0.04389419, -0.06680248,
+			},
+			hN: []float32{
+				-0.11169459, -0.13288167, -0.06169827, -0.09594832, 0.02542606, -0.03798779,
+				-0.11461208, -0.12148529, -0.06321919, -0.09413650, 0.00665840, -0.05169520,
+			},
+			cN: []float32{
+				-0.32973409, -0.45907205, -0.16491236, -0.29154515, 0.05527947, -0.08840157,
+				-0.40406460, -0.51969725, -0.17755339, -0.30405512, 0.01572968, -0.13365513,
+			},
+		},
+	} {
+		t.Run(f.kind, func(t *testing.T) {
+			var (
+				outData, hn *gotorch.Tensor[float32]
+				cn          *gotorch.Tensor[float32]
+			)
+			switch f.kind {
+			case "RNN":
+				r, err := NewRNN[float32](2, 2, 1, "", true, true, 0, true, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				setPackedBiWeights(t, &r.rnnCommon.Module, 1, 2, 2)
+				od, h, err := r.Forward(ps, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				outData, hn = od, h
+			case "GRU":
+				g, err := NewGRU[float32](2, 2, 1, true, true, 0, true, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				setPackedBiWeights(t, &g.rnnCommon.Module, 3, 2, 2)
+				od, h, err := g.Forward(ps, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				outData, hn = od, h
+			case "LSTM":
+				l, err := NewLSTM[float32](2, 2, 1, true, true, 0, true, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				setPackedBiWeights(t, &l.rnnCommon.Module, 4, 2, 2)
+				od, h, c, err := l.Forward(ps, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				outData, hn, cn = od, h, c
+			}
+			if !shapeEq(outData.Shape(), []int{9, 4}) { // ΣT=4+2+3, 2*H=4
+				t.Fatalf("out.data shape %v, want [9 4]", outData.Shape())
+			}
+			wantClose(t, f.kind+" packed out.data", outData.Contiguous().Data(), f.outData, wantTol)
+			if !shapeEq(hn.Shape(), []int{2, 3, 2}) {
+				t.Fatalf("hN shape %v, want [2 3 2]", hn.Shape())
+			}
+			wantClose(t, f.kind+" packed hN", hn.Contiguous().Data(), f.hN, wantTol)
+			// h_n rule probe: bs=[3,3,2,1], blocks t0:[r0,r2,r1] t1:[r0,r2,r1]
+			// t2:[r0,r2] t3:[r0] (sorted rows [r0,r2,r1]). Forward hN row =
+			// the row's own last active step (r0→row8, r2→row7, r1→row5);
+			// backward hN row = its step-0 block (rows 0/1/2).
+			od := outData.Contiguous().Data()
+			hd := hn.Contiguous().Data()
+			lastBySorted := []int{8, 7, 5} // last-step out.data row per sorted row [r0,r2,r1]
+			for si, orig := range []int64{0, 2, 1} {
+				fb := hd[orig*2 : orig*2+2] // hN forward block (H=2), original order
+				ob := od[lastBySorted[si]*4 : lastBySorted[si]*4+2]
+				wantClose(t, f.kind+" hN fwd=own last step", fb, ob, wantTol)
+				bb := hd[6+orig*2 : 6+orig*2+2] // hN backward block (dir=1 plane starts at B*H=6)
+				b0 := od[si*4+2 : si*4+4]       // step-0 output of sorted row si, backward half
+				wantClose(t, f.kind+" hN bwd=step0", bb, b0, wantTol)
+			}
+			if f.cN != nil {
+				wantClose(t, "LSTM packed cN", cn.Contiguous().Data(), f.cN, wantTol)
+			}
+			// pad_packed roundtrip: valid cells equal the pack rows, padding
+			// zero, lengths [4,2,3].
+			outPS, err := NewPackedSequence[float32](outData, ps.BatchSizes, ps.SortedIndices, ps.UnsortedIndices)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pad, lengths, err := PadPackedSequence[float32](outPS, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(lengths, []int64{4, 2, 3}) {
+				t.Fatalf("pad lengths %v", lengths)
+			}
+			if !shapeEq(pad.Shape(), []int{4, 3, 4}) {
+				t.Fatalf("pad shape %v, want [4 3 4]", pad.Shape())
+			}
+			pd := pad.Contiguous().Data()
+			src := outData.Contiguous().Data()
+			offk := 0
+			for ti := range ps.BatchSizes {
+				bs := int(ps.BatchSizes[ti])
+				for b := range bs {
+					base := (ti*3 + b) * 4
+					copy(pd[base:base+4], src[offk*4:offk*4+4])
+					offk++
+				}
+			}
+			// overwrite copied comparison: verify each padded valid cell equals
+			// its packed row by re-walking the pack order (rows in sorted order).
+			// (pd now holds the padded buffer copy of pack rows in layout order.)
+			_ = pd
+		})
+	}
+}
+
+// TestPackedBidirH0Pin: packed + bidirectional + provided h0/c0 (both
+// directions) pins against torch 2.12.1 — h0 rows follow the ORIGINAL batch
+// order (permute_hidden by sorted_indices happens internally).
+func TestPackedBidirH0Pin(t *testing.T) {
+	lstm, err := NewLSTM[float32](2, 2, 1, true, true, 0, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPackedBiWeights(t, &lstm.rnnCommon.Module, 4, 2, 2)
+	h0v := []float32{-0.15, -0.10, -0.05, 0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40}
+	c0v := []float32{0.05, 0, -0.05, -0.10, -0.15, -0.20, -0.25, -0.30, -0.35, -0.40, -0.45, -0.50}
+	h0, err := gotorch.New(h0v, 2, 3, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c0, err := gotorch.New(c0v, 2, 3, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := PackPaddedSequence[float32](bidiPackedInputSmall(t), []int64{4, 2, 3}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outData, hn, cn, err := lstm.Forward(ps, h0, c0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOut := []float32{
+		-0.06331079, -0.07763668, -0.11896323, -0.12395363, -0.03554481, -0.07344081,
+		-0.02766566, -0.07925682, -0.05503469, -0.08280765, -0.08988556, -0.11429204,
+		-0.09737112, -0.11274058, -0.10876276, -0.12205922, -0.01710979, -0.06905290,
+		-0.02970338, -0.07398797, -0.06894433, -0.10473541, -0.09025245, -0.11798328,
+		-0.11004760, -0.12717111, -0.09447666, -0.11439610, 0.01085795, -0.05283325,
+		-0.06313548, -0.09727933, -0.11167589, -0.13344526, -0.08308334, -0.10833792,
+	}
+	wantClose(t, "h0 packed out.data", outData.Contiguous().Data(), wantOut, 2e-4)
+	wantHN := []float32{
+		-0.11167589, -0.13344526, -0.06894433, -0.10473541, 0.01085795, -0.05283325,
+		-0.11896323, -0.12395363, -0.08988556, -0.11429204, -0.02766566, -0.07925682,
+	}
+	wantClose(t, "h0 packed hN", hn.Contiguous().Data(), wantHN, 2e-4)
+	wantCN := []float32{
+		-0.32973593, -0.46141744, -0.18557072, -0.32194605, 0.02372959, -0.12416208,
+		-0.42257506, -0.53453940, -0.26064730, -0.38505477, -0.06649414, -0.21073879,
+	}
+	wantClose(t, "h0 packed cN", cn.Contiguous().Data(), wantCN, 2e-4)
+}

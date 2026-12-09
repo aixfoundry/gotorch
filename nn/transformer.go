@@ -106,7 +106,7 @@ func (l *TransformerEncoderLayer[T]) toInternal(x *gotorch.Tensor[T]) (*gotorch.
 // saBlock is _sa_block (transformer.py:953): self-attention with optional
 // masks, then dropout.
 func (l *TransformerEncoderLayer[T]) saBlock(x *gotorch.Tensor[T], attnMask *gotorch.Tensor[T], kpm *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
-	out, _, err := l.selfAttn.Forward(x, x, x, kpm, attnMask, false, true, nil)
+	out, _, err := l.selfAttn.Forward(x, x, x, kpm, false, attnMask, false, true, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +238,7 @@ func (l *TransformerDecoderLayer[T]) MultiheadAttn() *MultiheadAttention[T] { re
 // mhaBlock is _mha_block (transformer.py:1165): cross-attention of tgt
 // queries over memory keys/values, then dropout.
 func (l *TransformerDecoderLayer[T]) mhaBlock(x, mem *gotorch.Tensor[T], attnMask *gotorch.Tensor[T], kpm *gotorch.Tensor[bool]) (*gotorch.Tensor[T], error) {
-	out, _, err := l.multiheadAttn.Forward(x, mem, mem, kpm, attnMask, false, true, nil)
+	out, _, err := l.multiheadAttn.Forward(x, mem, mem, kpm, false, attnMask, false, true, nil)
 	if err != nil {
 		return nil, err
 	}

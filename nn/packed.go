@@ -23,9 +23,9 @@ import (
 // apart, hx permuted by sorted_indices) and :799-806 (output re-wrapped,
 // hN permuted back by unsorted_indices).
 //
-// Scope: unidirectional only — bidirectional + packed errors out (torch
-// supports it; this port stops at the packed plumbing of one direction, see
-// runSeqPacked). lengths must be > 0 in PackPaddedSequence (torch
+// Scope: bidirectional + packed supported (runSeqPacked runs torch's packed
+// reverse pass, pinned per family in rnn_proj_bidir_test.go). lengths must
+// be > 0 in PackPaddedSequence (torch
 // _pack_padded_sequence rejects <=0); a manually built PackedSequence may
 // still carry a length-0 row (its batch_sizes entry never includes it), and
 // PadPackedSequence/runSeqPacked handle that mechanically: zero output rows,

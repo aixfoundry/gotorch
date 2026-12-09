@@ -505,7 +505,8 @@ func TestPackedLengthZero(t *testing.T) {
 }
 
 // TestPackedBidirectionalReject removed: bidirectional packed forward is
-// supported (torch's packed reverse pass); pinned by TestLSTMBidirPackedPin.
+// supported (torch's packed reverse pass); pinned per family by
+// TestPackedBidirThreeFamilies and TestLSTMBidirPackedPin.
 // TestPackedTimeMajor: batch_first=false input packs the same content.
 func TestPackedTimeMajor(t *testing.T) {
 	x, _ := gotorch.New([]float32{
