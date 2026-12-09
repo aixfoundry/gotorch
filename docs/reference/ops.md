@@ -7,10 +7,10 @@
 ## 逐元素/数学（默认）（769）
 
 - [x] `aten::abs`
-- [x] `aten::abs.out`
+- [ ] `aten::abs.out`
 - [ ] `aten::abs_`
 - [x] `aten::absolute`
-- [x] `aten::absolute.out`
+- [ ] `aten::absolute.out`
 - [x] `aten::absolute_`
 - [x] `aten::acos`
 - [ ] `aten::acos.out`
@@ -20,7 +20,7 @@
 - [ ] `aten::acosh_`
 - [x] `aten::add.Scalar`
 - [x] `aten::add.Tensor`
-- [x] `aten::add.out`
+- [ ] `aten::add.out`
 - [x] `aten::add_.Scalar`
 - [x] `aten::add_.Tensor`
 - [ ] `aten::addbmm`
@@ -49,27 +49,27 @@
 - [x] `aten::alpha_dropout`
 - [ ] `aten::alpha_dropout_`
 - [x] `aten::angle`
-- [x] `aten::angle.out`
+- [ ] `aten::angle.out`
 - [x] `aten::arccos`
-- [x] `aten::arccos.out`
+- [ ] `aten::arccos.out`
 - [ ] `aten::arccos_`
 - [x] `aten::arccosh`
-- [x] `aten::arccosh.out`
+- [ ] `aten::arccosh.out`
 - [ ] `aten::arccosh_`
 - [x] `aten::arcsin`
-- [x] `aten::arcsin.out`
+- [ ] `aten::arcsin.out`
 - [ ] `aten::arcsin_`
 - [x] `aten::arcsinh`
-- [x] `aten::arcsinh.out`
+- [ ] `aten::arcsinh.out`
 - [ ] `aten::arcsinh_`
 - [x] `aten::arctan`
-- [x] `aten::arctan.out`
+- [ ] `aten::arctan.out`
 - [x] `aten::arctan2`
 - [ ] `aten::arctan2.out`
 - [ ] `aten::arctan2_`
 - [ ] `aten::arctan_`
 - [x] `aten::arctanh`
-- [x] `aten::arctanh.out`
+- [ ] `aten::arctanh.out`
 - [ ] `aten::arctanh_`
 - [x] `aten::argwhere`
 - [x] `aten::asin`
@@ -171,7 +171,7 @@
 - [x] `aten::combinations`
 - [x] `aten::conj`
 - [x] `aten::conj_physical`
-- [x] `aten::conj_physical.out`
+- [ ] `aten::conj_physical.out`
 - [x] `aten::conj_physical_`
 - [x] `aten::constant_pad_nd`
 - [x] `aten::corrcoef`
@@ -221,7 +221,7 @@
 - [ ] `aten::div.Scalar_mode`
 - [x] `aten::div.Tensor`
 - [ ] `aten::div.Tensor_mode`
-- [x] `aten::div.out`
+- [ ] `aten::div.out`
 - [ ] `aten::div.out_mode`
 - [x] `aten::div_.Scalar`
 - [ ] `aten::div_.Scalar_mode`
@@ -257,7 +257,7 @@
 - [ ] `aten::erfinv.out`
 - [ ] `aten::erfinv_`
 - [x] `aten::exp`
-- [x] `aten::exp.out`
+- [ ] `aten::exp.out`
 - [x] `aten::exp2`
 - [ ] `aten::exp2.out`
 - [ ] `aten::exp2_`
@@ -410,7 +410,7 @@
 - [ ] `aten::inner.out`
 - [ ] `aten::int_repr`
 - [x] `aten::inverse`
-- [x] `aten::inverse.out`
+- [ ] `aten::inverse.out`
 - [x] `aten::isfinite`
 - [x] `aten::isnan`
 - [x] `aten::isneginf`
@@ -436,7 +436,7 @@
 - [ ] `aten::lift_fresh`
 - [ ] `aten::lift_fresh_copy`
 - [x] `aten::log`
-- [x] `aten::log.out`
+- [ ] `aten::log.out`
 - [x] `aten::log10`
 - [ ] `aten::log10.out`
 - [ ] `aten::log10_`
@@ -468,7 +468,7 @@
 - [ ] `aten::mH`
 - [ ] `aten::mT`
 - [x] `aten::matmul`
-- [x] `aten::matmul.out`
+- [ ] `aten::matmul.out`
 - [ ] `aten::matmul_backward`
 - [x] `aten::meshgrid`
 - [ ] `aten::meshgrid.indexing`
@@ -500,14 +500,14 @@
 - [x] `aten::mm`
 - [ ] `aten::mm.dtype`
 - [ ] `aten::mm.dtype_out`
-- [x] `aten::mm.out`
+- [ ] `aten::mm.out`
 - [ ] `aten::movedim.int`
 - [ ] `aten::movedim.intlist`
 - [ ] `aten::mps_convolution_backward`
 - [ ] `aten::mps_convolution_transpose_backward`
 - [x] `aten::mul.Scalar`
 - [x] `aten::mul.Tensor`
-- [x] `aten::mul.out`
+- [ ] `aten::mul.out`
 - [x] `aten::mul_.Scalar`
 - [x] `aten::mul_.Tensor`
 - [ ] `aten::multiply.Scalar`
@@ -696,7 +696,7 @@
 - [ ] `aten::slow_conv_transpose3d.out`
 - [ ] `aten::smm`
 - [x] `aten::sqrt`
-- [x] `aten::sqrt.out`
+- [ ] `aten::sqrt.out`
 - [ ] `aten::sqrt_`
 - [x] `aten::square`
 - [ ] `aten::square.out`
@@ -707,7 +707,7 @@
 - [ ] `aten::stride.int`
 - [x] `aten::sub.Scalar`
 - [x] `aten::sub.Tensor`
-- [x] `aten::sub.out`
+- [ ] `aten::sub.out`
 - [x] `aten::sub_.Scalar`
 - [x] `aten::sub_.Tensor`
 - [ ] `aten::subtract.Scalar`
@@ -1112,7 +1112,7 @@
 - [x] `aten::amin`
 - [ ] `aten::amin.out`
 - [x] `aten::aminmax`
-- [x] `aten::aminmax.out`
+- [ ] `aten::aminmax.out`
 - [x] `aten::any`
 - [ ] `aten::any.all_out`
 - [ ] `aten::any.dim`
@@ -1386,7 +1386,7 @@
 - [ ] `aten::ne_.Scalar`
 - [ ] `aten::ne_.Tensor`
 - [x] `aten::neg`
-- [x] `aten::neg.out`
+- [ ] `aten::neg.out`
 - [ ] `aten::neg_`
 - [ ] `aten::negative`
 - [ ] `aten::negative.out`
@@ -1426,7 +1426,7 @@
 - [ ] `aten::cat.out`
 - [x] `aten::clone`
 - [x] `aten::complex`
-- [x] `aten::complex.out`
+- [ ] `aten::complex.out`
 - [x] `aten::concat`
 - [ ] `aten::concat.out`
 - [x] `aten::concatenate`
@@ -1592,9 +1592,9 @@
 ## 线性代数（128）
 
 - [x] `aten::cholesky_inverse`
-- [x] `aten::cholesky_inverse.out`
+- [ ] `aten::cholesky_inverse.out`
 - [x] `aten::cholesky_solve`
-- [x] `aten::cholesky_solve.out`
+- [ ] `aten::cholesky_solve.out`
 - [x] `aten::cumprod`
 - [ ] `aten::cumprod.out`
 - [ ] `aten::cumprod_`
@@ -1646,7 +1646,7 @@
 - [x] `aten::linalg_lu_solve`
 - [ ] `aten::linalg_lu_solve.out`
 - [x] `aten::linalg_matmul`
-- [x] `aten::linalg_matmul.out`
+- [ ] `aten::linalg_matmul.out`
 - [x] `aten::linalg_matrix_exp`
 - [x] `aten::linalg_matrix_norm`
 - [ ] `aten::linalg_matrix_norm.out`
@@ -1664,7 +1664,7 @@
 - [x] `aten::linalg_matrix_rank.tol_tensor`
 - [ ] `aten::linalg_matrix_sqrth`
 - [x] `aten::linalg_multi_dot`
-- [x] `aten::linalg_multi_dot.out`
+- [ ] `aten::linalg_multi_dot.out`
 - [x] `aten::linalg_norm`
 - [x] `aten::linalg_norm.ord_str`
 - [x] `aten::linalg_norm.ord_str_out`
@@ -1699,9 +1699,9 @@
 - [ ] `aten::linalg_tensorsolve.out`
 - [x] `aten::linalg_vander`
 - [x] `aten::linalg_vecdot`
-- [x] `aten::linalg_vecdot.out`
+- [ ] `aten::linalg_vecdot.out`
 - [x] `aten::linalg_vector_norm`
-- [x] `aten::linalg_vector_norm.out`
+- [ ] `aten::linalg_vector_norm.out`
 - [ ] `aten::lu_solve`
 - [ ] `aten::lu_solve.out`
 - [ ] `aten::lu_unpack`
