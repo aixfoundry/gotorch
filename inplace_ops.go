@@ -466,3 +466,486 @@ func IndexAddInplace[T DType](t *Tensor[T], dim int, indices *Tensor[int64], sou
 func (t *Tensor[T]) IndexAddInplace(dim int, indices *Tensor[int64], source *Tensor[T]) (*Tensor[T], error) {
 	return IndexAddInplace(t, dim, indices, source)
 }
+
+// --- W55 追加：一元 in-place 补全（内核复用 out-of-place 同名函数） ---
+//
+// 全部走 inplaceWrite：guard → out-of-place 内核 → shape 保形校验 → 逻辑序写回。
+// 领域校验（asin/acos/atanh/acosh）由 out-of-place 前置检查承担，in-place 与
+// torch 一样在写回前报错（不产生部分写入）。
+
+// inplaceUnary wraps the out-of-place unary op t.op() into an in-place write.
+func inplaceUnary[T DType](name string, t *Tensor[T], op func() (*Tensor[T], error)) (*Tensor[T], error) {
+	return inplaceWrite(name, t, op)
+}
+
+// AbsInplace applies |t| in place (aten::abs_); kernel Abs (ops.go).
+func AbsInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("abs_", t, t.Abs)
+}
+
+// AbsInplace is the method form of AbsInplace.
+func (t *Tensor[T]) AbsInplace() (*Tensor[T], error) { return AbsInplace(t) }
+
+// AcosInplace applies arccos in place (aten::acos_); kernel Acos (unary_math.go).
+func AcosInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("acos_", t, t.Acos)
+}
+
+// AcosInplace is the method form of AcosInplace.
+func (t *Tensor[T]) AcosInplace() (*Tensor[T], error) { return AcosInplace(t) }
+
+// AcoshInplace applies arccosh in place (aten::acosh_); kernel Acosh (ops.go).
+func AcoshInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("acosh_", t, t.Acosh)
+}
+
+// AcoshInplace is the method form of AcoshInplace.
+func (t *Tensor[T]) AcoshInplace() (*Tensor[T], error) { return AcoshInplace(t) }
+
+// AsinInplace applies arcsin in place (aten::asin_); kernel Asin (unary_math.go).
+func AsinInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("asin_", t, t.Asin)
+}
+
+// AsinInplace is the method form of AsinInplace.
+func (t *Tensor[T]) AsinInplace() (*Tensor[T], error) { return AsinInplace(t) }
+
+// AsinhInplace applies arcsinh in place (aten::asinh_); kernel Asinh (ops.go).
+func AsinhInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("asinh_", t, t.Asinh)
+}
+
+// AsinhInplace is the method form of AsinhInplace.
+func (t *Tensor[T]) AsinhInplace() (*Tensor[T], error) { return AsinhInplace(t) }
+
+// AtanInplace applies arctan in place (aten::atan_); kernel Atan (unary_math.go).
+func AtanInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("atan_", t, t.Atan)
+}
+
+// AtanInplace is the method form of AtanInplace.
+func (t *Tensor[T]) AtanInplace() (*Tensor[T], error) { return AtanInplace(t) }
+
+// Atan2Inplace replaces t with atan2(t, b) in place (aten::atan2_). torch 的
+// atan2_ 语义是 self = atan2(self, other)（探针钉：a.atan2_(b)）；广播须保形。
+func Atan2Inplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("atan2_", t, func() (*Tensor[T], error) { return t.Atan2(b) })
+}
+
+// Atan2Inplace is the method form of Atan2Inplace.
+func (t *Tensor[T]) Atan2Inplace(b *Tensor[T]) (*Tensor[T], error) { return Atan2Inplace(t, b) }
+
+// AtanhInplace applies arctanh in place (aten::atanh_); kernel Atanh (ops.go).
+func AtanhInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("atanh_", t, t.Atanh)
+}
+
+// AtanhInplace is the method form of AtanhInplace.
+func (t *Tensor[T]) AtanhInplace() (*Tensor[T], error) { return AtanhInplace(t) }
+
+// CeilInplace rounds up in place (aten::ceil_); kernel Ceil (ops.go).
+func CeilInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("ceil_", t, t.Ceil)
+}
+
+// CeilInplace is the method form of CeilInplace.
+func (t *Tensor[T]) CeilInplace() (*Tensor[T], error) { return CeilInplace(t) }
+
+// CeluInplace applies CELU(α) in place (aten::celu_)。torch 无 Tensor.celu_
+// 绑定（探针 AttributeError），钉值经 F.celu(inplace=True)；内核复用
+// activations.go 的 CELU（α 校验在其内，写回前报错）。
+func CeluInplace[T DType](t *Tensor[T], alpha T) (*Tensor[T], error) {
+	return inplaceWrite("celu_", t, func() (*Tensor[T], error) { return t.CELU(alpha) })
+}
+
+// CeluInplace is the method form of CeluInplace.
+func (t *Tensor[T]) CeluInplace(alpha T) (*Tensor[T], error) { return CeluInplace(t, alpha) }
+
+// ErfInplace applies erf in place (aten::erf_); kernel Erf (activations.go).
+func ErfInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("erf_", t, t.Erf)
+}
+
+// ErfInplace is the method form of ErfInplace.
+func (t *Tensor[T]) ErfInplace() (*Tensor[T], error) { return ErfInplace(t) }
+
+// ErfcInplace applies erfc in place (aten::erfc_); kernel Erfc (activations.go).
+func ErfcInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("erfc_", t, t.Erfc)
+}
+
+// ErfcInplace is the method form of ErfcInplace.
+func (t *Tensor[T]) ErfcInplace() (*Tensor[T], error) { return ErfcInplace(t) }
+
+// ExpInplace applies exp in place (aten::exp_); kernel Exp (ops.go).
+func ExpInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("exp_", t, t.Exp)
+}
+
+// ExpInplace is the method form of ExpInplace.
+func (t *Tensor[T]) ExpInplace() (*Tensor[T], error) { return ExpInplace(t) }
+
+// Expm1Inplace applies e^t−1 in place (aten::expm1_); kernel Expm1 (ops.go).
+func Expm1Inplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("expm1_", t, t.Expm1)
+}
+
+// Expm1Inplace is the method form of Expm1Inplace.
+func (t *Tensor[T]) Expm1Inplace() (*Tensor[T], error) { return Expm1Inplace(t) }
+
+// FloorInplace rounds down in place (aten::floor_); kernel Floor (ops.go).
+func FloorInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("floor_", t, t.Floor)
+}
+
+// FloorInplace is the method form of FloorInplace.
+func (t *Tensor[T]) FloorInplace() (*Tensor[T], error) { return FloorInplace(t) }
+
+// LogInplace applies ln in place (aten::log_); kernel Log (ops.go).
+func LogInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("log_", t, t.Log)
+}
+
+// LogInplace is the method form of LogInplace.
+func (t *Tensor[T]) LogInplace() (*Tensor[T], error) { return LogInplace(t) }
+
+// Log2Inplace applies log2 in place (aten::log2_); kernel Log2 (ops.go).
+func Log2Inplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("log2_", t, t.Log2)
+}
+
+// Log2Inplace is the method form of Log2Inplace.
+func (t *Tensor[T]) Log2Inplace() (*Tensor[T], error) { return Log2Inplace(t) }
+
+// Log10Inplace applies log10 in place (aten::log10_); kernel Log10 (ops.go).
+func Log10Inplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("log10_", t, t.Log10)
+}
+
+// Log10Inplace is the method form of Log10Inplace.
+func (t *Tensor[T]) Log10Inplace() (*Tensor[T], error) { return Log10Inplace(t) }
+
+// Log1pInplace applies ln(1+t) in place (aten::log1p_); kernel Log1p (ops.go).
+func Log1pInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("log1p_", t, t.Log1p)
+}
+
+// Log1pInplace is the method form of Log1pInplace.
+func (t *Tensor[T]) Log1pInplace() (*Tensor[T], error) { return Log1pInplace(t) }
+
+// NegInplace negates in place (aten::neg_); kernel Neg (ops.go).
+func NegInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("neg_", t, t.Neg)
+}
+
+// NegInplace is the method form of NegInplace.
+func (t *Tensor[T]) NegInplace() (*Tensor[T], error) { return NegInplace(t) }
+
+// RoundInplace rounds halves-to-even in place (aten::round_); kernel Round (ops.go).
+func RoundInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("round_", t, t.Round)
+}
+
+// RoundInplace is the method form of RoundInplace.
+func (t *Tensor[T]) RoundInplace() (*Tensor[T], error) { return RoundInplace(t) }
+
+// SigmoidInplace applies σ in place (aten::sigmoid_); kernel Sigmoid
+// (activations.go)。
+func SigmoidInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("sigmoid_", t, t.Sigmoid)
+}
+
+// SigmoidInplace is the method form of SigmoidInplace.
+func (t *Tensor[T]) SigmoidInplace() (*Tensor[T], error) { return SigmoidInplace(t) }
+
+// SinInplace applies sin in place (aten::sin_); kernel Sin (unary_math.go).
+func SinInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("sin_", t, t.Sin)
+}
+
+// SinInplace is the method form of SinInplace.
+func (t *Tensor[T]) SinInplace() (*Tensor[T], error) { return SinInplace(t) }
+
+// SinhInplace applies sinh in place (aten::sinh_); kernel Sinh (unary_math.go).
+func SinhInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("sinh_", t, t.Sinh)
+}
+
+// SinhInplace is the method form of SinhInplace.
+func (t *Tensor[T]) SinhInplace() (*Tensor[T], error) { return SinhInplace(t) }
+
+// SqrtInplace applies √ in place (aten::sqrt_); kernel Sqrt (ops.go).
+func SqrtInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("sqrt_", t, t.Sqrt)
+}
+
+// SqrtInplace is the method form of SqrtInplace.
+func (t *Tensor[T]) SqrtInplace() (*Tensor[T], error) { return SqrtInplace(t) }
+
+// TanInplace applies tan in place (aten::tan_); kernel Tan (unary_math.go).
+func TanInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("tan_", t, t.Tan)
+}
+
+// TanInplace is the method form of TanInplace.
+func (t *Tensor[T]) TanInplace() (*Tensor[T], error) { return TanInplace(t) }
+
+// TanhInplace applies tanh in place (aten::tanh_); kernel Tanh (activations.go).
+func TanhInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("tanh_", t, t.Tanh)
+}
+
+// TanhInplace is the method form of TanhInplace.
+func (t *Tensor[T]) TanhInplace() (*Tensor[T], error) { return TanhInplace(t) }
+
+// TruncInplace truncates in place (aten::trunc_); kernel Trunc (unary_math.go).
+func TruncInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("trunc_", t, t.Trunc)
+}
+
+// TruncInplace is the method form of TruncInplace.
+func (t *Tensor[T]) TruncInplace() (*Tensor[T], error) { return TruncInplace(t) }
+
+// FracInplace keeps the fractional part in place (aten::frac_); kernel Frac
+// (unary_math.go)。
+func FracInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("frac_", t, t.Frac)
+}
+
+// FracInplace is the method form of FracInplace.
+func (t *Tensor[T]) FracInplace() (*Tensor[T], error) { return FracInplace(t) }
+
+// --- W55 追加：addcmul_/addcdiv_ 单张量 ---
+
+// AddCMulInplace adds value·t1·t2 in place (aten::addcmul_)。语义与 foreach
+// 版（AddCMul）一致：self + value·t1·t2（探针钉 [1,2].addcmul_([10,20],[3,4],
+// value=0.5)=[16,42]）；广播须保形。
+func AddCMulInplace[T DType](t, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	return inplaceWrite("addcmul_", t, func() (*Tensor[T], error) { return t.AddCMul(t1, t2, value) })
+}
+
+// AddCMulInplace is the method form of AddCMulInplace.
+func (t *Tensor[T]) AddCMulInplace(t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	return AddCMulInplace(t, t1, t2, value)
+}
+
+// AddCDivInplace adds value·t1/t2 in place (aten::addcdiv_)。探针钉
+// [1,2].addcdiv_([10,20],[4,8],value=0.5)=[2.25,3.25]。
+func AddCDivInplace[T DType](t, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	return inplaceWrite("addcdiv_", t, func() (*Tensor[T], error) { return t.AddCDiv(t1, t2, value) })
+}
+
+// AddCDivInplace is the method form of AddCDivInplace.
+func (t *Tensor[T]) AddCDivInplace(t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
+	return AddCDivInplace(t, t1, t2, value)
+}
+
+// --- W55 追加：bitwise_not_ ---
+
+// BitwiseNotInplace applies ~t in place (aten::bitwise_not_)；仅 int64/bool
+// （float 沿 BitwiseNot 报错，torch 同）。
+func BitwiseNotInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("bitwise_not_", t, t.BitwiseNot)
+}
+
+// BitwiseNotInplace is the method form of BitwiseNotInplace.
+func (t *Tensor[T]) BitwiseNotInplace() (*Tensor[T], error) { return BitwiseNotInplace(t) }
+
+// --- W55 追加：clamp Tensor 边界（域注明：本文件只做 in-place，非 in-place
+// 的 ClampT/ClipT 亦置于此，因 ops.go 已有标量版本、Tensor 边界版本与
+// in-place 版语义同族） ---
+
+// ClampT clamps with Tensor bounds (aten::clamp.Tensor): nil min/max 不设界
+// （torch clamp(None, max) 语义；双 nil 报错，torch 文案钉）。min/max 各自
+// 广播；backward：g 仅在 min < x < max 处通过，x 压在 min 上给 min、压在
+// max 上给 max（平局 x==bound 时 torch 的 mask 语义：min 先检查 x>=min，
+// max 仅在 x<max 时通过——探针钉 xg=[1,1,1,1,0,0,0,0], mng=[0,0,0,0,1,0,1,0],
+// mxg=[0,0,0,0,0,1,0,1]）。
+func ClampT[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
+	if min == nil && max == nil {
+		return nil, fmt.Errorf("%w: clamp: At least one of 'min' or 'max' must not be nil", ErrShapeMismatch)
+	}
+	ts := t.impl.sizes
+	minReal, maxReal := min, max
+	var ms, xs []int
+	if min != nil {
+		ms = min.impl.sizes
+	}
+	if max != nil {
+		xs = max.impl.sizes
+	}
+	// record 不接受 nil 输入：nil 界用占位标量（0 值、无梯度需求）补槽，
+	// backward 沿 minReal/maxReal 只给真实存在的界分配梯度（对应槽 nil）。
+	if min == nil {
+		min = scalarTensor(zeroTyped[T]())
+	}
+	if max == nil {
+		max = scalarTensor(zeroTyped[T]())
+	}
+	return record("ClampT", []*Tensor[T]{t, min, max},
+		func() (*Tensor[T], error) {
+			return clampTBroadcast(t, minReal, maxReal)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return clampTBackward(g, t, minReal, maxReal, ts, ms, xs)
+		})
+}
+
+// clampTBroadcast computes clamp over the broadcast of (t, min, max);
+// nil bounds skip. 逐元素走 iterSeq 逻辑序（自然处理 stride=0 广播视图）。
+func clampTBroadcast[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
+	shape := t.impl.sizes
+	for _, b := range []*Tensor[T]{min, max} {
+		if b == nil {
+			continue
+		}
+		s, err := broadcastShapes(shape, b.impl.sizes)
+		if err != nil {
+			return nil, err
+		}
+		shape = s
+	}
+	data := make([]T, product(shape))
+	for i := range data {
+		v := flatValue(t, broadcastFlat(t.impl.sizes, shape, i))
+		if min != nil {
+			mv := flatValue(min, broadcastFlat(min.impl.sizes, shape, i))
+			if gtAny(any(mv), any(v)) {
+				v = mv
+			}
+		}
+		if max != nil {
+			xv := flatValue(max, broadcastFlat(max.impl.sizes, shape, i))
+			if gtAny(any(v), any(xv)) {
+				v = xv
+			}
+		}
+		data[i] = v
+	}
+	return tensorFrom(data, shape)
+}
+
+// clampTBackward distributes g to self/min/max: self keeps g where
+// min < x < max（min 压制处给 min；max 压制处给 max；平局归 self，与 torch
+// mask 语义一致）。广播槽多重映射时累加（探针钉 xg=[1,1,1,1,0,0,0,0]、
+// mng=[0,0,0,0,1,0,1,0]、mxg=[0,0,0,0,0,1,0,1]）。
+func clampTBackward[T DType](g, t, min, max *Tensor[T], ts, ms, xs []int) ([]*Tensor[T], error) {
+	gt := make([]T, product(ts))
+	var gm, gx []T
+	if min != nil {
+		gm = make([]T, product(ms))
+	}
+	if max != nil {
+		gx = make([]T, product(xs))
+	}
+	shape := g.impl.sizes
+	add := func(dst []T, di int, v T) {
+		dst[di] = fromFloat64[T](asFloat64(dst[di]) + asFloat64(v))
+	}
+	i := 0
+	for gv := range g.iterSeq() {
+		ti := broadcastFlat(ts, shape, i)
+		xv := flatValue(t, ti)
+		pass := true
+		if min != nil {
+			mi := broadcastFlat(ms, shape, i)
+			mv := flatValue(min, mi)
+			if gtAny(any(mv), any(xv)) {
+				add(gm, mi, gv) // x 压在 min 上 → 梯度流给 min（累加广播）
+				pass = false
+			}
+		}
+		if pass && max != nil {
+			xi := broadcastFlat(xs, shape, i)
+			xmax := flatValue(max, xi)
+			if gtAny(any(xv), any(xmax)) {
+				add(gx, xi, gv) // x 压在 max 上 → 梯度流给 max
+				pass = false
+			}
+		}
+		if pass {
+			add(gt, ti, gv)
+		}
+		i++
+	}
+	out := []*Tensor[T]{}
+	for _, spec := range []struct {
+		data  []T
+		sizes []int
+	}{{gt, ts}, {gm, ms}, {gx, xs}} {
+		if spec.data == nil {
+			out = append(out, nil)
+			continue
+		}
+		d, err := tensorFrom(spec.data, spec.sizes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// ClampT is the method form of ClampT.
+func (t *Tensor[T]) ClampT(min, max *Tensor[T]) (*Tensor[T], error) { return ClampT(t, min, max) }
+
+// ClipT is torch's clip with Tensor bounds — documented alias of ClampT
+// (functional.py clip == clamp).
+func ClipT[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) { return ClampT(t, min, max) }
+
+// ClipT is the method form of ClipT.
+func (t *Tensor[T]) ClipT(min, max *Tensor[T]) (*Tensor[T], error) { return ClipT(t, min, max) }
+
+// ClampTInplace is the in-place form of ClampT (aten::clamp_.Tensor)。
+func ClampTInplace[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("clamp_", t, func() (*Tensor[T], error) { return ClampT(t, min, max) })
+}
+
+// ClampTInplace is the method form of ClampTInplace.
+func (t *Tensor[T]) ClampTInplace(min, max *Tensor[T]) (*Tensor[T], error) {
+	return ClampTInplace(t, min, max)
+}
+
+// ClipTInplace is torch's clip_ with Tensor bounds — alias of ClampTInplace.
+func ClipTInplace[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
+	return ClampTInplace(t, min, max)
+}
+
+// ClipTInplace is the method form of ClipTInplace.
+func (t *Tensor[T]) ClipTInplace(min, max *Tensor[T]) (*Tensor[T], error) {
+	return ClipTInplace(t, min, max)
+}
+
+// --- W55 追加：alpha_dropout_ ---
+
+// AlphaDropoutInplace applies SELU-native alpha dropout in place
+// (aten::alpha_dropout_)。train 态按 dropout_more.go 的 alphaDropoutTransform
+// 仿射掩码逐元素采样（每元素一次 draw，与 AlphaDropout 一致）；eval 态恒等
+// 返回（torch F.alpha_dropout(training=False) 原样返回）。p 校验沿
+// alphaDropoutCore 的 [0,1) 约定。非可微（torch 该算子 backward 端也按随机
+// mask 线性化，此处 in-place 无图），无 record。
+func AlphaDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[T], error) {
+	if err := inplaceGuard("alpha_dropout_", t); err != nil {
+		return nil, err
+	}
+	if p < 0 || p >= 1 {
+		return nil, fmt.Errorf("%w: alpha_dropout_ probability %v outside [0,1)", ErrDimInvalid, p)
+	}
+	if !train {
+		return t, nil
+	}
+	ap, scale, shift := alphaDropoutTransform(p)
+	for i := range t.impl.numel {
+		if rootRand.Float64() < p {
+			t.writeFlat(i, fromFloat64[T](scale*ap+shift))
+		} else {
+			t.writeFlat(i, fromFloat64[T](scale*asFloat64(flatValue(t, i))+shift))
+		}
+	}
+	return t, nil
+}
+
+// AlphaDropoutInplace is the method form of AlphaDropoutInplace.
+func (t *Tensor[T]) AlphaDropoutInplace(p float64, train bool) (*Tensor[T], error) {
+	return AlphaDropoutInplace(t, p, train)
+}
