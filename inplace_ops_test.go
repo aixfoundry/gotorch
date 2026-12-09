@@ -2,7 +2,9 @@ package gotorch
 
 import (
 	"errors"
+	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -866,4 +868,615 @@ func TestNuclearNormGrad(t *testing.T) {
 		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return NuclearNorm(ls[0], []int{1, 2}, false) })
 	runFDAll(t, "nuclear_dim01", []*Tensor[float64]{fdLeafT([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 2, 2, 2)},
 		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return NuclearNorm(ls[0], []int{0, 1}, false) })
+}
+
+// --- W58：激活 in-place / dropout in-place / 一元尾巴 / cum_ / lerp_ / exponential_ ---
+
+// TestW58ActivationInplacePinned：激活 in-place 钉值（torch 2.12.1 f64 探针，
+// 输入 [-2,-0.5,0.25,3]）：
+// gelu_=[-0.04550026389635842,-0.15426876936299344,0.14967658142073093,2.99595030590511]
+// silu_=[-0.2384058440442351,-0.1887703343990727,0.14054412522144952,2.8577223804672998]
+// leaky_relu_(0.2)=[-0.4,-0.1,0.25,3]；hardtanh_(-0.5,1)=[-0.5,-0.5,0.25,1]
+// hardsigmoid_=[1/6,5/12,13/24,1]；hardswish_=[-1/3,-5/24,0.13541666666666666,3]
+// elu_(1.5)=[-1.296997075145081,-0.5902040104310499,0.25,3]
+func TestW58ActivationInplacePinned(t *testing.T) {
+	in := []float64{-2, -0.5, 0.25, 3}
+	type c struct {
+		name string
+		run  func(x *Tensor[float64]) (*Tensor[float64], error)
+		want []float64
+	}
+	cases := []c{
+		{"gelu_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.GeluInplace() },
+			[]float64{-0.04550026389635842, -0.15426876936299344, 0.14967658142073093, 2.99595030590511}},
+		{"silu_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.SiluInplace() },
+			[]float64{-0.2384058440442351, -0.1887703343990727, 0.14054412522144952, 2.8577223804672998}},
+		{"leaky_relu_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LeakyReLUInplace(0.2) },
+			[]float64{-0.4, -0.1, 0.25, 3}},
+		{"hardtanh_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.HardtanhInplace(-0.5, 1) },
+			[]float64{-0.5, -0.5, 0.25, 1}},
+		{"hardsigmoid_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.HardsigmoidInplace() },
+			[]float64{1.0 / 6, 5.0 / 12, 13.0 / 24, 1}},
+		{"hardswish_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.HardswishInplace() },
+			[]float64{-1.0 / 3, -5.0 / 24, 0.13541666666666666, 3}},
+		{"elu_", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ELUInplace(1.5) },
+			[]float64{-1.296997075145081, -0.5902040104310499, 0.25, 3}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// New 不复制输入切片（视图语义）：in-place 写进共享底层数组，
+			// 每例必须复制，避免污染后续用例的输入。
+			x := ipNew(t, append([]float64(nil), in...), len(in))
+			r, err := tc.run(x)
+			if err != nil || r != x {
+				t.Fatalf("%s: err %v, self %v", tc.name, err, r == x)
+			}
+			ipWant(t, x.Data(), tc.want, 1e-12, tc.name)
+		})
+	}
+	// celu_ 已由 W55 提供（回归抽查：F.celu(α=1.5,inplace) f64 探针）。
+	x := ipNew(t, append([]float64(nil), in...), len(in))
+	if _, err := x.CeluInplace(1.5); err != nil {
+		t.Fatalf("celu_: %v", err)
+	}
+	ipWant(t, x.Data(), []float64{-1.10460429282641, -0.4252030341393161, 0.25, 3}, 1e-12, "celu_")
+	// Hardtanh 的 min>max：torch clamp 语义 min(max(x,min),max) → 全 max
+	// （torch 探针钉 [0.5]→[-1]）；本仓库 Hardtanh 分支序（minVal 优先）给
+	// minVal——记录 divergence，回归钉本仓库行为。
+	y := ipNew(t, []float64{0.5}, 1)
+	if _, err := y.HardtanhInplace(1, -1); err != nil {
+		t.Fatalf("hardtanh_ min>max: %v", err)
+	}
+	ipWant(t, y.Data(), []float64{1}, 0, "hardtanh_ min>max (divergence pinned)")
+}
+
+// TestW58ActivationInplaceGradGuard：激活 in-place 全族 grad 叶子 guard。
+func TestW58ActivationInplaceGradGuard(t *testing.T) {
+	leaf, _ := Ones[float64](2)
+	if err := leaf.SetRequiresGrad(true); err != nil {
+		t.Fatalf("SetRequiresGrad: %v", err)
+	}
+	for name, run := range map[string]func(*Tensor[float64]) (*Tensor[float64], error){
+		"gelu_":        func(x *Tensor[float64]) (*Tensor[float64], error) { return x.GeluInplace() },
+		"silu_":        func(x *Tensor[float64]) (*Tensor[float64], error) { return x.SiluInplace() },
+		"leaky_relu_":  func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LeakyReLUInplace(0.2) },
+		"hardtanh_":    func(x *Tensor[float64]) (*Tensor[float64], error) { return x.HardtanhInplace(-1, 1) },
+		"hardsigmoid_": func(x *Tensor[float64]) (*Tensor[float64], error) { return x.HardsigmoidInplace() },
+		"hardswish_":   func(x *Tensor[float64]) (*Tensor[float64], error) { return x.HardswishInplace() },
+		"elu_":         func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ELUInplace(1) },
+		"cos_":         func(x *Tensor[float64]) (*Tensor[float64], error) { return x.CosInplace() },
+		"cosh_":        func(x *Tensor[float64]) (*Tensor[float64], error) { return x.CoshInplace() },
+		"digamma_":     func(x *Tensor[float64]) (*Tensor[float64], error) { return x.DigammaInplace() },
+		"lgamma_":      func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LgammaInplace() },
+		"erfinv_":      func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ErfinvInplace() },
+		"exp2_":        func(x *Tensor[float64]) (*Tensor[float64], error) { return x.Exp2Inplace() },
+		"float_power_": func(x *Tensor[float64]) (*Tensor[float64], error) { return x.FloatPowerSInplace(2) },
+		"cumsum_":      func(x *Tensor[float64]) (*Tensor[float64], error) { return x.CumSumInplace(0) },
+		"cumprod_":     func(x *Tensor[float64]) (*Tensor[float64], error) { return x.CumProdInplace(0) },
+		"lerp_":        func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LerpSInplace(x, 0.5) },
+		"lerp_ T":      func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LerpInplace(x, scalarTensor(0.5)) },
+		"exponential_": func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ExponentialInplace(1) },
+		"dropout_":     func(x *Tensor[float64]) (*Tensor[float64], error) { return x.DropoutInplace(0.5, true) },
+		"feat_drop_":   func(x *Tensor[float64]) (*Tensor[float64], error) { return x.FeatureDropoutInplace(0.5, true) },
+		"feat_alpha_":  func(x *Tensor[float64]) (*Tensor[float64], error) { return x.FeatureAlphaDropoutInplace(0.5, true) },
+	} {
+		if _, err := run(leaf); !errors.Is(err, ErrInplaceGrad) {
+			t.Fatalf("%s: want ErrInplaceGrad, got %v", name, err)
+		}
+	}
+}
+
+// TestW58HardsigmoidBase：Hardsigmoid base 钉值 + 梯度三态（torch：公式
+// clamp(x/6+1/2,0,1)；f64 探针 [-3,0,3]→[0,0.5,1]；边界 ±3 grad=0）。
+func TestW58HardsigmoidBase(t *testing.T) {
+	x := ipNew(t, []float64{-3, 0, 0.25, 3}, 4)
+	y, err := x.Hardsigmoid()
+	if err != nil {
+		t.Fatalf("hardsigmoid: %v", err)
+	}
+	ipWant(t, y.Data(), []float64{0, 0.5, 13.0 / 24, 1}, 1e-12, "hardsigmoid")
+	// 梯度：|x|<3 → 1/6，边界为 0（torch 探针 hsig grad [-3,3]=[0,0]）。
+	leaf := fdLeafT([]float64{-3, 0, 0.25, 3}, 4)
+	out, err := leaf.Hardsigmoid()
+	if err != nil {
+		t.Fatalf("forward: %v", err)
+	}
+	seed, _ := Ones[float64](4)
+	if err := out.Backward(seed); err != nil {
+		t.Fatalf("backward: %v", err)
+	}
+	ipWant(t, leaf.Grad().Data(), []float64{0, 1.0 / 6, 1.0 / 6, 0}, 1e-12, "hardsigmoid grad")
+	runFDAll(t, "hardsigmoid", []*Tensor[float64]{fdLeafT([]float64{-2.9, 0.1, 2.9, -0.1}, 4)},
+		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].Hardsigmoid() })
+	// 函数形态 + dtype：torch hardsigmoid 拒绝 Long/Bool（"not implemented
+	// for 'Long'"）；本仓库 floatKernel 对非 float 落 0（与 SeluInplace 同一
+	// 记录 divergence），回归钉本仓库行为（int64 → 全 0）。
+	f, err := Hardsigmoid(x)
+	if err != nil || f == x {
+		t.Fatalf("Hardsigmoid func: %v", err)
+	}
+	j, _ := New([]int64{1, 2}, 2)
+	jo, err := j.Hardsigmoid()
+	if err != nil {
+		t.Fatalf("hardsigmoid int (divergence): %v", err)
+	}
+	if !slices.Equal(jo.Data(), []int64{0, 0}) {
+		t.Fatalf("hardsigmoid int divergence: %v", jo.Data())
+	}
+}
+
+// TestW58UnaryTailPinned：一元尾巴钉值（torch 2.12.1 f64 探针，输入
+// [-2,-0.5,0.25,3]；digamma/lgamma 用 [0.5,1,2,3]）。
+func TestW58UnaryTailPinned(t *testing.T) {
+	x := ipNew(t, []float64{-2, -0.5, 0.25, 3}, 4)
+	if r, err := x.CosInplace(); err != nil || r != x {
+		t.Fatalf("cos_: %v", err)
+	}
+	ipWant(t, x.Data(), []float64{-0.4161468365471424, 0.8775825618903728, 0.9689124217106447, -0.9899924966004454}, 1e-12, "cos_")
+	y := ipNew(t, []float64{-2, -0.5, 0.25, 3}, 4)
+	if _, err := y.CoshInplace(); err != nil {
+		t.Fatalf("cosh_: %v", err)
+	}
+	ipWant(t, y.Data(), []float64{3.7621956910836314, 1.1276259652063807, 1.0314130998795732, 10.067661995777765}, 1e-12, "cosh_")
+	d := ipNew(t, []float64{0.5, 1, 2, 3}, 4)
+	if _, err := d.DigammaInplace(); err != nil {
+		t.Fatalf("digamma_: %v", err)
+	}
+	ipWant(t, d.Data(), []float64{-1.9635100260214229, -0.5772156649015328, 0.422784335098467, 0.922784335098467}, 1e-8, "digamma_")
+	l := ipNew(t, []float64{0.5, 1, 2, 3}, 4)
+	if _, err := l.LgammaInplace(); err != nil {
+		t.Fatalf("lgamma_: %v", err)
+	}
+	ipWant(t, l.Data(), []float64{0.5723649429247001, 0, 0, 0.6931471805599453}, 1e-12, "lgamma_")
+	e := ipNew(t, []float64{0, 0.5, -0.9}, 3)
+	if _, err := e.ErfinvInplace(); err != nil {
+		t.Fatalf("erfinv_: %v", err)
+	}
+	ipWant(t, e.Data(), []float64{0, 0.4769362762044699, -1.1630871536766743}, 1e-12, "erfinv_")
+	p := ipNew(t, []float64{0.5, 2, -1}, 3)
+	if _, err := p.Exp2Inplace(); err != nil {
+		t.Fatalf("exp2_: %v", err)
+	}
+	ipWant(t, p.Data(), []float64{1.4142135623730951, 4, 0.5}, 1e-12, "exp2_")
+	// float_power_：torch 探针 [2,4,0.25]^0.5 = [√2,2,0.5]（f64）；f32 T 的
+	// 写回截断是 FloatPowerS 的文档化 divergence。
+	z := ipNew(t, []float64{2, 4, 0.25}, 3)
+	if r, err := z.FloatPowerSInplace(0.5); err != nil || r != z {
+		t.Fatalf("float_power_: %v", err)
+	}
+	ipWant(t, z.Data(), []float64{1.4142135623730951, 2, 0.5}, 1e-12, "float_power_")
+	// float_power_ 对 int T：torch 报 "requires dtype Double"——本仓库写回
+	// 截断（divergence，接 FloatPowerS 的既有语义），只验证不 panic。
+	ii, _ := New([]int64{4, 9}, 2)
+	if _, err := ii.FloatPowerSInplace(0.5); err != nil {
+		t.Fatalf("float_power_ int: %v", err)
+	}
+}
+
+// TestW58CumInplacePinned：cumsum_/cumprod_ 钉值（torch 2.12.1 f64 探针：
+// [[1,2],[3,4]] cumsum_(0)=[[1,2],[4,6]]、cumsum_(-1)=[[1,3],[3,7]]、
+// cumprod_(0)=[[1,2],[3,8]]、cumprod_(-1)=[[1,2],[3,12]]）；越界 dim 报错。
+func TestW58CumInplacePinned(t *testing.T) {
+	base := []float64{1, 2, 3, 4}
+	cs := ipNew(t, append([]float64(nil), base...), 2, 2)
+	if r, err := cs.CumSumInplace(0); err != nil || r != cs {
+		t.Fatalf("cumsum_: %v", err)
+	}
+	ipWant(t, cs.Data(), []float64{1, 2, 4, 6}, 1e-12, "cumsum_ 0")
+	cs2 := ipNew(t, append([]float64(nil), base...), 2, 2)
+	if _, err := cs2.CumSumInplace(-1); err != nil {
+		t.Fatalf("cumsum_ -1: %v", err)
+	}
+	ipWant(t, cs2.Data(), []float64{1, 3, 3, 7}, 1e-12, "cumsum_ -1")
+	cp := ipNew(t, append([]float64(nil), base...), 2, 2)
+	if _, err := cp.CumProdInplace(0); err != nil {
+		t.Fatalf("cumprod_: %v", err)
+	}
+	ipWant(t, cp.Data(), []float64{1, 2, 3, 8}, 1e-12, "cumprod_ 0")
+	cp2 := ipNew(t, append([]float64(nil), base...), 2, 2)
+	if _, err := cp2.CumProdInplace(-1); err != nil {
+		t.Fatalf("cumprod_ -1: %v", err)
+	}
+	ipWant(t, cp2.Data(), []float64{1, 2, 3, 12}, 1e-12, "cumprod_ -1")
+	bad, _ := Zeros[float64](2)
+	if _, err := bad.CumSumInplace(5); err == nil {
+		t.Fatal("cumsum_ dim oob: want error")
+	}
+	if _, err := bad.CumProdInplace(-5); err == nil {
+		t.Fatal("cumprod_ dim oob: want error")
+	}
+}
+
+// TestW58LerpVariants：lerp 变体钉值（torch 2.12.1 f64 探针：lerp(s,e,0.25)
+// 标量 = [0.25,12.5]；lerp_ 张量权重 0.75 = [0.75,17.5]；语义
+// start+(end−start)·w；梯度探针 dstart=0.75, dend=0.25）。
+func TestW58LerpVariants(t *testing.T) {
+	s := ipNew(t, []float64{0, 10}, 2)
+	e := ipNew(t, []float64{1, 20}, 2)
+	r, err := LerpS(s, e, 0.25)
+	if err != nil {
+		t.Fatalf("lerpS: %v", err)
+	}
+	ipWant(t, r.Data(), []float64{0.25, 12.5}, 1e-12, "lerp.Scalar")
+	// 方法形态。
+	r2, err := s.LerpS(e, 0.25)
+	if err != nil {
+		t.Fatalf("LerpS method: %v", err)
+	}
+	ipWant(t, r2.Data(), []float64{0.25, 12.5}, 1e-12, "LerpS method")
+	// in-place 标量。
+	s1 := ipNew(t, []float64{0, 10}, 2)
+	if rr, err := s1.LerpSInplace(e, 0.25); err != nil || rr != s1 {
+		t.Fatalf("lerp_ S: %v", err)
+	}
+	ipWant(t, s1.Data(), []float64{0.25, 12.5}, 1e-12, "lerp_.Scalar")
+	// in-place 张量权重。
+	s2 := ipNew(t, []float64{0, 10}, 2)
+	w := scalarTensor(0.75)
+	if _, err := s2.LerpInplace(e, w); err != nil {
+		t.Fatalf("lerp_ T: %v", err)
+	}
+	ipWant(t, s2.Data(), []float64{0.75, 17.5}, 1e-12, "lerp_.Tensor")
+	// 广播保形失败：end 2 元素广播不成 [2] start? end 更大不保形。
+	big := ipNew(t, []float64{1, 2, 3, 4}, 2, 2)
+	if _, err := s2.LerpInplace(big, w); err == nil {
+		t.Fatal("lerp_ expanding: want error")
+	}
+	// LerpS 梯度（torch 探针 dstart=1−w, dend=w）。
+	sl := fdLeafT([]float64{0, 10}, 2)
+	el := fdLeafT([]float64{1, 20}, 2)
+	out, err := LerpS(sl, el, 0.25)
+	if err != nil {
+		t.Fatalf("lerpS fwd: %v", err)
+	}
+	seed, _ := Ones[float64](2)
+	if err := out.Backward(seed); err != nil {
+		t.Fatalf("lerpS bwd: %v", err)
+	}
+	ipWant(t, sl.Grad().Data(), []float64{0.75, 0.75}, 1e-12, "lerpS dstart")
+	ipWant(t, el.Grad().Data(), []float64{0.25, 0.25}, 1e-12, "lerpS dend")
+	runFDAll(t, "lerpS", []*Tensor[float64]{fdLeafT([]float64{0, 10}, 2), fdLeafT([]float64{1, 20}, 2)},
+		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return LerpS(ls[0], ls[1], 0.3) })
+}
+
+// TestW58ExponentialInplace：exponential_ 统计断言（Exp(λ)：均值 1/λ、
+// std 1/λ、非负；torch 探钉 lam=-1/0 报错文案）；float-only 校验。
+func TestW58ExponentialInplace(t *testing.T) {
+	Seed(3)
+	x, _ := Zeros[float64](200000)
+	if _, err := x.ExponentialInplace(2.0); err != nil {
+		t.Fatalf("exponential_: %v", err)
+	}
+	var sum, sum2 float64
+	for _, v := range x.Data() {
+		if v < 0 {
+			t.Fatalf("exponential_ negative: %v", v)
+		}
+		sum += v
+		sum2 += v * v
+	}
+	n := float64(len(x.Data()))
+	mean := sum / n
+	std := math.Sqrt(sum2/n - mean*mean)
+	if math.Abs(mean-0.5) > 0.01 || math.Abs(std-0.5) > 0.01 {
+		t.Fatalf("exponential_(λ=2): mean %v std %v, want ~0.5", mean, std)
+	}
+	// λ 校验（torch 文案钉）。
+	if _, err := x.ExponentialInplace(0); err == nil {
+		t.Fatal("lam=0: want error")
+	} else if !strings.Contains(err.Error(), "lambda") {
+		t.Fatalf("lam=0 msg: %v", err)
+	}
+	if _, err := x.ExponentialInplace(-1); err == nil {
+		t.Fatal("lam<0: want error")
+	}
+	// float-only（torch uniform_ 同族文案）。
+	ii, _ := New([]int64{1, 2}, 2)
+	if _, err := ii.ExponentialInplace(1); err == nil {
+		t.Fatal("exponential_ int: want error")
+	}
+	// 返回 self。
+	r, err := x.ExponentialInplace(1)
+	if err != nil || r != x {
+		t.Fatalf("self: %v", err)
+	}
+}
+
+// TestW58DropoutInplace：dropout_ 语义（eval 恒等返回 self；train p=1 全零、
+// p=0 恒等；train 值域 ⊆ {0, scale·x}；p 越界报错 torch 文案）。
+func TestW58DropoutInplace(t *testing.T) {
+	in := []float64{1, 2, 3, 4}
+	x := ipNew(t, in, 4)
+	if r, err := x.DropoutInplace(0.5, false); err != nil || r != x {
+		t.Fatalf("eval: %v", err)
+	}
+	ipWant(t, x.Data(), in, 0, "eval identity")
+	Seed(5)
+	y := ipNew(t, in, 4)
+	if _, err := y.DropoutInplace(0, true); err != nil {
+		t.Fatalf("p=0: %v", err)
+	}
+	ipWant(t, y.Data(), in, 0, "p=0 identity")
+	z := ipNew(t, in, 4)
+	if _, err := z.DropoutInplace(1, true); err != nil {
+		t.Fatalf("p=1: %v", err)
+	}
+	ipWant(t, z.Data(), make([]float64, 4), 0, "p=1 zeros")
+	Seed(5)
+	w2, _ := Zeros[float64](1024)
+	if _, err := w2.DropoutInplace(0.4, true); err != nil {
+		t.Fatalf("train: %v", err)
+	}
+	for _, v := range w2.Data() {
+		if v != 0 && math.Abs(v-1/(1-0.4)) > 1e-12 {
+			t.Fatalf("dropout_ value %v not in {0, %.6f}", v, 1/0.6)
+		}
+	}
+	// p 越界（torch 文案钉）。
+	if _, err := ipNew(t, in, 4).DropoutInplace(1.5, true); err == nil {
+		t.Fatal("p>1: want error")
+	}
+	if _, err := ipNew(t, in, 4).DropoutInplace(-0.1, true); err == nil {
+		t.Fatal("p<0: want error")
+	}
+}
+
+// TestW58FeatureDropoutInplace：feature_dropout_ 通道语义（整 (n,c) 平面
+// 一致置零/放大；eval 恒等；rank<2 报错 torch 文案；p 越界报错）。
+func TestW58FeatureDropoutInplace(t *testing.T) {
+	x, _ := Ones[float64](2, 3, 2, 2)
+	orig := append([]float64(nil), x.Data()...)
+	if r, err := x.FeatureDropoutInplace(0.5, false); err != nil || r != x {
+		t.Fatalf("eval: %v", err)
+	}
+	ipWant(t, x.Data(), orig, 0, "eval identity")
+	Seed(9)
+	y, _ := Ones[float64](2, 3, 2, 2)
+	if _, err := y.FeatureDropoutInplace(0.5, true); err != nil {
+		t.Fatalf("train: %v", err)
+	}
+	// 每个平面 (n,c) 内部值必须一致，且 ∈ {0, 2}（scale=1/(1−0.5)）。
+	plane := 4
+	for pi := 0; pi < 6; pi++ {
+		v0 := y.Data()[pi*plane]
+		if v0 != 0 && v0 != 2 {
+			t.Fatalf("plane %d head value %v invalid", pi, v0)
+		}
+		for j := 1; j < plane; j++ {
+			if y.Data()[pi*plane+j] != v0 {
+				t.Fatalf("plane %d not uniform: %v vs %v", pi, y.Data()[pi*plane+j], v0)
+			}
+		}
+	}
+	if _, err := ipNew(t, []float64{1, 2}, 2).FeatureDropoutInplace(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
+		t.Fatalf("rank1: want rank error, got %v", err)
+	}
+	yy, _ := Ones[float64](2, 2)
+	if _, err := yy.FeatureDropoutInplace(1.5, true); err == nil {
+		t.Fatal("p>1: want error")
+	}
+}
+
+// TestW58FeatureAlphaDropoutInplace：feature_alpha_dropout_ 通道语义（整
+// 平面置换为 scale·α′+shift 饱和值或过仿射；eval 恒等；rank<2 / p 越界报错）。
+func TestW58FeatureAlphaDropoutInplace(t *testing.T) {
+	in := []float64{1, -1, 2, 0, -2, 3, 0.5, 4}
+	x, _ := New(append([]float64(nil), in...), 2, 2, 2)
+	orig := append([]float64(nil), x.Data()...)
+	if r, err := x.FeatureAlphaDropoutInplace(0.25, false); err != nil || r != x {
+		t.Fatalf("eval: %v", err)
+	}
+	ipWant(t, x.Data(), orig, 0, "eval identity")
+	Seed(13)
+	y, _ := New(append([]float64(nil), in...), 2, 2, 2)
+	if _, err := y.FeatureAlphaDropoutInplace(0.25, true); err != nil {
+		t.Fatalf("train: %v", err)
+	}
+	ap := -1.7580993408473766 // α′ = −λ·α（alphaDropoutTransform 的返回值已是乘积）
+	scale, shift := 0.8672579238579332, 0.3811813960698242
+	dropVal := scale*ap + shift
+	plane := 2
+	for pi := 0; pi < 4; pi++ {
+		v0 := y.Data()[pi*plane]
+		isDrop := math.Abs(v0-dropVal) < 1e-12
+		isKeep := math.Abs(v0-scale*in[pi*plane]-shift) < 1e-12
+		if !isDrop && !isKeep {
+			t.Fatalf("plane %d value %v neither kept nor dropped", pi, v0)
+		}
+		for j := 0; j < plane; j++ {
+			v := y.Data()[pi*plane+j]
+			if isDrop && math.Abs(v-dropVal) > 1e-12 {
+				t.Fatalf("drop plane %d mixed: %v", pi, v)
+			}
+			if isKeep && math.Abs(v-scale*in[pi*plane+j]-shift) > 1e-12 {
+				t.Fatalf("keep plane %d mixed: %v", pi, v)
+			}
+		}
+	}
+	if _, err := ipNew(t, []float64{1, 2}, 2).FeatureAlphaDropoutInplace(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
+		t.Fatalf("rank1: want rank error, got %v", err)
+	}
+	zz, _ := Ones[float64](2, 2)
+	if _, err := zz.FeatureAlphaDropoutInplace(1.0, true); err == nil {
+		t.Fatal("p>=1: want error")
+	}
+}
+
+// --- activations_misc.go：Dropout/FeatureDropout 函数态 + SmoothL1Loss base ---
+
+// TestW58FunctionalDropout：Dropout 函数态（train 值域 ⊆ {0, scale·x}、掩码
+// 进图 backward 幸存位 ×1/(1−p)（torch dropout grad 探针）；eval 恒等返回
+// self；p 越界报错）；FeatureDropout 平面一致性 + rank≥2。
+func TestW58FunctionalDropout(t *testing.T) {
+	in := []float64{1, 2, 3, 4}
+	// eval 恒等（torch F.dropout(training=False) 原样返回）。
+	x, _ := New(append([]float64(nil), in...), 4)
+	ev, err := x.Dropout(0.5, false)
+	if err != nil || ev != x {
+		t.Fatalf("eval: %v", err)
+	}
+	ipWant(t, x.Data(), in, 0, "eval identity")
+	// train p=0 恒等、p=1 全零。
+	z0, _ := New(append([]float64(nil), in...), 4)
+	if r, err := z0.Dropout(0, true); err != nil || r != z0 {
+		t.Fatalf("p=0: %v self=%v", err, r == z0)
+	}
+	ipWant(t, z0.Data(), in, 0, "p=0 identity")
+	z1, _ := New(append([]float64(nil), in...), 4)
+	z1o, err := z1.Dropout(1, true)
+	if err != nil {
+		t.Fatalf("p=1: %v", err)
+	}
+	ipWant(t, z1o.Data(), make([]float64, 4), 0, "p=1 zeros")
+	// train 值域。
+	Seed(21)
+	y, _ := New(make([]float64, 256), 256)
+	for i := range 256 {
+		y.writeFlat(i, 1)
+	}
+	yo, err := y.Dropout(0.4, true)
+	if err != nil {
+		t.Fatalf("train: %v", err)
+	}
+	for _, v := range yo.Data() {
+		if v != 0 && math.Abs(v-1/0.6) > 1e-12 {
+			t.Fatalf("dropout value %v invalid", v)
+		}
+	}
+	// 掩码进图：幸存位置梯度 ×1/(1−p)（torch dropout backward 探针）。
+	Seed(21)
+	g := fdLeafT([]float64{1, 2, 3, 4}, 4)
+	out, err := g.Dropout(0.5, true)
+	if err != nil {
+		t.Fatalf("graph fwd: %v", err)
+	}
+	if out.impl.gradFn == nil {
+		t.Fatal("dropout train must build graph")
+	}
+	seed, _ := Ones[float64](4)
+	if err := out.Backward(seed); err != nil {
+		t.Fatalf("backward: %v", err)
+	}
+	want := map[float64]bool{0: true, 2: true} // 幸存位 grad=2
+	for _, gv := range g.Grad().Data() {
+		if !want[gv] {
+			t.Fatalf("dropout grad %v not in {0,2}", gv)
+		}
+	}
+	// p 越界。
+	if _, err := x.Dropout(1.5, true); err == nil {
+		t.Fatal("p>1: want error")
+	}
+	if _, err := x.Dropout(-0.1, true); err == nil {
+		t.Fatal("p<0: want error")
+	}
+	// FeatureDropout：平面一致 + rank≥2。
+	fx, _ := New([]float64{1, 2}, 2)
+	if _, err := fx.FeatureDropout(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
+		t.Fatalf("rank1: want rank error, got %v", err)
+	}
+	Seed(31)
+	fy, _ := New([]float64{1, 1, 1, 1, 1, 1, 1, 1}, 2, 2, 2)
+	fyo, err := fy.FeatureDropout(0.5, true)
+	if err != nil {
+		t.Fatalf("fd train: %v", err)
+	}
+	for pi := 0; pi < 4; pi++ {
+		v0 := fyo.Data()[pi*2]
+		if v0 != 0 && v0 != 2 {
+			t.Fatalf("fd plane %d value %v", pi, v0)
+		}
+		if fyo.Data()[pi*2+1] != v0 {
+			t.Fatalf("fd plane %d not uniform", pi)
+		}
+	}
+	// 函数形态 FeatureDropout（eval，out-of-place 原样返回）。
+	fr, err := FeatureDropout(fy, 0, true)
+	if err != nil {
+		t.Fatalf("FeatureDropout func: %v", err)
+	}
+	ipWant(t, fr.Data(), []float64{1, 1, 1, 1, 1, 1, 1, 1}, 0, "fd p=0")
+	// 函数形态 Dropout（p=0 eval 恒等原样返回）。
+	dr, err := z1.Dropout(0, false)
+	if err != nil {
+		t.Fatalf("Dropout func: %v", err)
+	}
+	ipWant(t, dr.Data(), []float64{1, 2, 3, 4}, 0, "Dropout func p=0 identity")
+}
+
+// TestW58SmoothL1LossBase：根包 SmoothL1Loss 钉值（torch 2.12.1 f32 探针：
+// inp=[0.1,1,2], tgt=0：β=1 none=[0.005,0.5,1.5]、β=0.5 none=[0.01,0.75,1.75]；
+// β=1 mean=0.6683333516120911 grad=[0.03333334,1/3,1/3]；β<0 报错文案）。
+func TestW58SmoothL1LossBase(t *testing.T) {
+	in, _ := New([]float64{0.1, 1, 2}, 3)
+	tg, _ := New([]float64{0, 0, 0}, 3)
+	l1, err := SmoothL1Loss(in, tg, 1.0, ReduceNone)
+	if err != nil {
+		t.Fatalf("sl1: %v", err)
+	}
+	ipWant(t, l1.Data(), []float64{0.005000000353902578, 0.5, 1.5}, 1e-9, "sl1 b=1 none")
+	l2, err := SmoothL1Loss(in, tg, 0.5, ReduceNone)
+	if err != nil {
+		t.Fatalf("sl1 b=0.5: %v", err)
+	}
+	ipWant(t, l2.Data(), []float64{0.010000000707805157, 0.75, 1.75}, 1e-9, "sl1 b=0.5 none")
+	lm, err := SmoothL1Loss(in, tg, 1.0, ReduceMean)
+	if err != nil {
+		t.Fatalf("sl1 mean: %v", err)
+	}
+	if got := lm.impl.data[0]; math.Abs(got-0.6683333333333333) > 1e-9 {
+		t.Fatalf("sl1 mean: %v != 0.6683333...", got)
+	}
+	// β=0 → L1。
+	l0, err := SmoothL1Loss(in, tg, 0, ReduceSum)
+	if err != nil {
+		t.Fatalf("sl1 b=0: %v", err)
+	}
+	if got := l0.impl.data[0]; math.Abs(got-3.1) > 1e-12 {
+		t.Fatalf("sl1 b=0 sum: %v != 3.1", got)
+	}
+	// 梯度（torch 探针 β=1 mean grad=[0.03333334,1/3,1/3]；target grad=0）。
+	gi := fdLeafT([]float64{0.1, 1, 2}, 3)
+	gt := fdLeafT([]float64{0, 0, 0}, 3)
+	lg, err := SmoothL1Loss(gi, gt, 1.0, ReduceMean)
+	if err != nil {
+		t.Fatalf("sl1 graph: %v", err)
+	}
+	seed, _ := Ones[float64]()
+	if err := lg.Backward(seed); err != nil {
+		t.Fatalf("sl1 bwd: %v", err)
+	}
+	// mean 图路径：seed → Mean 节点除 numel → 局部导数 d/beta（0.1/3/3）。
+	ipWant(t, gi.Grad().Data(), []float64{1.0 / 30, 1.0 / 3, 1.0 / 3}, 1e-12, "sl1 grad")
+	ipWant(t, gt.Grad().Data(), []float64{-1.0 / 30, -1.0 / 3, -1.0 / 3}, 1e-12, "sl1 tgt grad")
+	// none 路径局部导数（无 reduction 除法）：d/beta。
+	ni := fdLeafT([]float64{0.1, 1, 2}, 3)
+	nt, _ := New([]float64{0, 0, 0}, 3)
+	ln, err := SmoothL1Loss(ni, nt, 1.0, ReduceNone)
+	if err != nil {
+		t.Fatalf("sl1 none: %v", err)
+	}
+	ns, _ := Ones[float64](3)
+	if err := ln.Backward(ns); err != nil {
+		t.Fatalf("sl1 none bwd: %v", err)
+	}
+	ipWant(t, ni.Grad().Data(), []float64{0.1, 1, 1}, 1e-12, "sl1 none grad")
+	runFDAll(t, "smooth_l1", []*Tensor[float64]{fdLeafT([]float64{0.1, 1, 2}, 3), fdLeafT([]float64{0, 0, 0}, 3)},
+		func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return SmoothL1Loss(ls[0], ls[1], 0.5, ReduceMean)
+		})
+	// 错误路径：β<0（torch 文案）、shape 不匹配。
+	if _, err := SmoothL1Loss(in, tg, -1, ReduceMean); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Fatalf("beta<0: got %v", err)
+	}
+	t3, _ := New([]float64{0, 0, 0, 0}, 4)
+	if _, err := SmoothL1Loss(in, t3, 1, ReduceMean); err == nil {
+		t.Fatal("shape mismatch: want error")
+	}
+	// 方法形态。
+	m, err := in.SmoothL1Loss(tg, 1.0, ReduceNone)
+	if err != nil {
+		t.Fatalf("method: %v", err)
+	}
+	ipWant(t, m.Data(), []float64{0.005000000353902578, 0.5, 1.5}, 1e-9, "sl1 method")
 }

@@ -3,6 +3,7 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 // 单张量 in-place 数学族（aten `_` 后缀变体）：add_/sub_/mul_/div_/pow_/fill_/
@@ -948,4 +949,367 @@ func AlphaDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[
 // AlphaDropoutInplace is the method form of AlphaDropoutInplace.
 func (t *Tensor[T]) AlphaDropoutInplace(p float64, train bool) (*Tensor[T], error) {
 	return AlphaDropoutInplace(t, p, train)
+}
+
+// --- W58 追加：激活 in-place / dropout in-place / 一元尾巴 / cum_ / lerp_ ---
+
+// GeluInplace applies exact GELU in place (aten::gelu_). torch 无 Tensor.gelu_
+// Python 绑定（探针 AttributeError），钉值经 aten gelu_ / F.gelu 取得；内核复用
+// activations.go geluF（exact erf 形式，torch 默认 approximate='none'）。
+func GeluInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("gelu_", t, func() (*Tensor[T], error) { return unary(t, geluF[T]) })
+}
+
+// GeluInplace is the method form of GeluInplace.
+func (t *Tensor[T]) GeluInplace() (*Tensor[T], error) { return GeluInplace(t) }
+
+// LeakyReLUInplace applies LeakyReLU in place (aten::leaky_relu_)。torch 无
+// Tensor.leaky_relu_ 绑定，钉值经 torch._C._nn.leaky_relu_；内核复用
+// activations.go 的 LeakyReLU。
+func LeakyReLUInplace[T DType](t *Tensor[T], negativeSlope T) (*Tensor[T], error) {
+	return inplaceWrite("leaky_relu_", t, func() (*Tensor[T], error) { return t.LeakyReLU(negativeSlope) })
+}
+
+// LeakyReLUInplace is the method form of LeakyReLUInplace.
+func (t *Tensor[T]) LeakyReLUInplace(negativeSlope T) (*Tensor[T], error) {
+	return LeakyReLUInplace(t, negativeSlope)
+}
+
+// HardtanhInplace clamps to [minVal, maxVal] in place (aten::hardtanh_)；
+// 内核复用 activations.go 的 Hardtanh。
+func HardtanhInplace[T DType](t *Tensor[T], minVal, maxVal T) (*Tensor[T], error) {
+	return inplaceWrite("hardtanh_", t, func() (*Tensor[T], error) { return t.Hardtanh(minVal, maxVal) })
+}
+
+// HardtanhInplace is the method form of HardtanhInplace.
+func (t *Tensor[T]) HardtanhInplace(minVal, maxVal T) (*Tensor[T], error) {
+	return HardtanhInplace(t, minVal, maxVal)
+}
+
+// Hardsigmoid applies the hard sigmoid (aten::hardsigmoid): clamp(x/6+1/2, 0, 1).
+// Backward: |x| < 3 → g/6, else 0 (derivatives.yaml hardsigmoid).
+func (t *Tensor[T]) Hardsigmoid() (*Tensor[T], error) {
+	return record("Hardsigmoid", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, floatFn1[T](func(x float64) float64 {
+				return min(max(x/6+0.5, 0), 1)
+			}))
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel2(gv, x, func(gf, xf float64) float64 {
+					if xf > -3 && xf < 3 {
+						return gf / 6
+					}
+					return 0
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Hardsigmoid is the function form of (*Tensor[T]).Hardsigmoid.
+func Hardsigmoid[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Hardsigmoid() }
+
+// HardsigmoidInplace applies the hard sigmoid in place (aten::hardsigmoid_)；
+// torch 无 Tensor.hardsigmoid_ 绑定，钉值经 torch._C._nn.hardsigmoid_。
+func HardsigmoidInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("hardsigmoid_", t, t.Hardsigmoid)
+}
+
+// HardsigmoidInplace is the method form of HardsigmoidInplace.
+func (t *Tensor[T]) HardsigmoidInplace() (*Tensor[T], error) { return HardsigmoidInplace(t) }
+
+// HardswishInplace applies HardSwish in place (aten::hardswish_)；torch 无
+// Tensor.hardswish_ 绑定，钉值经 torch._C._nn.hardswish_；内核复用
+// activations.go 的 Hardswish。
+func HardswishInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("hardswish_", t, t.Hardswish)
+}
+
+// HardswishInplace is the method form of HardswishInplace.
+func (t *Tensor[T]) HardswishInplace() (*Tensor[T], error) { return HardswishInplace(t) }
+
+// ELUInplace applies ELU(α) in place (aten::elu_)；torch 无 Tensor.elu_ 绑定，
+// 钉值经 torch._C._nn.elu_；内核复用 activations.go 的 ELU。
+func ELUInplace[T DType](t *Tensor[T], alpha T) (*Tensor[T], error) {
+	return inplaceWrite("elu_", t, func() (*Tensor[T], error) { return t.ELU(alpha) })
+}
+
+// ELUInplace is the method form of ELUInplace.
+func (t *Tensor[T]) ELUInplace(alpha T) (*Tensor[T], error) { return ELUInplace(t, alpha) }
+
+// SiluInplace applies SiLU in place (aten::silu_)。torch 无 Tensor.silu_
+// Python 绑定（探针 AttributeError），但 aten 算子存在（torch.ops.aten.silu_），
+// 钉值经其取得；内核复用 activations.go siluKernel。
+func SiluInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("silu_", t, func() (*Tensor[T], error) { return unary(t, floatFn1[T](siluKernel)) })
+}
+
+// SiluInplace is the method form of SiluInplace.
+func (t *Tensor[T]) SiluInplace() (*Tensor[T], error) { return SiluInplace(t) }
+
+// DropoutInplace applies inverted dropout in place (aten::dropout_, F.dropout
+// inplace=True)：train 态按 Bernoulli(1−p) 掩码置零并放大 1/(1−p)（与
+// dropout_more.go channelDropout 的逐元素版本一致）；eval 恒等返回（torch
+// dropout_ training=False 原样返回 self）。p 校验 [0,1]（torch 探针钉文案）。
+// 非 in-place 图路径用根包函数态 Dropout（activations_misc.go，掩码进图）。
+func DropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[T], error) {
+	if err := inplaceGuard("dropout_", t); err != nil {
+		return nil, err
+	}
+	if p < 0 || p > 1 {
+		return nil, fmt.Errorf("%w: dropout_ probability has to be between 0 and 1, but got %v", ErrDimInvalid, p)
+	}
+	if !train || p == 0 {
+		return t, nil
+	}
+	scale := 1 / (1 - p)
+	for i := range t.impl.numel {
+		if rootRand.Float64() < p {
+			t.writeFlat(i, zeroTyped[T]())
+		} else {
+			t.writeFlat(i, scaleFloat(flatValue(t, i), scale))
+		}
+	}
+	return t, nil
+}
+
+// DropoutInplace is the method form of DropoutInplace.
+func (t *Tensor[T]) DropoutInplace(p float64, train bool) (*Tensor[T], error) {
+	return DropoutInplace(t, p, train)
+}
+
+// FeatureDropoutInplace zeroes whole (n,c) planes in place
+// (aten::feature_dropout_, F.dropout1d/2d/3d 的 in-place 版)：每平面一次
+// Bernoulli(1−p) 采样，幸存平面放大 1/(1−p)；eval 恒等。rank ≥ 2（torch 探针
+// 钉 "Feature dropout requires at least 2 dimensions"）。
+func FeatureDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[T], error) {
+	if err := inplaceGuard("feature_dropout_", t); err != nil {
+		return nil, err
+	}
+	if p < 0 || p > 1 {
+		return nil, fmt.Errorf("%w: feature_dropout_ probability has to be between 0 and 1, but got %v", ErrDimInvalid, p)
+	}
+	if len(t.impl.sizes) < 2 {
+		return nil, fmt.Errorf("%w: feature_dropout_ requires at least 2 dimensions in the input, got %v", ErrShapeMismatch, t.impl.sizes)
+	}
+	if !train || p == 0 {
+		return t, nil
+	}
+	scale := 1 / (1 - p)
+	plane := product(t.impl.sizes[2:])
+	nPlanes := t.impl.numel / plane
+	drops := make([]bool, nPlanes)
+	for pi := range drops {
+		drops[pi] = rootRand.Float64() < p
+	}
+	for i := range t.impl.numel {
+		if drops[i/plane] {
+			t.writeFlat(i, zeroTyped[T]())
+		} else {
+			t.writeFlat(i, scaleFloat(flatValue(t, i), scale))
+		}
+	}
+	return t, nil
+}
+
+// FeatureDropoutInplace is the method form of FeatureDropoutInplace.
+func (t *Tensor[T]) FeatureDropoutInplace(p float64, train bool) (*Tensor[T], error) {
+	return FeatureDropoutInplace(t, p, train)
+}
+
+// FeatureAlphaDropoutInplace applies channel-wise alpha dropout in place
+// (aten::feature_alpha_dropout_)：整通道置换为 scale·α′+shift 饱和值，幸存
+// 通道过 scale·x+shift 仿射（与 dropout_more.go alphaDropoutTransform 常数
+// 一致）；eval 恒等返回。p 校验 [0,1)，rank ≥ 2。
+func FeatureAlphaDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[T], error) {
+	if err := inplaceGuard("feature_alpha_dropout_", t); err != nil {
+		return nil, err
+	}
+	if p < 0 || p >= 1 {
+		return nil, fmt.Errorf("%w: feature_alpha_dropout_ probability %v outside [0,1)", ErrDimInvalid, p)
+	}
+	if len(t.impl.sizes) < 2 {
+		return nil, fmt.Errorf("%w: feature_alpha_dropout_ requires at least 2 dimensions in the input, got %v", ErrShapeMismatch, t.impl.sizes)
+	}
+	if !train || p == 0 {
+		return t, nil
+	}
+	ap, scale, shift := alphaDropoutTransform(p)
+	plane := product(t.impl.sizes[2:])
+	nPlanes := t.impl.numel / plane
+	drops := make([]bool, nPlanes)
+	for pi := range drops {
+		drops[pi] = rootRand.Float64() < p
+	}
+	for i := range t.impl.numel {
+		if drops[i/plane] {
+			t.writeFlat(i, fromFloat64[T](scale*ap+shift))
+		} else {
+			t.writeFlat(i, fromFloat64[T](scale*asFloat64(flatValue(t, i))+shift))
+		}
+	}
+	return t, nil
+}
+
+// FeatureAlphaDropoutInplace is the method form of FeatureAlphaDropoutInplace.
+func (t *Tensor[T]) FeatureAlphaDropoutInplace(p float64, train bool) (*Tensor[T], error) {
+	return FeatureAlphaDropoutInplace(t, p, train)
+}
+
+// ExponentialInplace draws Exp(λ) per element in place (aten::exponential_):
+// 逆变换 −ln(u)/λ（u∈(0,1]），均值 1/λ、标准差 1/λ。torch 用 rejection 采样，
+// 数值上分布一致（文档化 divergence：底层算法不同，统计性质相同）。λ 必须
+// > 0（torch 文案钉），float dtypes only。
+func ExponentialInplace[T DType](t *Tensor[T], lam float64) (*Tensor[T], error) {
+	if err := inplaceGuard("exponential_", t); err != nil {
+		return nil, err
+	}
+	if err := checkFloatT[T]("exponential_"); err != nil {
+		return nil, err
+	}
+	if lam <= 0 {
+		return nil, fmt.Errorf("%w: exponential_ expects lambda > 0.0, but found lambda=%v", ErrShapeMismatch, lam)
+	}
+	for i := range t.impl.numel {
+		// u=0 概率为零但防御一下（math.Log(0) = −Inf）。
+		u := rootRand.Float64()
+		for u == 0 {
+			u = rootRand.Float64()
+		}
+		t.writeFlat(i, fromFloat64[T](-math.Log(u)/lam))
+	}
+	return t, nil
+}
+
+// ExponentialInplace is the method form of ExponentialInplace.
+func (t *Tensor[T]) ExponentialInplace(lam float64) (*Tensor[T], error) {
+	return ExponentialInplace(t, lam)
+}
+
+// --- 一元 in-place 尾巴（W55 覆盖 27 件后剩余；内核均在 unary_math.go /
+// special.go / ops.go，经 inplaceUnary 包装，grad guard 与 shape 校验同族） ---
+
+// CosInplace applies cos in place (aten::cos_); kernel Cos (unary_math.go).
+func CosInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("cos_", t, t.Cos)
+}
+
+// CosInplace is the method form of CosInplace.
+func (t *Tensor[T]) CosInplace() (*Tensor[T], error) { return CosInplace(t) }
+
+// CoshInplace applies cosh in place (aten::cosh_); kernel Cosh (unary_math.go).
+func CoshInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("cosh_", t, t.Cosh)
+}
+
+// CoshInplace is the method form of CoshInplace.
+func (t *Tensor[T]) CoshInplace() (*Tensor[T], error) { return CoshInplace(t) }
+
+// DigammaInplace applies digamma in place (aten::digamma_); kernel Digamma
+// (special.go).
+func DigammaInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("digamma_", t, t.Digamma)
+}
+
+// DigammaInplace is the method form of DigammaInplace.
+func (t *Tensor[T]) DigammaInplace() (*Tensor[T], error) { return DigammaInplace(t) }
+
+// LgammaInplace applies lgamma in place (aten::lgamma_); kernel Lgamma
+// (special.go).
+func LgammaInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("lgamma_", t, t.Lgamma)
+}
+
+// LgammaInplace is the method form of LgammaInplace.
+func (t *Tensor[T]) LgammaInplace() (*Tensor[T], error) { return LgammaInplace(t) }
+
+// ErfinvInplace applies erf⁻¹ in place (aten::erfinv_); kernel Erfinv
+// (special.go).
+func ErfinvInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("erfinv_", t, t.Erfinv)
+}
+
+// ErfinvInplace is the method form of ErfinvInplace.
+func (t *Tensor[T]) ErfinvInplace() (*Tensor[T], error) { return ErfinvInplace(t) }
+
+// Exp2Inplace applies 2^t in place (aten::exp2_); kernel Exp2 (ops.go).
+func Exp2Inplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceUnary("exp2_", t, t.Exp2)
+}
+
+// Exp2Inplace is the method form of Exp2Inplace.
+func (t *Tensor[T]) Exp2Inplace() (*Tensor[T], error) { return Exp2Inplace(t) }
+
+// FloatPowerSInplace raises t to a scalar exponent in place with float_power
+// semantics (aten::float_power_.Scalar)。torch 无 Tensor.float_power_ 绑定
+// （探针 AttributeError，方法挂在 torch.Tensor 上：t.float_power_(e)）；
+// torch 的 float_power 结果强制 f64（Float 输入报 "requires dtype Double"），
+// 本仓库编译期定长 dtype，沿用 FloatPowerS 的写回 divergence（f32 截断 f64
+// 结果）；内核复用 creation_more.go 的 FloatPowerS（含梯度）。
+func FloatPowerSInplace[T DType](t *Tensor[T], exponent float64) (*Tensor[T], error) {
+	return inplaceWrite("float_power_", t, func() (*Tensor[T], error) { return FloatPowerS(t, exponent) })
+}
+
+// FloatPowerSInplace is the method form of FloatPowerSInplace.
+func (t *Tensor[T]) FloatPowerSInplace(exponent float64) (*Tensor[T], error) {
+	return FloatPowerSInplace(t, exponent)
+}
+
+// --- cum_ ---
+
+// CumSumInplace computes the inclusive cumulative sum along dim in place
+// (aten::cumsum_)；内核复用 reduce.go 的 CumSum（含梯度路径，写回前报错）。
+func CumSumInplace[T DType](t *Tensor[T], dim int) (*Tensor[T], error) {
+	return inplaceWrite("cumsum_", t, func() (*Tensor[T], error) { return t.CumSum(dim) })
+}
+
+// CumSumInplace is the method form of CumSumInplace.
+func (t *Tensor[T]) CumSumInplace(dim int) (*Tensor[T], error) { return CumSumInplace(t, dim) }
+
+// CumProdInplace computes the inclusive cumulative product along dim in
+// place (aten::cumprod_)；内核复用 reduce_more.go 的 CumProd。
+func CumProdInplace[T DType](t *Tensor[T], dim int) (*Tensor[T], error) {
+	return inplaceWrite("cumprod_", t, func() (*Tensor[T], error) { return t.CumProd(dim) })
+}
+
+// CumProdInplace is the method form of CumProdInplace.
+func (t *Tensor[T]) CumProdInplace(dim int) (*Tensor[T], error) { return CumProdInplace(t, dim) }
+
+// --- lerp 变体 ---
+
+// LerpS returns start + weight*(end-start) with a scalar weight
+// (aten::lerp.Scalar). Backward: dstart = g*(1−w), dend = g·w（标量 weight
+// 不产生梯度，与 torch 一致）。语义探针钉：torch.lerp([0,10],[1,20],0.25) =
+// [0.25,12.5]。
+func LerpS[T DType](start *Tensor[T], end *Tensor[T], weight T) (*Tensor[T], error) {
+	return Lerp(start, end, scalarTensor(weight))
+}
+
+// LerpS is the method form of LerpS.
+func (start *Tensor[T]) LerpS(end *Tensor[T], weight T) (*Tensor[T], error) {
+	return LerpS(start, end, weight)
+}
+
+// LerpSInplace lerps toward end with a scalar weight in place
+// (aten::lerp_.Scalar)；内核复用 LerpS（广播 shape 保形校验在 inplaceWrite）。
+func LerpSInplace[T DType](start *Tensor[T], end *Tensor[T], weight T) (*Tensor[T], error) {
+	return inplaceWrite("lerp_", start, func() (*Tensor[T], error) { return LerpS(start, end, weight) })
+}
+
+// LerpSInplace is the method form of LerpSInplace.
+func (start *Tensor[T]) LerpSInplace(end *Tensor[T], weight T) (*Tensor[T], error) {
+	return LerpSInplace(start, end, weight)
+}
+
+// LerpInplace lerps toward end with a tensor weight in place
+// (aten::lerp_.Tensor)；torch 无 Tensor.lerp_ 绑定，钉值经 torch.lerp_。
+func LerpInplace[T DType](start, end, weight *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("lerp_", start, func() (*Tensor[T], error) { return Lerp(start, end, weight) })
+}
+
+// LerpInplace is the method form of LerpInplace.
+func (start *Tensor[T]) LerpInplace(end, weight *Tensor[T]) (*Tensor[T], error) {
+	return LerpInplace(start, end, weight)
 }
