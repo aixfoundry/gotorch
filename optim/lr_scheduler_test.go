@@ -17,7 +17,7 @@ func TestLRSchedulerSequences(t *testing.T) {
 	o := NewSGD([]*gotorch.Tensor[float32]{p}, WithLR(0.1))
 	cases := []struct {
 		name string
-		s    *LRScheduler
+		s    *LRScheduler[float32]
 		// want[e] = lr after advancing to epoch e (e = number of Step calls)
 		want []float64
 	}{

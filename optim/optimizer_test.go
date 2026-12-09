@@ -11,16 +11,16 @@ import (
 // interface (LBFGS is exempt — its Step requires a closure; see the
 // Optimizer doc comment and TestLBFGSRejectsNilClosure).
 func TestOptimizerInterface(t *testing.T) {
-	var _ Optimizer = (*SGD)(nil)
-	var _ Optimizer = (*Adam)(nil)
-	var _ Optimizer = (*AdamW)(nil)
-	var _ Optimizer = (*Adagrad)(nil)
-	var _ Optimizer = (*RMSProp)(nil)
-	var _ Optimizer = (*Adadelta)(nil)
-	var _ Optimizer = (*Adamax)(nil)
-	var _ Optimizer = (*ASGD)(nil)
-	var _ Optimizer = (*NAdam)(nil)
-	var _ Optimizer = (*RAdam)(nil)
+	var _ Optimizer[float32] = (*SGD[float32])(nil)
+	var _ Optimizer[float32] = (*Adam[float32])(nil)
+	var _ Optimizer[float32] = (*AdamW[float32])(nil)
+	var _ Optimizer[float32] = (*Adagrad[float32])(nil)
+	var _ Optimizer[float32] = (*RMSProp[float32])(nil)
+	var _ Optimizer[float32] = (*Adadelta[float32])(nil)
+	var _ Optimizer[float32] = (*Adamax[float32])(nil)
+	var _ Optimizer[float32] = (*ASGD[float32])(nil)
+	var _ Optimizer[float32] = (*NAdam[float32])(nil)
+	var _ Optimizer[float32] = (*RAdam[float32])(nil)
 }
 
 // TestPolymorphicStep drives a heterogeneous []Optimizer through the
@@ -29,7 +29,7 @@ func TestOptimizerInterface(t *testing.T) {
 func TestPolymorphicStep(t *testing.T) {
 	p1 := newParam(t, []float32{1})
 	p2 := newParam(t, []float32{2})
-	opts := []Optimizer{
+	opts := []Optimizer[float32]{
 		NewSGD([]*gotorch.Tensor[float32]{p1}, WithLR(0.1)),
 		NewAdam([]*gotorch.Tensor[float32]{p2}, WithLR(0.1)),
 		NewAdamW([]*gotorch.Tensor[float32]{p2}, WithLR(0.1)),
@@ -77,27 +77,27 @@ func TestPolymorphicStep(t *testing.T) {
 func TestLRSchedulerAllOptimizers(t *testing.T) {
 	cases := []struct {
 		name string
-		newO func(ps []*gotorch.Tensor[float32]) Optimizer
+		newO func(ps []*gotorch.Tensor[float32]) Optimizer[float32]
 	}{
-		{"adagrad", func(ps []*gotorch.Tensor[float32]) Optimizer { return NewAdagrad(ps, WithLR(0.1)) }},
-		{"rmsprop", func(ps []*gotorch.Tensor[float32]) Optimizer { return NewRMSProp(ps, WithLR(0.1)) }},
-		{"nadam", func(ps []*gotorch.Tensor[float32]) Optimizer { return NewNAdam(ps, WithLR(0.1)) }},
+		{"adagrad", func(ps []*gotorch.Tensor[float32]) Optimizer[float32] { return NewAdagrad(ps, WithLR(0.1)) }},
+		{"rmsprop", func(ps []*gotorch.Tensor[float32]) Optimizer[float32] { return NewRMSProp(ps, WithLR(0.1)) }},
+		{"nadam", func(ps []*gotorch.Tensor[float32]) Optimizer[float32] { return NewNAdam(ps, WithLR(0.1)) }},
 	}
 	type sched struct {
 		name string
-		newS func(o Optimizer) *LRScheduler
+		newS func(o Optimizer[float32]) *LRScheduler[float32]
 		want []float64
 	}
 	scheds := []sched{
-		{"steplr", func(o Optimizer) *LRScheduler { return NewStepLR(o, 2, 0.5) },
+		{"steplr", func(o Optimizer[float32]) *LRScheduler[float32] { return NewStepLR(o, 2, 0.5) },
 			[]float64{0.1, 0.05, 0.05, 0.025, 0.025}},
-		{"exponentiallr", func(o Optimizer) *LRScheduler { return NewExponentialLRSGD(o, 0.9) },
+		{"exponentiallr", func(o Optimizer[float32]) *LRScheduler[float32] { return NewExponentialLRSGD(o, 0.9) },
 			[]float64{0.09, 0.081, 0.0729, 0.06561, 0.059049}},
-		{"cosineannealing", func(o Optimizer) *LRScheduler { return NewCosineAnnealingLR(o, 4) },
+		{"cosineannealing", func(o Optimizer[float32]) *LRScheduler[float32] { return NewCosineAnnealingLR(o, 4) },
 			[]float64{0.08535533905932738, 0.05, 0.01464466094067262, 0, 0.01464466094067262}},
-		{"multisteplr", func(o Optimizer) *LRScheduler { return NewMultiStepLR(o, []int{2, 3}, 0.1) },
+		{"multisteplr", func(o Optimizer[float32]) *LRScheduler[float32] { return NewMultiStepLR(o, []int{2, 3}, 0.1) },
 			[]float64{0.1, 0.01, 0.001, 0.001, 0.001}},
-		{"lambdalr", func(o Optimizer) *LRScheduler {
+		{"lambdalr", func(o Optimizer[float32]) *LRScheduler[float32] {
 			return NewLambdaLR(o, func(e int) float64 { return 1 / float64(1+e) })
 		},
 			[]float64{0.05, 0.03333333333333333, 0.025, 0.02, 0.016666666666666666}},

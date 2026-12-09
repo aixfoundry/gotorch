@@ -119,7 +119,7 @@ func TestZeroGradSetToNone(t *testing.T) {
 func TestSGDGroupsDifferentLR(t *testing.T) {
 	p1 := newParam(t, []float32{1})
 	p2 := newParam(t, []float32{2})
-	o := NewSGDGroups(Defaults(WithLR(0.2)), []ParamGroup{
+	o := NewSGDGroups(Defaults(WithLR(0.2)), []ParamGroup[float32]{
 		Group([]*gotorch.Tensor[float32]{p1}, WithLR(0.1)),
 		Group([]*gotorch.Tensor[float32]{p2}, WithMomentum(0.9)),
 	})

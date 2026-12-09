@@ -7,34 +7,33 @@ import (
 )
 
 // asgdState is the per-param ASGD state (asgd.py:104-122: step, eta, mu, ax).
-type asgdState struct {
+type asgdState[T gotorch.Float] struct {
 	Step int
 	Eta  float64 // scalar copy of torch's 0-dim eta tensor
 	Mu   float64 // scalar copy of torch's 0-dim mu tensor
-	Ax   *gotorch.Tensor[float32]
+	Ax   *gotorch.Tensor[T]
 }
 
 // ASGD is averaged stochastic gradient descent, transcribed from
 // torch/optim/asgd.py (_single_tensor_asgd, asgd.py:202-280).
-type ASGD struct {
-	groups []ParamGroup
-	State  map[*gotorch.Tensor[float32]]asgdState
+type ASGD[T gotorch.Float] struct {
+	groups []ParamGroup[T]
+	State  map[*gotorch.Tensor[T]]asgdState[T]
 }
 
 // NewASGD wraps params into one group, overriding the asgd.py defaults
 // (asgd.py:34-38) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewASGD(params []*gotorch.Tensor[float32], opts ...GroupOption) *ASGD {
-	return NewASGDGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+func NewASGD[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *ASGD[T] {
+	return NewASGDGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewASGDGroups builds ASGD over several groups with distinct hyperparameters.
-func NewASGDGroups(defaults ParamGroup, groups []ParamGroup) *ASGD {
+func NewASGDGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *ASGD[T] {
 	base := asgdDefaults().overlay(defaults)
-	o := &ASGD{State: map[*gotorch.Tensor[float32]]asgdState{}}
+	o := &ASGD[T]{State: map[*gotorch.Tensor[T]]asgdState[T]{}}
 	for _, g := range groups {
-		rg := base.overlay(g)
-		rg.Params = g.Params
+		rg := ParamGroup[T]{Hyper: base.overlay(g.Hyper), Params: g.Params}
 		checkRate("learning rate", rg.LR)               // asgd.py:46-47
 		checkRate("lambd value", rg.Lambd)              // asgd.py:48-49
 		checkRate("alpha value", rg.Alpha)              // asgd.py:50-51
@@ -46,33 +45,33 @@ func NewASGDGroups(defaults ParamGroup, groups []ParamGroup) *ASGD {
 }
 
 // asgdDefaults returns the asgd.py constructor defaults (asgd.py:34-38).
-func asgdDefaults() ParamGroup {
-	return ParamGroup{LR: 1e-2, Lambd: 1e-4, Alpha: 0.75, T0: 1e6}
+func asgdDefaults() Hyper {
+	return Hyper{LR: 1e-2, Lambd: 1e-4, Alpha: 0.75, T0: 1e6}
 }
 
 // Groups exposes the live groups (Optimizer interface).
-func (o *ASGD) Groups() []ParamGroup { return o.groups }
+func (o *ASGD[T]) Groups() []ParamGroup[T] { return o.groups }
 
 // Step performs one update per param and returns the closure's loss.
-func (o *ASGD) Step(closure func() float64) float64 {
+func (o *ASGD[T]) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
 	for _, g := range o.groups {
 		for _, p := range g.Params {
-			o.stepParam(p, g)
+			o.stepParam(p, g.Hyper)
 		}
 	}
 	return loss
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *ASGD) ZeroGrad() { zeroGrad(o.groups) }
+func (o *ASGD[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_asgd update to p. Params without a
 // grad are skipped (asgd.py:95).
-func (o *ASGD) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
+func (o *ASGD[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
@@ -84,12 +83,12 @@ func (o *ASGD) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 		// state init: eta = lr, mu = 1, ax = 0 (asgd.py:105-122).
 		st.Eta = g.LR
 		st.Mu = 1
-		st.Ax = zerosLike(p)
+		st.Ax = zerosLike[T](p)
 	}
 	st.Step++ // step_t += 1 (asgd.py:252)
 	o.State[p] = st
 
-	gr := make([]float32, n)
+	gr := make([]T, n)
 	copy(gr, grad.Data())
 	if g.Maximize {
 		for i := range gr { // grad = -grad (asgd.py:244)
@@ -97,7 +96,7 @@ func (o *ASGD) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 		}
 	}
 	if g.WeightDecay != 0 {
-		wd := float32(g.WeightDecay) // grad += wd*param (asgd.py:253-254)
+		wd := T(g.WeightDecay) // grad += wd*param (asgd.py:253-254)
 		for i := range gr {
 			gr[i] += wd * param[i]
 		}
@@ -105,8 +104,8 @@ func (o *ASGD) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 
 	// eta is the lr for this step: p *= 1-lambd*eta; p -= eta*grad
 	// (asgd.py:261-263).
-	eta := float32(st.Eta)
-	lambd := float32(g.Lambd)
+	eta := T(st.Eta)
+	lambd := T(g.Lambd)
 	for i := range param {
 		param[i] *= 1 - lambd*eta
 		param[i] -= eta * gr[i]
@@ -117,7 +116,7 @@ func (o *ASGD) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	if st.Mu == 1 {
 		copy(ax, param)
 	} else {
-		mu := float32(st.Mu)
+		mu := T(st.Mu)
 		for i := range ax {
 			ax[i] += mu * (param[i] - ax[i])
 		}

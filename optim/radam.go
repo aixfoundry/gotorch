@@ -8,34 +8,33 @@ import (
 
 // radamState is the per-param RAdam state (radam.py:105-125: step, exp_avg,
 // exp_avg_sq).
-type radamState struct {
+type radamState[T gotorch.Float] struct {
 	Step     int
-	ExpAvg   *gotorch.Tensor[float32]
-	ExpAvgSq *gotorch.Tensor[float32]
+	ExpAvg   *gotorch.Tensor[T]
+	ExpAvgSq *gotorch.Tensor[T]
 }
 
 // RAdam is Adam with variance rectification, transcribed from
 // torch/optim/radam.py (_single_tensor_radam, radam.py:257-361).
-type RAdam struct {
-	groups []ParamGroup
-	State  map[*gotorch.Tensor[float32]]radamState
+type RAdam[T gotorch.Float] struct {
+	groups []ParamGroup[T]
+	State  map[*gotorch.Tensor[T]]radamState[T]
 }
 
 // NewRAdam wraps params into one group, overriding the radam.py defaults
 // (radam.py:36-40) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewRAdam(params []*gotorch.Tensor[float32], opts ...GroupOption) *RAdam {
-	return NewRAdamGroups(ParamGroup{}, []ParamGroup{Group(params, opts...)})
+func NewRAdam[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *RAdam[T] {
+	return NewRAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRAdamGroups builds RAdam over several groups with distinct
 // hyperparameters.
-func NewRAdamGroups(defaults ParamGroup, groups []ParamGroup) *RAdam {
+func NewRAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *RAdam[T] {
 	base := radamDefaults().overlay(defaults)
-	o := &RAdam{State: map[*gotorch.Tensor[float32]]radamState{}}
+	o := &RAdam[T]{State: map[*gotorch.Tensor[T]]radamState[T]{}}
 	for _, g := range groups {
-		rg := base.overlay(g)
-		rg.Params = g.Params
+		rg := ParamGroup[T]{Hyper: base.overlay(g.Hyper), Params: g.Params}
 		checkRate("learning rate", rg.LR)               // radam.py:48-49
 		checkRate("epsilon value", rg.Eps)              // radam.py:50-51
 		checkRate("weight_decay value", rg.WeightDecay) // radam.py:56-58
@@ -49,33 +48,33 @@ func NewRAdamGroups(defaults ParamGroup, groups []ParamGroup) *RAdam {
 }
 
 // radamDefaults returns the radam.py constructor defaults (radam.py:36-40).
-func radamDefaults() ParamGroup {
-	return ParamGroup{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
+func radamDefaults() Hyper {
+	return Hyper{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
 }
 
 // Groups exposes the live groups (Optimizer interface).
-func (o *RAdam) Groups() []ParamGroup { return o.groups }
+func (o *RAdam[T]) Groups() []ParamGroup[T] { return o.groups }
 
 // Step performs one update per param and returns the closure's loss.
-func (o *RAdam) Step(closure func() float64) float64 {
+func (o *RAdam[T]) Step(closure func() float64) float64 {
 	var loss float64
 	if closure != nil {
 		loss = closure()
 	}
 	for _, g := range o.groups {
 		for _, p := range g.Params {
-			o.stepParam(p, g)
+			o.stepParam(p, g.Hyper)
 		}
 	}
 	return loss
 }
 
 // ZeroGrad resets every optimized param's grad to nil (set_to_none=True).
-func (o *RAdam) ZeroGrad() { zeroGrad(o.groups) }
+func (o *RAdam[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_radam update to p. Params without a
 // grad are skipped (radam.py grad collection filters on p.grad is None).
-func (o *RAdam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
+func (o *RAdam[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
@@ -85,12 +84,12 @@ func (o *RAdam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	st := o.State[p]
 	st.Step++ // step_t += 1 (radam.py:302)
 	if st.ExpAvg == nil {
-		st.ExpAvg = zerosLike(p)   // radam.py:114-116
-		st.ExpAvgSq = zerosLike(p) // radam.py:117-119
+		st.ExpAvg = zerosLike[T](p)   // radam.py:114-116
+		st.ExpAvgSq = zerosLike[T](p) // radam.py:117-119
 	}
 	o.State[p] = st
 
-	gr := make([]float32, n)
+	gr := make([]T, n)
 	copy(gr, grad.Data())
 	if g.Maximize {
 		for i := range gr { // grad = -grad (radam.py:278)
@@ -100,19 +99,19 @@ func (o *RAdam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	if g.WeightDecay != 0 {
 		if g.DecoupledWD {
 			// p *= 1-lr*wd (radam.py:305-306).
-			f := float32(1 - g.LR*g.WeightDecay)
+			f := T(1 - g.LR*g.WeightDecay)
 			for i := range param {
 				param[i] *= f
 			}
 		} else {
-			wd := float32(g.WeightDecay) // grad += wd*param (radam.py:307-308)
+			wd := T(g.WeightDecay) // grad += wd*param (radam.py:307-308)
 			for i := range gr {
 				gr[i] += wd * param[i]
 			}
 		}
 	}
 
-	b1, b2 := float32(g.Betas[0]), float32(g.Betas[1])
+	b1, b2 := T(g.Betas[0]), T(g.Betas[1])
 	step := float64(st.Step)
 	mom, sq := st.ExpAvg.Data(), st.ExpAvgSq.Data()
 	for i := range gr {
@@ -130,17 +129,17 @@ func (o *RAdam) stepParam(p *gotorch.Tensor[float32], g ParamGroup) {
 	rhoInf := 2/(1-float64(b2)) - 1
 	rhoT := rhoInf - 2*step*math.Pow(float64(b2), step)/bc2
 
-	eps := float32(g.Eps)
+	eps := T(g.Eps)
 	for i := range param {
 		// variance-rectified update if rho_t > 5, plain
 		// bias-corrected momentum otherwise (radam.py:345-358).
-		adj := float32(1)
+		adj := T(1)
 		if rhoT > 5 {
 			rect := math.Sqrt((rhoT - 4) * (rhoT - 2) * rhoInf /
 				((rhoInf - 4) * (rhoInf - 2) * rhoT))
 			adaptiveLR := math.Sqrt(bc2) / (math.Sqrt(float64(sq[i])) + float64(eps))
-			adj = float32(rect * adaptiveLR)
+			adj = T(rect * adaptiveLR)
 		}
-		param[i] -= float32(g.LR) * adj * mom[i] / float32(bc1)
+		param[i] -= T(g.LR) * adj * mom[i] / T(bc1)
 	}
 }
