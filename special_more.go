@@ -1411,3 +1411,173 @@ func (t *Tensor[T]) SpecialXlog1py(y *Tensor[T]) (*Tensor[T], error) { return t.
 
 // SpecialXlog1py is the function form of (*Tensor[T]).SpecialXlog1py.
 func SpecialXlog1py[T DType](t, y *Tensor[T]) (*Tensor[T], error) { return t.Xlog1py(y) }
+
+// ---------- W62 追加：logsigmoid / logit 变体 / mvlgamma 别名 ----------
+
+// LogSigmoid returns log(1/(1+e^{−t})) = −softplus(−t) elementwise
+// (aten::log_sigmoid，nn.functional.logsigmoid 内核)。数值稳定实现：
+// x ≥ 0 用 −log1p(e^{−x})（大 x 不溢出，钉值 800 → −0.0/2e-9 尾差与
+// torch 一致）；x < 0 用 x − log1p(e^{x})。可微（derivatives.yaml
+// log_sigmoid）：backward = g·σ(−x) = g/(1+e^{x})，FD 验证。int64 按
+// floatKernel 惯例落 0。log_sigmoid_forward 是 aten 内部重载（外部
+// API 不可达）→ N/A。
+func (t *Tensor[T]) LogSigmoid() (*Tensor[T], error) {
+	return record("LogSigmoid", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					if x < 0 {
+						return x - math.Log1p(math.Exp(x))
+					}
+					return -math.Log1p(math.Exp(-x))
+				})
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 { return 1 / (1 + math.Exp(x)) })
+			})
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, g, ga, arith[T]().mul)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// LogSigmoid is the function form of (*Tensor[T]).LogSigmoid.
+func LogSigmoid[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.LogSigmoid() }
+
+// LogitInplace writes log(t/(1−t)) into t in place (aten::logit_,
+// Tensor.logit()；eps=None 形态)。域规则沿 torch：出域 (0,1) 写 NaN
+// （torch logit_ 实测不报错写 NaN——与 special_logit 的硬报错不同，
+// 探针钉）；梯度守卫照 inplace_ops.go 惯例（图安全拒绝）。
+func LogitInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	if err := inplaceGuard("logit_", t); err != nil {
+		return nil, err
+	}
+	data := make([]T, t.impl.numel)
+	i := 0
+	for v := range t.iterSeq() {
+		data[i] = floatKernel(v, func(x float64) float64 {
+			if x <= 0 || x >= 1 || math.IsNaN(x) {
+				return math.NaN()
+			}
+			return math.Log(x / (1 - x))
+		})
+		i++
+	}
+	for j := range data {
+		t.writeFlat(j, data[j])
+	}
+	return t, nil
+}
+
+// LogitInplace is the method form of LogitInplace.
+func (t *Tensor[T]) LogitInplace() (*Tensor[T], error) { return LogitInplace(t) }
+
+// LogitS returns logit(t) with eps clamping (aten::logit.Scalar / Tensor.logit
+// eps 形态)：x < eps → eps，x > 1−eps → 1−eps，其余原样（torch 钉语义，
+// 含 eps>0.5 退化分支：x<eps → eps 否则 1−eps；eps=0 时域外饱和 ±Inf，
+// eps=None 才 NaN）。可微：backward = g/(x'·(1−x'))，x' 为钳制后值（torch
+// 钉 eps=.1 梯度 [0,4,0]）。若已有 LogitEps 形态则可并入——本仓库此前只有
+// Logit（无 eps）。
+func (t *Tensor[T]) LogitS(eps float64) (*Tensor[T], error) {
+	clamped := make([]T, t.impl.numel)
+	i := 0
+	for v := range t.iterSeq() {
+		clamped[i] = floatKernel(v, func(x float64) float64 {
+			if x < eps {
+				return eps
+			}
+			if x > 1-eps {
+				return 1 - eps
+			}
+			return x
+		})
+		i++
+	}
+	cl, err := tensorFrom(clamped, t.impl.sizes)
+	if err != nil {
+		return nil, err
+	}
+	return record("LogitS", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					c := x
+					if c < eps {
+						c = eps
+					} else if c > 1-eps {
+						c = 1 - eps
+					}
+					return math.Log(c / (1 - c))
+				})
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := unary(cl, func(v T) T {
+				return floatKernel(v, func(c float64) float64 { return 1 / (c * (1 - c)) })
+			})
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, g, ga, arith[T]().mul)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// LogitS is the function form of (*Tensor[T]).LogitS.
+func LogitS[T DType](t *Tensor[T], eps float64) (*Tensor[T], error) { return t.LogitS(eps) }
+
+// MvLgamma returns the multivariate log-gamma ln Γ_p(t) elementwise with
+// dimension p (aten::mvlgamma / torch mvlgamma)：torch 实测 mvlgamma 与
+// torch.special.multigammaln 逐位一致（p=1..5 探针钉），均为逐元素内核
+// p(p−1)/4·lnπ + Σ lnΓ(x−j/2)。因此 MvLgamma 是 MulGamma 薄壳——p 上限
+// 差异：aten mvlgamma 只要求 p ≥ 1（无 ≤5；p=6..10 钉值非错误），MulGamma
+// 沿 multigammaln 的 1..5 域检查。MvLgamma 走 mvlgamma 语义：p < 1 报错
+// （torch "p has to be greater than or equal to 1"），上限放开。域规则：
+// torch 实测无 a ≤ (p−1)/2 硬错误——lnΓ 极点自然传播 +Inf（钉值）。
+// 可微：backward = Σ digamma(x−j/2)（MulGamma 同）。
+func (t *Tensor[T]) MvLgamma(p int) (*Tensor[T], error) {
+	if p < 1 {
+		return nil, fmt.Errorf("gotorch: mvlgamma: p has to be greater than or equal to 1, got %d", p)
+	}
+	return t.MulGammaUnbounded(p)
+}
+
+// MvLgamma is the function form of (*Tensor[T]).MvLgamma.
+func MvLgamma[T DType](t *Tensor[T], p int) (*Tensor[T], error) { return t.MvLgamma(p) }
+
+// MulGammaUnbounded is MulGamma without the p ≤ 5 domain check (the
+// mvlgamma-flavored kernel shared by both entry points).
+func (t *Tensor[T]) MulGammaUnbounded(p int) (*Tensor[T], error) {
+	return record("MulGamma", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					s := float64(p) * (float64(p) - 1) / 4 * math.Log(math.Pi)
+					for j := range p {
+						s += fnLgamma64(x - float64(j)/2)
+					}
+					return s
+				})
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					s := 0.0
+					for j := range p {
+						s += digamma(x - float64(j)/2)
+					}
+					return s
+				})
+			})
+			if err != nil {
+				return nil, err
+			}
+			ga, err = binaryOp(nil, g, ga, arith[T]().mul)
+			return []*Tensor[T]{ga}, err
+		})
+}

@@ -957,3 +957,313 @@ func assertSameNaNF64(t *testing.T, name string, a, b *Tensor[float64], errA, er
 		}
 	}
 }
+
+// ---------- W62 追加测试：对偶返回族 + logdet ----------
+// torch 参考值由真 PyTorch 2.12.1（gotorch-py3 wrapper）f64 钉值生成。
+
+func TestVarMeanStdMeanPinned(t *testing.T) {
+	x := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	t.Run("var_mean d1 unbiased", func(t *testing.T) {
+		v, m, err := NoGrad2(func() (*Tensor[float64], *Tensor[float64], error) { return x.VarMean([]int{1}, true, false) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "var d1", v.Data(), []float64{1, 1}, 1e-12)
+		checkF64(t, "mean d1", m.Data(), []float64{2, 5}, 1e-12)
+	})
+	t.Run("var_mean all biased keepdim", func(t *testing.T) {
+		v, m, err := NoGrad2(func() (*Tensor[float64], *Tensor[float64], error) { return x.VarMean(nil, false, true) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "var keep", v.Data(), []float64{2.9166666666666665}, 1e-12)
+		checkF64(t, "mean keep", m.Data(), []float64{3.5}, 1e-12)
+		if !slices.Equal(v.Shape(), []int{1, 1}) || !slices.Equal(m.Shape(), []int{1, 1}) {
+			t.Fatalf("keepdim shape %v / %v want [1,1]", v.Shape(), m.Shape())
+		}
+	})
+	t.Run("std_mean d0 unbiased", func(t *testing.T) {
+		s, m, err := NoGrad2(func() (*Tensor[float64], *Tensor[float64], error) { return x.StdMean([]int{0}, true, false) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "std d0", s.Data(), []float64{2.1213203435596424, 2.1213203435596424, 2.1213203435596424}, 1e-12)
+		checkF64(t, "mean d0", m.Data(), []float64{2.5, 3.5, 4.5}, 1e-12)
+	})
+	t.Run("std_mean all biased keepdim", func(t *testing.T) {
+		s, m, err := NoGrad2(func() (*Tensor[float64], *Tensor[float64], error) { return x.StdMean(nil, false, true) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "std keep", s.Data(), []float64{1.707825127659933}, 1e-12)
+		checkF64(t, "mean keep", m.Data(), []float64{3.5}, 1e-12)
+	})
+	t.Run("dim oob errors", func(t *testing.T) {
+		if _, _, err := x.VarMean([]int{5}, true, false); err == nil {
+			t.Fatal("var_mean dim 5 should error")
+		}
+		if _, _, err := x.StdMean([]int{5}, true, false); err == nil {
+			t.Fatal("std_mean dim 5 should error")
+		}
+	})
+	// torch 钉值：torch CPU f64 上 var_mean 与 var/mean 独立调用逐位一致，
+	// 组合薄壳行为由 dual-form 位级断言（下方 TestReduceStatsDualForm W62 追加段）保障。
+}
+
+func TestVarMeanStdMeanGradPinned(t *testing.T) {
+	// torch 钉值（f64 autograd，loss = var.sum() + mean.sum()）。
+	x := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	if err := x.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	v, m, err := x.VarMean([]int{1}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs, _ := v.Sum()
+	ms, _ := m.Sum()
+	total, _ := vs.Add(ms)
+	if err := total.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "var_mean d1 grad", x.Grad().Data(),
+		[]float64{-0.6666666666666667, 0.3333333333333333, 1.3333333333333333,
+			-0.6666666666666667, 0.3333333333333333, 1.3333333333333333}, 1e-12)
+
+	// std_mean d0（loss = std.sum() + mean.sum()）torch 钉值。
+	x2 := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	if err := x2.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	s, m2, err := x2.StdMean([]int{0}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := s.Sum()
+	ms2, _ := m2.Sum()
+	total2, _ := ss.Add(ms2)
+	if err := total2.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "std_mean d0 grad", x2.Grad().Data(),
+		[]float64{-0.20710678118654757, -0.20710678118654757, -0.20710678118654757,
+			1.2071067811865475, 1.2071067811865475, 1.2071067811865475}, 1e-12)
+
+	// keepdim 下梯度形状不变（expand 语义）。
+	x3 := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	if err := x3.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	v3, m3, err := x3.VarMean([]int{1}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs3, _ := v3.Sum()
+	ms3, _ := m3.Sum()
+	total3, _ := vs3.Add(ms3)
+	if err := total3.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "var_mean keepdim d1 biased grad", x3.Grad().Data(),
+		[]float64{-0.3333333333333333, 0.3333333333333333, 1, -0.3333333333333333, 0.3333333333333333, 1}, 1e-12)
+}
+
+func TestNanMedianDimPinned(t *testing.T) {
+	x := nanX(t) // [[1,NaN,3],[4,NaN,6]]
+	t.Run("d1 values+indices", func(t *testing.T) {
+		v, ix, err := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x.NanMedianDim(1, false) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "values", v.Data(), []float64{1, 4}, 1e-12)
+		if !slices.Equal(ix.Data(), []int64{0, 0}) {
+			t.Fatalf("indices %v want [0 0]", ix.Data())
+		}
+	})
+	t.Run("d0 all-NaN lane", func(t *testing.T) {
+		v, ix, err := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x.NanMedianDim(0, false) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch 钉：[1, nan, 3]，indices [0, 0, 0]。
+		if !math.IsNaN(v.Data()[1]) || v.Data()[0] != 1 || v.Data()[2] != 3 {
+			t.Fatalf("values %v want [1,NaN,3]", v.Data())
+		}
+		if !slices.Equal(ix.Data(), []int64{0, 0, 0}) {
+			t.Fatalf("indices %v want [0 0 0]", ix.Data())
+		}
+	})
+	t.Run("keepdim", func(t *testing.T) {
+		v, _, err := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x.NanMedianDim(1, true) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "keepdim values", v.Data(), []float64{1, 4}, 1e-12)
+		if !slices.Equal(v.Shape(), []int{2, 1}) {
+			t.Fatalf("shape %v want [2,1]", v.Shape())
+		}
+	})
+	t.Run("tie stable-order index", func(t *testing.T) {
+		// torch 钉：[2,1,2,3] med=2@0（稳定序第 1 位）；[3,1,2,2] med=2@2；
+		// [3,2,2,2,9] med=2@3（块中间位，稳定序位 1 是首个 2）。
+		x2 := statsT(t, []float64{2, 1, 2, 3}, 4)
+		v, ix, _ := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x2.NanMedianDim(0, false) })
+		if got, _ := v.Item(); got != 2 {
+			t.Fatalf("tie value %v want 2", got)
+		}
+		if got, _ := ix.Item(); got != 0 {
+			t.Fatalf("tie idx %v want 0", got)
+		}
+		x3 := statsT(t, []float64{3, 2, 2, 2, 9}, 5)
+		_, ix3, _ := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x3.NanMedianDim(0, false) })
+		if got, _ := ix3.Item(); got != 3 {
+			t.Fatalf("mid-block tie idx %v want 3 (torch pin)", got)
+		}
+	})
+	t.Run("dim errors", func(t *testing.T) {
+		if _, _, err := x.NanMedianDim(5, false); err == nil {
+			t.Fatal("dim 5 should error")
+		}
+		empty := statsT(t, nil, 0, 2)
+		if _, _, err := empty.NanMedianDim(0, false); err == nil {
+			t.Fatal("empty lane should error")
+		}
+	})
+	t.Run("grad pinned", func(t *testing.T) {
+		// torch 钉值：d1 各 lane 梯度落在选中位置；全 NaN lane 梯度落位置 0。
+		xg := statsT(t, []float64{1, math.NaN(), 3, 4, math.NaN(), 6}, 2, 3)
+		if err := xg.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		v, _, err := xg.NanMedianDim(1, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := v.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "nanmedian dim grad", xg.Grad().Data(), []float64{1, 0, 0, 1, 0, 0}, 1e-12)
+		// 全 NaN lane：梯度落位置 0（torch 钉）。
+		xg2 := statsT(t, []float64{math.NaN(), math.NaN(), 1, 3}, 2, 2)
+		if err := xg2.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		v2, _, err := xg2.NanMedianDim(1, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s2, _ := v2.Sum()
+		if err := s2.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "all-NaN lane grad", xg2.Grad().Data(), []float64{1, 0, 1, 0}, 1e-12)
+	})
+	t.Run("rank-3 dim", func(t *testing.T) {
+		data := make([]float64, 24)
+		for i := range data {
+			data[i] = float64(i)
+		}
+		data[6] = math.NaN() // [0,0,1,2] lane at (0,1,*) 置 NaN
+		x3 := statsT(t, data, 2, 3, 4)
+		v, ix, err := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x3.NanMedianDim(2, false) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(v.Shape(), []int{2, 3}) || !slices.Equal(ix.Shape(), []int{2, 3}) {
+			t.Fatalf("shapes %v / %v want [2,3]", v.Shape(), ix.Shape())
+		}
+		// torch 钉：values[0] = [1,5,9]（lane0 全元 0..5 中 med=2.5→lower 2? 实测 5）
+		// 见 TestNanMedianDimTorchPins 的完整钉值表。
+		checkF64(t, "row0", v.Data()[:3], []float64{1, 5, 9}, 1e-12)
+		if !slices.Equal(ix.Data()[:3], []int64{1, 1, 1}) {
+			t.Fatalf("row0 idx %v want [1 1 1]", ix.Data()[:3])
+		}
+	})
+}
+
+func TestLogDetPinned(t *testing.T) {
+	t.Run("positive det", func(t *testing.T) {
+		x := statsT(t, []float64{4, 1, 2, 3}, 2, 2)
+		v, err := NoGradV(x.LogDet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := v.Item(); math.Abs(got-2.302585092994046) > 1e-12 {
+			t.Fatalf("logdet %v want %v", got, 2.302585092994046)
+		}
+	})
+	t.Run("negative det NaN", func(t *testing.T) {
+		// torch 钉：det<0 → NaN（非 −Inf）。
+		x := statsT(t, []float64{-2, 0, 0, 1}, 2, 2)
+		v, err := NoGradV(x.LogDet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := v.Item(); !math.IsNaN(got) {
+			t.Fatalf("logdet(neg det) = %v want NaN (torch pin)", got)
+		}
+	})
+	t.Run("singular -Inf", func(t *testing.T) {
+		x := statsT(t, []float64{1, 2, 2, 4}, 2, 2)
+		v, err := NoGradV(x.LogDet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := v.Item(); !math.IsInf(got, -1) {
+			t.Fatalf("logdet(singular) = %v want -Inf", got)
+		}
+	})
+	t.Run("batch", func(t *testing.T) {
+		x := statsT(t, []float64{4, 1, 2, 3, 2, 0, 0, 1}, 2, 2, 2)
+		v, err := NoGradV(x.LogDet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "batch logdet", v.Data(), []float64{2.302585092994046, 0.6931471805599453}, 1e-12)
+	})
+	t.Run("nonsquare errors", func(t *testing.T) {
+		x := statsT(t, []float64{1, 2, 3}, 3)
+		if _, err := x.LogDet(); err == nil {
+			t.Fatal("non-square should error")
+		}
+	})
+	t.Run("grad pinned", func(t *testing.T) {
+		// torch 钉：[[4,1],[2,3]] → [[0.3,-0.2],[-0.1,0.4]]（A⁻ᵀ）。
+		x := statsT(t, []float64{4, 1, 2, 3}, 2, 2)
+		if err := x.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		v, err := x.LogDet()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := v.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "logdet grad", x.Grad().Data(), []float64{0.3, -0.2, -0.1, 0.4}, 1e-9)
+	})
+	t.Run("FD", func(t *testing.T) {
+		x := statsT(t, []float64{2, 1, 0, 1, 3, 1, 0, 1, 2}, 3, 3)
+		if err := x.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		v, err := x.LogDet()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := v.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		loss := func() (float64, error) {
+			v, err := x.LogDet()
+			if err != nil {
+				return 0, err
+			}
+			return v.Item()
+		}
+		checkGrad(t, "logdet FD", loss, x)
+	})
+}

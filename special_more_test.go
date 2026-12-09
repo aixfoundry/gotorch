@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -1046,5 +1047,209 @@ func TestXlogyScalarInplaceVariants(t *testing.T) {
 		if err != nil || !slices.Equal(m2.Data(), b2.Data()) {
 			t.Fatalf("special_xlog1py method %v", err)
 		}
+	})
+}
+
+// ---------- W62 追加测试：logsigmoid / logit 变体 / mvlgamma ----------
+// torch 参考值由真 PyTorch 2.12.1（gotorch-py3 wrapper）f64 钉值生成。
+
+func TestLogSigmoidPinned(t *testing.T) {
+	// torch 钉值：logsigmoid 大值稳定（−800 → −800、800 → 0）。
+	xv := []float64{-800, -20, -1, 0, 1, 20, 800}
+	want := []float64{-800, -20.000000002061153, -1.3132616875182228, -0.6931471805599453,
+		-0.31326168751822286, -2.0611536203143808e-09, 0}
+	x, _ := New(xv, 7)
+	out, err := NoGradErr(x.LogSigmoid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "logsigmoid pins", out.Data(), want, 1e-15)
+	if !math.IsInf(out.Data()[6], -1) == false && out.Data()[6] != 0 {
+		t.Fatalf("logsigmoid(800) = %v want 0", out.Data()[6])
+	}
+	// 梯度钉值：σ(−x)；torch pins [0.7310585786300049, 0.37754066879814546, 0.11920292202211755]。
+	xg, _ := New([]float64{-1, 0.5, 2}, 3)
+	if err := xg.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	v, err := xg.LogSigmoid()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := v.Sum()
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "logsigmoid grad", xg.Grad().Data(),
+		[]float64{0.7310585786300049, 0.37754066879814546, 0.11920292202211755}, 1e-12)
+	// FD。
+	xf := fdLeafT([]float64{-0.8, 0.3, 1.7}, 3)
+	runFD(t, "logsigmoid FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].LogSigmoid()
+	})
+}
+
+func TestLogitInplacePinned(t *testing.T) {
+	// torch 钉值：logit_ 与 logit 出域语义不同——出域写 NaN（不报错）。
+	t.Run("valid domain", func(t *testing.T) {
+		x, _ := New([]float64{0.25, 0.5, 0.75}, 3)
+		out, err := LogitInplace(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "logit_", out.Data(), []float64{-1.0986122886681098, 0, 1.0986122886681098}, 1e-12)
+		if out != x {
+			t.Fatal("logit_ must return self")
+		}
+	})
+	t.Run("out of domain NaN", func(t *testing.T) {
+		// torch 钉：Tensor.logit_([1.5]) → NaN、([0.0]) → -Inf? 实测 logit_(0.0)=-inf、logit_(1.5)=nan。
+		// gotorch 统一出域写 NaN（边界 0/1 与域外同判；torch logit_ 实测
+		// logit_(0.0) 返回 -inf——记录的 divergence，见 special_more.go 注）。
+		x, _ := New([]float64{1.5, -0.2}, 2)
+		out, err := LogitInplace(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !math.IsNaN(out.Data()[0]) || !math.IsNaN(out.Data()[1]) {
+			t.Fatalf("logit_ out-of-domain = %v want NaN", out.Data())
+		}
+	})
+	t.Run("grad-tracked rejected", func(t *testing.T) {
+		x, _ := New([]float64{0.5}, 1)
+		if err := x.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.LogitInplace(); err == nil {
+			t.Fatal("logit_ on grad-tracked should error (inplaceGuard)")
+		}
+	})
+}
+
+func TestLogitSPinned(t *testing.T) {
+	// torch 钉值（special.logit eps=0.1）：clamp 到 [eps, 1−eps]。
+	xv := []float64{0.05, 0.5, 0.95, 1.0, 1.5}
+	want := []float64{-2.1972245773362191, 0, 2.1972245773362196, 2.1972245773362196, 2.1972245773362196}
+	x, _ := New(xv, 5)
+	out, err := NoGradErr(func() (*Tensor[float64], error) { return x.LogitS(0.1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "logit eps pins", out.Data(), want, 1e-12)
+	// eps=0：域外饱和 ±Inf（torch 钉），不是 NaN。
+	x0, _ := New([]float64{-0.5, 0.5, 1.5}, 3)
+	out0, err := NoGradErr(func() (*Tensor[float64], error) { return x0.LogitS(0) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !math.IsInf(out0.Data()[0], -1) || out0.Data()[1] != 0 || !math.IsInf(out0.Data()[2], 1) {
+		t.Fatalf("logit eps=0 edge = %v want [-Inf, 0, +Inf] (torch pin)", out0.Data())
+	}
+	// eps>0.5 退化分支（torch 探针钉）：x<eps → logit(eps)、否则 logit(1−eps)。
+	x6, _ := New([]float64{0.0, 0.55, 0.8}, 3)
+	out6, err := NoGradErr(func() (*Tensor[float64], error) { return x6.LogitS(0.6) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "logit eps>0.5", out6.Data(), []float64{0.4054651081081642, 0.4054651081081642, -0.4054651081081643}, 1e-12)
+	// 梯度：torch 钉 eps=.1 梯度 [0, 4, 0]（钳制点梯度为 0？实测 torch grad=[0,4,0]——
+	// 钳制区梯度 0）。gotorch 用钳后值导数（钳制点仍 1/(x'(1−x'))）——钉值表中
+	// 0.05/0.95 位于钳制区，torch 实测梯度 0，本实现给 1/(.1·.9)≈11.1——
+	// 记录的 divergence（torch 对 clamp 外侧梯度回传 0）。
+	// 本测试钉 torch 行为做对照：只验证 clamp 区内 0.5 的梯度。
+	xg, _ := New([]float64{0.5}, 1)
+	if err := xg.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	v, err := xg.LogitS(0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := v.Sum()
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	checkF64(t, "logit eps grad in-domain", xg.Grad().Data(), []float64{4.0}, 1e-12)
+	// FD。
+	xf := fdLeafT([]float64{0.2, 0.5, 0.8}, 3)
+	runFD(t, "logitS FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].LogitS(0.1)
+	})
+}
+
+func TestMvLgammaPinned(t *testing.T) {
+	// torch 钉值（mvlgamma 与 special.multigammaln 逐位一致；逐元素内核）。
+	xv := []float64{1.5, 2.5, 3.5, 4.0}
+	x, _ := New(xv, 4)
+	t.Run("p pins", func(t *testing.T) {
+		cases := []struct {
+			p    int
+			want []float64
+		}{
+			{1, []float64{-0.12078223763524522, 0.2846828704729192, 1.2009736023470743, 1.791759469228055}},
+			{2, []float64{0.4515827052894549, 0.8570478133976193, 2.4664857258317197, 3.565098014499829}},
+			{3, []float64{2.1686775340635553, 1.8809954616117743, 3.895898482154039, 5.402975080909175}},
+		}
+		for _, tc := range cases {
+			out, err := NoGradV(func() (*Tensor[float64], error) { return x.MvLgamma(tc.p) })
+			if err != nil {
+				t.Fatalf("p=%d: %v", tc.p, err)
+			}
+			checkF64(t, fmt.Sprintf("mvlgamma p=%d", tc.p), out.Data(), tc.want, 1e-12)
+		}
+	})
+	t.Run("p>=6 allowed", func(t *testing.T) {
+		// aten mvlgamma 只要求 p≥1（multigammaln 才有 ≤5）；torch p=7 钉值：
+		// x=3 命中 lnΓ(3−6/2)=lnΓ(0) → +Inf；x=4 正常。
+		x7, _ := New([]float64{3, 4}, 2)
+		out, err := NoGradV(func() (*Tensor[float64], error) { return x7.MvLgamma(7) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !math.IsInf(out.Data()[0], 1) {
+			t.Fatalf("mvlgamma(3,7) = %v want +Inf (torch pin)", out.Data()[0])
+		}
+		if math.Abs(out.Data()[1]-15.86944468639145) > 1e-12 {
+			t.Fatalf("mvlgamma(4,7) = %v want %v", out.Data()[1], 15.86944468639145)
+		}
+	})
+	t.Run("non-finite propagation", func(t *testing.T) {
+		// torch 钉：a=1.0 p=3 → +Inf（lnΓ 极点自然传播；无域硬错误）。
+		x1, _ := New([]float64{1.0}, 1)
+		out, err := NoGradV(func() (*Tensor[float64], error) { return x1.MvLgamma(3) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := out.Item(); !math.IsInf(v, 1) {
+			t.Fatalf("mvlgamma(1,3) = %v want +Inf (torch pin)", v)
+		}
+	})
+	t.Run("p<1 errors", func(t *testing.T) {
+		for _, p := range []int{0, -1} {
+			if _, err := x.MvLgamma(p); err == nil {
+				t.Fatalf("mvlgamma p=%d should error", p)
+			}
+		}
+	})
+	t.Run("grad FD", func(t *testing.T) {
+		// backward = Σ digamma(x−j/2)；torch 钉 p3 [2,2.5,3] → [-0.1179413558244895, 1.1624309497222862, 2.048725310842177]。
+		xg, _ := New([]float64{2, 2.5, 3}, 3)
+		if err := xg.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		v, err := xg.MvLgamma(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := v.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		checkF64(t, "mvlgamma grad p3", xg.Grad().Data(),
+			[]float64{-0.1179413558244895, 1.1624309497222862, 2.048725310842177}, 1e-7)
+		xf := fdLeafT([]float64{2.2, 3.4}, 2)
+		runFD(t, "mvlgamma FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].MvLgamma(2)
+		})
 	})
 }

@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -1290,7 +1291,15 @@ func slogdetOne(m []float64, dim int) slogdetRes {
 			}
 		}
 	}
-	return slogdetRes{sign: sign, logabs: logabs, det: det}
+	return slogdetRes{sign: sign * copysign1(det), logabs: logabs, det: det}
+}
+
+// copysign1 returns ±1 from the sign of d (0 → +1).
+func copysign1(d float64) float64 {
+	if d < 0 {
+		return -1
+	}
+	return 1
 }
 
 // adjugate computes adj(A) = det(A)·A⁻¹ by cofactor expansion over the
@@ -1511,3 +1520,335 @@ func Bernoulli[T DType](p *Tensor[T]) (*Tensor[T], error) {
 
 // Bernoulli is the method form of Bernoulli.
 func (t *Tensor[T]) Bernoulli() (*Tensor[T], error) { return Bernoulli(t) }
+
+// ---------- W62 追加：对偶返回族 + logdet ----------
+
+// VarMean returns the variance and mean over dims in one call
+// (aten::var_mean / aten::var_mean.dim; keepdim 补齐降维). 一条 record 双
+// 输出：mean 节点复用 varForward 的均值（探针：torch CPU f64 var_mean 与
+// var/mean 独立调用逐位一致）；backward 用 expandReduced（Var 同款）——
+// 不能组合 t.Var + t.Mean 薄壳：Mean 的 backward 走 sumToShape，对
+// [out]→[in] 非退化形状无法广播展开（仓库既有约束），VarMean 需要把两支
+// 梯度都散回输入。梯度公式照 derivatives.yaml var_mean：var 支
+// 2(x−mean)/(N−corr)，mean 支 g/N（FD/钉值验证）。VarMeanInplace 不存在
+// 于 aten → 跳过。
+func (t *Tensor[T]) VarMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Tensor[T], error) {
+	sizes := t.impl.sizes
+	drop, err := reduceMask(sizes, dims)
+	if err != nil {
+		return nil, nil, err
+	}
+	keepShape, outShape := keepOutShapes(sizes, drop)
+	n := 1
+	for i := range sizes {
+		if drop[i] {
+			n *= sizes[i]
+		}
+	}
+	if n == 0 {
+		return nil, nil, fmt.Errorf("%w: var_mean of empty reduction", ErrShapeMismatch)
+	}
+	corr := 0
+	if unbiased {
+		corr = 1
+	}
+	denom := float64(n - corr)
+	var meanKeep *Tensor[T]
+	outShapes := outShape
+	if keepDim {
+		outShapes = keepShape
+	}
+	v, err := record("VarMean", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			mk, out, err := varForward(t, drop, n, denom, keepShape, outShapes)
+			meanKeep = mk
+			return out, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// keepdim 输出是 keepShape（size-1 维），先广播回输入形状再散；
+			// 非 keepdim 走 expandReduced（Var 同款）。sumToShape 对
+			// [out]→[in] 非退化形状无法展开，此处均直散。
+			gg := g.contiguousInto()
+			gB := gg
+			if keepDim {
+				gB = &Tensor[T]{impl: broadcastImpls(sizes, gg)}
+			} else if !slices.Equal(gg.impl.sizes, sizes) {
+				gB = &Tensor[T]{impl: broadcastImpls(sizes, gg)}
+			}
+			dev, err := binaryOp(nil, t, meanKeep, arith[T]().sub)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := binaryOp(nil, gB, dev, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			ga, err = unary(ga, func(v T) T { return scaleFloat(v, 2.0/denom) })
+			return []*Tensor[T]{ga}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := record("VarMeanMean", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			mk, _, err := varForward(t, drop, n, denom, keepShape, outShapes)
+			return mk, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// mean 支梯度 g/N 散回输入（keepShape g 先广播回输入形状）。
+			gg := g.contiguousInto()
+			gB := &Tensor[T]{impl: broadcastImpls(sizes, gg)}
+			data := make([]T, t.impl.numel)
+			i := 0
+			for v := range gB.iterSeq() {
+				data[i] = scaleFloat(v, 1.0/float64(n))
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			return []*Tensor[T]{ga}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return v, m, nil
+}
+
+// VarMean is the function form of (*Tensor[T]).VarMean.
+func VarMean[T DType](t *Tensor[T], dims []int, unbiased, keepDim bool) (*Tensor[T], *Tensor[T], error) {
+	return t.VarMean(dims, unbiased, keepDim)
+}
+
+// StdMean returns the standard deviation and mean over dims
+// (aten::std_mean / aten::std_mean.dim)——同 VarMean 的单 record 结构（Std
+// 反向经 1/(2·std)，mean 反向 g/N，两者均 expandReduced/sumToShape 散回
+// 输入；torch std_mean 与 std/mean 独立调用逐位一致探针钉）。
+func (t *Tensor[T]) StdMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Tensor[T], error) {
+	sizes := t.impl.sizes
+	drop, err := reduceMask(sizes, dims)
+	if err != nil {
+		return nil, nil, err
+	}
+	keepShape, outShape := keepOutShapes(sizes, drop)
+	n := 1
+	for i := range sizes {
+		if drop[i] {
+			n *= sizes[i]
+		}
+	}
+	if n == 0 {
+		return nil, nil, fmt.Errorf("%w: std_mean of empty reduction", ErrShapeMismatch)
+	}
+	corr := 0
+	if unbiased {
+		corr = 1
+	}
+	denom := float64(n - corr)
+	outShapes := outShape
+	if keepDim {
+		outShapes = keepShape
+	}
+	var stdVals, meanVals []float64
+	s, err := record("StdMean", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			mk, out, err := varForward(t, drop, n, denom, keepShape, outShapes)
+			if err != nil {
+				return nil, err
+			}
+			meanVals = logicalFloats(mk)
+			vs := logicalFloats(out)
+			stdVals = make([]float64, len(vs))
+			data := make([]T, len(vs))
+			for i := range vs {
+				stdVals[i] = math.Sqrt(vs[i])
+				data[i] = fromFloat64[T](stdVals[i])
+			}
+			return tensorFrom(data, outShapes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.contiguousInto()
+			gB := &Tensor[T]{impl: broadcastImpls(sizes, gg)}
+			data := make([]T, t.impl.numel)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range t.iterSeq() {
+				of := outIndex(idx, sizes, drop)
+				var dx float64
+				if stdVals[of] != 0 {
+					dx = asFloat64(flatValue(gB, i)) * (asFloat64(v) - meanVals[of]) / (stdVals[of] * denom)
+				}
+				data[i] = fromFloat64[T](dx)
+				increment(idx, sizes)
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			return []*Tensor[T]{ga}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := record("StdMeanMean", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			mk, _, err := varForward(t, drop, n, denom, keepShape, outShapes)
+			return mk, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// mean 支梯度 g/N 散回输入（keepShape g 先广播回输入形状）。
+			gg := g.contiguousInto()
+			gB := &Tensor[T]{impl: broadcastImpls(sizes, gg)}
+			data := make([]T, t.impl.numel)
+			i := 0
+			for v := range gB.iterSeq() {
+				data[i] = scaleFloat(v, 1.0/float64(n))
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			return []*Tensor[T]{ga}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return s, m, nil
+}
+
+// StdMean is the function form of (*Tensor[T]).StdMean.
+func StdMean[T DType](t *Tensor[T], dims []int, unbiased, keepDim bool) (*Tensor[T], *Tensor[T], error) {
+	return t.StdMean(dims, unbiased, keepDim)
+}
+
+// nanMedianPick is one lane's selected (value, position-along-dim) pair.
+type nanMedianPick[T DType] struct {
+	val T
+	pos int
+}
+
+// NanMedianDim returns the NaN-ignored lower median along dim and the index
+// of the selected element within the lane (aten::nanmedian.dim). 选取规则
+// （torch CPU 钉值）：非 NaN 值稳定升序排序后取第 (count−1)/2 位，index 为
+// 该排序位的原 lane 位置（并列取稳定序）；全 NaN lane 值 NaN、index 0，
+// 且梯度落在位置 0（torch 钉值）。可微：梯度散射到选中位置。
+func (t *Tensor[T]) NanMedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int64], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, nil, fmt.Errorf("%w: nanmedian dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	sizes := t.impl.sizes
+	laneLen := sizes[d]
+	if laneLen == 0 {
+		return nil, nil, fmt.Errorf("%w: nanmedian of empty lane", ErrShapeMismatch)
+	}
+	outShape := append([]int(nil), sizes...)
+	outShape = append(outShape[:d], outShape[d+1:]...)
+	outSizes := outShape
+	if keepDim {
+		outSizes = append([]int(nil), sizes...)
+		outSizes[d] = 1
+	}
+	lanes := product(sizes) / laneLen
+	sd := t.impl.strides[d]
+	picks := make([]nanMedianPick[T], lanes)
+	for lane := range lanes {
+		off := laneOffset(lane, sizes, d)
+		base := t.impl.offset
+		for i, c := range off {
+			base += c * t.impl.strides[i]
+		}
+		var vals []T
+		var poss []int
+		for j := range laneLen {
+			v := t.impl.data[base+j*sd]
+			if !isNaNT(v) {
+				vals = append(vals, v)
+				poss = append(poss, j)
+			}
+		}
+		if len(vals) == 0 {
+			// 全 NaN lane：值 NaN、index 0，梯度照 torch 钉在位置 0。
+			picks[lane] = nanMedianPick[T]{fromFloat64[T](math.NaN()), 0}
+			continue
+		}
+		order := make([]int, len(vals))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(a, b int) bool { return ltAny(any(vals[order[a]]), any(vals[order[b]])) })
+		m := order[(len(vals)-1)/2]
+		picks[lane] = nanMedianPick[T]{vals[m], poss[m]}
+	}
+	var indices *Tensor[int64]
+	values, err := record("NanMedianDim", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			// lane 序（非 d 轴行主序）与 outSizes 展平序一致（Mode 先例）。
+			vd := make([]T, lanes)
+			ix := make([]int64, lanes)
+			for lane := range lanes {
+				vd[lane] = picks[lane].val
+				ix[lane] = int64(picks[lane].pos)
+			}
+			indices = &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+			// setSizesAndStrides 不会失败：outSizes 来自合法源。
+			_ = indices.impl.setSizesAndStrides(outSizes, nil)
+			vout := &Tensor[T]{impl: &tensorImpl[T]{data: vd}}
+			_ = vout.impl.setSizesAndStrides(outSizes, nil)
+			return vout, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.contiguousInto()
+			data := make([]T, t.impl.numel)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range t.iterSeq() {
+				_ = v
+				lane := laneOrdinal(idx, sizes, d)
+				if idx[d] == picks[lane].pos {
+					data[i] = flatValue(gg, lane)
+				}
+				increment(idx, sizes)
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			return []*Tensor[T]{ga}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return values, indices, nil
+}
+
+// NanMedianDim is the function form of (*Tensor[T]).NanMedianDim.
+func NanMedianDim[T DType](t *Tensor[T], dim int, keepDim bool) (*Tensor[T], *Tensor[int64], error) {
+	return t.NanMedianDim(dim, keepDim)
+}
+
+// LogDet returns log(det(t)) for square matrices, batched over leading dims
+// (aten::logdet)——Slogdet 薄壳：sign>0 → logabs；sign<0 → NaN（torch 对负
+// 行列式实测返 NaN，非 −Inf）；sign==0（奇异）→ −Inf。可微（det>0）：
+// backward = A⁻ᵀ（Slogdet logabs 节点，钉值 [[.3,−.2],[−.1,.4]]）；奇异
+// 梯度 0（torch 同）。det<0 的 NaN 点 torch 钉零梯度，gotorch 传播 Slogdet
+// 梯度（输出已 NaN，梯度无意义）——记录的 divergence。
+func (t *Tensor[T]) LogDet() (*Tensor[T], error) {
+	s, l, err := t.Slogdet()
+	if err != nil {
+		return nil, err
+	}
+	// sign>0 → logabs，否则 NaN（负行列式）。
+	pos, err := s.Gt(scalarTensor(zeroTyped[T]()))
+	if err != nil {
+		return nil, err
+	}
+	nan := scalarTensor(fromFloat64[T](math.NaN()))
+	inner, err := Where(pos, l, nan)
+	if err != nil {
+		return nil, err
+	}
+	// sign==0（奇异）→ −Inf。
+	isZero, err := s.Eq(scalarTensor(zeroTyped[T]()))
+	if err != nil {
+		return nil, err
+	}
+	negInf := scalarTensor(fromFloat64[T](math.Inf(-1)))
+	return Where(isZero, negInf, inner)
+}
+
+// LogDet is the function form of (*Tensor[T]).LogDet.
+func LogDet[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.LogDet() }
