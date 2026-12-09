@@ -603,3 +603,96 @@ func (a *Tensor[T]) Inner(b *Tensor[T]) (*Tensor[T], error) { return Inner(a, b)
 // shape）；2-D 报错沿 outer（"Expected 1-D argument self"）。薄别名复用
 // Outer 内核与反向。
 func Ger[T DType](a, b *Tensor[T]) (*Tensor[T], error) { return Outer(a, b) }
+
+// --- W61：matmul out_dtype 变体（aten::mm.dtype / addmm.dtype / bmm.dtype /
+// baddbmm.dtype）---
+
+// checkOutDtype mirrors torch 2.12.1 的 out_dtype 校验（meta 探针：
+// common_meta_baddbmm_bmm + mm.dtype 注册检查——"out_dtype only supported
+// for torch.float32 output with float16/bfloat16 inputs or same as input
+// dtypes"；CPU kernel 未实现，仅 CUDA）。本仓库无 f16/bf16 DType，因此唯一
+// 允许的目标 dtype 是与输入相同——语义上等价于「在目标 dtype（即输入精度）
+// 下计算」，不存在算完再 cast 的路径（torch 钉结论：f16→f32 才有高精度累加，
+// f32→f64 直接报不支持）。
+func checkOutDtype[T, C DType]() error {
+	var cin C
+	if _, ok := any(cin).(T); ok {
+		return nil
+	}
+	return fmt.Errorf("%w: out_dtype only supported for torch.float32 output with float16/bfloat16 inputs or same as input dtypes (no f16/bf16 in gotorch), got %v", ErrDTypeMismatch, cin)
+}
+
+// MmDtype computes the 2-D product with an explicit output dtype
+// (aten::mm.dtype, torch.mm(input, mat2, out_dtype=...)). C==T 时与 MM 同核
+// （native 计算）；跨 dtype（含 f32→f64）钉 torch 报不支持。backward 沿 MM。
+func MmDtype[T, C DType](a, b *Tensor[T]) (*Tensor[C], error) {
+	if err := checkOutDtype[T, C](); err != nil {
+		return nil, err
+	}
+	out, err := MM(a, b)
+	if err != nil {
+		return nil, err
+	}
+	return any(out).(*Tensor[C]), nil
+}
+
+// MmDtype is the method form of MmDtype.
+func (a *Tensor[T]) MmDtype[C DType](b *Tensor[T]) (*Tensor[C], error) {
+	return MmDtype[T, C](a, b)
+}
+
+// BmmDtype computes the batched product with an explicit output dtype
+// (aten::bmm.dtype). C==T 时与 Bmm 同核；dtype 校验/错误钉 torch。
+func BmmDtype[T, C DType](a, b *Tensor[T]) (*Tensor[C], error) {
+	if err := checkOutDtype[T, C](); err != nil {
+		return nil, err
+	}
+	out, err := Bmm(a, b)
+	if err != nil {
+		return nil, err
+	}
+	return any(out).(*Tensor[C]), nil
+}
+
+// BmmDtype is the method form of BmmDtype.
+func (a *Tensor[T]) BmmDtype[C DType](b *Tensor[T]) (*Tensor[C], error) {
+	return BmmDtype[T, C](a, b)
+}
+
+// AddmmDtype computes beta·input + alpha·(mat1@mat2) with an explicit output
+// dtype (aten::addmm.dtype, torch.addmm(input, mat1, mat2, out_dtype=...);
+// schema: (Tensor self, Tensor mat1, Tensor mat2, ScalarType out_dtype, *,
+// Scalar beta, Scalar alpha)). C==T 时与 Addmm 同核（beta=0 不读 input）。
+func AddmmDtype[T, C DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[C], error) {
+	if err := checkOutDtype[T, C](); err != nil {
+		return nil, err
+	}
+	out, err := Addmm(input, m1, m2, beta, alpha)
+	if err != nil {
+		return nil, err
+	}
+	return any(out).(*Tensor[C]), nil
+}
+
+// AddmmDtype is the method form of AddmmDtype.
+func (input *Tensor[T]) AddmmDtype[C DType](m1, m2 *Tensor[T], beta, alpha T) (*Tensor[C], error) {
+	return AddmmDtype[T, C](input, m1, m2, beta, alpha)
+}
+
+// BaddbmmDtype computes beta·input + alpha·(b1@b2) batchwise with an explicit
+// output dtype (aten::baddbmm.dtype). C==T 时与 Baddbmm 同核。
+func BaddbmmDtype[T, C DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[C], error) {
+	if err := checkOutDtype[T, C](); err != nil {
+		return nil, err
+	}
+	out, err := Baddbmm(input, b1, b2, beta, alpha)
+	if err != nil {
+		return nil, err
+	}
+	return any(out).(*Tensor[C]), nil
+}
+
+// BaddbmmDtype is the method form of BaddbmmDtype.
+func (input *Tensor[T]) BaddbmmDtype[C DType](b1, b2 *Tensor[T], beta, alpha T) (*Tensor[C], error) {
+	return BaddbmmDtype[T, C](input, b1, b2, beta, alpha)
+}

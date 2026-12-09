@@ -4,6 +4,8 @@ package gotorch
 // igamma/igammac 本体 + 本 lane 的 in-place 小件（hypot_/floor_divide_/
 // copysign_ 标量/gcd_/lcm_）。全部 torch 2.12.1 探针钉值；Kron/Inner/Ger
 // 置 matmul_more.go。激活/dropout in-place、stft、predicate 归 W58/W59/W60。
+// W61 追加（文件尾）：div rounding_mode 族、divide/multiply 别名、
+// floor_divide 标量与 in-place 补全、fix_。
 
 import (
 	"fmt"
@@ -435,3 +437,217 @@ func LcmInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) {
 
 // LcmInplace is the method form of LcmInplace.
 func (t *Tensor[T]) LcmInplace(b *Tensor[T]) (*Tensor[T], error) { return LcmInplace(t, b) }
+
+// --- W61：div rounding_mode 族（aten::div.Tensor_mode / div.Scalar_mode）---
+
+// divModeKind validates and classifies a rounding_mode string ("", "trunc",
+// "floor"); 非法名钉 torch 文案 "div expected rounding_mode to be one of
+// None, 'trunc', or 'floor' but found %q"。
+func divModeKind(roundingMode string) (string, error) {
+	switch roundingMode {
+	case "", "trunc", "floor":
+		return roundingMode, nil
+	default:
+		return "", fmt.Errorf("%w: div expected rounding_mode to be one of None, 'trunc', or 'floor' but found %q", ErrDimInvalid, roundingMode)
+	}
+}
+
+// divModeKernel picks the mode kernel for T：trunc=intSafe(math.Trunc)、
+// floor=float 向下取整、int64 floor 修正 Go 截断（同 FloorDivide 内核）；
+// ""=真除（arith().div）。float 除零沿 Go ±Inf（torch trunc/floor mode 探针
+// 0 除 → ±Inf，不报错）；int 除零由 arith 的 Go int64 除 panic——与既有 Div
+// int 语义一致，调用方在图外自行校验（FloorDivide 系才前置硬校验）。
+func divModeKernel[T DType](mode string) func(T, T) T {
+	switch mode {
+	case "trunc":
+		return func(x, y T) T {
+			if xv, isInt := any(x).(int64); isInt {
+				return any(xv / any(y).(int64)).(T) // Go 整除即向零截断
+			}
+			return floatKernel2(x, y, func(p, q float64) float64 { return math.Trunc(p / q) })
+		}
+	case "floor":
+		return func(x, y T) T {
+			switch xv := any(x).(type) {
+			case int64:
+				xf, yf := xv, any(y).(int64)
+				q := xf / yf
+				if (xf%yf != 0) && ((xf < 0) != (yf < 0)) {
+					q--
+				}
+				return any(q).(T)
+			default:
+				return floatKernel2(x, y, func(p, q float64) float64 { return math.Floor(p / q) })
+			}
+		}
+	default:
+		return arith[T]().div
+	}
+}
+
+// DivMode returns a/b elementwise with an explicit rounding_mode
+// (aten::div.Tensor_mode; roundingMode "" = 真除). torch 探针钉值：-7/2
+// trunc=-3 floor=-4；float 输入 mode 非空结果 dtype=输入 dtype（f32→f32，
+// 与 torch CPU 一致）；int 输入 ""=真除升 f32（torch 同）——本仓库无跨 dtype
+// 输出，int64 "" 沿 Div 现状（Go 截断，已记录 divergence）。mode 非空为
+// 阶梯函数，backward 双侧零梯度（探针 trunc grad=0，同 FloorDivide 约定）。
+// complex/bool + 非空 mode 报不支持（torch: "div_trunc_cpu" not implemented）。
+func DivMode[T DType](t, b *Tensor[T], roundingMode string) (*Tensor[T], error) {
+	mode, err := divModeKind(roundingMode)
+	if err != nil {
+		return nil, err
+	}
+	if mode == "" {
+		return t.Div(b)
+	}
+	switch any(zeroTyped[T]()).(type) {
+	case float32, float64, int64:
+	default:
+		return nil, fmt.Errorf("%w: div %s not implemented for this dtype", ErrDTypeMismatch, mode)
+	}
+	return record("DivMode", []*Tensor[T]{t, b},
+		func() (*Tensor[T], error) { return binaryOp(nil, t, b, divModeKernel[T](mode)) },
+		zeroGradOf[T])
+}
+
+// DivMode is the method form of DivMode.
+func (t *Tensor[T]) DivMode(b *Tensor[T], roundingMode string) (*Tensor[T], error) {
+	return DivMode(t, b, roundingMode)
+}
+
+// DivModeS divides by a scalar with rounding_mode (aten::div.Scalar_mode).
+func DivModeS[T DType](t *Tensor[T], s T, roundingMode string) (*Tensor[T], error) {
+	return DivMode(t, scalarTensor(s), roundingMode)
+}
+
+// DivModeS is the method form of DivModeS.
+func (t *Tensor[T]) DivModeS(s T, roundingMode string) (*Tensor[T], error) {
+	return DivModeS(t, s, roundingMode)
+}
+
+// DivTensorMode is the aten::div.Tensor_mode spelled name (探针：与 DivMode
+// 同核同错误；named for the aten signature where Tensor_mode ≠ Tensor).
+func DivTensorMode[T DType](t, b *Tensor[T], roundingMode string) (*Tensor[T], error) {
+	return DivMode(t, b, roundingMode)
+}
+
+// DivTensorMode is the method form of DivTensorMode.
+func (t *Tensor[T]) DivTensorMode(b *Tensor[T], roundingMode string) (*Tensor[T], error) {
+	return DivTensorMode(t, b, roundingMode)
+}
+
+// DivModeInplace divides by b in place with rounding_mode (aten::div_.Tensor_mode).
+func DivModeInplace[T DType](t, b *Tensor[T], roundingMode string) (*Tensor[T], error) {
+	return inplaceWrite("div_", t, func() (*Tensor[T], error) { return DivMode(t, b, roundingMode) })
+}
+
+// DivModeInplace is the method form of DivModeInplace.
+func (t *Tensor[T]) DivModeInplace(b *Tensor[T], roundingMode string) (*Tensor[T], error) {
+	return DivModeInplace(t, b, roundingMode)
+}
+
+// DivModeSInplace divides by a scalar in place with rounding_mode
+// (aten::div_.Scalar_mode).
+func DivModeSInplace[T DType](t *Tensor[T], s T, roundingMode string) (*Tensor[T], error) {
+	return inplaceWrite("div_", t, func() (*Tensor[T], error) { return DivModeS(t, s, roundingMode) })
+}
+
+// DivModeSInplace is the method form of DivModeSInplace.
+func (t *Tensor[T]) DivModeSInplace(s T, roundingMode string) (*Tensor[T], error) {
+	return DivModeSInplace(t, s, roundingMode)
+}
+
+// DivideS divides by a scalar (aten::divide.Scalar = div.Scalar 别名薄壳；
+// 探针 divide/divide_ 与 div 同核真除)。
+func DivideS[T DType](t *Tensor[T], s T) (*Tensor[T], error) { return t.DivS(s) }
+
+// DivideS is the method form of DivideS.
+func (t *Tensor[T]) DivideS(s T) (*Tensor[T], error) { return DivideS(t, s) }
+
+// DivideT divides by b (aten::divide.Tensor = div.Tensor 别名薄壳)。
+func DivideT[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Div(b) }
+
+// DivideT is the method form of DivideT.
+func (t *Tensor[T]) DivideT(b *Tensor[T]) (*Tensor[T], error) { return DivideT(t, b) }
+
+// DivideSInplace divides by a scalar in place (aten::divide_.Scalar 别名薄壳).
+func DivideSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) { return DivSInplace(t, s) }
+
+// DivideSInplace is the method form of DivideSInplace.
+func (t *Tensor[T]) DivideSInplace(s T) (*Tensor[T], error) { return DivideSInplace(t, s) }
+
+// DivideTInplace divides by b in place (aten::divide_.Tensor 别名薄壳).
+func DivideTInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return DivInplace(t, b) }
+
+// DivideTInplace is the method form of DivideTInplace.
+func (t *Tensor[T]) DivideTInplace(b *Tensor[T]) (*Tensor[T], error) { return DivideTInplace(t, b) }
+
+// FloorDivideS returns ⌊t/s⌋ (aten::floor_divide.Scalar；W57 只做了 Tensor
+// 版). torch 探针钉值：floor_divide(-7, 2) = -4（int/float 同 floor）。
+// **0 除特例（torch 2.12.1 实测）**：float → ±Inf（真除后再 floor，不是 0）；
+// int → ZeroDivisionError。float 沿 Go ±Inf 直落（Floor(±Inf)=±Inf），int64
+// 前置硬校验报 ErrDimInvalid（沿 FloorDivide 约定，写值前失败）。
+func FloorDivideS[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	if _, isInt := any(s).(int64); isInt && asFloat64(s) == 0 {
+		return nil, fmt.Errorf("%w: floor_divide divisor 0", ErrDimInvalid)
+	}
+	return DivMode(t, scalarTensor(s), "floor")
+}
+
+// FloorDivideS is the method form of FloorDivideS.
+func (t *Tensor[T]) FloorDivideS(s T) (*Tensor[T], error) { return FloorDivideS(t, s) }
+
+// FloorDivideSInplace replaces t with ⌊t/s⌋ in place
+// (aten::floor_divide_.Scalar；探针 floor_divide_ 标量版存在)。0 除语义沿
+// FloorDivideS（写回前失败）。
+func FloorDivideSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
+	return inplaceWrite("floor_divide_", t, func() (*Tensor[T], error) { return FloorDivideS(t, s) })
+}
+
+// FloorDivideSInplace is the method form of FloorDivideSInplace.
+func (t *Tensor[T]) FloorDivideSInplace(s T) (*Tensor[T], error) { return FloorDivideSInplace(t, s) }
+
+// FloorDivideTInplace replaces t with ⌊t/b⌋ in place (aten::floor_divide_
+// .Tensor = 既有 FloorDivideInplace 的 torch 拼写别名薄壳)。
+func FloorDivideTInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) {
+	return FloorDivideInplace(t, b)
+}
+
+// FloorDivideTInplace is the method form of FloorDivideTInplace.
+func (t *Tensor[T]) FloorDivideTInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return FloorDivideTInplace(t, b)
+}
+
+// --- W61：multiply 别名薄壳（aten multiply 系 = mul 系真除别名；探针
+// multiply(-7, 2)=-14 与 mul 逐位一致、multiply_ 返回 self） ---
+
+// Multiply returns a*b elementwise (aten::multiply.Tensor = mul.Tensor 别名).
+func Multiply[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Mul(b) }
+
+// Multiply is the method form of Multiply.
+func (t *Tensor[T]) Multiply(b *Tensor[T]) (*Tensor[T], error) { return Multiply(t, b) }
+
+// MultiplyS multiplies by a scalar (aten::multiply.Scalar = mul.Scalar 别名).
+func MultiplyS[T DType](t *Tensor[T], s T) (*Tensor[T], error) { return t.MulS(s) }
+
+// MultiplyS is the method form of MultiplyS.
+func (t *Tensor[T]) MultiplyS(s T) (*Tensor[T], error) { return MultiplyS(t, s) }
+
+// MultiplyInplace multiplies by b in place (aten::multiply_.Tensor 别名).
+func MultiplyInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return MulInplace(t, b) }
+
+// MultiplyInplace is the method form of MultiplyInplace.
+func (t *Tensor[T]) MultiplyInplace(b *Tensor[T]) (*Tensor[T], error) { return MultiplyInplace(t, b) }
+
+// MultiplySInplace multiplies by a scalar in place (aten::multiply_.Scalar 别名).
+func MultiplySInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) { return MulSInplace(t, s) }
+
+// MultiplySInplace is the method form of MultiplySInplace.
+func (t *Tensor[T]) MultiplySInplace(s T) (*Tensor[T], error) { return MultiplySInplace(t, s) }
+
+// FixInplace truncates in place (aten::fix_；探针 torch.Tensor.fix_ 存在且
+// 与 trunc_ 逐位一致含 -0.0/NaN)。
+func FixInplace[T DType](t *Tensor[T]) (*Tensor[T], error) { return TruncInplace(t) }
+
+// FixInplace is the method form of FixInplace.
+func (t *Tensor[T]) FixInplace() (*Tensor[T], error) { return FixInplace(t) }

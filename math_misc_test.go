@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -885,4 +886,238 @@ func TestDualFormMathMisc(t *testing.T) {
 	gm, _ := Outer(ka, kb)
 	gf, _ := Ger(ka, kb)
 	assertSameF64(t, "Ger dual", gm, gf, nil, nil)
+}
+
+// --- W61：div rounding_mode 族 + 别名薄壳（torch 2.12.1 探针钉值） ---
+
+// 探针钉值：[-7,7,-3.5,3.5]/[2,2,2,-2] trunc=[-3,3,-1,-1] floor=[-4,3,-2,-2]；
+// f32 输入 mode 非空 dtype=f32；0 除 float → ±Inf；bogus mode 报错。
+func TestDivModePins(t *testing.T) {
+	a, _ := New([]float64{-7, 7, -3.5, 3.5}, 4)
+	b, _ := New([]float64{2, 2, 2, -2}, 4)
+	tr, err := DivMode(a, b, "trunc")
+	if err != nil {
+		t.Fatalf("DivMode trunc: %v", err)
+	}
+	wantF64(t, "div trunc", tr, []float64{-3, 3, -1, -1}, 1e-12)
+	fl, err := DivMode(a, b, "floor")
+	if err != nil {
+		t.Fatalf("DivMode floor: %v", err)
+	}
+	wantF64(t, "div floor", fl, []float64{-4, 3, -2, -2}, 1e-12)
+	// "" = 真除（沿 Div）。
+	td, err := DivMode(a, b, "")
+	if err != nil {
+		t.Fatalf("DivMode \"\": %v", err)
+	}
+	wantF64(t, "div true", td, []float64{-3.5, 3.5, -1.75, -1.75}, 1e-12)
+	// 标量版（探针 div(-7,2,trunc)=-3）。
+	sm, err := DivModeS(a, 2.0, "floor")
+	if err != nil {
+		t.Fatalf("DivModeS: %v", err)
+	}
+	wantF64(t, "divS floor", sm, []float64{-4, 3, -2, 1}, 1e-12)
+	// 广播（探针 [[-7,9],[-3,4]]/[[2],[-2]] trunc = [[-3,4],[1,-2]]）。
+	a2, _ := New([]float64{-7, 9, -3, 4}, 2, 2)
+	b2, _ := New([]float64{2, -2}, 2, 1)
+	bc, err := DivMode(a2, b2, "trunc")
+	if err != nil {
+		t.Fatalf("DivMode bc: %v", err)
+	}
+	wantF64(t, "div bc trunc", bc, []float64{-3, 4, 1, -2}, 1e-12)
+	// int64 floor 语义（探针 int [-7,7,-3]/2 floor = [-4,3,-2]）。
+	ai := int64T(t, []int64{-7, 7, -3}, 3)
+	bi := int64T(t, []int64{2, 2, 2}, 3)
+	ifl, err := DivMode(ai, bi, "floor")
+	if err != nil {
+		t.Fatalf("DivMode int floor: %v", err)
+	}
+	if !slices.Equal(ifl.impl.data, []int64{-4, 3, -2}) {
+		t.Errorf("div int floor = %v, want [-4,3,-2]", ifl.impl.data)
+	}
+	itr, _ := DivMode(ai, bi, "trunc")
+	if !slices.Equal(itr.impl.data, []int64{-3, 3, -1}) {
+		t.Errorf("div int trunc = %v, want [-3,3,-1]", itr.impl.data)
+	}
+	// float 除零 → ±Inf（探针 trunc/floor mode 同，不报错）。
+	fz, _ := New([]float64{1, -1}, 2)
+	zz, _ := New([]float64{0, 0}, 2)
+	dz, err := DivMode(fz, zz, "trunc")
+	if err != nil {
+		t.Fatalf("DivMode 0div: %v", err)
+	}
+	if !math.IsInf(dz.impl.data[0], 1) || !math.IsInf(dz.impl.data[1], -1) {
+		t.Errorf("div trunc 0div = %v, want ±Inf", dz.impl.data)
+	}
+	// f32 mode 非空 → f32（探针钉 dtype 语义）。
+	f32a, _ := New([]float32{-7}, 1)
+	f32b, _ := New([]float32{2}, 1)
+	if _, err := DivMode(f32a, f32b, "trunc"); err != nil {
+		t.Fatalf("DivMode f32: %v", err)
+	}
+	// 非法 mode 名（torch 文案钉）。
+	if _, err := DivMode(a, b, "bogus"); err == nil || !strings.Contains(err.Error(), "None, 'trunc', or 'floor'") {
+		t.Errorf("bogus mode err = %v", err)
+	}
+}
+
+// TestDivModeGradZero：mode 非空为阶梯函数，双输入零梯度（torch 探针
+// trunc grad=0）。fresh leaf（FD 辅助的 leaf 可能残留旧 .grad，故独立建）。
+func TestDivModeGradZero(t *testing.T) {
+	newLeaf := func(vals []float64) *Tensor[float64] {
+		x, _ := New(append([]float64{}, vals...), len(vals))
+		_ = x.SetRequiresGrad(true)
+		return x
+	}
+	a := newLeaf([]float64{-7, 7})
+	b := newLeaf([]float64{2, 2})
+	out, err := DivMode(a, b, "trunc")
+	if err != nil {
+		t.Fatalf("DivMode: %v", err)
+	}
+	seed, _ := Ones[float64](2)
+	if err := out.Backward(seed); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	// b 侧回 nil（同 FloorDivide 约定，零梯度可省）；a 侧回零张量。
+	if g := a.Grad(); g == nil {
+		t.Fatal("nil grad a")
+	} else {
+		for _, v := range g.impl.data {
+			if v != 0 {
+				t.Fatalf("trunc grad = %v, want 0", g.impl.data)
+			}
+		}
+	}
+}
+
+// 双形态 + in-place + 图安全（沿 FloorDivideInplace 先例）。
+func TestDivModeInplaceDual(t *testing.T) {
+	a, _ := New([]float64{-7, 7}, 2)
+	b, _ := New([]float64{2, 2}, 2)
+	m, _ := a.DivMode(b, "trunc")
+	f, _ := DivMode(a, b, "trunc")
+	assertSameF64(t, "DivMode dual", m, f, nil, nil)
+	ms, _ := a.DivModeS(2.0, "floor")
+	fs, _ := DivModeS(a, 2.0, "floor")
+	assertSameF64(t, "DivModeS dual", ms, fs, nil, nil)
+	// DivTensorMode = DivMode 同核（探针 aten div.Tensor_mode）。
+	dt, _ := DivTensorMode(a, b, "trunc")
+	assertSameF64(t, "DivTensorMode same", dt, f, nil, nil)
+	// in-place（探针 t.div_(2, trunc) = [-3, 2]）。
+	ip, _ := New([]float64{-7, 5}, 2)
+	got, err := DivModeSInplace(ip, 2.0, "trunc")
+	if err != nil {
+		t.Fatalf("DivModeSInplace: %v", err)
+	}
+	wantF64(t, "div_ trunc", got, []float64{-3, 2}, 1e-12)
+	ip2, _ := New([]float64{-7, 5}, 2)
+	b2, _ := New([]float64{2, 2}, 2)
+	if _, err := DivModeInplace(ip2, b2, "trunc"); err != nil {
+		t.Fatalf("DivModeInplace: %v", err)
+	}
+	wantF64(t, "div_ t trunc", ip2, []float64{-3, 2}, 1e-12)
+	// 图安全：叶子 in-place 报 ErrInplaceGrad。
+	leaf := fdLeafT([]float64{-7}, 1)
+	if _, err := DivModeSInplace(leaf, 2.0, "trunc"); !errors.Is(err, ErrInplaceGrad) {
+		t.Errorf("DivModeSInplace guard: %v", err)
+	}
+}
+
+// 别名薄壳：divide/multiply 系（探针 divide==div、multiply==mul 逐位一致）。
+func TestAliasShellsW61(t *testing.T) {
+	a, _ := New([]float64{-7, 5}, 2)
+	b, _ := New([]float64{2, 2}, 2)
+	dm, _ := a.DivideT(b)
+	df, _ := DivideT(a, b)
+	assertSameF64(t, "DivideT dual", dm, df, nil, nil)
+	sm, _ := a.DivideS(2.0)
+	sf, _ := DivideS(a, 2.0)
+	assertSameF64(t, "DivideS dual", sm, sf, nil, nil)
+	wantF64(t, "divideS", sf, []float64{-3.5, 2.5}, 1e-12)
+	ip, _ := New([]float64{-7, 5}, 2)
+	if _, err := DivideTInplace(ip, b); err != nil {
+		t.Fatalf("DivideTInplace: %v", err)
+	}
+	wantF64(t, "divide_", ip, []float64{-3.5, 2.5}, 1e-12)
+	ip2, _ := New([]float64{-7, 5}, 2)
+	if _, err := DivideSInplace(ip2, 2.0); err != nil {
+		t.Fatalf("DivideSInplace: %v", err)
+	}
+	mm, _ := a.Multiply(b)
+	mf, _ := Multiply(a, b)
+	assertSameF64(t, "Multiply dual", mm, mf, nil, nil)
+	ms, _ := a.MultiplyS(3.0)
+	msf, _ := MultiplyS(a, 3.0)
+	assertSameF64(t, "MultiplyS dual", ms, msf, nil, nil)
+	wantF64(t, "multiply", mf, []float64{-14, 10}, 1e-12)
+	ip3, _ := New([]float64{1.5, -2}, 2)
+	if _, err := MultiplyInplace(ip3, b); err != nil {
+		t.Fatalf("MultiplyInplace: %v", err)
+	}
+	wantF64(t, "multiply_", ip3, []float64{3, -4}, 1e-12)
+	ip4, _ := New([]float64{1.5, -2}, 2)
+	if _, err := MultiplySInplace(ip4, 3.0); err != nil {
+		t.Fatalf("MultiplySInplace: %v", err)
+	}
+	wantF64(t, "multiply_ s", ip4, []float64{4.5, -6}, 1e-12)
+	// fix_（探针 fix_ = trunc_ 逐位一致含 -0.0/NaN）。
+	fx, _ := New([]float64{-3.7, 3.7}, 2)
+	if _, err := FixInplace(fx); err != nil {
+		t.Fatalf("FixInplace: %v", err)
+	}
+	wantF64(t, "fix_", fx, []float64{-3, 3}, 1e-12)
+}
+
+// floor_divide 标量与 in-place（探针：(-7,2)=-4、(-7,-2)=3；0 除 float →
+// ±Inf【torch 2.12.1 实测：真除后 floor，不是 0】、int → 报错）。
+func TestFloorDivideScalarW61(t *testing.T) {
+	a, _ := New([]float64{-7, 7}, 2)
+	fd, err := FloorDivideS(a, 2.0)
+	if err != nil {
+		t.Fatalf("FloorDivideS: %v", err)
+	}
+	wantF64(t, "floor_divideS", fd, []float64{-4, 3}, 1e-12)
+	fd2, _ := FloorDivideS(a, -2.0)
+	wantF64(t, "floor_divideS -2", fd2, []float64{3, -4}, 1e-12)
+	// 0 除 float → ±Inf（钉 torch 实测）。
+	z0, err := FloorDivideS(a, 0.0)
+	if err != nil {
+		t.Fatalf("FloorDivideS 0div: %v", err)
+	}
+	if !math.IsInf(z0.impl.data[0], -1) || !math.IsInf(z0.impl.data[1], 1) {
+		t.Errorf("floor_divide 0div = %v, want ±Inf", z0.impl.data)
+	}
+	// int 0 除 → 硬错误（探针 ZeroDivisionError；写值前失败）。
+	ai := int64T(t, []int64{-7, 7}, 2)
+	if _, err := FloorDivideS(ai, int64(0)); !errors.Is(err, ErrDimInvalid) {
+		t.Errorf("floor_divide int 0div err = %v", err)
+	}
+	// int 标量 floor（探针 (-7,2)=-4）。
+	fdI, err := FloorDivideS(ai, int64(2))
+	if err != nil {
+		t.Fatalf("FloorDivideS int: %v", err)
+	}
+	if !slices.Equal(fdI.impl.data, []int64{-4, 3}) {
+		t.Errorf("floor_divideS int = %v, want [-4,3]", fdI.impl.data)
+	}
+	// in-place 标量（探针 floor_divide_(2.0) = [-4,3]）。
+	ip, _ := New([]float64{-7, 7}, 2)
+	got, err := FloorDivideSInplace(ip, 2.0)
+	if err != nil {
+		t.Fatalf("FloorDivideSInplace: %v", err)
+	}
+	wantF64(t, "floor_divide_ s", got, []float64{-4, 3}, 1e-12)
+	// in-place Tensor 别名（= FloorDivideInplace 同核）。
+	ip2, _ := New([]float64{-7, 7}, 2)
+	bt, _ := New([]float64{2, 2}, 2)
+	if _, err := FloorDivideTInplace(ip2, bt); err != nil {
+		t.Fatalf("FloorDivideTInplace: %v", err)
+	}
+	wantF64(t, "floor_divide_ t", ip2, []float64{-4, 3}, 1e-12)
+	// 图安全。
+	leaf := fdLeafT([]float64{-7}, 1)
+	if _, err := FloorDivideSInplace(leaf, 2.0); !errors.Is(err, ErrInplaceGrad) {
+		t.Errorf("FloorDivideSInplace guard: %v", err)
+	}
 }
