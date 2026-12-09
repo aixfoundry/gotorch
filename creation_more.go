@@ -1031,3 +1031,426 @@ func Pdist[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
 
 // Pdist is the method form of Pdist.
 func (t *Tensor[T]) Pdist(p float64) (*Tensor[T], error) { return Pdist(t, p) }
+
+// ---------------------------------------------------------------------------
+// W54 creation/random 收口. Sampling kernels flow through the root-package
+// rootRand (Seed), matching the W44 random family above.
+// ---------------------------------------------------------------------------
+
+// scalar1Of pins a Tensor-valued parameter to a single scalar value: torch's
+// Tensor overloads of linspace/logspace/randint only admit 0-dim (or
+// numel==1) start/end/low/high — a rank-1 tensor errors ("linspace only
+// supports 0-dimensional start and end tensors", torch 2.12.1 探针钉).
+func scalar1Of[T DType](t *Tensor[T], name string) (float64, error) {
+	if t.impl.numel != 1 {
+		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)/numel %d", ErrShapeMismatch, name, name, name, len(t.impl.sizes), t.impl.numel)
+	}
+	return asFloat64(flatValue(t, 0)), nil
+}
+
+// LinspaceT writes steps evenly spaced values from the Tensor start to the
+// Tensor end inclusive (aten::linspace.Tensor; torch.linspace(start, end)).
+// Both bounds must be 0-dim / single-element tensors (torch rejects rank-1;
+// scalar1Of), values are read in float64 and written into T. Non-recorded
+// leaf construction like Linspace.
+func LinspaceT[T Float](start, end *Tensor[T], steps int) (*Tensor[T], error) {
+	s, err := scalar1Of(start, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](s, e, steps)
+}
+
+// linspaceTensor is the DType-wide linspace kernel (Linspace constrains to
+// Float; the Tensor-bound methods must also admit int64 bounds like torch's
+// linspace(int64 start, int64 end) probe).
+func linspaceTensor[T DType](start, stop float64, steps int) (*Tensor[T], error) {
+	if steps <= 0 {
+		return nil, fmt.Errorf("%w: linspace steps %d", ErrShapeMismatch, steps)
+	}
+	vals := make([]float64, steps)
+	for i := range vals {
+		if steps == 1 {
+			vals[i] = start
+		} else {
+			vals[i] = start + (stop-start)*float64(i)/float64(steps-1)
+		}
+	}
+	return tensorFrom(floatsAsT[T](vals), []int{steps})
+}
+
+// LinspaceT is the method form of LinspaceT.
+func (t *Tensor[T]) LinspaceT(end *Tensor[T], steps int) (*Tensor[T], error) {
+	s, err := scalar1Of(t, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](s, e, steps)
+}
+
+// LogspaceT returns base raised to LinspaceT(start, end, steps)
+// (aten::logspace.Tensor). Same 0-dim bound rule and base > 0 as Logspace.
+func LogspaceT[T Float](start, end *Tensor[T], steps int, base float64) (*Tensor[T], error) {
+	s, err := scalar1Of(start, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	return logspaceTensor[T](s, e, steps, base)
+}
+
+// logspaceTensor is the DType-wide logspace kernel (see linspaceTensor).
+func logspaceTensor[T DType](start, stop float64, steps int, base float64) (*Tensor[T], error) {
+	if base <= 0 {
+		return nil, fmt.Errorf("%w: logspace base %v", ErrShapeMismatch, base)
+	}
+	lin, err := linspaceTensor[T](start, stop, steps)
+	if err != nil {
+		return nil, err
+	}
+	data := make([]T, steps)
+	for i, v := range lin.Data() {
+		data[i] = fromFloat64[T](math.Pow(base, asFloat64(v)))
+	}
+	return tensorFrom(data, []int{steps})
+}
+
+// LogspaceT is the method form of LogspaceT.
+func (t *Tensor[T]) LogspaceT(end *Tensor[T], steps int, base float64) (*Tensor[T], error) {
+	s, err := scalar1Of(t, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	return logspaceTensor[T](s, e, steps, base)
+}
+
+// RandintT returns an int64 tensor of the given sizes with values in
+// [low, high) drawn from the root package RNG, where low/high are (scalar)
+// Tensors (aten::randint.low_tensor). Both bounds must be numel==1 tensors
+// (torch only admits 0-dim tensor bounds; broadcast/multi-element forms are
+// a TypeError there, pinned as numel!=1 rejection here).
+func RandintT[T DType](low, high *Tensor[T], size ...int) (*Tensor[int64], error) {
+	l, err := scalar1Of(low, "randint")
+	if err != nil {
+		return nil, err
+	}
+	h, err := scalar1Of(high, "randint")
+	if err != nil {
+		return nil, err
+	}
+	return Randint(int64(l), int64(h), size...)
+}
+
+// RandintT is the method form of RandintT (receiver is low).
+func (t *Tensor[T]) RandintT(high *Tensor[T], size ...int) (*Tensor[int64], error) {
+	return RandintT(t, high, size...)
+}
+
+// RandintLikeT fills a tensor like like (same shape) with values in
+// [low, high) from Tensor bounds (aten::randint_like with Tensor low/high).
+// Values are int64 (torch preserves like's dtype — the documented Go-side
+// divergence shared with RandintLike); the empty-interval error matches
+// Randint.
+func RandintLikeT[T DType](like *Tensor[T], low, high *Tensor[T]) (*Tensor[int64], error) {
+	return RandintT(low, high, like.Shape()...)
+}
+
+// Set_ replaces t's contents, shape and (within T) dtype with source's by
+// content copy (aten::set_.source). torch set_ swaps the underlying Storage
+// (probe: self_.data_ptr == src.data_ptr after set_, pre-existing views of
+// self keep the old storage) — this repo has no storage object to swap, so
+// the semantic 裁量 is a logical content copy: t keeps its data slice (views
+// of t keep seeing it) while data/shape/dtype-of-source overwrite the
+// logical tensor. torch also rejects dtype-crossing set_ ("Could not set
+// tensor of type long int to a tensor of type float"): T fixes the dtype at
+// compile time, so Set_ only accepts a source of the same T. Graph-safe like
+// the in-place family: a grad-tracked t is rejected (no version counter to
+// keep saved tensors coherent through a shape/data change).
+func (t *Tensor[T]) Set_(source *Tensor[T]) (*Tensor[T], error) {
+	if err := inplaceGuard("set_", t); err != nil {
+		return nil, err
+	}
+	// Logical copy through writeFlat keeps non-contiguous t coherent.
+	if t.impl.numel == source.impl.numel {
+		i := 0
+		for v := range source.iterSeq() {
+			t.writeFlat(i, v)
+			i++
+		}
+	} else {
+		data := make([]T, source.impl.numel)
+		copy(data, source.impl.data)
+		if err := t.impl.setSizesAndStrides(append([]int(nil), source.impl.sizes...), nil); err != nil {
+			return nil, err
+		}
+		t.impl.data = data
+		t.impl.offset = 0
+	}
+	return t, nil
+}
+
+// Resize_ resizes t in place to the given sizes (aten::resize_), returning
+// self. Shrinking keeps the leading elements (probe: arange(6).resize_(2) →
+// [0,1]); growing zero-fills the new tail (arange(2).resize_(4) →
+// [0,1,0,0]); same-size is a no-op shape-wise. Negative sizes error (torch:
+// integer multiplication overflow probe). Graph-safe like Set_ (torch:
+// "cannot resize variables that require grad").
+func (t *Tensor[T]) Resize_(sizes ...int) (*Tensor[T], error) {
+	if err := inplaceGuard("resize_", t); err != nil {
+		return nil, err
+	}
+	for _, s := range sizes {
+		if s < 0 {
+			return nil, fmt.Errorf("%w: resize_ negative size %d", ErrShapeMismatch, s)
+		}
+	}
+	n := product(sizes)
+	switch {
+	case n < t.impl.numel: // shrink: keep the leading logical elements
+		data := make([]T, n)
+		i := 0
+		for v := range t.iterSeq() {
+			if i == n {
+				break
+			}
+			data[i] = v
+			i++
+		}
+		t.impl.data = data
+		t.impl.offset = 0
+	case n > t.impl.numel: // grow: contig copy + zero-filled tail
+		data := make([]T, n)
+		copy(data, t.impl.data[t.impl.offset:t.impl.offset+t.impl.numel])
+		t.impl.data = data
+		t.impl.offset = 0
+	}
+	if err := t.impl.setSizesAndStrides(sizes, nil); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// --- 随机 in-place（inplace_ops 语义，本 lane 域：creation_more.go） ---
+// 与 inplace_ops 的随机族一致：inplaceGuard 拒绝图内张量，rootRand 采样。
+
+// cauchySample draws one standard Cauchy via inverse transform: u∈(0,1),
+// x = tan(π(u-1/2)) (torch cauchy_ kernel). Mean/variance undefined (heavy
+// tail) — tests pin quantiles instead.
+func cauchySample() float64 {
+	return math.Tan(math.Pi * (rootRand.Float64() - 0.5))
+}
+
+// Cauchy_ samples the Cauchy distribution with the given median and scale in
+// place (aten::cauchy_). sigma must be > 0 (torch: "cauchy_ expects sigma >
+// 0.0, but found sigma=-1"); float dtypes only (torch rejects integer
+// dtypes for the continuous distribution).
+func (t *Tensor[T]) Cauchy_(median, sigma float64) (*Tensor[T], error) {
+	if err := inplaceGuard("cauchy_", t); err != nil {
+		return nil, err
+	}
+	if err := checkFloatT[T]("cauchy_"); err != nil {
+		return nil, err
+	}
+	if sigma <= 0 {
+		return nil, fmt.Errorf("%w: cauchy_ expects sigma > 0.0, but found sigma=%v", ErrShapeMismatch, sigma)
+	}
+	for i := range t.impl.numel {
+		t.writeFlat(i, fromFloat64[T](median+sigma*cauchySample()))
+	}
+	return t, nil
+}
+
+// geometricSample draws one Geometric(p) draw count in {1,2,...} by inverse
+// transform on the support torch uses (probe: min 1, mean 1/p): u∈(0,1),
+// k = ceil(log1p(-u)/log1p(-p)).
+func geometricSample(p float64) int64 {
+	u := 1 - rootRand.Float64() // (0,1]
+	return int64(math.Ceil(math.Log(u) / math.Log1p(-p)))
+}
+
+// Geometric_ samples Geometric(p) — the number of Bernoulli(p) trials up to
+// and including the first success, support {1,2,...} (torch geometric_)
+// — in place (aten::geometric_). p must lie strictly in (0,1) (torch:
+// "geometric_ expects p to be in (0, 1), but got p=1.5"; p=0/1 rejected by
+// probe). Non-bool dtypes allowed (torch supports int64/float, rejects
+// Bool).
+func (t *Tensor[T]) Geometric_(p float64) (*Tensor[T], error) {
+	if err := inplaceGuard("geometric_", t); err != nil {
+		return nil, err
+	}
+	if _, isBool := any(zeroTyped[T]()).(bool); isBool {
+		return nil, fmt.Errorf("%w: geometric_ not implemented for Bool", ErrShapeMismatch)
+	}
+	if p <= 0 || p >= 1 {
+		return nil, fmt.Errorf("%w: geometric_ expects p to be in (0, 1), but got p=%v", ErrShapeMismatch, p)
+	}
+	for i := range t.impl.numel {
+		v := geometricSample(p)
+		var w T
+		if _, isInt := any(w).(int64); isInt {
+			w = any(v).(T)
+		} else {
+			w = fromFloat64[T](float64(v))
+		}
+		t.writeFlat(i, w)
+	}
+	return t, nil
+}
+
+// LogNormal_ samples exp(N(mean, std)) in place (aten::log_normal_). std
+// must be > 0 (torch: "log_normal_ expects std > 0.0, but found std=-1");
+// float dtypes only (continuous distribution, like cauchy_).
+func (t *Tensor[T]) LogNormal_(mean, std float64) (*Tensor[T], error) {
+	if err := inplaceGuard("log_normal_", t); err != nil {
+		return nil, err
+	}
+	if err := checkFloatT[T]("log_normal_"); err != nil {
+		return nil, err
+	}
+	if std <= 0 {
+		return nil, fmt.Errorf("%w: log_normal_ expects std > 0.0, but found std=%v", ErrShapeMismatch, std)
+	}
+	for i := range t.impl.numel {
+		t.writeFlat(i, fromFloat64[T](math.Exp(mean+std*rootRand.NormFloat64())))
+	}
+	return t, nil
+}
+
+// ChunkCat concatenates per-tensor chunks along dim (aten::_chunk_cat,
+// "chunk then cat" fused op). Probe-pinned semantics (torch 2.12.1): t is
+// chunked into num_chunks along dim (ceil split like Chunk); per chunk j the
+// tensors' j-th chunks are Cat-ed along dim; the output stacks those cats
+// along dim as well — shapes:
+//   - dim == 0: cat of chunk-j slices stays 2-D-less; output is
+//     (num_chunks, max_numel) where row j is the flattened chunk-j cat,
+//     zero-padded to the max chunk numel (torch pads uneven chunks with
+//     zeros: A(2,2)+C(3,2) nc=2 dim=0 → (2,6) with a zero tail).
+//   - dim > 0: output is sizes[:dim] + (num_chunks, max_width) where the
+//     [j] slice is row k of the chunk-j cat, zero-padded to max_width.
+//
+// num_chunks must be positive ("_chunk_cat expects positive num_chunks"),
+// the list non-empty ("_chunk_cat expects a non-empty input tensor list"),
+// and dims before dim must match across tensors ("_chunk_cat expects same
+// sizes of 0,...,dim-1 dimensions"). Backward: torch has no derivative for
+// _chunk_cat (probe: "derivative for aten::_chunk_cat is not implemented")
+// — no graph here either.
+func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: _chunk_cat expects a non-empty input tensor list", ErrShapeMismatch)
+	}
+	if numChunks <= 0 {
+		return nil, fmt.Errorf("%w: _chunk_cat expects positive num_chunks", ErrShapeMismatch)
+	}
+	rank := len(tensors[0].impl.sizes)
+	d := normDim(dim, rank)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: _chunk_cat dim %d of rank %d", ErrDimInvalid, dim, rank)
+	}
+	for _, t := range tensors {
+		if len(t.impl.sizes) != rank {
+			return nil, fmt.Errorf("%w: _chunk_cat rank %d vs %d", ErrShapeMismatch, len(t.impl.sizes), rank)
+		}
+		for i := range d {
+			if t.impl.sizes[i] != tensors[0].impl.sizes[i] {
+				return nil, fmt.Errorf("%w: _chunk_cat expects same sizes of 0,...,%d dimensions for all tensors", ErrShapeMismatch, d-1)
+			}
+		}
+	}
+	// Per chunk j: cat the j-th chunk of every tensor along d. torch chunks
+	// EACH tensor by its own ceil(size_d/num_chunks) (probe: A(2,2)+C(3,2)
+	// nc=2 → A0=(1,2) cat C0=(2,2)); per-chunk widths may differ per tensor.
+	type chunkCat struct {
+		cat   *Tensor[T] // cat of the j-th chunks (nil for an empty chunk)
+		valid bool       // any tensor contributed to chunk j
+	}
+	chunks := make([]chunkCat, numChunks)
+	width := 0
+	maxNumel := 0
+	for j := range numChunks {
+		var parts []*Tensor[T]
+		for _, t := range tensors {
+			ts := t.impl.sizes[d]
+			tChunk := (ts + numChunks - 1) / numChunks
+			start := j * tChunk
+			if start >= ts {
+				continue // empty chunk for this tensor
+			}
+			c, err := t.Narrow(d, start, min(tChunk, ts-start))
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, c)
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		cat, err := Cat(parts, d)
+		if err != nil {
+			return nil, err
+		}
+		chunks[j] = chunkCat{cat: cat, valid: true}
+		if d == 0 {
+			maxNumel = max(maxNumel, cat.impl.numel)
+		} else {
+			width = max(width, cat.impl.sizes[d])
+		}
+	}
+	// Assemble: dim==0 → (nc, maxNumel) flat-padded rows; dim>0 →
+	// sizes[:d] + (nc, width) padded rows.
+	rowLen := width
+	if d == 0 {
+		rowLen = maxNumel
+	}
+	outSizes := append([]int(nil), tensors[0].impl.sizes[:d]...)
+	outSizes = append(outSizes, numChunks, rowLen)
+	data := make([]T, product(outSizes))
+	// stride between consecutive (prefix-lane) rows of the output's tail.
+	laneStride := numChunks * rowLen
+	for j := range numChunks {
+		if !chunks[j].valid {
+			continue // zeros stay
+		}
+		cat := chunks[j].cat
+		// source lanes: for d==0 one lane (whole cat); else cat.sizes[:d].
+		srcLanes := product(cat.impl.sizes[:d])
+		inner := cat.impl.sizes[d]
+		trailing := 1
+		for _, s := range cat.impl.sizes[d+1:] {
+			trailing *= s
+		}
+		if d == 0 {
+			// flat row: no dim decomposition — the whole cat is the row.
+			srcLanes, inner, trailing = 1, cat.impl.numel, 1
+		}
+		for lane := range srcLanes {
+			for i := range inner {
+				for tr := range trailing {
+					src := lane*inner*trailing + i*trailing + tr
+					dst := lane*laneStride + j*rowLen + i*trailing + tr
+					data[dst] = cat.impl.data[cat.impl.offset+src]
+				}
+			}
+		}
+	}
+	return tensorFrom(data, outSizes)
+}
+
+// ChunkCat is the method form of ChunkCat.
+func (t *Tensor[T]) ChunkCat(others []*Tensor[T], numChunks, dim int) (*Tensor[T], error) {
+	return ChunkCat(append([]*Tensor[T]{t}, others...), numChunks, dim)
+}
