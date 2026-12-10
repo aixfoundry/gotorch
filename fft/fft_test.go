@@ -1,6 +1,7 @@
-package gotorch
+package fft
 
 import (
+	gotorch "github.com/aixfoundry/gotorch"
 	"math"
 	"testing"
 )
@@ -14,13 +15,13 @@ import (
 type cpxPin = [][2]float64
 
 // fftT 构造复数测试张量。
-func fftT(t *testing.T, p cpxPin, size ...int) *Tensor[complex128] {
+func fftT(t *testing.T, p cpxPin, size ...int) *gotorch.Tensor[complex128] {
 	t.Helper()
 	data := make([]complex128, len(p))
 	for i, v := range p {
 		data[i] = complex(v[0], v[1])
 	}
-	tt, err := New(data, size...)
+	tt, err := gotorch.New(data, size...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,9 +29,9 @@ func fftT(t *testing.T, p cpxPin, size ...int) *Tensor[complex128] {
 }
 
 // realT 构造实数测试张量。
-func realT(t *testing.T, data []float64, size ...int) *Tensor[float64] {
+func realT(t *testing.T, data []float64, size ...int) *gotorch.Tensor[float64] {
 	t.Helper()
-	tt, err := New(data, size...)
+	tt, err := gotorch.New(data, size...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func realT(t *testing.T, data []float64, size ...int) *Tensor[float64] {
 }
 
 // checkCpx 逐元素比较复数张量与钉值。
-func checkCpx(t *testing.T, name string, got *Tensor[complex128], want cpxPin, tol float64) {
+func checkCpx(t *testing.T, name string, got *gotorch.Tensor[complex128], want cpxPin, tol float64) {
 	t.Helper()
 	if got.Numel() != len(want) {
 		t.Fatalf("%s: numel %d, want %d", name, got.Numel(), len(want))
@@ -52,7 +53,7 @@ func checkCpx(t *testing.T, name string, got *Tensor[complex128], want cpxPin, t
 }
 
 // checkReal 逐元素比较实张量与钉值。
-func checkReal(t *testing.T, name string, got *Tensor[float64], want []float64, tol float64) {
+func checkReal(t *testing.T, name string, got *gotorch.Tensor[float64], want []float64, tol float64) {
 	t.Helper()
 	if got.Numel() != len(want) {
 		t.Fatalf("%s: numel %d, want %d", name, got.Numel(), len(want))
@@ -417,7 +418,7 @@ func TestParsevalFft(t *testing.T) {
 	ro, _ := Rfft[float64, complex128](x8, -1, "ortho")
 	eo := 0.0
 	for i := range ro.Impl.Numel {
-		v := flatValue(ro, i)
+		v := gotorch.FlatValue(ro, i)
 		w := 1.0
 		if i > 0 && i < ro.Impl.Numel-1 {
 			w = 2 // 共轭对两端各计一次
@@ -668,7 +669,7 @@ func TestFftFreqShiftPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh2, _ := FftShift[float64](x34, nil)
-	ones, _ := Ones[float64](3, 4)
+	ones, _ := gotorch.Ones[float64](3, 4)
 	if err := sh2.Backward(ones); err != nil {
 		t.Fatal(err)
 	}
@@ -717,12 +718,12 @@ func TestFftErrorPaths(t *testing.T) {
 	if _, err := Fft[float64, complex128](x, -1, "bogus"); err == nil {
 		t.Fatal("invalid norm must error")
 	}
-	empty, _ := Zeros[float64](0)
+	empty, _ := gotorch.Zeros[float64](0)
 	if _, err := Fft[float64, complex128](empty, -1, ""); err == nil {
 		t.Fatal("fft of zero-length must error")
 	}
 	// IrfftN 负维越界。
-	c, _ := Zeros[complex128](2, 2)
+	c, _ := gotorch.Zeros[complex128](2, 2)
 	if _, err := Irfftn[complex128, float64](c, []int{5}, "", nil); err == nil {
 		t.Fatal("irfftn dim out of range must error")
 	}
