@@ -81,6 +81,10 @@ func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 	if len(shape) != 4 || shape[1] != m.numFeatures {
 		return nil, fmt.Errorf("nn: instancenorm expects [N,C,H,W] with C=%d, got %v", m.numFeatures, shape)
 	}
+	return m.forwardBody(x, shape)
+}
+
+func (m *InstanceNorm2d[T]) forwardBody(x *gotorch.Tensor[T], shape []int) (*gotorch.Tensor[T], error) {
 	if !m.Training {
 		if m.runningMean == nil {
 			// torch errors on eval without tracked stats.
@@ -152,4 +156,73 @@ func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 			})
 	}
 	return gotorch.InstanceNorm(x, m.weight, m.bias, m.runningMean, m.runningVar, m.momentum, m.eps)
+}
+
+// InstanceNorm1d normalizes [N,C,L] per sample per channel over L
+// (torch/nn/modules/instancenorm.py InstanceNorm1d). Same math as
+// InstanceNorm2d with the input folded to the 4-D kernel (bit-identical
+// reshape, torch probe).
+type InstanceNorm1d[T gotorch.DType] struct {
+	InstanceNorm2d[T]
+}
+
+// NewInstanceNorm1d builds a C-channel 1-D instance norm (defaults momentum
+// 0.1, eps 1e-5).
+func NewInstanceNorm1d[T gotorch.DType](numFeatures int, momentum, eps float64, affine, trackRunningStats bool) (*InstanceNorm1d[T], error) {
+	m2, err := NewInstanceNorm2d[T](numFeatures, momentum, eps, affine, trackRunningStats)
+	if err != nil {
+		return nil, err
+	}
+	return &InstanceNorm1d[T]{InstanceNorm2d: *m2}, nil
+}
+
+// Forward folds [N,C,L] to the 4-D kernel and reshapes back.
+func (m *InstanceNorm1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	if len(x.Shape()) != 3 {
+		return nil, fmt.Errorf("nn: instancenorm1d expects [N,C,L], got %v", x.Shape())
+	}
+	x4, back, err := batchNormFoldND[T](x)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.forwardBody(x4, x4.Shape())
+	if err != nil {
+		return nil, err
+	}
+	return back(out)
+}
+
+// InstanceNorm3d normalizes [N,C,D,H,W] per sample per channel over (D,H,W)
+// (torch/nn/modules/instancenorm.py InstanceNorm3d). Same math as
+// InstanceNorm2d with the input folded to the 4-D kernel (bit-identical
+// reshape, torch probe: InstanceNorm3d(x5d) ==
+// InstanceNorm2d(x5d.reshape(N,C,1,D·H·W)) exact).
+type InstanceNorm3d[T gotorch.DType] struct {
+	InstanceNorm2d[T]
+}
+
+// NewInstanceNorm3d builds a C-channel 3-D instance norm (defaults momentum
+// 0.1, eps 1e-5).
+func NewInstanceNorm3d[T gotorch.DType](numFeatures int, momentum, eps float64, affine, trackRunningStats bool) (*InstanceNorm3d[T], error) {
+	m2, err := NewInstanceNorm2d[T](numFeatures, momentum, eps, affine, trackRunningStats)
+	if err != nil {
+		return nil, err
+	}
+	return &InstanceNorm3d[T]{InstanceNorm2d: *m2}, nil
+}
+
+// Forward folds [N,C,D,H,W] to the 4-D kernel and reshapes back.
+func (m *InstanceNorm3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	if len(x.Shape()) != 5 {
+		return nil, fmt.Errorf("nn: instancenorm3d expects [N,C,D,H,W], got %v", x.Shape())
+	}
+	x4, back, err := batchNormFoldND[T](x)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.forwardBody(x4, x4.Shape())
+	if err != nil {
+		return nil, err
+	}
+	return back(out)
 }

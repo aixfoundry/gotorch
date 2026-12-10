@@ -87,6 +87,34 @@ func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], erro
 	if len(shape) != 4 || shape[1] != b.numFeatures {
 		return nil, fmt.Errorf("nn: batchnorm expects [N,C,H,W] with C=%d, got %v", b.numFeatures, shape)
 	}
+	return b.forwardBody(x, shape)
+}
+
+// batchNormFold2d passes 4-D input through unchanged (forward and the
+// gradient's inverse both identity).
+func batchNormFold2d[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], func(*gotorch.Tensor[T]) (*gotorch.Tensor[T], error), error) {
+	return x, func(o *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) { return o, nil }, nil
+}
+
+// batchNormFoldND reshapes [N,C,*spatial] to [N,C,1,rest] and returns the
+// inverse reshape for the output/gradient round trip.
+func batchNormFoldND[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], func(*gotorch.Tensor[T]) (*gotorch.Tensor[T], error), error) {
+	s := x.Shape()
+	if len(s) == 4 {
+		return batchNormFold2d(x)
+	}
+	rest := 1
+	for _, d := range s[2:] {
+		rest *= d
+	}
+	x4, err := x.Reshape(s[0], s[1], 1, rest)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x4, func(o *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) { return o.Reshape(s...) }, nil
+}
+
+func (b *BatchNorm2d[T]) forwardBody(x *gotorch.Tensor[T], shape []int) (*gotorch.Tensor[T], error) {
 	saved := struct {
 		mean, invstd []float64
 	}{}
@@ -184,4 +212,83 @@ func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], erro
 			gbt, err := gotorch.New(gb, c)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
 		})
+}
+
+// BatchNorm1d normalizes [N,C] or [N,C,L] over (N, *rest) per channel
+// (torch/nn/modules/batchnorm.py BatchNorm1d). Same math as BatchNorm2d with
+// the input folded to the 4-D kernel (bit-identical fold, torch probe).
+type BatchNorm1d[T gotorch.DType] struct {
+	BatchNorm2d[T]
+}
+
+// NewBatchNorm1d builds a C-channel 1-D batch norm (defaults momentum 0.1,
+// eps 1e-5).
+func NewBatchNorm1d[T gotorch.DType](numFeatures int, momentum, eps float64) (*BatchNorm1d[T], error) {
+	b2, err := NewBatchNorm2d[T](numFeatures, momentum, eps)
+	if err != nil {
+		return nil, err
+	}
+	return &BatchNorm1d[T]{BatchNorm2d: *b2}, nil
+}
+
+// Forward folds [N,C,L] (or passes [N,C] via Reshape through the 4-D kernel).
+func (b *BatchNorm1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	s := x.Shape()
+	if len(s) == 2 {
+		xr, err := x.Reshape(s[0], s[1], 1, 1)
+		if err != nil {
+			return nil, err
+		}
+		out, err := b.forwardBody(xr, xr.Shape())
+		if err != nil {
+			return nil, err
+		}
+		return out.Reshape(s...)
+	}
+	if len(s) != 3 {
+		return nil, fmt.Errorf("nn: batchnorm1d expects [N,C] or [N,C,L], got %v", s)
+	}
+	x4, back, err := batchNormFoldND[T](x)
+	if err != nil {
+		return nil, err
+	}
+	out, err := b.forwardBody(x4, x4.Shape())
+	if err != nil {
+		return nil, err
+	}
+	return back(out)
+}
+
+// BatchNorm3d normalizes [N,C,D,H,W] over (N,D,H,W) per channel
+// (torch/nn/modules/batchnorm.py BatchNorm3d). Same math as BatchNorm2d with
+// the input folded to the 4-D kernel (bit-identical fold, torch probe:
+// BatchNorm3d(x5d) == BatchNorm2d(x5d.reshape(N,C,1,D·H·W)) exact).
+type BatchNorm3d[T gotorch.DType] struct {
+	BatchNorm2d[T]
+}
+
+// NewBatchNorm3d builds a C-channel 3-D batch norm (defaults momentum 0.1,
+// eps 1e-5).
+func NewBatchNorm3d[T gotorch.DType](numFeatures int, momentum, eps float64) (*BatchNorm3d[T], error) {
+	b2, err := NewBatchNorm2d[T](numFeatures, momentum, eps)
+	if err != nil {
+		return nil, err
+	}
+	return &BatchNorm3d[T]{BatchNorm2d: *b2}, nil
+}
+
+// Forward folds [N,C,D,H,W] to the 4-D kernel and reshapes back.
+func (b *BatchNorm3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	if len(x.Shape()) != 5 {
+		return nil, fmt.Errorf("nn: batchnorm3d expects [N,C,D,H,W], got %v", x.Shape())
+	}
+	x4, back, err := batchNormFoldND[T](x)
+	if err != nil {
+		return nil, err
+	}
+	out, err := b.forwardBody(x4, x4.Shape())
+	if err != nil {
+		return nil, err
+	}
+	return back(out)
 }
