@@ -578,14 +578,12 @@ type rnnLayerCell[T gotorch.DType] struct {
 
 // rnnCommon is the shared state of RNN/LSTM/GRU sequence modules: the per
 // (layer,direction) cells in torch registration order (forward layer before
-// reverse within a layer, rnn.py:167-209) plus the constructor options.
+// reverse within a layer, rnn.py:167-209) plus the constructor options,
+// carried through the exported RNNBase thin base (rnn_base.go).
 type rnnCommon[T gotorch.DType] struct {
 	Module[T]
-	cells         []*rnnLayerCell[T]
-	NumLayers     int
-	BatchFirst    bool
-	Bidirectional bool
-	Dropout       float64
+	RNNBase[T]
+	cells []*rnnLayerCell[T]
 }
 
 // newRNNCommon builds numLayers*numDirections cells; parameters register as
