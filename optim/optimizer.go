@@ -78,6 +78,12 @@ type Hyper struct {
 type ParamGroup[T gotorch.Float] struct {
 	Params []*gotorch.Tensor[T]
 	Hyper  // embedded; g.LR etc. work unchanged
+
+	// schedBase is the group's LR at the first scheduler construction on its
+	// optimizer — the Go counterpart of torch's persistent initial_lr
+	// (lr_scheduler.py:128-131 setdefault), so schedulers created after one
+	// that already rewrote group.LR still snapshot the pristine rate.
+	schedBase *float64
 }
 
 type fieldSet uint32
