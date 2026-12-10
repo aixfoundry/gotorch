@@ -8,7 +8,11 @@
 ```go
 package main
 
-import "github.com/aixfoundry/gotorch"
+import (
+    "github.com/aixfoundry/gotorch"
+    "github.com/aixfoundry/gotorch/nn"
+    "github.com/aixfoundry/gotorch/nn/initx"
+)
 
 func main() {
 	// 从数据建张量（形状跟在数据后面）
@@ -48,7 +52,7 @@ g := w.Grad()            // d loss/d w
 ## 4. 训练循环
 
 ```go
-nn.SetSeed(0)
+initx.SetSeed(0)
 l1, _ := nn.NewLinear(2, 32, true)
 l2, _ := nn.NewLinear(32, 3, true)
 model, _ := nn.NewSequential(l1, nn.NewGELU(), l2)
@@ -89,7 +93,7 @@ nn.LoadModule(&fresh.Module, file)
 ## 序列与 Transformer
 
 ```go
-nn.SetSeed(0)
+initx.SetSeed(0)
 emb, _ := nn.NewEmbedding(16, 32, 0) // 词表 16、dModel 32、0 = <bos>
 tf, _ := nn.NewTransformer(32, 4, 1, 1, 64, false, false) // seq-first、post-norm
 head, _ := nn.NewLinear(32, 16, true)
@@ -111,7 +115,7 @@ forcing；完整可运行的「序列翻转」seq2seq 示例见
 ## 序列与 RNN
 
 ```go
-nn.SetSeed(0)
+initx.SetSeed(0)
 lstm, _ := nn.NewLSTM(16, 32, 1, true, true, 0, false) // in, hidden, 层数,
 // bias, batch_first, dropout, bidirectional
 
@@ -241,7 +245,7 @@ z, _ := lrn.Forward(y)   // b = a / (k + α/size·Σa²)^β
 padding 的无效计算；打包前按长度降序稳定排序（`enforceSorted=false` 时）：
 
 ```go
-nn.SetSeed(0)
+initx.SetSeed(0)
 lstm, _ := nn.NewLSTM(8, 16, 1, true, true, 0, false, 0)
 x, _ := gotorch.Randn[float32](4, 10, 8) // [N, T, in] batch_first
 
