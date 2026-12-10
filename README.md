@@ -53,7 +53,10 @@ import (
 y, err := fft.Fft[float64, complex128](x, 0, "backward") // torch.fft.fft(t, dim, norm)
 v, err := special.Zeta(a, b)                             // torch.special.zeta(a, b)
 u, s, vh, err := linalg.Svd(m, true)                     // torch.linalg.svd
-h := F.Relu(x)                                           // torch.nn.functional.relu
+h, err := F.Relu(x)                                      // torch.nn.functional.relu
+	if err != nil {
+		panic(err)
+	}
 ```
 
 ## 与 torch 的已知差异（divergence）
