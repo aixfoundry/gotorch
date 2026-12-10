@@ -1636,12 +1636,13 @@ func svdThin(a []float64, m, n int) (u []float64, s []float64, vh []float64) {
 		return u, s, vh
 	}
 	ut, s2, vt := svdJacobi(transposeF64(a, m, n), n, m)
-	// Aᵀ (n x m) = Ut S Vtᵀ ⇒ A = Vt S Utᵀ：U = Vt, V = Ut。
+	// Aᵀ (n x m) = Ut S Vtᵀ ⇒ A = Vt S Utᵀ：U = Vt (m×m), V = Ut (n×m),
+	// Vᵀ = Utᵀ (m×n)。Vᵀ 尺寸是 m×n（原 m×m 声明缺列，坦白 bug）。
 	u = vt
-	vh = make([]float64, m*m)
+	vh = make([]float64, m*n)
 	for i := range m {
-		for j := range m {
-			vh[i*m+j] = ut[j*m+i]
+		for j := range n {
+			vh[i*n+j] = ut[j*m+i]
 		}
 	}
 	return u, s2, vh
@@ -1686,11 +1687,7 @@ func (t *Tensor[T]) Svd(fullMatrices bool) (*Tensor[T], *Tensor[T], *Tensor[T], 
 		am := matToF64(t, aBases[b], m, n)
 		u, s, vh := svdThin(am, m, n)
 		// 列宽：m>=n → p（薄 U 是 m x n），m<n → m。
-		ucols := p
-		if m < n {
-			ucols = m
-		}
-		svdFixSigns(u, vh, m, n, ucols)
+		svdFixSigns(u, vh, m, n, p)
 		us[b], ss[b], vhs[b] = u, s, vh
 	}
 	// 注意：Jacobi 的完整 U（m>=n 时 U 是 m x n，n>=m 时 U 是 m x m）— 上面
