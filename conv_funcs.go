@@ -1035,3 +1035,203 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 func (x *Tensor[T]) ConvTranspose3d(w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
 	return ConvTranspose3d(x, w, b, strides, paddings, outputPaddings, dilations, groups)
 }
+
+// foldGeometry validates the Fold input and returns (block count per
+// channel C, kernel product, L, H, W) (torch col2im preconditions: dim 1
+// divisible by the kernel product, dim 2 equal to the block count).
+func foldGeometry[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, dilation []int) (cb, kk, l, h, w int, err error) {
+	s := input.impl.sizes
+	if len(s) != 3 {
+		return 0, 0, 0, 0, 0, fmt.Errorf("%w: fold expects [N, C×∏k, L], got %v", ErrShapeMismatch, s)
+	}
+	kh, kw := kernelSize[0], kernelSize[1]
+	sh, sw := stride[0], stride[1]
+	ph, pw := padding[0], padding[1]
+	dh, dw := dilation[0], dilation[1]
+	oH := (outputSize[0]+2*ph-dh*(kh-1)-1)/sh + 1
+	oW := (outputSize[1]+2*pw-dw*(kw-1)-1)/sw + 1
+	if oH <= 0 || oW <= 0 {
+		return 0, 0, 0, 0, 0, fmt.Errorf("%w: fold output_size %v too small for kernel %v dilation %v padding %v", ErrShapeMismatch, outputSize, kernelSize, dilation, padding)
+	}
+	kk = kh * kw
+	l = oH * oW
+	if s[1]%kk != 0 {
+		return 0, 0, 0, 0, 0, fmt.Errorf("%w: fold size of input's dimension 1 (%d) not divisible by kernel product %d", ErrShapeMismatch, s[1], kk)
+	}
+	if s[2] != l {
+		return 0, 0, 0, 0, 0, fmt.Errorf("%w: fold expected size of input's dimension 2 to match sliding blocks %d*%d=%d, got %d", ErrShapeMismatch, oH, oW, l, s[2])
+	}
+	return s[1] / kk, kk, l, outputSize[0], outputSize[1], nil
+}
+
+// Fold scatters [N, C×∏k, L] blocks back to [N,C,H,W] (aten::col2im):
+// column (c·kk+t, l) lands at (i·s−p+tap·d) of window l — overlapping
+// windows sum, matching torch Fold. Backward collects the same taps (the
+// im2col gather), so Fold ↔ Unfold(im2col) round-trips.
+func Fold[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
+	kh, kw := kernelSize[0], kernelSize[1]
+	sh, sw := stride[0], stride[1]
+	ph, pw := padding[0], padding[1]
+	dh, dw := dilation[0], dilation[1]
+	_, kk, l, h, w, err := foldGeometry(input, outputSize, kernelSize, stride, padding, dilation)
+	if err != nil {
+		return nil, err
+	}
+	s := input.impl.sizes
+	n, cb := s[0], s[1]/kk
+	oh := (h+2*ph-dh*(kh-1)-1)/sh + 1
+	ow := (w+2*pw-dw*(kw-1)-1)/sw + 1
+	return record("Fold", []*Tensor[T]{input},
+		func() (*Tensor[T], error) {
+			id := input.contiguousInto().impl.data
+			data := make([]T, n*cb*h*w)
+			add := arith[T]().add
+			for ni := range n {
+				for c := range cb {
+					dbase := data[(ni*cb+c)*h*w : (ni*cb+c+1)*h*w]
+					for i := range oh {
+						for j := range ow {
+							li := i*ow + j
+							for t := range kk {
+								y := i*sh - ph + (t/kw)*dh
+								if y < 0 || y >= h {
+									continue
+								}
+								x := j*sw - pw + (t%kw)*dw
+								if x < 0 || x >= w {
+									continue
+								}
+								v := id[(ni*cb+c)*kk*l+t*l+li]
+								dbase[y*w+x] = add(dbase[y*w+x], v)
+							}
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, cb, h, w})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gd := g.contiguousInto().impl.data
+			data := make([]T, n*cb*kk*l)
+			add := arith[T]().add
+			for ni := range n {
+				for c := range cb {
+					gbase := gd[(ni*cb+c)*h*w : (ni*cb+c+1)*h*w]
+					for i := range oh {
+						for j := range ow {
+							li := i*ow + j
+							for t := range kk {
+								y := i*sh - ph + (t/kw)*dh
+								if y < 0 || y >= h {
+									continue
+								}
+								x := j*sw - pw + (t%kw)*dw
+								if x < 0 || x >= w {
+									continue
+								}
+								data[(ni*cb+c)*kk*l+t*l+li] = add(data[(ni*cb+c)*kk*l+t*l+li], gbase[y*w+x])
+							}
+						}
+					}
+				}
+			}
+			gt, terr := tensorFrom(data, []int{n, cb * kk, l})
+			return []*Tensor[T]{gt}, terr
+		})
+}
+
+// Fold is the method form of Fold.
+func (input *Tensor[T]) Fold(outputSize, kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
+	return Fold(input, outputSize, kernelSize, stride, padding, dilation)
+}
+
+// Col2im is the functional alias of Fold under its aten name (col2im),
+// the named counterpart of Im2col.
+func Col2im[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
+	return Fold(input, outputSize, kernelSize, stride, padding, dilation)
+}
+
+// Col2im is the method form of Col2im.
+func (input *Tensor[T]) Col2im(outputSize, kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
+	return Fold(input, outputSize, kernelSize, stride, padding, dilation)
+}
+
+// Im2col is the named 4-D image-to-column gather (aten::im2col layout
+// [N, C×∏k, L]): Unfold provides the generic dim-window form; this gives
+// the conv-convention layout torch's F.unfold returns.
+func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
+	s := input.impl.sizes
+	if len(s) != 4 {
+		return nil, fmt.Errorf("%w: im2col expects [N,C,H,W], got %v", ErrShapeMismatch, s)
+	}
+	kh, kw := kernelSize[0], kernelSize[1]
+	sh, sw := stride[0], stride[1]
+	ph, pw := padding[0], padding[1]
+	dh, dw := dilation[0], dilation[1]
+	n, c, h, w := s[0], s[1], s[2], s[3]
+	oh := (h+2*ph-dh*(kh-1)-1)/sh + 1
+	ow := (w+2*pw-dw*(kw-1)-1)/sw + 1
+	if oh <= 0 || ow <= 0 {
+		return nil, fmt.Errorf("%w: im2col kernel %v dilation %v padding %v too large for %v", ErrShapeMismatch, kernelSize, dilation, padding, s)
+	}
+	kk := kh * kw
+	l := oh * ow
+	return record("Im2col", []*Tensor[T]{input},
+		func() (*Tensor[T], error) {
+			id := input.contiguousInto().impl.data
+			data := make([]T, n*c*kk*l)
+			for ni := range n {
+				for i := range oh {
+					for j := range ow {
+						li := i*ow + j
+						for cI := range c {
+							for t := range kk {
+								y := i*sh - ph + (t/kw)*dh
+								if y < 0 || y >= h {
+									continue
+								}
+								x := j*sw - pw + (t%kw)*dw
+								if x < 0 || x >= w {
+									continue
+								}
+								data[(ni*c+cI)*kk*l+(cI*kk+t)*l+li] = id[(ni*c+cI)*h*w+y*w+x]
+							}
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c * kk, l})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gd := g.contiguousInto().impl.data
+			data := make([]T, n*c*h*w)
+			add := arith[T]().add
+			for ni := range n {
+				for i := range oh {
+					for j := range ow {
+						li := i*ow + j
+						for cI := range c {
+							for t := range kk {
+								y := i*sh - ph + (t/kw)*dh
+								if y < 0 || y >= h {
+									continue
+								}
+								x := j*sw - pw + (t%kw)*dw
+								if x < 0 || x >= w {
+									continue
+								}
+								data[(ni*c+cI)*h*w+y*w+x] = add(data[(ni*c+cI)*h*w+y*w+x], gd[(ni*c+cI)*kk*l+(cI*kk+t)*l+li])
+							}
+						}
+					}
+				}
+			}
+			gt, terr := tensorFrom(data, []int{n, c, h, w})
+			return []*Tensor[T]{gt}, terr
+		})
+}
+
+// Im2col is the method form of Im2col.
+func (input *Tensor[T]) Im2col(kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
+	return Im2col(input, kernelSize, stride, padding, dilation)
+}

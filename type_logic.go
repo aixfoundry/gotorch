@@ -118,3 +118,42 @@ func kindOf(r int) dtypeKind {
 func PromoteTypes[T1, T2 DType]() string {
 	return ResultType[T1, T2]()
 }
+
+// Isin reports for each element of elements whether it equals any value of
+// testElements (aten::isin.Tensor_Tensor). Probe-pinned against torch 2.12:
+// the output shape equals elements' shape (never test-shaped — ([3],[2]),
+// (3x1) vs (1x2), (2x3) vs (2x2) all keep elements' shape) and membership
+// runs against the union of all test values, so incompatible shapes never
+// error here ([4] vs [3] is legal for torch.isin while add would fail).
+// Output is bool and never graphed (Compare-family convention). assumeUnique
+// is an advisory hint (torch's searchsorted fast path; results are
+// identical either way in this linear-scan implementation). invert flips
+// the test (torch's invert=True).
+func Isin[T DType](elements, testElements *Tensor[T], assumeUnique, invert bool) (*Tensor[bool], error) {
+	_ = assumeUnique // hint only: linear scan is duplicate-safe
+	tests := make([]any, 0, testElements.impl.numel)
+	for v := range testElements.iterSeq() {
+		tests = append(tests, any(v))
+	}
+	data := make([]bool, elements.impl.numel)
+	i := 0
+	for ev := range elements.iterSeq() {
+		hit := false
+		for _, tv := range tests {
+			if eqAny(any(ev), tv) {
+				hit = true
+				break
+			}
+		}
+		data[i] = hit != invert
+		i++
+	}
+	out := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
+	_ = out.impl.setSizesAndStrides(append([]int(nil), elements.impl.sizes...), nil)
+	return out, nil
+}
+
+// Isin is the method form of Isin; the receiver is elements.
+func (t *Tensor[T]) Isin(testElements *Tensor[T], assumeUnique, invert bool) (*Tensor[bool], error) {
+	return Isin(t, testElements, assumeUnique, invert)
+}

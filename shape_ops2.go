@@ -730,3 +730,107 @@ func (t *Tensor[T]) MovedimIntlist(source, destination []int) (*Tensor[T], error
 func MeshgridIndexing[T DType](tensors []*Tensor[T], indexing string) ([]*Tensor[T], error) {
 	return Meshgrid(tensors, indexing)
 }
+
+// AtLeast family (aten::atleast_1d/2d/3d).
+// Pinned: 0-D -> [n-D with leading 1s and trailing 1 for 3d]; 1-D stays
+// under 1d, becomes [1,n] under 2d and [1,n,1] under 3d; 2-D stays under
+// 2d, becomes [a,b,1] under 3d. Sequence variants map each tensor.
+
+// atLeastView re-shapes t without copying (all size products match).
+func atLeastView[T DType](t *Tensor[T], sizes []int) (*Tensor[T], error) {
+	if product(sizes) != t.impl.numel {
+		return nil, fmt.Errorf("%w: atleast shape %v vs numel %d", ErrShapeMismatch, sizes, t.impl.numel)
+	}
+	if t.impl.contig {
+		res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
+		_ = res.setSizesAndStrides(sizes, nil)
+		return &Tensor[T]{impl: res}, nil
+	}
+	// 非连续视图按逻辑序物化（torch 返回连续张量）。
+	out, err := New(append([]T{}, t.Data()...), sizes...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AtLeast1d promotes t to at least 1 dimension (aten::atleast_1d): a 0-D
+// tensor becomes [1], anything else is returned as a (contiguous) view.
+func (t *Tensor[T]) AtLeast1d() (*Tensor[T], error) {
+	if len(t.impl.sizes) == 0 {
+		return atLeastView(t, []int{1})
+	}
+	return atLeastView(t, t.impl.sizes)
+}
+
+// AtLeast1d is the function form of (*Tensor[T]).AtLeast1d.
+func AtLeast1d[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.AtLeast1d() }
+
+// AtLeast2d promotes t to at least 2 dimensions (aten::atleast_2d).
+func (t *Tensor[T]) AtLeast2d() (*Tensor[T], error) {
+	switch n := len(t.impl.sizes); {
+	case n == 0:
+		return atLeastView(t, []int{1, 1})
+	case n == 1:
+		return atLeastView(t, []int{1, t.impl.sizes[0]})
+	default:
+		return atLeastView(t, t.impl.sizes)
+	}
+}
+
+// AtLeast2d is the function form of (*Tensor[T]).AtLeast2d.
+func AtLeast2d[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.AtLeast2d() }
+
+// AtLeast3d promotes t to at least 3 dimensions (aten::atleast_3d): 0-D ->
+// [1,1,1], 1-D [n] -> [1,n,1], 2-D [a,b] -> [a,b,1].
+func (t *Tensor[T]) AtLeast3d() (*Tensor[T], error) {
+	switch n := len(t.impl.sizes); {
+	case n == 0:
+		return atLeastView(t, []int{1, 1, 1})
+	case n == 1:
+		return atLeastView(t, []int{1, t.impl.sizes[0], 1})
+	case n == 2:
+		return atLeastView(t, []int{t.impl.sizes[0], t.impl.sizes[1], 1})
+	default:
+		return atLeastView(t, t.impl.sizes)
+	}
+}
+
+// AtLeast3d is the function form of (*Tensor[T]).AtLeast3d.
+func AtLeast3d[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.AtLeast3d() }
+
+// AtLeast1dSeq maps the sequence variant of atleast_1d over tensors.
+func AtLeast1dSeq[T DType](tensors []*Tensor[T]) ([]*Tensor[T], error) {
+	out := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		var err error
+		if out[i], err = t.AtLeast1d(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// AtLeast2dSeq maps the sequence variant of atleast_2d over tensors.
+func AtLeast2dSeq[T DType](tensors []*Tensor[T]) ([]*Tensor[T], error) {
+	out := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		var err error
+		if out[i], err = t.AtLeast2d(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// AtLeast3dSeq maps the sequence variant of atleast_3d over tensors.
+func AtLeast3dSeq[T DType](tensors []*Tensor[T]) ([]*Tensor[T], error) {
+	out := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		var err error
+		if out[i], err = t.AtLeast3d(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

@@ -494,3 +494,84 @@ func laneBases(offset int, sizes, strides []int, d int) []int {
 	}
 	return bases
 }
+
+// Bucketize (aten::bucketize.Scalar / bucketize.Tensor). Boundaries must be
+// 1-D and sorted; the binary search follows the SearchSorted bisect
+// kernel's NaN predicate pinned in torch: a NaN boundary makes every
+// higher-position probe land after it. right=false maps v==boundary left
+// (insertion before the equal run), right=true maps it after.
+
+// Bucketize returns the bucket index of every element of input against the
+// sorted 1-D boundaries tensor (aten::bucketize.Tensor). outInt32 selects
+// the int32 result dtype (torch out_int32), otherwise int64. Not
+// differentiable (integer output).
+func (t *Tensor[T]) Bucketize(boundaries *Tensor[T], right, outInt32 bool) (*Tensor[int64], error) {
+	if len(boundaries.impl.sizes) != 1 {
+		return nil, fmt.Errorf("%w: bucketize boundaries tensor must be 1 dimension, but got dim(%d)", ErrShapeMismatch, len(boundaries.impl.sizes))
+	}
+	if boundaries.impl.sizes[0] == 0 {
+		return nil, fmt.Errorf("%w: bucketize: boundaries must be non-empty", ErrShapeMismatch)
+	}
+	in := t
+	data := make([]int64, product(in.impl.sizes))
+	idx := make([]int, len(in.impl.sizes))
+	bb := boundaries.impl.data[boundaries.impl.offset:]
+	for i := range data {
+		v := flatValue(in, i)
+		data[i] = int64(bucketLane(bb, len(bb), v, right))
+		for j := len(idx) - 1; j >= 0; j-- {
+			idx[j]++
+			if idx[j] < in.impl.sizes[j] {
+				break
+			}
+			idx[j] = 0
+		}
+	}
+	// outInt32 仅作语义开关（DType 无 int32）：bucketize 返回 int64，值域一致，
+	// 值为桶索引不溢出；需要 int32 存储时调用方自行窄化。
+	_ = outInt32
+	out := &Tensor[int64]{impl: &tensorImpl[int64]{data: data}}
+	_ = out.impl.setSizesAndStrides(in.impl.sizes, nil)
+	return out, nil
+}
+
+// Bucketize is the function form of (*Tensor[T]).Bucketize (bucketize.Tensor:
+// both input and boundaries are tensors).
+func Bucketize[T DType](input, boundaries *Tensor[T], right, outInt32 bool) (*Tensor[int64], error) {
+	return input.Bucketize(boundaries, right, outInt32)
+}
+
+// BucketizeScalar is the bucketize.Scalar variant: boundaries given as a Go
+// slice, input tensor. Same binary search semantics.
+func BucketizeScalar[T DType](input *Tensor[T], boundaries []T, right bool) (*Tensor[int64], error) {
+	if len(boundaries) == 0 {
+		return nil, fmt.Errorf("%w: bucketize: boundaries must be non-empty", ErrShapeMismatch)
+	}
+	b, err := New(append([]T{}, boundaries...), len(boundaries))
+	if err != nil {
+		return nil, err
+	}
+	return input.Bucketize(b, right, false)
+}
+
+// bucketLane is the bucketize bisect over a []T lane, sharing the
+// SearchSorted NaN predicate (ssLess): NaN boundaries end the lane.
+func bucketLane[T DType](bb []T, n int, v T, right bool) int {
+	lo, hi := 0, n
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		switch {
+		case ssLess(any(bb[mid]), any(v)):
+			lo = mid + 1
+		case ssLess(any(v), any(bb[mid])):
+			hi = mid
+		default:
+			if right {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+	}
+	return lo
+}

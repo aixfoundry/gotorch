@@ -863,3 +863,69 @@ func TestTensorSplitNegativeBounds(t *testing.T) {
 		}
 	}
 }
+
+// AtLeast 三件 — torch 提升规则钉值。
+
+func TestAtLeast(t *testing.T) {
+	t.Run("promotionRules", func(t *testing.T) {
+		d0, _ := New([]float64{5})
+		v1, _ := New([]float64{1, 2}, 2)
+		v2, _ := New([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+		v3, _ := New([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 2, 2, 2)
+
+		check := func(name string, got *Tensor[float64], wantShape []int, want []float64) {
+			t.Helper()
+			if !slices.Equal(got.Shape(), wantShape) || !appx(got.Data(), want, 0) {
+				t.Fatalf("%s shape %v data %v, want %v %v", name, got.Shape(), got.Data(), wantShape, want)
+			}
+		}
+		// 0-D pins.
+		o, _ := d0.AtLeast1d()
+		check("at1(0d)", o, []int{1}, []float64{5})
+		o, _ = d0.AtLeast2d()
+		check("at2(0d)", o, []int{1, 1}, []float64{5})
+		o, _ = d0.AtLeast3d()
+		check("at3(0d)", o, []int{1, 1, 1}, []float64{5})
+		// 1-D pins.
+		o, _ = v1.AtLeast1d()
+		check("at1(1d)", o, []int{2}, []float64{1, 2})
+		o, _ = v1.AtLeast2d()
+		check("at2(1d)", o, []int{1, 2}, []float64{1, 2})
+		o, _ = v1.AtLeast3d()
+		check("at3(1d)", o, []int{1, 2, 1}, []float64{1, 2})
+		// 2-D pins.
+		o, _ = v2.AtLeast2d()
+		check("at2(2d)", o, []int{2, 3}, []float64{1, 2, 3, 4, 5, 6})
+		o, _ = v2.AtLeast3d()
+		check("at3(2d)", o, []int{2, 3, 1}, []float64{1, 2, 3, 4, 5, 6})
+		// 3-D no-op.
+		o, _ = v3.AtLeast3d()
+		check("at3(3d)", o, []int{2, 2, 2}, []float64{1, 2, 3, 4, 5, 6, 7, 8})
+	})
+	t.Run("sequenceVariants", func(t *testing.T) {
+		d0, _ := New([]float64{1})
+		v1, _ := New([]float64{1, 2}, 2)
+		r1, err := AtLeast1dSeq([]*Tensor[float64]{d0, v1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r1[0].Shape(), []int{1}) || !slices.Equal(r1[1].Shape(), []int{2}) {
+			t.Fatalf("seq1 %v %v", r1[0].Shape(), r1[1].Shape())
+		}
+		r3, err := AtLeast3dSeq([]*Tensor[float64]{d0, v1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r3[0].Shape(), []int{1, 1, 1}) || !slices.Equal(r3[1].Shape(), []int{1, 2, 1}) {
+			t.Fatalf("seq3 %v %v", r3[0].Shape(), r3[1].Shape())
+		}
+	})
+	t.Run("dualForm", func(t *testing.T) {
+		d0, _ := New([]float64{7})
+		m, _ := AtLeast2d(d0)
+		f, _ := d0.AtLeast2d()
+		if !slices.Equal(m.Shape(), f.Shape()) {
+			t.Fatal("dual form mismatch")
+		}
+	})
+}

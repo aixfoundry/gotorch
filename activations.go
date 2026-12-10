@@ -818,3 +818,83 @@ func (t *Tensor[T]) ChannelShuffle(groups int) (*Tensor[T], error) {
 func ChannelShuffle[T DType](t *Tensor[T], groups int) (*Tensor[T], error) {
 	return t.ChannelShuffle(groups)
 }
+
+// RRelu draws a uniform slope in [lower, upper] per element for the negative
+// half and applies x·slope / x (aten::rrelu_with_noise；F.rrelu)。train 态
+// slope 值保存进图 — backward 对采样 slope 可微（torch RreluWithNoiseBackward
+// 探针 grad = slope）；eval 态 slope 恒 (lower+upper)/2（探针钉 0.22916666）。
+func (t *Tensor[T]) RRelu(lower, upper float64, train bool) (*Tensor[T], error) {
+	if lower < 0 || upper > 1 || lower > upper {
+		return nil, fmt.Errorf("%w: rrelu expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
+	}
+	n := t.impl.numel
+	var slopes []float64
+	return record("RRelu", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			slopes = make([]float64, n)
+			out := make([]T, n)
+			for i := range out {
+				v := asFloat64(flatValue(t, i))
+				s := (lower + upper) / 2
+				if train {
+					s = lower + rootRand.Float64()*(upper-lower)
+				}
+				slopes[i] = s
+				if v < 0 {
+					out[i] = fromFloat64[T](v * s)
+				} else {
+					out[i] = flatValue(t, i)
+				}
+			}
+			return tensorFrom(out, t.impl.sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gx := make([]T, n)
+			for i := range gx {
+				v := asFloat64(flatValue(t, i))
+				if v < 0 {
+					gx[i] = fromFloat64[T](asFloat64(flatValue(g, i)) * slopes[i])
+				} else {
+					gx[i] = flatValue(g, i)
+				}
+			}
+			o, ferr := tensorFrom(gx, t.impl.sizes)
+			return []*Tensor[T]{o}, ferr
+		})
+}
+
+// TestRRelu: train 态 slope ∈ [l,u] 保存进图（backward 对采样值可微 — torch
+// 探针 grad = slope）；eval 态 slope = (l+u)/2（探针 0.22916666…）。
+
+// RRelu is the function form of (*Tensor[T]).RRelu.
+func RRelu[T DType](t *Tensor[T], lower, upper float64, train bool) (*Tensor[T], error) {
+	return t.RRelu(lower, upper, train)
+}
+
+// RReluInplace replaces t with rrelu(t) in place (aten::rrelu_ — 采样即弃，
+// torch in-place 同 rrelu_with_noise_ 语义：图上无反向价值，inplaceGuard 拒
+// 图内张量)。train 态逐元素采样 slope，eval 用中点。
+func RReluInplace[T DType](t *Tensor[T], lower, upper float64, train bool) (*Tensor[T], error) {
+	return inplaceWrite("rrelu_", t, func() (*Tensor[T], error) {
+		if lower < 0 || upper > 1 || lower > upper {
+			return nil, fmt.Errorf("%w: rrelu_ expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
+		}
+		for i := range t.impl.numel {
+			v := asFloat64(flatValue(t, i))
+			if v >= 0 {
+				continue
+			}
+			s := (lower + upper) / 2
+			if train {
+				s = lower + rootRand.Float64()*(upper-lower)
+			}
+			t.writeFlat(i, fromFloat64[T](v*s))
+		}
+		return t, nil
+	})
+}
+
+// RReluInplace is the method form of RReluInplace.
+func (t *Tensor[T]) RReluInplace(lower, upper float64, train bool) (*Tensor[T], error) {
+	return RReluInplace(t, lower, upper, train)
+}

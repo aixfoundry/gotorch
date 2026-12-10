@@ -4038,3 +4038,243 @@ func otherOffset[T DType](t *Tensor[T], idx []int, d int) int {
 	}
 	return off
 }
+
+// Cdist computes pairwise p-norm distances between two batches of point
+// sets (aten::cdist): x1 (…,M,P), x2 (…,N,P) with the batch dims broadcast
+// to an output of (B,M,N). Supported p: any p >= 1 plus +Inf; p < 1 (torch
+// counts them as "not a norm"; p=0/0.5 semantics differ per kernel) is
+// rejected — a lane-spec-reported restriction.
+func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
+	if p < 1 && !math.IsInf(p, 1) || math.IsNaN(p) {
+		return nil, fmt.Errorf("%w: cdist p %v: only p >= 1 or +Inf supported", ErrShapeMismatch, p)
+	}
+	if len(x1.impl.sizes) < 2 || len(x2.impl.sizes) < 2 {
+		return nil, fmt.Errorf("%w: cdist expects >= 2-D inputs, got %v / %v", ErrShapeMismatch, x1.impl.sizes, x2.impl.sizes)
+	}
+	M, P := x1.impl.sizes[len(x1.impl.sizes)-2], x1.impl.sizes[len(x1.impl.sizes)-1]
+	N, P2 := x2.impl.sizes[len(x2.impl.sizes)-2], x2.impl.sizes[len(x2.impl.sizes)-1]
+	if P != P2 {
+		return nil, fmt.Errorf("%w: cdist x1 P %d != x2 P %d", ErrShapeMismatch, P, P2)
+	}
+	bShape, err := broadcastShapes(x1.impl.sizes[:len(x1.impl.sizes)-2], x2.impl.sizes[:len(x2.impl.sizes)-2])
+	if err != nil {
+		return nil, fmt.Errorf("cdist: %w", err)
+	}
+	full := append(append([]int{}, bShape...), M, N)
+	pInf := math.IsInf(p, 1)
+	return record("Cdist", []*Tensor[T]{x1, x2},
+		func() (*Tensor[T], error) {
+			out := make([]T, 0, product(full))
+			// Direct reads: batch flat over the broadcast shape, then the operand's
+			// own (M|N, P) strides (no broadcast views — the free dims live on the
+			// operand, so flat3-style views would mis-map P).
+			r1, r2 := x1.impl, x2.impl
+			m1s, m2s := r1.sizes[len(r1.sizes)-2], r2.sizes[len(r2.sizes)-2]
+			k1s, k2s := r1.strides[len(r1.strides)-2], r2.strides[len(r2.strides)-2]
+			p1s, p2s := r1.strides[len(r1.strides)-1], r2.strides[len(r2.strides)-1]
+			at := func(r *tensorImpl[T], rows, ks, ps, batch int, row, k int) T {
+				return r.data[r.offset+batch*rows*ks+row*ks+k*ps]
+			}
+			idx := make([]int, len(bShape))
+			for range product(bShape) {
+				// Batch flat with right-aligned broadcast of each operand's batch.
+				batch1 := cdistBatchFlat(x1.impl.sizes[:len(x1.impl.sizes)-2], bShape, idx)
+				batch2 := cdistBatchFlat(x2.impl.sizes[:len(x2.impl.sizes)-2], bShape, idx)
+				for m := range M {
+					for n := range N {
+						var acc float64
+						for k := range P {
+							d := math.Abs(asFloat64(at(r1, m1s, k1s, p1s, batch1, m, k)) -
+								asFloat64(at(r2, m2s, k2s, p2s, batch2, n, k)))
+							if pInf {
+								acc = max(acc, d)
+							} else {
+								acc += math.Pow(d, p)
+							}
+						}
+						if !pInf {
+							acc = math.Pow(acc, 1/p)
+						}
+						out = append(out, fromFloat64[T](acc))
+					}
+				}
+				odometer(idx, bShape)
+			}
+			res := &Tensor[T]{impl: &tensorImpl[T]{data: out}}
+			if err := res.impl.setSizesAndStrides(full, nil); err != nil {
+				return nil, err
+			}
+			return res, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// Chain rule per pair (m,n): d/dx1[m,k] = g * d^(p-1)/D^(p-1) *
+			// sign(x1-x2); the Inf norm scatters sign to all tied max diffs.
+			g1 := make([]T, x1.impl.numel)
+			g2 := make([]T, x2.impl.numel)
+			r1, r2 := x1.impl, x2.impl
+			m1s, m2s := r1.sizes[len(r1.sizes)-2], r2.sizes[len(r2.sizes)-2]
+			k1s, k2s := r1.strides[len(r1.strides)-2], r2.strides[len(r2.strides)-2]
+			p1s, p2s := r1.strides[len(r1.strides)-1], r2.strides[len(r2.strides)-1]
+			b1, b2 := x1.impl.sizes[:len(x1.impl.sizes)-2], x2.impl.sizes[:len(x2.impl.sizes)-2]
+			idx := make([]int, len(bShape))
+			og := 0
+			for range product(bShape) {
+				batch1 := cdistBatchFlat(b1, bShape, idx)
+				batch2 := cdistBatchFlat(b2, bShape, idx)
+				for m := range M {
+					for n := range N {
+						gOf := asFloat64(g.impl.data[g.impl.offset+og])
+						og++
+						// Recompute the pair distance for the chain rule.
+						diffs := make([]float64, P)
+						var dnorm float64
+						for k := range P {
+							diffs[k] = asFloat64(r1.data[r1.offset+batch1*m1s*k1s+m*k1s+k*p1s]) -
+								asFloat64(r2.data[r2.offset+batch2*m2s*k2s+n*k2s+k*p2s])
+							ad := math.Abs(diffs[k])
+							if pInf {
+								dnorm = max(dnorm, ad)
+							} else {
+								dnorm += math.Pow(ad, p)
+							}
+						}
+						if !pInf {
+							dnorm = math.Pow(dnorm, 1/p)
+						}
+						for k := range P {
+							d := diffs[k]
+							ad := math.Abs(d)
+							var di float64
+							switch {
+							case pInf:
+								if ad == dnorm && ad > 0 {
+									di = gOf * math.Copysign(1, d)
+								}
+							case dnorm == 0 || ad == 0:
+								// zero pair: no gradient
+							default:
+								di = gOf * math.Pow(dnorm, 1-p) * math.Pow(ad, p-1) * math.Copysign(1, d)
+							}
+							i1 := r1.offset + batch1*m1s*k1s + m*k1s + k*p1s
+							i2 := r2.offset + batch2*m2s*k2s + n*k2s + k*p2s
+							g1[i1-r1.offset] = fromFloat64[T](asFloat64(g1[i1-r1.offset]) + di)
+							g2[i2-r2.offset] = fromFloat64[T](asFloat64(g2[i2-r2.offset]) - di)
+						}
+					}
+				}
+				odometer(idx, bShape)
+			}
+			return []*Tensor[T]{contigLike(x1, g1), contigLike(x2, g2)}, nil
+		})
+}
+
+// Cdist is the method form of Cdist.
+func (t *Tensor[T]) Cdist(x2 *Tensor[T], p float64) (*Tensor[T], error) { return Cdist(t, x2, p) }
+
+// cdistBatchFlat maps a broadcast batch position to the operand's batch flat
+// slot (operand dims of size 1 stay at 0 per the broadcast rule).
+func cdistBatchFlat(srcSizes, bShape, idx []int) int {
+	flat := 0
+	mul := 1
+	for i := len(bShape) - 1; i >= 0; i-- {
+		j := i + len(srcSizes) - len(bShape)
+		if j >= 0 && srcSizes[j] != 1 {
+			flat += idx[i] * mul
+		}
+		mul *= bShape[i]
+	}
+	return flat
+}
+
+// odometer advances idx over sizes.
+func odometer(idx, sizes []int) {
+	for i := len(idx) - 1; i >= 0; i-- {
+		idx[i]++
+		if idx[i] < sizes[i] {
+			break
+		}
+		idx[i] = 0
+	}
+}
+
+// Pdist computes pairwise distances among the rows of 2-D x (M, P), returned
+// as a 1-D tensor of M*(M-1)/2 values in pair order (0,1),(0,2),…,(1,2),…
+// (aten::pdist). Supported p: any p >= 1 plus +Inf (p < 1 rejected like
+// Cdist). Differentiable: the p-norm chain rule, Inf-norm sign-scattered to
+// all tied max elements.
+func Pdist[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
+	if p < 1 && !math.IsInf(p, 1) || math.IsNaN(p) {
+		return nil, fmt.Errorf("%w: pdist p %v: only p >= 1 or +Inf supported", ErrShapeMismatch, p)
+	}
+	if len(x.impl.sizes) != 2 {
+		return nil, fmt.Errorf("%w: pdist expects 2-D input, got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	rows, cols := x.impl.sizes[0], x.impl.sizes[1]
+	pairs := rows * (rows - 1) / 2
+	pInf := math.IsInf(p, 1)
+	at := func(i, k int) float64 {
+		return asFloat64(x.impl.data[x.impl.offset+i*x.impl.strides[0]+k*x.impl.strides[1]])
+	}
+	return record("Pdist", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			out := make([]T, 0, pairs)
+			for i := range rows {
+				for j := i + 1; j < rows; j++ {
+					var acc float64
+					for k := range cols {
+						d := math.Abs(at(i, k) - at(j, k))
+						if pInf {
+							acc = max(acc, d)
+						} else {
+							acc += math.Pow(d, p)
+						}
+					}
+					if !pInf {
+						acc = math.Pow(acc, 1/p)
+					}
+					out = append(out, fromFloat64[T](acc))
+				}
+			}
+			pt, err := tensorFrom(out, []int{pairs})
+			if err != nil {
+				return nil, err
+			}
+			return pt, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga := make([]T, x.impl.numel)
+			pi := 0
+			for i := range rows {
+				for j := i + 1; j < rows; j++ {
+					gOf := asFloat64(g.impl.data[g.impl.offset+pi])
+					var sum float64
+					for k := range cols {
+						sum += math.Pow(math.Abs(at(i, k)-at(j, k)), p)
+					}
+					norm := math.Pow(sum, 1/p)
+					for k := range cols {
+						d := at(i, k) - at(j, k)
+						ad := math.Abs(d)
+						var di float64
+						switch {
+						case pInf:
+							if ad == norm {
+								di = gOf * math.Copysign(1, d)
+							}
+						case norm == 0 || ad == 0:
+							// zero pair: no gradient (torch leaves 0)
+						default:
+							di = gOf * math.Pow(sum, 1/p-1) * math.Pow(ad, p-1) * math.Copysign(1, d)
+						}
+						ga[i*cols+k] = fromFloat64[T](asFloat64(ga[i*cols+k]) + di)
+						ga[j*cols+k] = fromFloat64[T](asFloat64(ga[j*cols+k]) - di)
+					}
+					pi++
+				}
+			}
+			return []*Tensor[T]{contigLike(x, ga)}, nil
+		})
+}
+
+// Pdist is the method form of Pdist.
+func (t *Tensor[T]) Pdist(p float64) (*Tensor[T], error) { return Pdist(t, p) }

@@ -917,3 +917,502 @@ func CountNonzero[T DType](t *Tensor[T], dims ...int) (*Tensor[int64], error) {
 func (t *Tensor[T]) CountNonzero(dims ...int) (*Tensor[int64], error) {
 	return CountNonzero(t, dims...)
 }
+
+// Gradient returns the numerical derivative of t along each requested dim
+// (torch.gradient, edge_order=1). Interior points use central differences
+// ((y[i+1]-y[i-1])/(x[i+1]-x[i-1]) for coordinates, /2h for uniform
+// spacing); edges are one-sided. Overloads mirror torch: spacing as a scalar
+// tensor (uniform, all dims), spacingList as per-dim uniform scalars
+// (torch's tuple of Numbers), or coords as one 1-D coordinate tensor per
+// dim (torch's tuple of Tensors). dim=nil gradients every dim; one output
+// per dim. Non-differentiable (torch.gradient does not build a graph).
+func Gradient[T DType](t *Tensor[T], spacing *Tensor[T], spacingList []float64, coords []*Tensor[T], dim []int) ([]*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	if n == 0 {
+		return nil, fmt.Errorf("%w: gradient on 0-dim tensor", ErrShapeMismatch)
+	}
+	dims := make([]int, n)
+	if len(dim) > 0 {
+		dims = append([]int(nil), dim...)
+	} else {
+		for i := range dims {
+			dims[i] = i
+		}
+	}
+	for i, d := range dims {
+		dims[i] = normDim(d, n)
+		if dims[i] < 0 {
+			return nil, fmt.Errorf("%w: gradient dim %d of rank %d", ErrDimInvalid, dim[i], n)
+		}
+	}
+	// Uniform spacing (scalar tensor or per-dim list) or coordinates.
+	sp := make([]float64, n) // NaN = use coords
+	for i := range sp {
+		sp[i] = math.NaN()
+	}
+	coord := make(map[int][]float64, len(dims))
+	switch {
+	case len(coords) > 0:
+		if len(coords) != len(dims) {
+			return nil, fmt.Errorf("%w: gradient %d coordinate tensors for %d dims", ErrShapeMismatch, len(coords), len(dims))
+		}
+		for i, c := range coords {
+			if c.impl.numel != t.impl.sizes[dims[i]] {
+				return nil, fmt.Errorf("%w: gradient coords numel %d != dim %d size %d", ErrShapeMismatch, c.impl.numel, dims[i], t.impl.sizes[dims[i]])
+			}
+			vals := logicalFloats(c)
+			for _, v := range vals {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return nil, fmt.Errorf("%w: gradient coords must be finite", ErrShapeMismatch)
+				}
+			}
+			coord[dims[i]] = vals
+		}
+	case len(spacingList) > 0:
+		if len(spacingList) != len(dims) {
+			return nil, fmt.Errorf("%w: gradient %d spacings for %d dims", ErrShapeMismatch, len(spacingList), len(dims))
+		}
+		for i, s := range spacingList {
+			if s <= 0 {
+				return nil, fmt.Errorf("%w: gradient spacing %v must be > 0", ErrShapeMismatch, s)
+			}
+			sp[dims[i]] = s
+		}
+	case spacing != nil:
+		if spacing.impl.numel != 1 {
+			return nil, fmt.Errorf("%w: gradient scalar spacing numel %d != 1", ErrShapeMismatch, spacing.impl.numel)
+		}
+		s := asFloat64(flatValue(spacing, 0))
+		if s <= 0 {
+			return nil, fmt.Errorf("%w: gradient spacing %v must be > 0", ErrShapeMismatch, s)
+		}
+		for _, d := range dims {
+			sp[d] = s
+		}
+	default:
+		for _, d := range dims {
+			sp[d] = 1
+		}
+	}
+	outs := make([]*Tensor[T], 0, len(dims))
+	for _, d := range dims {
+		out, err := gradientDim(t, d, sp[d], coord[d])
+		if err != nil {
+			return nil, err
+		}
+		outs = append(outs, out)
+	}
+	return outs, nil
+}
+
+// Gradient is the method form of Gradient (receiver is t).
+func (t *Tensor[T]) Gradient(spacing *Tensor[T], spacingList []float64, coords []*Tensor[T], dim []int) ([]*Tensor[T], error) {
+	return Gradient(t, spacing, spacingList, coords, dim)
+}
+
+// gradientDim computes the derivative along dim d: uniform spacing (or 1 when
+// NaN with coords) or per-sample coordinates. Interior central differences,
+// one-sided edges (edge_order=1). Non-differentiable like torch.
+func gradientDim[T DType](t *Tensor[T], d int, uniform float64, coords []float64) (*Tensor[T], error) {
+	sizes := t.impl.sizes
+	if sizes[d] < 2 {
+		return nil, fmt.Errorf("%w: gradient dimension size %d must be >= 2", ErrShapeMismatch, sizes[d])
+	}
+	gap := func(i, j int) float64 {
+		if len(coords) > 0 {
+			return coords[j] - coords[i]
+		}
+		return uniform * float64(j-i)
+	}
+	lanes := laneBases(t.impl.offset, t.impl.sizes, t.impl.strides, d)
+	data := make([]T, t.impl.numel)
+	m := sizes[d]
+	for laneI, base := range lanes {
+		for i := range m {
+			var v float64
+			switch {
+			case i == 0:
+				v = (asFloat64(flatAt(t, base, d, 1)) - asFloat64(flatAt(t, base, d, 0))) / gap(0, 1)
+			case i == m-1:
+				v = (asFloat64(flatAt(t, base, d, m-1)) - asFloat64(flatAt(t, base, d, m-2))) / gap(m-2, m-1)
+			default:
+				// torch interior (probe-pinned): dx-weighted mean of the two
+				// adjacent segment slopes — equals the central difference for
+				// uniform spacing, e.g. y=[1,4,9,16], x=[0,1,3,6] gives
+				// [3, 2.8333, 2.4333, 2.3333], not the plain 2.6667 central.
+				d0, d1 := gap(i-1, i), gap(i, i+1)
+				sl := (asFloat64(flatAt(t, base, d, i)) - asFloat64(flatAt(t, base, d, i-1))) / d0
+				sr := (asFloat64(flatAt(t, base, d, i+1)) - asFloat64(flatAt(t, base, d, i))) / d1
+				v = (sl*d1 + sr*d0) / (d0 + d1)
+			}
+			off := outFlat(laneI, i, t.impl.sizes, d)
+			data[off] = fromFloat64[T](v)
+		}
+	}
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	if err := res.impl.setSizesAndStrides(append([]int(nil), sizes...), nil); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// outFlat maps (laneI, i) to the output's row-major flat position: the lane
+// index enumerates the free dims row-major (laneBases order), the d slot
+// carries i; the row-major flat of (free coords, i-at-d) folds back from the
+// sizes with the d slot at i.
+func outFlat(laneI, i int, sizes []int, d int) int {
+	// Decode laneI into the free-dim coordinates (row-major, matching the
+	// laneBases enumeration order over the non-d dims).
+	idx := make([]int, len(sizes))
+	rest := laneI
+	for k := len(sizes) - 1; k >= 0; k-- {
+		if k == d {
+			continue
+		}
+		idx[k] = rest % sizes[k]
+		rest /= sizes[k]
+	}
+	flat := 0
+	mul := 1
+	for k := len(sizes) - 1; k >= 0; k-- {
+		if k == d {
+			flat += i * mul
+		} else {
+			flat += idx[k] * mul
+		}
+		mul *= sizes[k]
+	}
+	return flat
+}
+
+// flatAt reads the value at lane base + i steps along dim d.
+func flatAt[T DType](t *Tensor[T], base, d, i int) T {
+	return t.impl.data[base+i*t.impl.strides[d]]
+}
+
+// Trapezoid integrates y along dim with the trapezoid rule
+// (aten::trapezoid.dim). Either x (coordinates, 1-D matching y's dim size or
+// the full shape of y) or dx (uniform) must be given; dim defaults to 0
+// (torch's dim=-1 default only matches on 1-D y, so it is explicit here).
+// Differentiable in y (weights 0.5 on segment ends, 1 interior); x is
+// constant.
+func Trapezoid[T DType](y *Tensor[T], x *Tensor[T], dx float64, dim int) (*Tensor[T], error) {
+	return trapzImpl(y, x, dx, dim, false)
+}
+
+// Trapezoid is the method form of Trapezoid.
+func (t *Tensor[T]) Trapezoid(x *Tensor[T], dx float64, dim int) (*Tensor[T], error) {
+	return trapzImpl(t, x, dx, dim, false)
+}
+
+// CumulativeTrapezoid returns the running trapezoid integral along dim with
+// the leading sample dropped (dim size shrinks to m-1)
+// (aten::cumulative_trapezoid). Same x/dx rules as Trapezoid.
+func CumulativeTrapezoid[T DType](y *Tensor[T], x *Tensor[T], dx float64, dim int) (*Tensor[T], error) {
+	return trapzImpl(y, x, dx, dim, true)
+}
+
+// CumulativeTrapezoid is the method form of CumulativeTrapezoid.
+func (t *Tensor[T]) CumulativeTrapezoid(x *Tensor[T], dx float64, dim int) (*Tensor[T], error) {
+	return trapzImpl(t, x, dx, dim, true)
+}
+
+// trapzImpl integrates along dim: cumulative keeps running sums (dim size
+// m-1); the full integral reduces dim away. Differentiable in y.
+func trapzImpl[T DType](y *Tensor[T], x *Tensor[T], dx float64, dim int, cumulative bool) (*Tensor[T], error) {
+	n := len(y.impl.sizes)
+	if n == 0 {
+		return nil, fmt.Errorf("%w: trapezoid on 0-dim tensor", ErrShapeMismatch)
+	}
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: trapezoid dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	m := y.impl.sizes[d]
+	if m < 2 {
+		return nil, fmt.Errorf("%w: trapezoid dimension size %d must be >= 2", ErrShapeMismatch, m)
+	}
+	// x forms: 1-D coords shared by all lanes, or full-shape per-lane coords.
+	perLane := x != nil && !shapeEq(x.impl.sizes, []int{m}) && !shapeEq(x.impl.sizes, y.impl.sizes)
+	if x != nil {
+		if shapeEq(x.impl.sizes, y.impl.sizes) {
+			perLane = y.impl.numel != m // full-shape (also covers 1-D y == x)
+			if y.impl.numel == m {
+				perLane = false // 1-D y with matching x: shared coords
+			}
+		} else if !shapeEq(x.impl.sizes, []int{m}) {
+			return nil, fmt.Errorf("%w: trapezoid x shape %v must be dim size %d or y shape %v", ErrShapeMismatch, x.impl.sizes, m, y.impl.sizes)
+		}
+	}
+	if dx < 0 {
+		return nil, fmt.Errorf("%w: trapezoid dx %v must be > 0", ErrShapeMismatch, dx)
+	}
+	shared := !perLane
+	width := func(laneBase int, i int) float64 {
+		switch {
+		case shared && x != nil:
+			return asFloat64(flatAt(x, 0, 0, i+1)) - asFloat64(flatAt(x, 0, 0, i))
+		case perLane:
+			return asFloat64(flatAt(x, laneBase, d, i+1)) - asFloat64(flatAt(x, laneBase, d, i))
+		default:
+			if dx > 0 {
+				return dx
+			}
+			return 1
+		}
+	}
+	lanes := laneBases(y.impl.offset, y.impl.sizes, y.impl.strides, d)
+	seg := m - 1
+	return record("Trapezoid", []*Tensor[T]{y},
+		func() (*Tensor[T], error) {
+			data := make([]T, 0, len(lanes)*seg)
+			for _, base := range lanes {
+				var laneOut []float64
+				for i := 1; i < m; i++ {
+					v := 0.5 * (asFloat64(flatAt(y, base, d, i-1)) + asFloat64(flatAt(y, base, d, i))) * width(base, i-1)
+					laneOut = append(laneOut, v)
+				}
+				if cumulative {
+					for i := 1; i < seg; i++ {
+						laneOut[i] += laneOut[i-1]
+					}
+					for _, v := range laneOut {
+						data = append(data, fromFloat64[T](v))
+					}
+				} else {
+					var acc float64
+					for _, v := range laneOut {
+						acc += v
+					}
+					data = append(data, fromFloat64[T](acc))
+				}
+			}
+			sizes := y.impl.sizes
+			if cumulative {
+				sizes = append([]int(nil), sizes...)
+				sizes[d] = seg
+			} else {
+				sizes = dropDim(sizes, d)
+			}
+			res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+			if err := res.impl.setSizesAndStrides(sizes, nil); err != nil {
+				return nil, err
+			}
+			return res, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// Full integral: dy_i = gOf*(0.5*w_{i-1} + 0.5*w_i). Cumulative:
+			// y[i] enters segments i-1 (right end) and i (left end) and each
+			// segment j feeds outputs j..seg-1, so each end weight folds the
+			// suffix sums of the incoming grads.
+			ga := make([]T, y.impl.numel)
+			for lane, base := range lanes {
+				gOf := 1.0
+				var suf []float64
+				if cumulative {
+					suf = make([]float64, seg)
+					var acc float64
+					for i := seg - 1; i >= 0; i-- {
+						acc += asFloat64(flatAt(g, base, d, i))
+						suf[i] = acc
+					}
+				} else {
+					gOf = asFloat64(flatValue(g, lane))
+				}
+				for i := range m {
+					acc := 0.0
+					if i > 0 {
+						acc += 0.5 * width(base, i-1) * gOf
+					}
+					if i < m-1 {
+						acc += 0.5 * width(base, i) * gOf
+					}
+					if cumulative {
+						acc = 0.0
+						if i > 0 {
+							acc += 0.5 * width(base, i-1) * suf[i-1]
+						}
+						if i < seg {
+							acc += 0.5 * width(base, i) * suf[i]
+						}
+					}
+					ga[base+i*y.impl.strides[d]] = fromFloat64[T](acc)
+				}
+			}
+			return []*Tensor[T]{contigLike(y, ga)}, nil
+		})
+}
+
+// dropDim returns sizes with element d removed.
+func dropDim(sizes []int, d int) []int {
+	out := make([]int, 0, len(sizes)-1)
+	for i, s := range sizes {
+		if i != d {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Aminmax returns the (min, max) pair of t (aten::aminmax). With dim (a
+// single int — torch's aminmax rejects tuples) both results reduce that dim
+// away or keep it at size 1 with keepDim; dim must be explicitly marked
+// absent with aminmaxNoDim to request the global reduction (0-dim outputs),
+// since Go cannot overload by omitted argument.
+func Aminmax[T DType](t *Tensor[T], dim int, keepDim bool) (mn, mx *Tensor[T], err error) {
+	if dim == aminmaxNoDim {
+		mn, err = Amin(t, nil, keepDim)
+		if err != nil {
+			return nil, nil, err
+		}
+		mx, err = Amax(t, nil, keepDim)
+		return mn, mx, err
+	}
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, nil, fmt.Errorf("%w: aminmax dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	if mn, err = Amin(t, []int{d}, keepDim); err != nil {
+		return nil, nil, err
+	}
+	if mx, err = Amax(t, []int{d}, keepDim); err != nil {
+		return nil, nil, err
+	}
+	return mn, mx, nil
+}
+
+// aminmaxNoDim requests the global (all-dims) Aminmax reduction.
+const aminmaxNoDim = math.MinInt
+
+// AminmaxGlobal reduces every dim: two 0-dim tensors (torch's aminmax()
+// without dim).
+func AminmaxGlobal[T DType](t *Tensor[T]) (mn, mx *Tensor[T], err error) {
+	return Aminmax(t, aminmaxNoDim, false)
+}
+
+// Aminmax is the method form of Aminmax.
+func (t *Tensor[T]) Aminmax(dim int, keepDim bool) (mn, mx *Tensor[T], err error) {
+	return Aminmax(t, dim, keepDim)
+}
+
+// logicalFloats collects a tensor's elements in row-major logical order as
+// float64 (stride/offset aware).
+func logicalFloats[T DType](t *Tensor[T]) []float64 {
+	out := make([]float64, 0, t.impl.numel)
+	for v := range t.iterSeq() {
+		out = append(out, asFloat64(v))
+	}
+	return out
+}
+
+// floatsAsT converts float64 values back into T.
+func floatsAsT[T DType](f []float64) []T {
+	out := make([]T, len(f))
+	for i := range f {
+		out[i] = fromFloat64[T](f[i])
+	}
+	return out
+}
+
+// CumProd returns the inclusive cumulative product along dim
+// (aten::cumprod). Backward uses the O(n) reverse-cumsum identity
+// dx_i = (Σ_{j≥i} g_j·out_j)/x_i when the lane has no zero, else an O(n²)
+// direct cofactor computation.
+func (t *Tensor[T]) CumProd(dim int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: cumprod dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	return record("CumProd", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return cumprodInto(t, d), nil },
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			dx, err := cumprodBackward(t, g, out, d)
+			return []*Tensor[T]{dx}, err
+		})
+}
+
+// CumProd is the function form of (*Tensor[T]).CumProd.
+func CumProd[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.CumProd(dim) }
+
+// cumprodInto computes an inclusive prefix product along dim on a contiguous
+// clone.
+func cumprodInto[T DType](t *Tensor[T], d int) *Tensor[T] {
+	res := &Tensor[T]{impl: t.cloneImpl()}
+	data := res.impl.data
+	stride := res.impl.strides[d]
+	size := res.impl.sizes[d]
+	mul := arith[T]().mul
+	for flat := range len(data) {
+		if (flat/stride)%size > 0 {
+			data[flat] = mul(data[flat], data[flat-stride])
+		}
+	}
+	return res
+}
+
+// cumprodBackward computes the cumulative-product gradient.
+//
+// shortcut: the zero-free branch is O(n); a lane containing any zero falls
+// back to the O(n²)-per-lane direct cofactor path below.
+func cumprodBackward[T DType](t, g, out *Tensor[T], d int) (*Tensor[T], error) {
+	sizes := t.impl.sizes
+	hasZero := false
+	for v := range t.iterSeq() {
+		if v == zeroTyped[T]() {
+			hasZero = true
+			break
+		}
+	}
+	if !hasZero {
+		go_, err := binaryOp(nil, g, out, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		s := reverseCumSumInto(go_, d)
+		return binaryOp(nil, s, t, arith[T]().div)
+	}
+	xv, gv, ov := logicalT(t), logicalT(g), logicalT(out)
+	cs := contigStrides(sizes)
+	sd := cs[d]
+	size := sizes[d]
+	add, mul, div := arith[T]().add, arith[T]().mul, arith[T]().div
+	data := make([]T, len(xv))
+	for f := range data {
+		pos := (f / sd) % size
+		base := f - pos*sd
+		if xv[f] != zeroTyped[T]() {
+			var s T
+			for j := pos; j < size; j++ {
+				at := base + j*sd
+				s = add(s, mul(gv[at], ov[at]))
+			}
+			data[f] = div(s, xv[f])
+			continue
+		}
+		var s T
+		for j := pos; j < size; j++ {
+			p := oneTyped[T]()
+			for k := 0; k <= j; k++ {
+				if k != pos {
+					p = mul(p, xv[base+k*sd])
+				}
+			}
+			s = add(s, mul(gv[base+j*sd], p))
+		}
+		data[f] = s
+	}
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = res.impl.setSizesAndStrides(sizes, nil)
+	return res, nil
+}
+
+// logicalT collects a tensor's elements in row-major logical order.
+func logicalT[T DType](t *Tensor[T]) []T {
+	out := make([]T, 0, t.impl.numel)
+	for v := range t.iterSeq() {
+		out = append(out, v)
+	}
+	return out
+}

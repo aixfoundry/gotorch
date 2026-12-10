@@ -4,7 +4,10 @@ package gotorch
 // 期望值由真 torch 2.12.1（wrapper /home/pana/.local/share/gotorch-pylibs/
 // gotorch-py3）探针生成：torch.result_type / can_cast / promote_types 对
 // bool/int64/float32/float64/complex64/complex128 全 36 组合。
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // rtFloat64 探针期望：ResultType 在 float64 实例化下的 6×6 结果（dtype 名）。
 // 行=第二操作数 bool/int64/f32/f64/c64/c128，列=第一操作数同序。
@@ -183,5 +186,55 @@ func TestPromoteTypesMatchesResultType(t *testing.T) {
 					c1.name, c2.name, got, rtFloat64[i][j])
 			}
 		}
+	}
+}
+
+func TestIsinSemantics(t *testing.T) {
+	// IS1 (torch [F,T,T,T])
+	is, err := Isin(i64X(t, []int64{1, 5, 3, 7}, 4), i64X(t, []int64{3, 7, 5}, 3), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := New([]bool{false, true, true, true}, 4)
+	if !slices.Equal(is.Data(), want.Data()) || !slices.Equal(is.Shape(), []int{4}) {
+		t.Fatalf("isin %v %v", is.Data(), is.Shape())
+	}
+	// IS2 invert (torch [T,F,F,F])
+	is2, _ := Isin(i64X(t, []int64{1, 5, 3, 7}, 4), i64X(t, []int64{3, 7, 5}, 3), false, true)
+	w2, _ := New([]bool{true, false, false, false}, 4)
+	if !slices.Equal(is2.Data(), w2.Data()) {
+		t.Fatalf("isin invert %v", is2.Data())
+	}
+	// IS3 2-D elements vs 1-D test (torch [[F,T],[T,F]])
+	is3, _ := Isin(i64X(t, []int64{1, 2, 3, 4}, 2, 2), i64X(t, []int64{2, 3}, 2), false, false)
+	w3, _ := New([]bool{false, true, true, false}, 2, 2)
+	if !slices.Equal(is3.Data(), w3.Data()) || !slices.Equal(is3.Shape(), []int{2, 2}) {
+		t.Fatalf("isin 2d %v %v", is3.Data(), is3.Shape())
+	}
+	// probe-pinned: [4] vs [3] is legal (no broadcast error), out = [4]
+	is4, err := Isin(i64X(t, []int64{1, 2}, 2), i64X(t, []int64{3, 7, 5}, 3), false, false)
+	if err != nil {
+		t.Fatalf("isin [2] vs [3] must not error: %v", err)
+	}
+	if !slices.Equal(is4.Shape(), []int{2}) {
+		t.Fatalf("isin [2] vs [3] shape %v", is4.Shape())
+	}
+	// float test values (torch [F,T])
+	is5, _ := Isin(f64X(t, []float64{1.5, 2.0}, 2), f64X(t, []float64{2, 3}, 2), false, false)
+	w5, _ := New([]bool{false, true}, 2)
+	if !slices.Equal(is5.Data(), w5.Data()) {
+		t.Fatalf("isin float %v", is5.Data())
+	}
+	// assumeUnique both ways agree
+	a, _ := Isin(i64X(t, []int64{1, 2, 2, 3}, 4), i64X(t, []int64{2, 2, 4}, 3), false, false)
+	b, _ := Isin(i64X(t, []int64{1, 2, 2, 3}, 4), i64X(t, []int64{2, 2, 4}, 3), true, false)
+	if !slices.Equal(a.Data(), b.Data()) {
+		t.Fatalf("assume_unique changed results: %v vs %v", a.Data(), b.Data())
+	}
+	// method form
+	m, _ := i64X(t, []int64{1, 5}, 2).Isin(i64X(t, []int64{5}, 1), false, false)
+	wm, _ := New([]bool{false, true}, 2)
+	if !slices.Equal(m.Data(), wm.Data()) {
+		t.Fatalf("isin method %v", m.Data())
 	}
 }
