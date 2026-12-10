@@ -451,3 +451,129 @@ func Normalize[T DType](x *Tensor[T], p float64, dim int, eps float64) (*Tensor[
 func (x *Tensor[T]) Normalize(p float64, dim int, eps float64) (*Tensor[T], error) {
 	return Normalize(x, p, dim, eps)
 }
+
+// ---------------------------------------------------------------------------
+// 真实现
+// ---------------------------------------------------------------------------
+
+// dtypeEps is torch.finfo(T).eps（rms_norm eps=None 默认；f64 2⁻⁵²、f32 2⁻²³，
+// 探针 [1e-7] f64 → 0.9890793030567286 反推 rms²=e+1e-14）.
+func dtypeEps[T DType]() float64 {
+	if _, ok := any(zeroTyped[T]()).(float32); ok {
+		return 1.1920928955078125e-07
+	}
+	return 2.220446049250313e-16
+}
+
+// RmsNorm scales each normalized-dim slice by x/rms(x) then the optional
+// weight (aten::rms_norm; torch.rms_norm(input, normalized_shape, weight,
+// eps) — 探针钉 weight 在 eps 之前). normalizedShape must match x's trailing
+// dims; eps nil = dtype eps (torch None). Backward:
+//
+//	gx_j = inv·(ĝ_j − x_j·inv²·Σ(ĝ·x)/N),  ĝ = g·w,  inv = 1/sqrt(Σx²/N+eps)
+//	gw_k = Σ_batch g·x·inv
+//
+// 可微 FD 双叶钉值（misc_final_test.go）。
+func RmsNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], eps *float64) (*Tensor[T], error) {
+	sizes := x.impl.sizes
+	r := len(sizes)
+	k := len(normalizedShape)
+	if k == 0 || k > r {
+		return nil, fmt.Errorf("%w: rms_norm normalizedShape %v for rank %d", ErrShapeMismatch, normalizedShape, r)
+	}
+	if !slices.Equal(sizes[r-k:], normalizedShape) {
+		return nil, fmt.Errorf("%w: Given normalized_shape=%v, expected input with shape [*%v], but got input of size%v", ErrShapeMismatch, normalizedShape, normalizedShape, sizes)
+	}
+	if weight != nil && !slices.Equal(weight.impl.sizes, normalizedShape) {
+		return nil, fmt.Errorf("%w: Expected weight to be of same shape as normalized_shape, but got weight of shape %v and normalized_shape=%v", ErrShapeMismatch, weight.impl.sizes, normalizedShape)
+	}
+	e := dtypeEps[T]()
+	if eps != nil {
+		e = *eps
+	}
+	M, N := product(sizes[:r-k]), product(normalizedShape)
+	inputs := []*Tensor[T]{x}
+	if weight != nil {
+		inputs = append(inputs, weight)
+	}
+	inv := make([]float64, M)
+	return record("RmsNorm", inputs,
+		func() (*Tensor[T], error) {
+			xf := logicalFloats(x)
+			var wf []float64
+			if weight != nil {
+				wf = logicalFloats(weight)
+			}
+			data := make([]T, len(xf))
+			for m := range M {
+				base := m * N
+				ss := 0.0
+				for j := range N {
+					ss += xf[base+j] * xf[base+j]
+				}
+				in := 1 / math.Sqrt(ss/float64(N)+e)
+				inv[m] = in
+				for j := range N {
+					v := xf[base+j] * in
+					if wf != nil {
+						v *= wf[j]
+					}
+					data[base+j] = fromFloat64[T](v)
+				}
+			}
+			return tensorFrom(data, sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gf := logicalFloats(g)
+			xf := logicalFloats(x)
+			var wf []float64
+			if weight != nil {
+				wf = logicalFloats(weight)
+			}
+			dx := make([]T, len(gf))
+			var gwAcc []float64
+			if weight != nil {
+				gwAcc = make([]float64, N)
+			}
+			for m := range M {
+				base := m * N
+				in := inv[m]
+				s := 0.0
+				for j := range N {
+					dh := gf[base+j]
+					if wf != nil {
+						dh *= wf[j]
+					}
+					s += dh * xf[base+j]
+				}
+				for j := range N {
+					dh := gf[base+j]
+					if wf != nil {
+						dh *= wf[j]
+					}
+					dx[base+j] = fromFloat64[T](in * (dh - xf[base+j]*in*in*s/float64(N)))
+					if gwAcc != nil {
+						gwAcc[j] += gf[base+j] * xf[base+j] * in
+					}
+				}
+			}
+			gx, err := tensorFrom(dx, sizes)
+			if err != nil {
+				return nil, err
+			}
+			grads := []*Tensor[T]{gx}
+			if weight != nil {
+				gw, err := tensorFrom(floatsAsT[T](gwAcc), normalizedShape)
+				if err != nil {
+					return nil, err
+				}
+				grads = append(grads, gw)
+			}
+			return grads, nil
+		})
+}
+
+// RmsNorm is the method form of RmsNorm.
+func (x *Tensor[T]) RmsNorm(normalizedShape []int, weight *Tensor[T], eps *float64) (*Tensor[T], error) {
+	return RmsNorm(x, normalizedShape, weight, eps)
+}

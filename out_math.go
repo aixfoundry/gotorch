@@ -803,3 +803,51 @@ func GeSOut[T DType](dst *Tensor[bool], t *Tensor[T], s T) error {
 func GeOut[T DType](dst *Tensor[bool], a, b *Tensor[T]) error {
 	return outWrite("ge.Tensor_out", dst, func() (*Tensor[bool], error) { return Ge(a, b) })
 }
+
+// --- 算术主族（add/mul/sub/div 及别名；true_divide=真除同核） ---
+
+// AddOut writes a+b into dst (aten::add.out).
+func AddOut[T DType](dst, a, b *Tensor[T]) error {
+	return outWrite("add.out", dst, func() (*Tensor[T], error) { return Add(a, b) })
+}
+
+// MulOut writes a·b into dst (aten::mul.out).
+func MulOut[T DType](dst, a, b *Tensor[T]) error {
+	return outWrite("mul.out", dst, func() (*Tensor[T], error) { return Mul(a, b) })
+}
+
+// MultiplyOut is torch's multiply.out — documented alias of MulOut.
+func MultiplyOut[T DType](dst, a, b *Tensor[T]) error { return MulOut(dst, a, b) }
+
+// SubOut writes a−b into dst (aten::sub.out；schema 的 alpha 走默认 1——
+// repo 基核 Sub 无 alpha 参数，报告注明).
+func SubOut[T DType](dst, a, b *Tensor[T]) error {
+	return outWrite("sub.out", dst, func() (*Tensor[T], error) { return Sub(a, b) })
+}
+
+// SubtractOut is torch's subtract.out — documented alias of SubOut.
+func SubtractOut[T DType](dst, a, b *Tensor[T]) error { return SubOut(dst, a, b) }
+
+// DivOut writes a/b (true division) into dst (aten::div.out).
+func DivOut[T DType](dst, a, b *Tensor[T]) error {
+	return outWrite("div.out", dst, func() (*Tensor[T], error) { return Div(a, b) })
+}
+
+// DivideOut is torch's divide.out — documented alias of DivOut（探针
+// divide/divide 与 div 同核真除）.
+func DivideOut[T DType](dst, a, b *Tensor[T]) error { return DivOut(dst, a, b) }
+
+// TrueDivideOut is torch's true_divide.out — documented alias of DivOut.
+func TrueDivideOut[T DType](dst, a, b *Tensor[T]) error { return DivOut(dst, a, b) }
+
+// CopysignOut writes copysign(t, b) into dst (aten::copysign.out; 探针
+// copysign([-1,2],[1,-1]) = [1,-2]).
+func CopysignOut[T DType](dst, t, b *Tensor[T]) error {
+	return outWrite("copysign.out", dst, func() (*Tensor[T], error) { return Copysign(t, b) })
+}
+
+// LdexpOut writes mantissa·2^exp into dst (aten::ldexp.out; exp int64
+// broadcast，探针 ldexp([1,2],[2,3]) = [4,16]).
+func LdexpOut[T DType](dst, t *Tensor[T], exp *Tensor[int64]) error {
+	return outWrite("ldexp.out", dst, func() (*Tensor[T], error) { return Ldexp(t, exp) })
+}

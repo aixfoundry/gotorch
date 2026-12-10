@@ -992,3 +992,36 @@ func (t *Tensor[T]) Tile(repeats ...int) (*Tensor[T], error) {
 func Tile[T DType](t *Tensor[T], repeats ...int) (*Tensor[T], error) {
 	return t.Tile(repeats...)
 }
+
+func VSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
+	dim, err := splitRankCheck(t, "torch.vsplit", 2, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := splitIntCheck(t.impl.sizes[dim], sections, dim); err != nil {
+		return nil, err
+	}
+	return t.TensorSplit(sections, dim)
+}
+
+// VSplitInt is the method form of VSplitInt.
+func (t *Tensor[T]) VSplitInt(sections int) ([]*Tensor[T], error) { return VSplitInt(t, sections) }
+
+// VSplitArray splits t along dim 0 at the given boundaries (aten::vsplit
+// .array)；负数折叠、可留空段，语义同 HSplitArray（探针 [3,-3] →
+// [(3,3),(0,3),(3,3)]）.
+func VSplitArray[T DType](t *Tensor[T], sections []int) ([]*Tensor[T], error) {
+	dim, err := splitRankCheck(t, "torch.vsplit", 2, 0)
+	if err != nil {
+		return nil, err
+	}
+	return splitAtBounds(t, dim, t.impl.sizes[dim], sections)
+}
+
+// VSplitArray is the method form of VSplitArray.
+func (t *Tensor[T]) VSplitArray(sections []int) ([]*Tensor[T], error) {
+	return VSplitArray(t, sections)
+}
+
+// --- logical_*_ in-place（bool 语义按 truthy 写回；float/int self 写 1/0，
+// 探针 [1.0,0.0,2.0] & [1,0,0] → [1.0,0.0,0.0]、返回 self）---

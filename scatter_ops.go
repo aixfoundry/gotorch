@@ -494,3 +494,25 @@ func contigImpl[T DType](data []T, sizes []int) *tensorImpl[T] {
 	_ = res.setSizesAndStrides(sizes, nil)
 	return res
 }
+
+// --- scatter_reduce_.two（base ScatterReduce=scatter_reduce.two 已实现，
+// 本壳补 in-place；返回 self）---
+
+// ScatterReduceInplace folds src into t at index positions along dim in
+// place (aten::scatter_reduce_.two).
+func ScatterReduceInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
+	if err := inplaceGuard("scatter_reduce_", t); err != nil {
+		return nil, err
+	}
+	out, err := t.ScatterReduce(dim, index, src, reduce, includeSelf)
+	if err != nil {
+		return nil, err
+	}
+	inplaceCopy(t, out)
+	return t, nil
+}
+
+// ScatterReduceInplace is the method form of ScatterReduceInplace.
+func (t *Tensor[T]) ScatterReduceInplace(dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
+	return ScatterReduceInplace(t, dim, index, src, reduce, includeSelf)
+}

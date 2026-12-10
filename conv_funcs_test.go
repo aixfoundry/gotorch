@@ -682,3 +682,95 @@ func TestFoldIm2col(t *testing.T) {
 		}
 	})
 }
+
+// TestConvPaddingModePins: 探针 conv1d same k3 d2 [1..8] →
+// [3,4,6,8,10,12,5,6]（pad (2,2)）；k4 d1 → pad (1,2)（out=[5,8,11,14,17,6]
+// 用 [1..6] x）；valid 同 Conv1d p=0；same+stride>1 报 "padding='same' is
+// not supported for strided convolutions"；conv2d same k2 pads (0,1,0,1)
+// 逐位钉 [44,54,64,28, ...]。
+func TestConvPaddingModePins(t *testing.T) {
+	// conv1d same k3 d2（探针逐位值，x=[1..8] w=[1,0,1] d=2）。
+	x8 := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8}, 1, 1, 8)
+	w3 := mfF(t, []float64{1, 0, 1}, 1, 1, 3)
+	o, err := Conv1dPaddingMode(x8, w3, nil, 1, "same", 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(o.Shape(), []int{1, 1, 8}) {
+		t.Fatalf("same shape %v", o.Shape())
+	}
+	if !slices.Equal(o.Data(), []float64{3, 4, 6, 8, 10, 12, 5, 6}) {
+		t.Fatalf("same k3d2 %v", o.Data())
+	}
+	// conv1d same k4 d1（探针 [20,30,40,50,32,17]，x=[1..6] w=[1,2,3,4]，
+	// pads (1,2)）。
+	x6 := mfF(t, []float64{1, 2, 3, 4, 5, 6}, 1, 1, 6)
+	w4 := mfF(t, []float64{1, 2, 3, 4}, 1, 1, 4)
+	o4, err := Conv1dPaddingMode(x6, w4, nil, 1, "same", 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(o4.Data(), []float64{20, 30, 40, 50, 32, 17}) {
+		t.Fatalf("same k4 %v", o4.Data())
+	}
+	// valid。
+	wv := mfF(t, []float64{1, 0, 1}, 1, 1, 3)
+	ov, err := Conv1dPaddingMode(x6, wv, nil, 1, "valid", 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ov.Data(), []float64{4, 6, 8, 10}) {
+		t.Fatalf("valid %v", ov.Data())
+	}
+	// same + stride 2 报 torch 文本。
+	if _, err := Conv1dPaddingMode(x6, wv, nil, 2, "same", 1, 1); err == nil {
+		t.Fatal("same stride2 must error")
+	}
+	// 非法字符串。
+	if _, err := Conv1dPaddingMode(x6, wv, nil, 1, "zeros", 1, 1); err == nil {
+		t.Fatal("bad padding must error")
+	}
+	// conv2d same k2（探针 [44,54,64,28, 84,94,104,44, 124,134,144,60,
+	// 41,44,47,16]，x=[1..16] w=[[1,2],[3,4]]，pads (0,1,0,1)）。
+	x2d := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 1, 4, 4)
+	w2d := mfF(t, []float64{1, 2, 3, 4}, 1, 1, 2, 2)
+	o2, err := Conv2dPaddingMode(x2d, w2d, nil, []int{1, 1}, "same", []int{1, 1}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{44, 54, 64, 28, 84, 94, 104, 44, 124, 134, 144, 60, 41, 44, 47, 16}
+	if !slices.Equal(o2.Data(), want) {
+		t.Fatalf("conv2d same %v", o2.Data())
+	}
+	// conv2d same k3（探针 pads (1,1,1,1)，与 Conv2d p=1 一致）。
+	w3d := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, 1, 1, 3, 3)
+	o3, err := Conv2dPaddingMode(x2d, w3d, nil, []int{1, 1}, "same", []int{1, 1}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := Conv2d(x2d, w3d, nil, []int{1, 1}, []int{1, 1}, []int{1, 1}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(o3.Data(), ref.Data()) {
+		t.Fatalf("conv2d same k3 %v vs %v", o3.Data(), ref.Data())
+	}
+	// conv2d same 混合 stride 报错。
+	if _, err := Conv2dPaddingMode(x2d, w2d, nil, []int{1, 2}, "same", []int{1, 1}, 1); err == nil {
+		t.Fatal("conv2d same mixed stride must error")
+	}
+	// conv2d valid。
+	v2, err := Conv2dPaddingMode(x2d, w2d, nil, []int{1, 1}, "valid", []int{1, 1}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rv, _ := Conv2d(x2d, w2d, nil, []int{1, 1}, []int{0, 0}, []int{1, 1}, 1)
+	if !slices.Equal(v2.Data(), rv.Data()) {
+		t.Fatalf("conv2d valid %v vs %v", v2.Data(), rv.Data())
+	}
+	// 方法形态。
+	m, err := x6.Conv1dPaddingMode(wv, nil, 1, "valid", 1, 1)
+	if err != nil || !slices.Equal(m.Data(), ov.Data()) {
+		t.Fatalf("conv1d method %v", err)
+	}
+}

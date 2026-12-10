@@ -1313,3 +1313,57 @@ func LerpInplace[T DType](start, end, weight *Tensor[T]) (*Tensor[T], error) {
 func (start *Tensor[T]) LerpInplace(end, weight *Tensor[T]) (*Tensor[T], error) {
 	return LerpInplace(start, end, weight)
 }
+
+// --- in-place 薄壳族（base 已有，inplaceWrite 写回 self）---
+
+// ThresholdInplace replaces t with threshold(t) in place (aten::threshold_;
+// 探针 [-2,0.5,3] th=-0.5 val=-1 → [-1,0.5,3]、int [-2,5] th=0 val=-1 →
+// [-1,5]).
+func ThresholdInplace[T DType](t *Tensor[T], threshold, value T) (*Tensor[T], error) {
+	return inplaceWrite("threshold_", t, func() (*Tensor[T], error) { return t.Threshold(threshold, value) })
+}
+
+// ThresholdInplace is the method form of ThresholdInplace.
+func (t *Tensor[T]) ThresholdInplace(threshold, value T) (*Tensor[T], error) {
+	return ThresholdInplace(t, threshold, value)
+}
+
+// MishInplace replaces t with mish(t) in place (aten::mish_; 探针
+// [-1,0,1] → [-0.30340146137410895, 0, 0.8650983882673103]).
+func MishInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("mish_", t, func() (*Tensor[T], error) { return t.Mish() })
+}
+
+// MishInplace is the method form of MishInplace.
+func (t *Tensor[T]) MishInplace() (*Tensor[T], error) { return MishInplace(t) }
+
+// RenormInplace rescales sub-tensors along dim to maxnorm in place
+// (aten::renorm_; base Renorm 既有并已 FD).
+func RenormInplace[T DType](t *Tensor[T], p float64, dim int, maxnorm float64) (*Tensor[T], error) {
+	return inplaceWrite("renorm_", t, func() (*Tensor[T], error) { return t.Renorm(p, dim, maxnorm) })
+}
+
+// RenormInplace is the method form of RenormInplace.
+func (t *Tensor[T]) RenormInplace(p float64, dim int, maxnorm float64) (*Tensor[T], error) {
+	return RenormInplace(t, p, dim, maxnorm)
+}
+
+// Rad2DegInplace converts radians to degrees in place (aten::rad2deg_;
+// 探针 [0.5,1] → [28.64788975654116, 57.29577951308232]).
+func Rad2DegInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("rad2deg_", t, func() (*Tensor[T], error) { return t.Rad2Deg() })
+}
+
+// Rad2DegInplace is the method form of Rad2DegInplace.
+func (t *Tensor[T]) Rad2DegInplace() (*Tensor[T], error) { return Rad2DegInplace(t) }
+
+// NextAfterInplace writes nextafter(t, b) into t in place (aten::
+// nextafter_; 探针 f32 1→2 = 1.0000001192092896，f64 = 1+2⁻⁵²).
+func NextAfterInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("nextafter_", t, func() (*Tensor[T], error) { return t.NextAfter(b) })
+}
+
+// NextAfterInplace is the method form of NextAfterInplace.
+func (t *Tensor[T]) NextAfterInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return NextAfterInplace(t, b)
+}

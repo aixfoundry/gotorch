@@ -429,3 +429,83 @@ func TestMaskedFamilyAutogradPins(t *testing.T) {
 		t.Fatalf("masked_fill grad %v (torch 2.12.1)", x3.Grad().Data())
 	}
 }
+
+// TestMaskedFillFamily: 探针 masked_fill.Tensor [[T,F,T],[F,T,F]] v=-2.5 →
+// [[-2.5,1,-2.5],[1,-2.5,1]]；rank-1 value（含 numel-1）报 "only supports a
+// 0-dimensional value tensor"；masked_fill_ 返回 self。
+func TestMaskedFillFamily(t *testing.T) {
+	x := mfF(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
+	mask, _ := New([]bool{true, false, true, false, true, false}, 2, 3)
+	v0 := Scalar(-2.5)
+	out, err := x.MaskedFillT(mask, v0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out.Data(), []float64{-2.5, 1, -2.5, 1, -2.5, 1}) {
+		t.Fatalf("masked_fill.Tensor %v", out.Data())
+	}
+	v1r, _ := New([]float64{2.0}, 1)
+	if _, err := x.MaskedFillT(mask, v1r); err == nil {
+		t.Fatal("rank-1 value must error")
+	}
+	tt := mfF(t, []float64{1, 1}, 2)
+	ret, err := tt.MaskedFillSInplace(NewMask(t, []bool{true, false}, 2), -3.5)
+	if err != nil || ret != tt || !slices.Equal(tt.Data(), []float64{-3.5, 1}) {
+		t.Fatalf("masked_fill_ self=%v data=%v err=%v", ret == tt, tt.Data(), err)
+	}
+	tt2 := mfF(t, []float64{1, 1}, 2)
+	if _, err := tt2.MaskedFillTInplace(NewMask(t, []bool{false, true}, 2), v0); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tt2.Data(), []float64{1, -2.5}) {
+		t.Fatalf("masked_fill_.Tensor %v", tt2.Data())
+	}
+}
+
+func NewMask(t *testing.T, b []bool, size ...int) *Tensor[bool] {
+	t.Helper()
+	m, err := New(b, size...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// Scalar wraps a scalar as a 0-D tensor (test helper).
+func Scalar[T DType](v T) *Tensor[T] { return scalarTensor(v) }
+
+// TestNonzeroStaticPins: 探针 [[1,0,2],[0,3,0]] size=5 → 首行 (0,0),(0,2),
+// (1,1) 余填 -1；fill=7 填 7；size=2 截断；1-D 输出 [size,1]；size<0 报
+// "'size' must be an non-negative integer"。
+func TestNonzeroStaticPins(t *testing.T) {
+	x, _ := New([]int64{1, 0, 2, 0, 3, 0}, 2, 3)
+	z, err := NonzeroStatic(x, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(z.Shape(), []int{5, 2}) {
+		t.Fatalf("nz shape %v", z.Shape())
+	}
+	if !slices.Equal(z.Data(), []int64{0, 0, 0, 2, 1, 1, -1, -1, -1, -1}) {
+		t.Fatalf("nz %v", z.Data())
+	}
+	zf, _ := NonzeroStaticFill(x, 3, 7)
+	if !slices.Equal(zf.Data(), []int64{0, 0, 0, 2, 1, 1}) {
+		t.Fatalf("nz fill rows %v", zf.Data())
+	}
+	zt, _ := NonzeroStatic(x, 2)
+	if !slices.Equal(zt.Data(), []int64{0, 0, 0, 2}) {
+		t.Fatalf("nz trunc %v", zt.Data())
+	}
+	z1, _ := NonzeroStatic(mfF(t, []float64{0, 1, 0, 2}, 4), 2)
+	if !slices.Equal(z1.Shape(), []int{2, 1}) || !slices.Equal(z1.Data(), []int64{1, 3}) {
+		t.Fatalf("nz 1d %v %v", z1.Shape(), z1.Data())
+	}
+	zf7, _ := NonzeroStaticFill(mfF(t, []float64{0, 0}, 2), 3, 3)
+	if !slices.Equal(zf7.Data(), []int64{3, 3, 3}) {
+		t.Fatalf("nz allzero fill %v", zf7.Data())
+	}
+	if _, err := NonzeroStatic(x, -1); err == nil {
+		t.Fatal("negative size must error")
+	}
+}

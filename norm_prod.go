@@ -341,3 +341,192 @@ func (t *Tensor[T]) NuclearNorm(dims []int, keepdims bool) (*Tensor[T], error) {
 func NuclearNorm[T DType](t *Tensor[T], dims []int, keepdims bool) (*Tensor[T], error) {
 	return nuclearNormImpl(t, dims, keepdims)
 }
+
+// NormExceptDim computes the L2 norm over all dims except dim (aten::
+// norm_except_dim, weight_norm 的分母；p=2 — aten 的 pow 形参本壳固定 2).
+// 探针钉 dim 语义：dim == -1 → 全维归约成标量（torch weight_norm.cpp 特例）；
+// 其余 keepdim=true 输出除 dim 外全 1（rank3 dim1 → (1,3,1)）；rank1 dim0
+// 无维可归约 → 逐元 |x|。keepdim=false 压掉被归约维。Backward: g·x/vals.
+func NormExceptDim[T DType](t *Tensor[T], dim int, keepdim bool) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	if dim == -1 {
+		// 全维归约 → 标量（探针 r3 dim-1 → ()）。
+		ss := 0.0
+		for v := range t.iterSeq() {
+			f := asFloat64(v)
+			ss += f * f
+		}
+		val := math.Sqrt(ss)
+		return record("NormExceptDim", []*Tensor[T]{t},
+			func() (*Tensor[T], error) { return Full(fromFloat64[T](val)) },
+			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+				gf := asFloat64(flatValue(g, 0))
+				data := make([]T, t.impl.numel)
+				i := 0
+				for v := range t.iterSeq() {
+					x := asFloat64(v)
+					if val != 0 {
+						data[i] = fromFloat64[T](gf * x / val)
+					}
+					i++
+				}
+				return []*Tensor[T]{contigLike(t, data)}, nil
+			})
+	}
+	if dim < -n || dim >= n {
+		return nil, fmt.Errorf("%w: Dimension out of range (expected to be in range of [%d, %d], but got %d)", ErrDimInvalid, -n, n-1, dim)
+	}
+	d := normDim(dim, n)
+	drop := make([]bool, n)
+	for i := range n {
+		drop[i] = i != d
+	}
+	sizes := t.impl.sizes
+	keepShape := make([]int, n)
+	outShape := []int{sizes[d]}
+	for i := range n {
+		if drop[i] {
+			keepShape[i] = 1
+		} else {
+			keepShape[i] = sizes[i]
+		}
+	}
+	noReduce := n == 1 // rank1 dim0：无归约维 → 逐元 |x|（探针 [0,1,2,3]）
+	var vals []float64
+	return record("NormExceptDim", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			out, vs, _, err := normForward(t, drop, keepShape, outShape, 2, true)
+			vals = vs
+			if noReduce || keepdim {
+				return out, err
+			}
+			return (&Tensor[T]{impl: out.impl}).Reshape(outShape...)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			data := make([]T, t.impl.numel)
+			idx := make([]int, n)
+			i := 0
+			for v := range t.iterSeq() {
+				x := asFloat64(v)
+				of := outIndex(idx, sizes, drop)
+				if !noReduce && vals[of] != 0 {
+					data[i] = fromFloat64[T](asFloat64(flatValue(g, of)) * x / vals[of])
+				} else if noReduce {
+					// |x| 逐元导数 = sign(x)
+					data[i] = fromFloat64[T](asFloat64(flatValue(g, of)) * signFloat(x))
+				}
+				i++
+				increment(idx, sizes)
+			}
+			return []*Tensor[T]{contigLike(t, data)}, nil
+		})
+}
+
+// NormExceptDim is the method form of NormExceptDim.
+func (t *Tensor[T]) NormExceptDim(dim int, keepdim bool) (*Tensor[T], error) {
+	return NormExceptDim(t, dim, keepdim)
+}
+
+// Renorm rescales every sub-tensor along dim whose p-norm (computed over all
+// other dims) exceeds maxnorm down to exactly maxnorm (aten::renorm). p must
+// be 1, 2 or +Inf and maxnorm positive. Backward follows the aten
+// renorm_backward formula with invnorm = 1/(norm+1e-7):
+//
+//	norm > maxnorm → maxnorm·invnorm·(grad − invnorm·nb),  else grad
+//
+// where nb is the norm gradient carrying Σ_reduce(self·grad) upstream.
+func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], error) {
+	if p != 1 && p != 2 && !math.IsInf(p, 1) {
+		return nil, fmt.Errorf("%w: renorm p=%v (supported 1, 2, +Inf)", ErrShapeMismatch, p)
+	}
+	if maxnorm <= 0 {
+		return nil, fmt.Errorf("%w: renorm maxnorm %v (want > 0)", ErrShapeMismatch, maxnorm)
+	}
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: renorm dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	reduceDims := make([]int, 0, n-1)
+	for i := range n {
+		if i != d {
+			reduceDims = append(reduceDims, i)
+		}
+	}
+	sizes := t.impl.sizes
+	drop, err := reduceMask(sizes, reduceDims)
+	if err != nil {
+		return nil, err
+	}
+	keepShape := make([]int, n)
+	for i := range n {
+		if drop[i] {
+			keepShape[i] = 1
+		} else {
+			keepShape[i] = sizes[i]
+		}
+	}
+	var vals, maxAbs []float64
+	return record("Renorm", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			_, ns, ma, err := normForward(t, drop, keepShape, nil, p, true)
+			if err != nil {
+				return nil, err
+			}
+			vals, maxAbs = ns, ma
+			data := make([]T, t.impl.numel)
+			idx := make([]int, n)
+			i := 0
+			for x := range t.iterSeq() {
+				nv := vals[outIndex(idx, sizes, drop)]
+				if nv > maxnorm {
+					data[i] = scaleFloat(x, maxnorm/nv)
+				} else {
+					data[i] = x
+				}
+				i++
+				increment(idx, sizes)
+			}
+			return contigLike(t, data), nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			prod, err := binaryOp(nil, t, g, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gradOut, err := reduceKeep(prod, reduceDims, true, addRed[T])
+			if err != nil {
+				return nil, err
+			}
+			nbs, err := normBackward(gradOut, t, drop, vals, maxAbs, p)
+			if err != nil {
+				return nil, err
+			}
+			nb := nbs[0]
+			data := make([]T, t.impl.numel)
+			idx := make([]int, n)
+			i := 0
+			for gv := range g.iterSeq() {
+				of := outIndex(idx, sizes, drop)
+				if nv := vals[of]; nv > maxnorm {
+					inv := 1 / (nv + 1e-7)
+					// nb has self's shape; read the same logical position.
+					nbv := asFloat64(flatValue(nb, i))
+					data[i] = fromFloat64[T](maxnorm * inv * (asFloat64(gv) - inv*nbv))
+				} else {
+					data[i] = gv
+				}
+				i++
+				increment(idx, sizes)
+			}
+			return []*Tensor[T]{contigLike(t, data)}, nil
+		})
+}
+
+// Renorm is the function form of (*Tensor[T]).Renorm.
+func Renorm[T DType](t *Tensor[T], p float64, dim int, maxnorm float64) (*Tensor[T], error) {
+	return t.Renorm(p, dim, maxnorm)
+}
+
+// ClampMin clamps to at least min (aten::clamp_min). Backward passes the
+// gradient only where self > min (strict, per torch).

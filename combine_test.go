@@ -358,3 +358,31 @@ func TestBatch10Split(t *testing.T) {
 		}
 	})
 }
+
+// TestFlattenDense: cat/reshape 薄壳钉值（flatten 顺序 + unflatten 还原）。
+
+func TestFlattenDense(t *testing.T) {
+	t1, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6}, []int{2, 3})
+	t2, _ := tensorFrom([]float64{7, 8}, []int{2})
+	flat, err := FlattenDenseTensors([]*Tensor[float64]{t1, t2})
+	if err != nil {
+		t.Fatalf("flatten: %v", err)
+	}
+	checkW67F64(t, "flatten", flat.Data(), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
+	back, err := UnflattenDenseTensors(flat, []*Tensor[float64]{t1, t2})
+	if err != nil {
+		t.Fatalf("unflatten: %v", err)
+	}
+	if !shapeEq(back[0].Shape(), []int{2, 3}) || !shapeEq(back[1].Shape(), []int{2}) {
+		t.Fatalf("unflatten shapes %v %v", back[0].Shape(), back[1].Shape())
+	}
+	checkW67F64(t, "unflatten", append(logicalFloats(back[0]), logicalFloats(back[1])...), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
+	// 错误路径：空表。
+	if _, err := FlattenDenseTensors([]*Tensor[float64]{}); err == nil {
+		t.Fatal("empty list should error")
+	}
+	tooBig, _ := tensorFrom(make([]float64, 2), []int{2})
+	if _, err := UnflattenDenseTensors(tooBig, []*Tensor[float64]{t1}); err == nil {
+		t.Fatal("flat too small should error")
+	}
+}

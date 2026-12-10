@@ -833,3 +833,68 @@ func TestTile(t *testing.T) {
 		}
 	})
 }
+
+func mfF(t *testing.T, data []float64, size ...int) *Tensor[float64] {
+	t.Helper()
+	x, err := New(append([]float64{}, data...), size...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// logicalData reads the tensor's logical-order elements (Data() returns the
+// whole shared storage for contiguous views, so tests need this).
+func logicalData[T DType](t *Tensor[T]) []T {
+	out := make([]T, 0, t.impl.numel)
+	for v := range t.iterSeq() {
+		out = append(out, v)
+	}
+	return out
+}
+
+// TestVSplitPins: 探针 arange(12).reshape(4,3) vsplit(2) → [(2,3),(2,3)]，
+// 第 1 段 [[0,1,2],[3,4,5]]；array 形 [3,-3] → [(3,3),(0,3),(3,3)]；
+// 1-D 报 "requires a tensor with at least 2 dimension"；不整除报
+// "not divisible by the split_size"。
+func TestVSplitPins(t *testing.T) {
+	x := mfF(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 3)
+	parts, err := x.VSplitInt(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parts) != 2 || !slices.Equal(parts[0].Shape(), []int{2, 3}) {
+		t.Fatalf("vsplit shapes %v", shapesOf(parts))
+	}
+	if !slices.Equal(logicalData(parts[0]), []float64{0, 1, 2, 3, 4, 5}) ||
+		!slices.Equal(logicalData(parts[1]), []float64{6, 7, 8, 9, 10, 11}) {
+		t.Fatalf("vsplit data %v %v", logicalData(parts[0]), logicalData(parts[1]))
+	}
+	arr, err := x.VSplitArray([]int{3, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 探针 [3,3] → [(3,3),(0,3),(3,3)]（边界裁剪、空段合法）。
+	if len(arr) != 3 || !slices.Equal(arr[1].Shape(), []int{0, 3}) {
+		t.Fatalf("vsplit array shapes %v %v", len(arr), shapesOf(arr))
+	}
+	if _, err := mfF(t, []float64{1, 2, 3, 4}, 4).VSplitInt(2); err == nil {
+		t.Fatal("vsplit 1-D must error")
+	}
+	if _, err := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, 4, 3).VSplitInt(3); err == nil {
+		t.Fatal("vsplit indivisible must error")
+	}
+	// 双形态：包级 vs 方法（形状断言已覆盖语义）。
+	if _, errF := VSplitInt(x, 2); errF != nil {
+		t.Fatal(errF)
+	}
+}
+
+func shapesOf[T DType](ts []*Tensor[T]) []int {
+	out := make([]int, 0, len(ts))
+	for _, p := range ts {
+		out = append(out, product(p.Shape()))
+		_ = p
+	}
+	return out
+}

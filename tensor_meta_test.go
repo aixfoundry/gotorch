@@ -603,3 +603,16 @@ func TestCompareInplace(t *testing.T) {
 		t.Fatal("eq_ on grad-tracked tensor must error")
 	}
 }
+
+// TestFillScalarMapping: FillScalar（tensor_meta.go 既有）映射报告——
+// aten::fill.Scalar 语义 = 全新全值张量，探针 torch.full 形状/值一致。
+func TestFillScalarMapping(t *testing.T) {
+	x := mfF(t, []float64{1, 2, 3, 4}, 2, 2)
+	f, err := x.FillScalar(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.Shape(), []int{2, 2}) || !slices.Equal(f.Data(), []float64{7, 7, 7, 7}) {
+		t.Fatalf("FillScalar %v %v", f.Shape(), f.Data())
+	}
+}

@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Tanh returns the hyperbolic tangent elementwise (aten::tanh).
@@ -898,3 +899,110 @@ func RReluInplace[T DType](t *Tensor[T], lower, upper float64, train bool) (*Ten
 func (t *Tensor[T]) RReluInplace(lower, upper float64, train bool) (*Tensor[T], error) {
 	return RReluInplace(t, lower, upper, train)
 }
+
+// --- rrelu_with_noise（探针钉 noise 语义：train 态 noise 是输出缓冲——
+// x<0 位写入采样 slope、x≥0 位写 1；eval 态 noise 不动、slope=(l+u)/2；
+// backward grad = g·slope（x<0）、g（x≥0）；functional 形式 torch backward
+// 读 noise 内容作 slope，本实现用保存的 slopes（in-place 形式语义，一致））---
+
+// RReluWithNoise draws a uniform slope in [lower, upper] per negative
+// element and applies x·slope / x, recording the slopes into the noise
+// buffer (aten::rrelu_with_noise). noise must match t's shape; train mode
+// overwrites it (x<0 → slope, x≥0 → 1), eval leaves it untouched. Backward:
+// g·slope below zero, g elsewhere.
+func RReluWithNoise[T DType](t *Tensor[T], lower, upper float64, train bool, noise *Tensor[T]) (*Tensor[T], error) {
+	if lower < 0 || upper > 1 || lower > upper {
+		return nil, fmt.Errorf("%w: rrelu expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
+	}
+	if noise == nil || !slices.Equal(noise.impl.sizes, t.impl.sizes) {
+		return nil, fmt.Errorf("%w: rrelu_with_noise noise %v vs input %v", ErrShapeMismatch, noiseImplSizes(noise), t.impl.sizes)
+	}
+	n := t.impl.numel
+	var slopes []float64
+	return record("RReluWithNoise", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			slopes = make([]float64, n)
+			out := make([]T, n)
+			mid := (lower + upper) / 2
+			for i := range out {
+				v := asFloat64(flatValue(t, i))
+				s := mid
+				if train {
+					if v < 0 {
+						s = lower + rootRand.Float64()*(upper-lower)
+						slopes[i] = s
+						noise.writeFlat(i, fromFloat64[T](s))
+					} else {
+						noise.writeFlat(i, oneTyped[T]())
+					}
+				} else {
+					slopes[i] = s
+				}
+				if v < 0 {
+					out[i] = fromFloat64[T](v * s)
+				} else {
+					out[i] = flatValue(t, i)
+				}
+			}
+			return tensorFrom(out, t.impl.sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gx := make([]T, n)
+			for i := range gx {
+				v := asFloat64(flatValue(t, i))
+				if v < 0 {
+					gx[i] = fromFloat64[T](asFloat64(flatValue(g, i)) * slopes[i])
+				} else {
+					gx[i] = flatValue(g, i)
+				}
+			}
+			o, ferr := tensorFrom(gx, t.impl.sizes)
+			return []*Tensor[T]{o}, ferr
+		})
+}
+
+// noiseImplSizes reports a possibly-nil noise tensor's sizes for error text.
+func noiseImplSizes[T DType](t *Tensor[T]) []int {
+	if t == nil {
+		return nil
+	}
+	return t.impl.sizes
+}
+
+// RReluWithNoise is the method form of RReluWithNoise.
+func (t *Tensor[T]) RReluWithNoise(lower, upper float64, train bool, noise *Tensor[T]) (*Tensor[T], error) {
+	return RReluWithNoise(t, lower, upper, train, noise)
+}
+
+// Relu6 returns min(max(t,0),6) with the closed-form backward (grad passes
+// only where 0 < x < 6；探针 grad(3.5)=1、grad(±界外)=0 — 与 Clamp(0,6) 的
+// 端点含闭性一致)。Clamp 薄壳但独立 record 以钉 relu6 名与端点语义。
+func (t *Tensor[T]) Relu6() (*Tensor[T], error) {
+	lo, hi := zeroTyped[T](), fromFloat64[T](6)
+	return record("Relu6", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				switch {
+				case gtAny(any(lo), any(v)):
+					return lo
+				case gtAny(any(v), any(hi)):
+					return hi
+				default:
+					return v
+				}
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(a, x T) T {
+				// torch 探针：grad 仅在 0 < x < 6 严格内（x=0/6 边界 0）。
+				if gtAny(any(x), any(lo)) && gtAny(any(hi), any(x)) {
+					return a
+				}
+				return zeroTyped[T]()
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Relu6 is the function form of (*Tensor[T]).Relu6.
+func Relu6[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu6() }

@@ -925,3 +925,168 @@ func binom(n, k int) int {
 	}
 	return out
 }
+
+// --- linspace 混合标量/张量界 4 变体（探针钉：numel-1 的 rank-1 界也拒绝
+// ——"linspace only supports 0-dimensional start and end tensors"；steps=1
+// 返回 [start]）---
+
+// scalar0Of pins a bound tensor to 0-D（比既有 scalar1Of 严：rank-1 numel-1
+// 亦拒绝，torch 2.12.1 探针钉）.
+func scalar0Of[T DType](t *Tensor[T], name, which string) (float64, error) {
+	if len(t.impl.sizes) != 0 {
+		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)", ErrShapeMismatch, name, which, which, len(t.impl.sizes))
+	}
+	return asFloat64(flatValue(t, 0)), nil
+}
+
+// LinspaceST writes steps evenly spaced values from the scalar start to the
+// 0-D tensor end inclusive (aten::linspace.Scalar_Tensor).
+func LinspaceST[T Float](start float64, end *Tensor[T], steps int) (*Tensor[T], error) {
+	e, err := scalar0Of(end, "linspace", "end")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](start, e, steps)
+}
+
+// LinspaceSTOut is the out= form of LinspaceST (aten::linspace
+// .Scalar_Tensor_out).
+func LinspaceSTOut[T Float](dst *Tensor[T], start float64, end *Tensor[T], steps int) (*Tensor[T], error) {
+	out, err := LinspaceST(start, end, steps)
+	if err != nil {
+		return nil, err
+	}
+	return copyInto(dst, out)
+}
+
+// LinspaceTS writes steps evenly spaced values from the 0-D tensor start to
+// the scalar end inclusive (aten::linspace.Tensor_Scalar).
+func LinspaceTS[T Float](start *Tensor[T], end float64, steps int) (*Tensor[T], error) {
+	s, err := scalar0Of(start, "linspace", "start")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](s, end, steps)
+}
+
+// LinspaceTS is the method form of LinspaceTS：receiver 的 T（DType）无法
+// 作 Float 约束的类型实参直接传给函数形态，故用 0-D 界标量内核直调（同一
+// scalar0Of 校验，语义逐位一致）.
+func (t *Tensor[T]) LinspaceTS(end float64, steps int) (*Tensor[T], error) {
+	s, err := scalar0Of(t, "linspace", "start")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](s, end, steps)
+}
+
+// LinspaceTSOut is the out= form of LinspaceTS (aten::linspace
+// .Tensor_Scalar_out).
+func LinspaceTSOut[T Float](dst *Tensor[T], start *Tensor[T], end float64, steps int) (*Tensor[T], error) {
+	out, err := LinspaceTS(start, end, steps)
+	if err != nil {
+		return nil, err
+	}
+	return copyInto(dst, out)
+}
+
+// --- rand_like / randn_like（grep 确认缺；[0,1) 与标准正态，同形同 dtype；
+// torch 仅浮点，沿 Rand/Randn 的 Float 约束）---
+
+// RandLike draws U[0,1) samples in like's shape (aten::rand_like).
+func RandLike[T Float](like *Tensor[T]) (*Tensor[T], error) { return Rand[T](like.Shape()...) }
+
+// RandLike is the method form of RandLike（randLike 直调：Rand 是 Float 约
+// 束，receiver 的 T 是 DType，类型实参传不过——同 LinspaceTS 方法注释）.
+func (t *Tensor[T]) RandLike() (*Tensor[T], error) { return randLike(t) }
+
+// RandnLike draws N(0,1) samples in like's shape (aten::randn_like).
+func RandnLike[T Float](like *Tensor[T]) (*Tensor[T], error) { return Randn[T](like.Shape()...) }
+
+// RandnLike is the method form of RandnLike（randnLike 直调）.
+func (t *Tensor[T]) RandnLike() (*Tensor[T], error) { return randnLike(t) }
+
+// randLike/randnLike draw into T via the any() switch (Rand/Randn bodies,
+// callable from DType-generic methods).
+func randLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
+	data := make([]T, like.impl.numel)
+	switch d := any(data).(type) {
+	case []float32:
+		for i := range d {
+			d[i] = float32(rootRand.Float64())
+		}
+	case []float64:
+		for i := range d {
+			d[i] = rootRand.Float64()
+		}
+	}
+	return tensorFrom(data, like.impl.sizes)
+}
+
+func randnLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
+	data := make([]T, like.impl.numel)
+	switch d := any(data).(type) {
+	case []float32:
+		for i := range d {
+			d[i] = float32(rootRand.NormFloat64())
+		}
+	case []float64:
+		for i := range d {
+			d[i] = rootRand.NormFloat64()
+		}
+	}
+	return tensorFrom(data, like.impl.sizes)
+}
+
+func Meshgrid[T DType](tensors []*Tensor[T], indexing ...string) ([]*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: meshgrid needs at least one tensor", ErrShapeMismatch)
+	}
+	mode := "ij"
+	if len(indexing) > 0 {
+		mode = indexing[0]
+	}
+	if mode != "ij" && mode != "xy" {
+		return nil, fmt.Errorf("%w: meshgrid indexing %q (want ij or xy)", ErrDimInvalid, mode)
+	}
+	sizes := make([]int, len(tensors))
+	for k, tk := range tensors {
+		if len(tk.impl.sizes) != 1 {
+			return nil, fmt.Errorf("%w: meshgrid expects 1-D tensors, input %d has rank %d", ErrShapeMismatch, k, len(tk.impl.sizes))
+		}
+		sizes[k] = tk.impl.sizes[0]
+	}
+	outSizes := append([]int(nil), sizes...)
+	if mode == "xy" && len(sizes) >= 2 {
+		outSizes[0], outSizes[1] = outSizes[1], outSizes[0]
+	}
+	// varyDim maps input k to the output dim holding its values.
+	varyDim := func(k int) int {
+		if mode == "xy" && len(sizes) >= 2 {
+			switch k {
+			case 0:
+				return 1
+			case 1:
+				return 0
+			}
+		}
+		return k
+	}
+	numel := product(outSizes)
+	outs := make([]*Tensor[T], len(tensors))
+	for k, tk := range tensors {
+		data := make([]T, numel)
+		idx := make([]int, len(outSizes))
+		sd := tk.impl.strides[0]
+		for flat := range numel {
+			data[flat] = tk.impl.data[tk.impl.offset+idx[varyDim(k)]*sd]
+			increment(idx, outSizes)
+		}
+		out, err := tensorFrom(data, outSizes)
+		if err != nil {
+			return nil, err
+		}
+		outs[k] = out
+	}
+	return outs, nil
+}

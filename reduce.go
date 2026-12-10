@@ -1416,3 +1416,244 @@ func logicalT[T DType](t *Tensor[T]) []T {
 	}
 	return out
 }
+
+func Diff[T DType](t *Tensor[T], n, dim int, prepend, append *Tensor[T]) (*Tensor[T], error) {
+	if n < 0 {
+		return nil, fmt.Errorf("%w: diff order must be non-negative but got %d", ErrShapeMismatch, n)
+	}
+	if len(t.impl.sizes) == 0 {
+		return nil, fmt.Errorf("%w: diff expects input to be at least one-dimensional", ErrShapeMismatch)
+	}
+	nd := len(t.impl.sizes)
+	d := normDim(dim, nd)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: diff dim %d of rank %d", ErrDimInvalid, dim, nd)
+	}
+	// 边界校验并一次性拼接（torch 探针：同 rank；非 dim 维须同形）。
+	x := t
+	if prepend != nil {
+		if err := checkDiffEdge(x, d, prepend); err != nil {
+			return nil, err
+		}
+		j, err := Cat([]*Tensor[T]{prepend, x}, d)
+		if err != nil {
+			return nil, err
+		}
+		x = j
+	}
+	if append != nil {
+		if err := checkDiffEdge(x, d, append); err != nil {
+			return nil, err
+		}
+		j, err := Cat([]*Tensor[T]{x, append}, d)
+		if err != nil {
+			return nil, err
+		}
+		x = j
+	}
+	for range n {
+		next, err := diffOnce(x, d)
+		if err != nil {
+			return nil, err
+		}
+		x = next
+	}
+	return x, nil
+}
+
+// checkDiffEdge validates a prepend/append tensor against torch's rules:
+// 同 rank（"diff expects prepend or append to be the same dimension as
+// input"），除 dim 外各维同形（"diff expects the shape of tensor to
+// prepend or append to match that of input except along the differencing
+// dimension; input.size(i) = k, but got tensor.size(i) = m"）。
+func checkDiffEdge[T DType](t *Tensor[T], d int, e *Tensor[T]) error {
+	if len(e.impl.sizes) != len(t.impl.sizes) {
+		return fmt.Errorf("%w: diff expects prepend or append to be the same dimension as input", ErrShapeMismatch)
+	}
+	for i, s := range e.impl.sizes {
+		if i != d && s != t.impl.sizes[i] {
+			return fmt.Errorf("%w: diff expects the shape of tensor to prepend or append to match that of input except along the differencing dimension; input.size(%d) = %d, but got tensor.size(%d) = %d",
+				ErrShapeMismatch, i, t.impl.sizes[i], i, s)
+		}
+	}
+	return nil
+}
+
+// diffOnce performs one first-order difference step along dim d:
+// narrow(1:) − narrow(:-1)（可微，走 Narrow 与 Sub 的既有反向链）。
+func diffOnce[T DType](t *Tensor[T], d int) (*Tensor[T], error) {
+	n := t.impl.sizes[d]
+	if n == 0 {
+		return t.Clone(), nil
+	}
+	hi, err := t.Narrow(d, 1, n-1)
+	if err != nil {
+		return nil, err
+	}
+	lo, err := t.Narrow(d, 0, n-1)
+	if err != nil {
+		return nil, err
+	}
+	return hi.Sub(lo)
+}
+
+// Diff is the method form of Diff.
+func (t *Tensor[T]) Diff(n, dim int, prepend, append *Tensor[T]) (*Tensor[T], error) {
+	return Diff(t, n, dim, prepend, append)
+}
+
+// SegmentReduce reduces data over segments given by offsets（初始 0）或
+// lengths（aten::segment_reduce；torch 探针 sum/max/mean 钉值：lengths
+// [2,1,2] 对 [1..5] sum → [3,3,9]、mean → [1.5,3,4.5]；offsets 形式 [0,2,3]
+// sum → [3,3] — 段数 = len(offsets)-1）。mean 按段长归一（forward 仅前向，
+// torch 段归约的反向不完整 — 不建图）。
+func SegmentReduce[T DType](data *Tensor[T], reduce string, lengths, offsets *Tensor[int64], initial float64) (*Tensor[T], error) {
+	df := logicalFloats(data)
+	var bounds [][2]int
+	switch {
+	case offsets != nil && lengths != nil:
+		return nil, fmt.Errorf("%w: segment_reduce only one of lengths/offsets", ErrShapeMismatch)
+	case offsets != nil:
+		of := logicalFloats(offsets)
+		if len(of) < 2 {
+			return nil, fmt.Errorf("%w: segment_reduce offsets need ≥ 2 entries", ErrShapeMismatch)
+		}
+		for i := 1; i < len(of); i++ {
+			bounds = append(bounds, [2]int{int(of[i-1]), int(of[i])})
+		}
+	case lengths != nil:
+		lo := 0
+		for _, v := range logicalFloats(lengths) {
+			bounds = append(bounds, [2]int{lo, lo + int(v)})
+			lo += int(v)
+		}
+	default:
+		return nil, fmt.Errorf("%w: segment_reduce needs lengths or offsets", ErrShapeMismatch)
+	}
+	switch reduce {
+	case "sum", "max", "mean":
+	default:
+		return nil, fmt.Errorf("%w: segment_reduce reduction %q (sum/max/mean)", ErrDimInvalid, reduce)
+	}
+	out := make([]T, len(bounds))
+	for si, b := range bounds {
+		if b[0] < 0 || b[1] > len(df) || b[0] > b[1] {
+			return nil, fmt.Errorf("%w: segment_reduce bounds [%d,%d) of %d", ErrShapeMismatch, b[0], b[1], len(df))
+		}
+		acc := initial
+		for _, v := range df[b[0]:b[1]] {
+			switch reduce {
+			case "sum":
+				acc += v
+			case "max":
+				if b[0] == b[1] {
+					acc = math.Inf(-1)
+				} else {
+					acc = math.Max(acc, v)
+				}
+			}
+		}
+		if reduce == "mean" {
+			// initial 计入均值分母（torch initial 仅 sum/max 支持，mean 带
+			// initial 报错 — 探针；此处按 sum 后除段长）。
+			s := initial
+			for _, v := range df[b[0]:b[1]] {
+				s += v
+			}
+			acc = s / float64(b[1]-b[0])
+		}
+		out[si] = fromFloat64[T](acc)
+	}
+	return tensorFrom(out, []int{len(bounds)})
+}
+
+// CumMax returns the running maximum along dim with the index of the first
+// position attaining it (aten::cummax; ties resolve to the earliest index).
+// Values are differentiable — the gradient scatters through the indices;
+// the indices are not.
+func (t *Tensor[T]) CumMax(dim int) (*Tensor[T], *Tensor[int64], error) {
+	return t.cumExtreme("CumMax", dim, true)
+}
+
+// CumMax is the function form of (*Tensor[T]).CumMax.
+func CumMax[T DType](t *Tensor[T], dim int) (*Tensor[T], *Tensor[int64], error) { return t.CumMax(dim) }
+
+// CumMin is the running-minimum counterpart (aten::cummin).
+func (t *Tensor[T]) CumMin(dim int) (*Tensor[T], *Tensor[int64], error) {
+	return t.cumExtreme("CumMin", dim, false)
+}
+
+// CumMin is the function form of (*Tensor[T]).CumMin.
+func CumMin[T DType](t *Tensor[T], dim int) (*Tensor[T], *Tensor[int64], error) { return t.CumMin(dim) }
+
+// cumExtreme is the shared cummax/cummin implementation.
+func (t *Tensor[T]) cumExtreme(name string, dim int, maximize bool) (*Tensor[T], *Tensor[int64], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, nil, fmt.Errorf("%w: cummax/cummin dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	var idx *Tensor[int64]
+	values, err := record(name, []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			v, ix := cumExtremeForward(t, d, maximize)
+			idx = ix
+			return v, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{scatterByIndices(g, idx, t.impl.sizes, d)}, nil
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return values, idx, nil
+}
+
+// cumExtremeForward computes the running extremum per lane, keeping the
+// first index attaining it (strict comparison keeps ties at the earliest).
+func cumExtremeForward[T DType](t *Tensor[T], d int, maximize bool) (*Tensor[T], *Tensor[int64]) {
+	sizes := t.impl.sizes
+	laneLen := sizes[d]
+	inBases := laneBases(t.impl.offset, sizes, t.impl.strides, d)
+	outStrides := contigStrides(sizes)
+	outBases := laneBases(0, sizes, outStrides, d)
+	sd, osd := t.impl.strides[d], outStrides[d]
+	data := make([]T, product(sizes))
+	ix := make([]int64, product(sizes))
+	for lane, base := range inBases {
+		var best T
+		bestIdx := 0
+		for j := range laneLen {
+			v := t.impl.data[base+j*sd]
+			if j == 0 {
+				best = v
+			} else if maximize {
+				if gtAny(any(v), any(best)) {
+					best, bestIdx = v, j
+				}
+			} else if ltAny(any(v), any(best)) {
+				best, bestIdx = v, j
+			}
+			data[outBases[lane]+j*osd] = best
+			ix[outBases[lane]+j*osd] = int64(bestIdx)
+		}
+	}
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	// setSizesAndStrides 不会失败：sizes 复制自合法源。
+	_ = out.impl.setSizesAndStrides(sizes, nil)
+	ixT := &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+	_ = ixT.impl.setSizesAndStrides(sizes, nil)
+	return out, ixT
+}
+
+// --- 归约补缺（prod dim 变体 / sum dims / mean dtype） ---
+
+// ProdDims returns the product along dims (aten::prod.int; keepDim 保持
+// size-1 维).
+//
+// shortcut: forward-only——torch 有 prod.dim 导数（切片余子积），本壳未建
+// 图（沿 Polar/lu 族的 no-backward 报告裁量），需要梯度时升级为逐切片余子
+// 积反向.
+func ProdDims[T DType](t *Tensor[T], dims []int, keepDim bool) (*Tensor[T], error) {
+	return reduceKeep(t, dims, keepDim, arith[T]().mul)
+}

@@ -211,3 +211,114 @@ func FeatureAlphaDropout[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
 func (x *Tensor[T]) FeatureAlphaDropout(p float64) (*Tensor[T], error) {
 	return FeatureAlphaDropout(x, p)
 }
+
+// W58 非图 in-place 补缺（根包函数态）：Dropout（逐元素，aten::dropout，
+// F.dropout functional 形态——nn.Dropout 模块已有，根包函数态缺）、
+// FeatureDropout（aten::feature_dropout 的 [N,C,...] 通道形态函数态）。
+// 钉值与常数对齐 torch 2.12.1；掩码经 record 进图（native_dropout backward
+// 同构：幸存位置 grad×1/(1−p)）。
+
+// Dropout applies inverted dropout per element (aten::dropout, F.dropout):
+// train draws a Bernoulli(1−p) mask, zeroes dropped entries and scales
+// survivors by 1/(1−p); eval is identity (torch returns self). Backward
+// routes gradients through the saved mask. p ∈ [0,1]（torch 探针钉 p=1 全零
+// 合法——F.dropout 接受 p=1；nn.Dropout 模块的 [0,1) 约定更严，函数态从宽）。
+func (t *Tensor[T]) Dropout(p float64, train bool) (*Tensor[T], error) {
+	if err := dropoutPlan("dropout", t, p, 0); err != nil {
+		return nil, err
+	}
+	if !train || p == 0 {
+		return t, nil
+	}
+	scale := 1 / (1 - p)
+	var keep []bool
+	return record("Dropout", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			keep = make([]bool, t.impl.numel)
+			out := make([]T, t.impl.numel)
+			for i := range out {
+				keep[i] = rootRand.Float64() >= p
+				if keep[i] {
+					out[i] = scaleFloat(flatValue(t, i), scale)
+				}
+			}
+			return tensorFrom(out, t.impl.sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gx := make([]T, g.impl.numel)
+			for i := range gx {
+				if keep[i] {
+					gx[i] = scaleFloat(flatValue(g, i), scale)
+				}
+			}
+			o, ferr := tensorFrom(gx, t.impl.sizes)
+			return []*Tensor[T]{o}, ferr
+		})
+}
+
+// Dropout is the function form of (*Tensor[T]).Dropout.
+func Dropout[T DType](x *Tensor[T], p float64, train bool) (*Tensor[T], error) {
+	return x.Dropout(p, train)
+}
+
+// FeatureDropout zeroes whole (n,c) planes (aten::feature_dropout, the
+// functional form behind F.dropout1d/2d/3d): one Bernoulli(1−p) draw per
+// plane, survivors scaled 1/(1−p); eval is identity. rank ≥ 2（torch 探针钉
+// "Feature dropout requires at least 2 dimensions"）。内核沿 dropout_more.go
+// channelDropout 的平面划分（dim-1 通道轴）。
+func (t *Tensor[T]) FeatureDropout(p float64, train bool) (*Tensor[T], error) {
+	if err := dropoutPlan("feature_dropout", t, p, 2); err != nil {
+		return nil, err
+	}
+	if !train || p == 0 {
+		return t, nil
+	}
+	scale := 1 / (1 - p)
+	plane := product(t.impl.sizes[2:])
+	var keep []bool
+	return record("FeatureDropout", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			keep = make([]bool, t.impl.numel)
+			out := make([]T, t.impl.numel)
+			nPlanes := t.impl.numel / plane
+			drops := make([]bool, nPlanes)
+			for pi := range drops {
+				drops[pi] = rootRand.Float64() < p
+			}
+			for i := range out {
+				if drops[i/plane] {
+					continue
+				}
+				keep[i] = true
+				out[i] = scaleFloat(flatValue(t, i), scale)
+			}
+			return tensorFrom(out, t.impl.sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gx := make([]T, g.impl.numel)
+			for i := range gx {
+				if keep[i] {
+					gx[i] = scaleFloat(flatValue(g, i), scale)
+				}
+			}
+			o, ferr := tensorFrom(gx, t.impl.sizes)
+			return []*Tensor[T]{o}, ferr
+		})
+}
+
+// FeatureDropout is the function form of (*Tensor[T]).FeatureDropout.
+func FeatureDropout[T DType](x *Tensor[T], p float64, train bool) (*Tensor[T], error) {
+	return x.FeatureDropout(p, train)
+}
+
+// dropoutPlan validates a functional dropout call: p ∈ [0,1] and the rank
+// floor (0 = element-wise, 2 = channel-wise feature dropout).
+func dropoutPlan[T DType](name string, x *Tensor[T], p float64, minRank int) error {
+	if p < 0 || p > 1 {
+		return fmt.Errorf("%w: %s probability has to be between 0 and 1, but got %v", ErrDimInvalid, name, p)
+	}
+	if len(x.impl.sizes) < minRank {
+		return fmt.Errorf("%w: %s requires at least %d dimensions in the input, got %v", ErrShapeMismatch, name, minRank, x.impl.sizes)
+	}
+	return nil
+}

@@ -606,3 +606,46 @@ func Logspace[T Float](start, stop float64, steps int, base float64) (*Tensor[T]
 	}
 	return tensorFrom(data, []int{steps})
 }
+
+// FlattenDenseTensors concatenates tensors' flattened contents in order
+// (aten::_flatten_dense_tensors；DDP bucket 语义 — cat+view 薄壳)。
+func FlattenDenseTensors[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: flatten_dense_tensors needs non-empty list", ErrShapeMismatch)
+	}
+	flats := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		f, err := t.Reshape(t.impl.numel)
+		if err != nil {
+			return nil, err
+		}
+		flats[i] = f
+	}
+	return Cat(flats, 0)
+}
+
+// UnflattenDenseTensors splits a flat tensor back into the given shapes
+// (aten::_unflatten_dense_tensors；数值按 numel 顺序切块)。
+func UnflattenDenseTensors[T DType](flat *Tensor[T], tensors []*Tensor[T]) ([]*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: unflatten_dense_tensors needs non-empty list", ErrShapeMismatch)
+	}
+	out := make([]*Tensor[T], len(tensors))
+	off := 0
+	for i, t := range tensors {
+		n := t.impl.numel
+		if off+n > flat.impl.numel {
+			return nil, fmt.Errorf("%w: unflatten_dense_tensors flat numel %d < needed %d", ErrShapeMismatch, flat.impl.numel, off+n)
+		}
+		chunk, err := flat.Narrow(0, off, n)
+		if err != nil {
+			return nil, err
+		}
+		out[i], err = chunk.Reshape(t.impl.sizes...)
+		if err != nil {
+			return nil, err
+		}
+		off += n
+	}
+	return out, nil
+}

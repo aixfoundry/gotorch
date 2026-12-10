@@ -3,6 +3,7 @@ package gotorch
 import (
 	"errors"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -796,4 +797,188 @@ func TestSeluCeluSoftminFD(t *testing.T) {
 			t.Fatal("softmin dim out of range must error")
 		}
 	})
+}
+
+// TestRReluWithNoisePins: 探针 train 态 noise 写入 slope（x<0）、1（x≥0），
+// eval 态 noise 不动 slope=(l+u)/2；backward grad=g·slope。
+func TestRReluWithNoisePins(t *testing.T) {
+	x := mfF(t, []float64{-2, 3, -0.5}, 3)
+	noise := mfF(t, []float64{0, 0, 0}, 3)
+	out, err := RReluWithNoise(x, 0.1, 0.3, false, noise)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// eval 探针 slope=0.2：out=[-0.4, 3, -0.1]，noise 不动。
+	if !approxF(out.Data(), []float64{-0.4, 3, -0.1}, 1e-12) {
+		t.Fatalf("rrelu eval %v", out.Data())
+	}
+	if !slices.Equal(noise.Data(), []float64{0, 0, 0}) {
+		t.Fatalf("eval noise untouched %v", noise.Data())
+	}
+	// train 态：noise 缓冲 slope ∈ [0.1,0.3]、正位 1。
+	xt := mfF(t, []float64{-2, 3, -0.5}, 3)
+	nt := mfF(t, []float64{0, 0, 0}, 3)
+	outT, err := RReluWithNoise(xt, 0.1, 0.3, true, nt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range outT.Data() {
+		if i == 1 {
+			if v != 3 {
+				t.Fatalf("train pos %v", outT.Data())
+			}
+			if nt.Data()[1] != 1 {
+				t.Fatalf("train noise pos must be 1: %v", nt.Data())
+			}
+			continue
+		}
+		if v >= 0 || !approxF([]float64{v}, []float64{xt.Data()[i] * nt.Data()[i]}, 1e-12) {
+			t.Fatalf("train neg out=%v noise=%v", outT.Data(), nt.Data())
+		}
+		if s := nt.Data()[i]; s < 0.1 || s > 0.3 {
+			t.Fatalf("slope %v out of [0.1,0.3]", s)
+		}
+	}
+	// FD：backward 对保存 slope 可微（train 态 slope 随机但与 noise 一致，
+	// FD 用 eval 态钉 slope=(l+u)/2 路径）。
+	leaf := fdLeafT([]float64{-0.4, 0.6, -1.2}, 3)
+	nn := mfF(t, []float64{0, 0, 0}, 3)
+	runFDAll(t, "rreluNoise", []*Tensor[float64]{leaf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return RReluWithNoise(ls[0], 0.1, 0.3, false, nn)
+	})
+	// noise 形状失配报错。
+	if _, err := RReluWithNoise(x, 0.1, 0.3, true, mfF(t, []float64{0, 0}, 2)); err == nil {
+		t.Fatal("noise shape mismatch must error")
+	}
+	// l>u 报错。
+	if _, err := RReluWithNoise(x, 0.5, 0.3, true, mfF(t, []float64{0, 0, 0}, 3)); err == nil {
+		t.Fatal("lower>upper must error")
+	}
+	// 双形态。
+	o2, err := x.RReluWithNoise(0.1, 0.3, false, noise)
+	if err != nil || !slices.Equal(o2.Data(), out.Data()) {
+		t.Fatalf("rrelu dual %v", err)
+	}
+}
+
+// TestSDPAPins: torch 2.12.1 F.scaled_dot_product_attention f32 探针钉值。
+// TestSDPAFD: 可微全链 FD（q/k/v 三叶）。
+// TestSDPADropoutTrain: train 态 dropout 落在 softmax 权重上（torch math 路径
+// 同构）；统计断言：输出 ≤ 无 dropout 输出 + 零位出现（幸存缩放 1/(1−p)）。
+// TestLstmCellPin: torch LSTMCell 门公式（i,f,g,o 顺序）f32 探针钉值。
+
+func TestRRelu(t *testing.T) {
+	mid := (1.0/8 + 1.0/3) / 2
+	xe, _ := tensorFrom([]float64{-2, -0.5, 3}, []int{3})
+	_ = xe.SetRequiresGrad(true)
+	oe, err := xe.RRelu(1.0/8, 1.0/3, false)
+	if err != nil {
+		t.Fatalf("rrelu eval: %v", err)
+	}
+	want := []float64{-2 * mid, -0.5 * mid, 3}
+	checkW67F64(t, "rrelu eval", oe.Data(), want, 1e-9)
+	oeSum, serr := oe.Sum()
+	if serr != nil {
+		t.Fatalf("rrelu sum: %v", serr)
+	}
+	if err := oeSum.Backward(nil); err != nil {
+		t.Fatalf("rrelu eval backward: %v", err)
+	}
+	checkW67F64(t, "rrelu eval grad", xe.Grad().Data(), []float64{mid, mid, 1}, 1e-9)
+	// train：负位 slope 在界内（x/out 反推）。
+	Seed(11)
+	xt, _ := tensorFrom([]float64{-2, -0.5, 3}, []int{3})
+	_ = xt.SetRequiresGrad(true)
+	ot, err := xt.RRelu(1.0/8, 1.0/3, true)
+	if err != nil {
+		t.Fatalf("rrelu train: %v", err)
+	}
+	in := xt.Data()
+	out := ot.Data()
+	for i, iv := range in {
+		f := asFloat64(iv)
+		if f >= 0 {
+			if math.Abs(asFloat64(out[i])-f) > 1e-12 {
+				t.Fatalf("positive lane passthrough %v vs %v", out[i], f)
+			}
+			continue
+		}
+		slope := asFloat64(out[i]) / f
+		if slope < 1.0/8-1e-9 || slope > 1.0/3+1e-9 {
+			t.Fatalf("slope %v outside [1/8,1/3]", slope)
+		}
+	}
+	otSum, otserr := ot.Sum()
+	if otserr != nil {
+		t.Fatalf("rrelu train sum: %v", otserr)
+	}
+	if err := otSum.Backward(nil); err != nil {
+		t.Fatalf("rrelu train backward: %v", err)
+	}
+	g := xt.Grad().Data()
+	for i, iv := range in {
+		f := asFloat64(iv)
+		if f < 0 {
+			slope := asFloat64(out[i]) / f
+			if math.Abs(asFloat64(g[i])-slope) > 1e-12 {
+				t.Fatalf("grad %v want sampled slope %v (rrelu_with_noise 语义)", g[i], slope)
+			}
+		}
+	}
+	// FD（eval — slope 固定，FD 全链）。
+	xf := fdLeafT([]float64{-1.5, 2.0}, 2)
+	runFD(t, "rrelu FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].RRelu(0.125, 0.3, false)
+	})
+	// 错误路径。
+	if _, err := RRelu(xt, 0.5, 0.3, true); err == nil {
+		t.Fatal("lower>upper should error")
+	}
+	if _, err := RRelu(xt, -0.1, 0.3, true); err == nil {
+		t.Fatal("lower<0 should error")
+	}
+	// in-place：eval 中点写回。
+	xi, _ := tensorFrom([]float64{-4, 4}, []int{2})
+	if _, err := xi.RReluInplace(0, 1, false); err != nil {
+		t.Fatalf("rrelu_ eval: %v", err)
+	}
+	checkW67F64(t, "rrelu_ eval", xi.Data(), []float64{-2, 4}, 1e-9)
+	// in-place 图内张量被拒（inplaceGuard）。
+	xg2, _ := tensorFrom([]float64{-1}, []int{1})
+	_ = xg2.SetRequiresGrad(true)
+	tr, _ := xg2.Relu()
+	if _, err := RReluInplace(tr, 0, 1, true); err == nil {
+		t.Fatal("in-place on graph tensor should error")
+	}
+}
+
+// TestRelu6Pins: torch relu6 f32 探针钉值 + 闭式梯度。
+
+func TestRelu6Pins(t *testing.T) {
+	x, _ := tensorFrom([]float64{-1, 0, 3.5, 6, 7}, []int{5})
+	_ = x.SetRequiresGrad(true)
+	out, err := x.Relu6()
+	if err != nil {
+		t.Fatalf("relu6: %v", err)
+	}
+	checkW67F64(t, "relu6", out.Data(), []float64{0, 0, 3.5, 6, 6}, 0)
+	outSum, o6err := out.Sum()
+	if o6err != nil {
+		t.Fatalf("relu6 sum: %v", o6err)
+	}
+	if err := outSum.Backward(nil); err != nil {
+		t.Fatalf("relu6 backward: %v", err)
+	}
+	checkW67F64(t, "relu6 grad", x.Grad().Data(), []float64{0, 0, 1, 0, 0}, 0)
+	// FD。
+	xf := fdLeafT([]float64{-0.5, 2.0, 6.5}, 3)
+	runFD(t, "relu6 FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].Relu6()
+	})
+	// in-place。
+	xi, _ := tensorFrom([]float64{-2, 3, 9}, []int{3})
+	if _, err := xi.Relu6Inplace(); err != nil {
+		t.Fatalf("relu6_: %v", err)
+	}
+	checkW67F64(t, "relu6_", xi.Data(), []float64{0, 3, 6}, 0)
 }
