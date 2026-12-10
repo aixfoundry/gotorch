@@ -196,3 +196,56 @@ func NewReflectionPad3d[T gotorch.DType](padding [6]int) (*ReflectionPad3d[T], e
 func (r *ReflectionPad3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return gotorch.FPad(x, r.Padding[:], "reflect", zeroT[T]())
 }
+
+// CircularPad1d wraps the last dim circularly (padding.py CircularPad1d,
+// aten::_pad_circular via the root F.pad kernel): indices wrap modulo the
+// dim size, negative amounts crop. Pads ≥ the dim size error ("wrapping
+// around more than once") and backward is the kernel's FD-checked scatter.
+type CircularPad1d[T gotorch.DType] struct {
+	Module[T]
+	Padding [2]int
+}
+
+// NewCircularPad1d builds the module (padding.py:756).
+func NewCircularPad1d[T gotorch.DType](padding [2]int) (*CircularPad1d[T], error) {
+	return &CircularPad1d[T]{Padding: padding}, nil
+}
+
+// Forward wraps x's last dim.
+func (c *CircularPad1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.FPad(x, c.Padding[:], "circular", zeroT[T]())
+}
+
+// CircularPad2d wraps the last two dims; padding is (left,right, top,bottom)
+// — pairs go last-dim-first (padding.py:796).
+type CircularPad2d[T gotorch.DType] struct {
+	Module[T]
+	Padding [4]int
+}
+
+// NewCircularPad2d builds the module.
+func NewCircularPad2d[T gotorch.DType](padding [4]int) (*CircularPad2d[T], error) {
+	return &CircularPad2d[T]{Padding: padding}, nil
+}
+
+// Forward wraps x's last two dims.
+func (c *CircularPad2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.FPad(x, c.Padding[:], "circular", zeroT[T]())
+}
+
+// CircularPad3d wraps the last three dims; padding is
+// (left,right, top,bottom, front,back) (padding.py:836).
+type CircularPad3d[T gotorch.DType] struct {
+	Module[T]
+	Padding [6]int
+}
+
+// NewCircularPad3d builds the module.
+func NewCircularPad3d[T gotorch.DType](padding [6]int) (*CircularPad3d[T], error) {
+	return &CircularPad3d[T]{Padding: padding}, nil
+}
+
+// Forward wraps x's last three dims.
+func (c *CircularPad3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.FPad(x, c.Padding[:], "circular", zeroT[T]())
+}

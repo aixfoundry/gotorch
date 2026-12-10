@@ -1134,3 +1134,131 @@ func TestTripletMarginWithDistanceLoss(t *testing.T) {
 	lossMoreFD(t, "tmwd.x2", x2, x2.Grad(), 1e-2, fn)
 	lossMoreFD(t, "tmwd.x3", x3, x3.Grad(), 1e-2, fn)
 }
+
+// xNLL2d builds the pinned spatial log-prob tensor [1,3,1,4]
+// (torch: log_softmax of the fixed logits, 2.12.1).
+func xNLL2d() *gotorch.Tensor[float32] {
+	x, _ := gotorch.New([]float32{
+		-2.1967342, -0.4643688, -0.371539, -0.4643688,
+		-0.19673415, -1.4643688, -1.371539, -1.4643688,
+		-2.6967342, -1.9643688, -2.8715391, -1.9643688,
+	}, 1, 3, 1, 4)
+	return x
+}
+
+// TestNLLLoss2d covers the spatial alias shell: mean/sum pins, weight +
+// ignoreIndex (none reduction skips ignored cells and mean divides by Σw),
+// spatial-2d targets [1,2,2], backward FD through the permute-view chain
+// and the rank-2 rejection (torch's spatial-target contract).
+func TestNLLLoss2d(t *testing.T) {
+	t.Run("meanSum", func(t *testing.T) {
+		m, _ := NewNLLLoss2d[float32](nil, -100, ReduceMean)
+		out, err := m.Forward(xNLL2d(), []int64{0, 2, 1, 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch pin: 1.4992528
+		if v, _ := out.Item(); absF32(v, 1.4992528) > 1e-5 {
+			t.Fatalf("mean %v want 1.4992528", v)
+		}
+		s, _ := NewNLLLoss2d[float32](nil, -100, ReduceSum)
+		out2, err := s.Forward(xNLL2d(), []int64{0, 2, 1, 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := out2.Item(); absF32(v, 5.9970112) > 1e-4 {
+			t.Fatalf("sum %v want 5.9970112", v)
+		}
+	})
+
+	t.Run("weightIgnore", func(t *testing.T) {
+		// weighted mean over targets [0,1,2,0]: (1·lp00 + 2·lp01 + 4·lp02 + 1·lp03)/8
+		w, _ := gotorch.New([]float32{1, 2, 4}, 3)
+		m, _ := NewNLLLoss2d[float32](w, -100, ReduceMean)
+		out, err := m.Forward(xNLL2d(), []int64{0, 1, 2, 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch pin: 2.134500
+		if v, _ := out.Item(); absF32(v, 2.1345) > 1e-4 {
+			t.Fatalf("w mean %v want 2.1345", v)
+		}
+		// ignore_index=2 sum (torch pin 3.568273): kept cells are the two
+		// positions whose target ≠ 2 — pos0 (t=0 → c0,w0) and pos2 (t=1 →
+		// c1,w2); the ignored positions contribute nothing.
+		s, _ := NewNLLLoss2d[float32](nil, 2, ReduceSum)
+		out2, err := s.Forward(xNLL2d(), []int64{0, 2, 1, 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := out2.Item(); absF32(v, 3.568273) > 1e-4 {
+			t.Fatalf("ii sum %v want 3.568273", v)
+		}
+		// none reduction keeps the target shape
+		nv, _ := NewNLLLoss2d[float32](nil, -100, ReduceNone)
+		out3, err := nv.Forward(xNLL2d(), []int64{0, 2, 1, 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !equalShape(out3.Shape(), []int{1, 1, 4}) {
+			t.Fatalf("none shape %v want [1 1 4]", out3.Shape())
+		}
+		wantCells := []float32{2.1967342, 1.9643688, 1.371539, 0.4643688}
+		for i, w := range wantCells {
+			if absF32(out3.Data()[i], w) > 1e-5 {
+				t.Fatalf("none cell[%d]=%v want %v", i, out3.Data()[i], w)
+			}
+		}
+	})
+
+	t.Run("spatial2d", func(t *testing.T) {
+		// [1,3,2,2] input with [1,2,2] targets: cell (0,0)→c0, (0,1)→c1,
+		// (1,0)→c2, (1,1)→c0; mean pin recomputed from the same data.
+		m, _ := NewNLLLoss2d[float32](nil, -100, ReduceMean)
+		out, err := m.Forward(xNLL2d(), []int64{0, 1, 2, 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch pin: 1.7492528 (cells (0,0)→c0, (0,1)→c1, (1,0)→c2, (1,1)→c0)
+		if v, _ := out.Item(); absF32(v, 1.7492528) > 1e-5 {
+			t.Fatalf("2d mean %v want 1.7492528", v)
+		}
+	})
+
+	t.Run("validation", func(t *testing.T) {
+		m, _ := NewNLLLoss2d[float32](nil, -100, ReduceMean)
+		// rank-2 input must error (torch: "only batches of spatial targets
+		// supported" — the shell keeps the spatial contract)
+		flat, _ := gotorch.New([]float32{0.1, 0.2, 0.3, 0.4, 0.5, 0.6}, 2, 3)
+		if _, err := m.Forward(flat, []int64{0, 1}); err == nil {
+			t.Fatal("rank-2 input must error")
+		}
+		// wrong target count must error
+		if _, err := m.Forward(xNLL2d(), []int64{0, 1}); err == nil {
+			t.Fatal("wrong target count must error")
+		}
+		// out-of-range target must error
+		if _, err := m.Forward(xNLL2d(), []int64{0, 1, 2, 3}); err == nil {
+			t.Fatal("out-of-range target must error")
+		}
+	})
+
+	t.Run("backwardFD", func(t *testing.T) {
+		xs := xNLL2d()
+		_ = xs.SetRequiresGrad(true)
+		m, _ := NewNLLLoss2d[float32](nil, -100, ReduceSum)
+		fn := func() float32 {
+			l, err := m.Forward(xs, []int64{0, 2, 1, 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, _ := l.Item()
+			return v
+		}
+		l, _ := m.Forward(xs, []int64{0, 2, 1, 2})
+		if err := l.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		lossMoreFD(t, "nll2d.x", xs, xs.Grad(), 1e-2, fn)
+	})
+}
