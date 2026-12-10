@@ -164,12 +164,17 @@ func (c *rnnCellBase[T]) registerInto(m *Module[T], suffix string) error {
 	return nil
 }
 
-// WeightIH/WeightHH/BiasIH/BiasHH expose the parameters (biases nil when
-// bias=false).
+// WeightIH exposes the parameters (biases nil when bias=false).
 func (c *rnnCellBase[T]) WeightIH() *gotorch.Tensor[T] { return c.weightIH }
+
+// WeightHH exposes the parameters (biases nil when bias=false).
 func (c *rnnCellBase[T]) WeightHH() *gotorch.Tensor[T] { return c.weightHH }
-func (c *rnnCellBase[T]) BiasIH() *gotorch.Tensor[T]   { return c.biasIH }
-func (c *rnnCellBase[T]) BiasHH() *gotorch.Tensor[T]   { return c.biasHH }
+
+// BiasIH exposes the parameters (biases nil when bias=false).
+func (c *rnnCellBase[T]) BiasIH() *gotorch.Tensor[T] { return c.biasIH }
+
+// BiasHH exposes the parameters (biases nil when bias=false).
+func (c *rnnCellBase[T]) BiasHH() *gotorch.Tensor[T] { return c.biasHH }
 
 // projHidden maps the cell's projected hidden h' [*,proj] to the carried
 // state h = h' @ weight_hrᵀ [*,H] (only used when projSize > 0; the gate math

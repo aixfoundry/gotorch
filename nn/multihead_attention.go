@@ -131,11 +131,14 @@ func newMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout floa
 	return m, nil
 }
 
-// InProjWeight/InProjBias/OutProj expose the parameters (bias nil when
-// bias=false).
+// InProjWeight exposes the parameters (bias nil when bias=false).
 func (m *MultiheadAttention[T]) InProjWeight() *gotorch.Tensor[T] { return m.inProjWeight }
-func (m *MultiheadAttention[T]) InProjBias() *gotorch.Tensor[T]   { return m.inProjBias }
-func (m *MultiheadAttention[T]) OutProj() *Linear[T]              { return m.outProj }
+
+// InProjBias exposes the parameters (bias nil when bias=false).
+func (m *MultiheadAttention[T]) InProjBias() *gotorch.Tensor[T] { return m.inProjBias }
+
+// OutProj exposes the parameters (bias nil when bias=false).
+func (m *MultiheadAttention[T]) OutProj() *Linear[T] { return m.outProj }
 
 // Forward runs multi_head_attention_forward (functional.py:6276). query/
 // key/value are [L,N,E]/[S,N,E]/[S,N,E] (or [N,S,E]-style [B,S,E] when the

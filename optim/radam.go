@@ -31,7 +31,7 @@ func NewRAdam[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption)
 // NewRAdamGroups builds RAdam over several groups with distinct
 // hyperparameters.
 func NewRAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *RAdam[T] {
-	base := radamDefaults().overlay(defaults)
+	base := adamDefaults().overlay(defaults)
 	o := &RAdam[T]{State: map[*gotorch.Tensor[T]]radamState[T]{}}
 	for _, g := range groups {
 		rg := ParamGroup[T]{Hyper: base.overlay(g.Hyper), Params: g.Params}
@@ -45,11 +45,6 @@ func NewRAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *RA
 	}
 	checkGroups(o.groups)
 	return o
-}
-
-// radamDefaults returns the radam.py constructor defaults (radam.py:36-40).
-func radamDefaults() Hyper {
-	return Hyper{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
 }
 
 // Groups exposes the live groups (Optimizer interface).

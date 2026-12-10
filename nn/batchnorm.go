@@ -73,13 +73,17 @@ func newAffinePair[T gotorch.DType](c int) (*gotorch.Tensor[T], *gotorch.Tensor[
 	return weight, bias, nil
 }
 
-// Weight/Bias expose γ/β.
+// Weight exposes γ.
 func (b *BatchNorm2d[T]) Weight() *gotorch.Tensor[T] { return b.weight }
-func (b *BatchNorm2d[T]) Bias() *gotorch.Tensor[T]   { return b.bias }
 
-// RunningMean/RunningVar expose the buffers for tests and checkpoints.
+// Bias exposes β.
+func (b *BatchNorm2d[T]) Bias() *gotorch.Tensor[T] { return b.bias }
+
+// RunningMean exposes the buffers for tests and checkpoints.
 func (b *BatchNorm2d[T]) RunningMean() *gotorch.Tensor[T] { return b.runningMean }
-func (b *BatchNorm2d[T]) RunningVar() *gotorch.Tensor[T]  { return b.runningVar }
+
+// RunningVar exposes the buffers for tests and checkpoints.
+func (b *BatchNorm2d[T]) RunningVar() *gotorch.Tensor[T] { return b.runningVar }
 
 // Forward: train → normalize with batch (N,·spatial) stats and update
 // running via exponential average; eval → normalize with running stats. One

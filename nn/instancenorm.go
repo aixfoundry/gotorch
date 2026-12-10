@@ -68,13 +68,17 @@ func NewInstanceNorm2d[T gotorch.DType](numFeatures int, momentum, eps float64, 
 	return m, nil
 }
 
-// Weight/Bias expose γ/β (nil when affine=false).
+// Weight exposes γ (nil when affine=false).
 func (m *InstanceNorm2d[T]) Weight() *gotorch.Tensor[T] { return m.weight }
-func (m *InstanceNorm2d[T]) Bias() *gotorch.Tensor[T]   { return m.bias }
 
-// RunningMean/RunningVar expose the buffers (nil when trackRunningStats=false).
+// Bias exposes β (nil when affine=false).
+func (m *InstanceNorm2d[T]) Bias() *gotorch.Tensor[T] { return m.bias }
+
+// RunningMean exposes the buffers (nil when trackRunningStats=false).
 func (m *InstanceNorm2d[T]) RunningMean() *gotorch.Tensor[T] { return m.runningMean }
-func (m *InstanceNorm2d[T]) RunningVar() *gotorch.Tensor[T]  { return m.runningVar }
+
+// RunningVar exposes the buffers (nil when trackRunningStats=false).
+func (m *InstanceNorm2d[T]) RunningVar() *gotorch.Tensor[T] { return m.runningVar }
 
 // Forward: train → per-(N,C) statistics (+ running update when tracking);
 // eval → running statistics. One Custom node carries γ/β gradients. Rank

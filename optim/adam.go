@@ -73,6 +73,7 @@ func newAdam[T gotorch.Float](defaults Hyper, groups []ParamGroup[T], decoupled 
 }
 
 // adamDefaults returns the adam.py constructor defaults (adam.py:57-61).
+// radam.py:36-40 and nadam.py share LR/Betas/Eps; only nadamDefaults differs.
 func adamDefaults() Hyper {
 	return Hyper{LR: 1e-3, Betas: [2]float64{0.9, 0.999}, Eps: 1e-8}
 }

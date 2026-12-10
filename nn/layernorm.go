@@ -49,9 +49,11 @@ func NewLayerNorm[T gotorch.DType](normalizedShape []int, eps float64, elementwi
 	return l, nil
 }
 
-// Weight/Bias expose the affine parameters (nil when affine=false).
+// Weight exposes the affine parameters (nil when affine=false).
 func (l *LayerNorm[T]) Weight() *gotorch.Tensor[T] { return l.weight }
-func (l *LayerNorm[T]) Bias() *gotorch.Tensor[T]   { return l.bias }
+
+// Bias exposes the affine parameters (nil when affine=false).
+func (l *LayerNorm[T]) Bias() *gotorch.Tensor[T] { return l.bias }
 
 // Forward normalizes the last len(NormalizedShape) dims of x.
 func (l *LayerNorm[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {

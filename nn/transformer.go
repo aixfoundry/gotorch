@@ -19,6 +19,9 @@ import (
 // Scope (constructor-checked): layer_norm_eps=1e-5, no generator, no norm
 // argument on the encoder/decoder containers, no activation gating
 // (activation is relu or gelu only).
+
+// TransformerEncoderLayer implements the transformer.py:655 block; see the
+// file comment above for the shared scope.
 type TransformerEncoderLayer[T gotorch.DType] struct {
 	Module[T]
 	DModel, Nhead, DimFeedforward int

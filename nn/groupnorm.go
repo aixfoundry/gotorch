@@ -53,9 +53,11 @@ func NewGroupNorm[T gotorch.DType](numChannels, numGroups int, eps float64, affi
 	return g, nil
 }
 
-// Weight/Bias expose the affine parameters (nil when affine=false).
+// Weight exposes the affine parameters (nil when affine=false).
 func (g *GroupNorm[T]) Weight() *gotorch.Tensor[T] { return g.weight }
-func (g *GroupNorm[T]) Bias() *gotorch.Tensor[T]   { return g.bias }
+
+// Bias exposes the affine parameters (nil when affine=false).
+func (g *GroupNorm[T]) Bias() *gotorch.Tensor[T] { return g.bias }
 
 // Forward normalizes x over its channel groups.
 func (g *GroupNorm[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
