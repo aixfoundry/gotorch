@@ -879,12 +879,8 @@ func logCumSumExpForward[T DType](t *Tensor[T], d int) *Tensor[T] {
 	return res
 }
 
-// TakeAlongDim gathers x along dim at index (aten::take_along_dim). index
-// is int64 with x's rank; the d-th dim sizes freely, every other dim is x's
-// size or 1 (broadcast, torch semantics). Backward scatter-adds g at the indexed
-// positions along d (duplicates accumulate, matching the aten gather
-// convention; index is non-differentiable).
-
+// CountNonzero counts non-zero elements per unreduced dim (torch.count_nonzero;
+// all dims when dims is empty). Non-differentiable (int64 output).
 func CountNonzero[T DType](t *Tensor[T], dims ...int) (*Tensor[int64], error) {
 	n := len(t.impl.sizes)
 	drop, err := reduceMask(t.impl.sizes, dims)
@@ -1417,6 +1413,8 @@ func logicalT[T DType](t *Tensor[T]) []T {
 	return out
 }
 
+// Diff computes the n-th forward difference along dim (torch.diff; prepend
+// and append are cat-ed onto the edges before differencing).
 func Diff[T DType](t *Tensor[T], n, dim int, prepend, append *Tensor[T]) (*Tensor[T], error) {
 	if n < 0 {
 		return nil, fmt.Errorf("%w: diff order must be non-negative but got %d", ErrShapeMismatch, n)

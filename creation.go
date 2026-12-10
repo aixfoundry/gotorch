@@ -1038,6 +1038,8 @@ func randnLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
 	return tensorFrom(data, like.impl.sizes)
 }
 
+// Meshgrid broadcasts 1-D inputs into coordinate grids (torch.meshgrid;
+// indexing "ij" or "xy", default "ij").
 func Meshgrid[T DType](tensors []*Tensor[T], indexing ...string) ([]*Tensor[T], error) {
 	if len(tensors) == 0 {
 		return nil, fmt.Errorf("%w: meshgrid needs at least one tensor", ErrShapeMismatch)

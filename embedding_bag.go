@@ -79,18 +79,9 @@ func (weight *Tensor[T]) EmbeddingBag(input *Tensor[int64], offsets *Tensor[int6
 	return EmbeddingBag(weight, input, offsets, mode, perSampleWeights, paddingIdx)
 }
 
-// equalInts compares two shape slices.
-func equalInts(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
+// equalInts compares two shape slices (shell over shapeEq; kept because
+// baseline tests call it).
+func equalInts(a, b []int) bool { return shapeEq(a, b) }
 
 // bagRange clamps bag [b]'s index range to the input length (the last bag
 // runs to the end; a trailing offset past the end is tolerated, torch-style).

@@ -315,6 +315,8 @@ func RemainderST[T DType](s T, t *Tensor[T]) (*Tensor[T], error) {
 	return scalarTensor(s).Remainder(t)
 }
 
+// DivModeOut writes the DivMode result into dst (out variant; roundingMode
+// "floor"/"trunc").
 func DivModeOut[T DType](dst, a, b *Tensor[T], roundingMode string) error {
 	res, err := DivMode(a, b, roundingMode)
 	if err != nil {

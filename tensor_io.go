@@ -245,12 +245,14 @@ type reader struct {
 	n int64
 }
 
+// Read reads up to len(p) bytes and accumulates the byte count (io.Reader).
 func (r *reader) Read(p []byte) (int, error) {
 	n, err := r.r.Read(p)
 	r.n += int64(n)
 	return n, err
 }
 
+// ReadByte returns the next byte (io.ByteReader; feeds bin.ReadUvarint).
 func (r *reader) ReadByte() (byte, error) {
 	var b [1]byte
 	if err := r.full(b[:]); err != nil {

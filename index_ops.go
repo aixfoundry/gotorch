@@ -178,6 +178,11 @@ func gatherBackward[T DType](g *Tensor[T], d int, iv []int64, xSizes, idxSizes [
 	return res
 }
 
+// TakeAlongDim gathers x along dim at index (aten::take_along_dim). index
+// is int64 with x's rank; the d-th dim sizes freely, every other dim is x's
+// size or 1 (broadcast, torch semantics). Backward scatter-adds g at the indexed
+// positions along d (duplicates accumulate, matching the aten gather
+// convention; index is non-differentiable).
 func TakeAlongDim[T DType](x *Tensor[T], index *Tensor[int64], dim int) (*Tensor[T], error) {
 	n := len(x.impl.sizes)
 	d := normDim(dim, n)

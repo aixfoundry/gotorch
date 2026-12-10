@@ -1075,6 +1075,8 @@ func Hypot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 // Hypot is the method form of Hypot.
 func (a *Tensor[T]) Hypot(b *Tensor[T]) (*Tensor[T], error) { return Hypot(a, b) }
 
+// ClampMin clamps to at least min (aten::clamp_min). Backward passes the
+// gradient only where self > min (strict, matching Clamp).
 func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 	return record("ClampMin", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -1101,7 +1103,6 @@ func ClampMin[T DType](t *Tensor[T], min T) (*Tensor[T], error) { return t.Clamp
 
 // ClampMax clamps to at most max (aten::clamp_max). Backward passes the
 // gradient only where self < max (strict, per torch).
-
 func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 	return record("ClampMax", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -1129,7 +1130,6 @@ func ClampMax[T DType](t *Tensor[T], max T) (*Tensor[T], error) { return t.Clamp
 // PowS raises self to a scalar exponent (aten::pow.Scalar) by broadcasting
 // the scalar to a constant 0-dim tensor and reusing the tensor Pow node,
 // so the gradient flows only to self.
-
 func (t *Tensor[T]) PowS(exponent T) (*Tensor[T], error) {
 	return t.Pow(scalarTensor(exponent))
 }

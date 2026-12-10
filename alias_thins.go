@@ -562,7 +562,7 @@ func IsZeroTensor[T DType](t *Tensor[T]) bool {
 	return true
 }
 
-// IsZeroTensor is the function form of (*Tensor[T]).IsZeroTensor.
+// IsZeroTensorF is the function form of (*Tensor[T]).IsZeroTensor.
 func IsZeroTensorF[T DType](t *Tensor[T]) bool { return t.IsZeroTensor() }
 
 // IsZeroTensor is the method form of IsZeroTensor.

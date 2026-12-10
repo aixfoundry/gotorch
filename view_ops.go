@@ -501,7 +501,7 @@ func SliceInverse[T DType](self *Tensor[T], src *Tensor[T]) (*Tensor[T], error) 
 	return &Tensor[T]{impl: res}, nil
 }
 
-// SliceInverse is the function form of SliceInverse.
+// SliceInverseSrc is the function form of SliceInverse.
 func SliceInverseSrc[T DType](self, src *Tensor[T]) (*Tensor[T], error) {
 	return SliceInverse(self, src)
 }
@@ -993,6 +993,8 @@ func Tile[T DType](t *Tensor[T], repeats ...int) (*Tensor[T], error) {
 	return t.Tile(repeats...)
 }
 
+// VSplitInt splits t along dim 0 into sections equal parts (torch.vsplit;
+// requires rank ≥ 2, via TensorSplit).
 func VSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
 	dim, err := splitRankCheck(t, "torch.vsplit", 2, 0)
 	if err != nil {

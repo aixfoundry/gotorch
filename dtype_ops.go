@@ -30,15 +30,6 @@ func c128Data[T DType](x *Tensor[T]) []complex128 {
 	return data
 }
 
-// numelOf computes the product of sizes.
-func numelOf(sizes []int) int {
-	n := 1
-	for _, s := range sizes {
-		n *= s
-	}
-	return n
-}
-
 // ---- 1. Complex（re + im → complex，可微）----
 
 // Complex combines real and imaginary parts into a complex tensor
@@ -51,7 +42,7 @@ func Complex[T, C DType](re, im *Tensor[T]) (*Tensor[C], error) {
 		return nil, err
 	}
 	rg, ig := requiresGradOf(re), requiresGradOf(im)
-	outImpl := &tensorImpl[C]{data: make([]C, numelOf(shape))}
+	outImpl := &tensorImpl[C]{data: make([]C, product(shape))}
 	if err := outImpl.setSizesAndStrides(shape, nil); err != nil {
 		return nil, err
 	}
@@ -319,7 +310,7 @@ func ViewAsComplex[T, C DType](r *Tensor[T]) (*Tensor[C], error) {
 			return nil, fmt.Errorf("%w: view_as_complex: stride[%d]=%d not divisible by 2", ErrViewIncompatible, i, r.impl.strides[i])
 		}
 	}
-	pairs := numelOf(r.impl.sizes) / 2
+	pairs := product(r.impl.sizes) / 2
 	outSizes := append([]int{}, r.impl.sizes[:n-1]...)
 	data := make([]C, pairs)
 	for i := range pairs {
@@ -562,16 +553,28 @@ func isGradDtype[C DType]() bool {
 	}
 }
 
-// _cast_ 八件（torch t.byte()/char()/double()/float()/half()/int()/long()/
+// CastDouble ... _cast_ 八件（torch t.byte()/char()/double()/float()/half()/int()/long()/
 // short()）。本仓库 DType 只有 Float32/Float64/Int64/Bool/Complex64/128：
 // Byte/Char/Half/Short 无对应 DType，不可映射（报告注明）；Double→Float64、
 // Float→Float32、Int/Long→Int64（torch int 与 long 同 int64）。
-func CastDouble[T, C DType](t *Tensor[T]) (*Tensor[C], error)  { return CastTo[T, C](t) }
-func CastFloat[T, C DType](t *Tensor[T]) (*Tensor[C], error)   { return CastTo[T, C](t) }
-func CastLong[T, C DType](t *Tensor[T]) (*Tensor[C], error)    { return CastTo[T, C](t) }
-func CastInt[T, C DType](t *Tensor[T]) (*Tensor[C], error)     { return CastTo[T, C](t) }
-func CastBool[T, C DType](t *Tensor[T]) (*Tensor[C], error)    { return CastTo[T, C](t) }
+func CastDouble[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return CastTo[T, C](t) }
+
+// CastFloat converts to C (aten::_cast_Float / t.float(), shell over CastTo).
+func CastFloat[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return CastTo[T, C](t) }
+
+// CastLong converts to C (aten::_cast_Long / t.long(), shell over CastTo).
+func CastLong[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return CastTo[T, C](t) }
+
+// CastInt converts to C (aten::_cast_Int / t.int(), shell over CastTo).
+func CastInt[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return CastTo[T, C](t) }
+
+// CastBool converts to C (aten::_cast_Bool / t.bool(), shell over CastTo).
+func CastBool[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return CastTo[T, C](t) }
+
+// CastComplex converts to C (aten::_cast_Complex128 / t.complex(), shell over CastTo).
 func CastComplex[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return CastTo[T, C](t) }
+
+// CastComplex64 converts to C (aten::_cast_ComplexFloat / t.cfloat(), shell over CastTo).
 func CastComplex64[T, C DType](t *Tensor[T]) (*Tensor[C], error) {
 	return CastTo[T, C](t)
 }
@@ -602,7 +605,7 @@ func (t *Tensor[T]) Imag[F DType]() (*Tensor[F], error) { return Imag[T, F](t) }
 // Conj is the method form of Conj.
 func (t *Tensor[T]) Conj() (*Tensor[T], error) { return Conj(t) }
 
-// CastTo is the method form of CastTo (torch .to(dtype)).
+// To is the method form of CastTo (torch .to(dtype)).
 func (t *Tensor[T]) To[C DType]() (*Tensor[C], error) { return CastTo[T, C](t) }
 
 // ResolveNeg is the method form of ResolveNeg (torch resolve_neg).
