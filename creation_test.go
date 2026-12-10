@@ -899,3 +899,142 @@ func TestCombinations(t *testing.T) {
 		}
 	})
 }
+
+// TestLinspaceMixedPins: 探针 linspace(0.5, tensor(2.5), 4) →
+// [0.5,1.1666,1.8333,2.5]、steps=1 → [start]；rank-1 numel-1 界报
+// "only supports 0-dimensional"。
+func TestLinspaceMixedPins(t *testing.T) {
+	e0, _ := New([]float64{2.5})
+	s0, _ := New([]float64{0.5})
+	a, err := LinspaceST(0.5, e0, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(a.Data(), []float64{0.5, 1.1666666666666665, 1.8333333333333335, 2.5}, 1e-12) {
+		t.Fatalf("linspace ST %v", a.Data())
+	}
+	b, _ := LinspaceTS(s0, 2.5, 4)
+	if !approxF(b.Data(), a.Data(), 0) {
+		t.Fatalf("linspace TS %v", b.Data())
+	}
+	c, _ := LinspaceST(1.5, e0, 1)
+	if !approxF(c.Data(), []float64{1.5}, 1e-12) {
+		t.Fatalf("linspace steps1 %v", c.Data())
+	}
+	r1, _ := New([]float64{2.5}, 1)
+	if _, err := LinspaceST(0.5, r1, 3); err == nil {
+		t.Fatal("rank-1 end must error")
+	}
+	if _, err := LinspaceTS(r1, 2.5, 3); err == nil {
+		t.Fatal("rank-1 start must error")
+	}
+	// out= 变体：写入 dst。
+	dst := make([]float64, 4)
+	dd, _ := tensorFrom(dst, []int{4})
+	if _, err := LinspaceSTOut(dd, 0.5, e0, 4); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(dd.Data(), a.Data(), 0) {
+		t.Fatalf("linspace ST out %v", dd.Data())
+	}
+	dd2, _ := tensorFrom(make([]float64, 4), []int{4})
+	if _, err := LinspaceTSOut(dd2, s0, 2.5, 4); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(dd2.Data(), a.Data(), 0) {
+		t.Fatalf("linspace TS out %v", dd2.Data())
+	}
+	// 方法形态。
+	m, _ := s0.LinspaceTS(2.5, 4)
+	if !approxF(m.Data(), a.Data(), 0) {
+		t.Fatalf("linspace TS method %v", m.Data())
+	}
+}
+
+// TestRandLikePins: 形状/值域统计断言（随机算子按惯例统计断言）。
+func TestRandLikePins(t *testing.T) {
+	Seed(42)
+	x := mfF(t, []float64{0, 0, 0, 0, 0, 0}, 2, 3)
+	r, err := x.RandLike()
+	if err != nil || !slices.Equal(r.Shape(), []int{2, 3}) {
+		t.Fatalf("rand_like %v err %v", r.Shape(), err)
+	}
+	for _, v := range r.Data() {
+		if v < 0 || v >= 1 {
+			t.Fatalf("rand_like out of [0,1): %v", r.Data())
+		}
+	}
+	n, err := x.RandnLike()
+	if err != nil || !slices.Equal(n.Shape(), []int{2, 3}) {
+		t.Fatalf("randn_like %v err %v", n.Shape(), err)
+	}
+	var sum float64
+	for _, v := range n.Data() {
+		sum += v
+	}
+	mean := sum / 6
+	if math.Abs(mean) > 1.5 {
+		t.Fatalf("randn_like mean %v absurd", mean)
+	}
+	// 函数形态同形。
+	rf, _ := RandLike(x)
+	if !slices.Equal(rf.Shape(), []int{2, 3}) {
+		t.Fatal("RandLike func shape")
+	}
+}
+
+func TestMeshgridIJ(t *testing.T) {
+	a := f64T(t, []float64{1, 2}, 2)
+	b := f64T(t, []float64{10, 20, 30}, 3)
+	gs, err := Meshgrid([]*Tensor[float64]{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gs) != 2 {
+		t.Fatalf("meshgrid count %d", len(gs))
+	}
+	if !slices.Equal(gs[0].Shape(), []int{2, 3}) || !slices.Equal(gs[1].Shape(), []int{2, 3}) {
+		t.Fatalf("meshgrid shapes %v %v", gs[0].Shape(), gs[1].Shape())
+	}
+	// ij: a varies along dim0, b along dim1.
+	if !approxF(gs[0].Data(), []float64{1, 1, 1, 2, 2, 2}, 0) {
+		t.Fatalf("ij a %v", gs[0].Data())
+	}
+	if !approxF(gs[1].Data(), []float64{10, 20, 30, 10, 20, 30}, 0) {
+		t.Fatalf("ij b %v", gs[1].Data())
+	}
+}
+
+// TestMeshgridXY checks the first-two-dims swap and explicit indexing.
+func TestMeshgridXY(t *testing.T) {
+	a := f64T(t, []float64{1, 2}, 2)
+	b := f64T(t, []float64{10, 20, 30}, 3)
+	gs, err := Meshgrid([]*Tensor[float64]{a, b}, "xy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// xy: out [3,2], a along dim1, b along dim0.
+	if !slices.Equal(gs[0].Shape(), []int{3, 2}) {
+		t.Fatalf("xy shape %v", gs[0].Shape())
+	}
+	if !approxF(gs[0].Data(), []float64{1, 2, 1, 2, 1, 2}, 0) {
+		t.Fatalf("xy a %v", gs[0].Data())
+	}
+	if !approxF(gs[1].Data(), []float64{10, 10, 20, 20, 30, 30}, 0) {
+		t.Fatalf("xy b %v", gs[1].Data())
+	}
+}
+
+// TestMeshgridErrors covers empty input and bad indexing.
+func TestMeshgridErrors(t *testing.T) {
+	a := f64T(t, []float64{1}, 1)
+	if _, err := Meshgrid([]*Tensor[float64]{}); err == nil {
+		t.Fatal("empty input must error")
+	}
+	if _, err := Meshgrid([]*Tensor[float64]{a}, "yz"); err == nil {
+		t.Fatal("bad indexing must error")
+	}
+	if _, err := Meshgrid([]*Tensor[float64]{f64T(t, []float64{1, 2, 3, 4}, 2, 2)}); err == nil {
+		t.Fatal("non 1-D input must error")
+	}
+}

@@ -4278,3 +4278,248 @@ func Pdist[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
 
 // Pdist is the method form of Pdist.
 func (t *Tensor[T]) Pdist(p float64) (*Tensor[T], error) { return Pdist(t, p) }
+
+// Ormqr multiplies other by the orthogonal Q from geqrf factors
+// (aten::ormqr): left ? (transpose ? Qᵀ·other : Q·other)
+//
+//	: (transpose ? other·Qᵀ : other·Q).
+func Ormqr[T DType](input, tau, other *Tensor[T], left, transpose bool) (*Tensor[T], error) {
+	q, err := HouseholderProduct(input, tau)
+	if err != nil {
+		return nil, err
+	}
+	qt, err := q.Transpose(len(q.impl.sizes)-2, len(q.impl.sizes)-1)
+	if err != nil {
+		return nil, err
+	}
+	if left {
+		if transpose {
+			return MatMul(qt, other)
+		}
+		return MatMul(q, other)
+	}
+	if transpose {
+		return MatMul(other, qt)
+	}
+	return MatMul(other, q)
+}
+
+// Trace returns the sum of the main diagonal of a 2-D tensor (aten::trace).
+// Backward scatters the scalar gradient onto the diagonal (identity mask).
+func (t *Tensor[T]) Trace() (*Tensor[T], error) {
+	if len(t.impl.sizes) != 2 {
+		return nil, fmt.Errorf("%w: trace expects 2-D, got rank %d", ErrDimInvalid, len(t.impl.sizes))
+	}
+	rows, cols := t.impl.sizes[0], t.impl.sizes[1]
+	n := min(rows, cols)
+	return record("Trace", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			acc := arith[T]().add
+			sum := zeroTyped[T]()
+			for i := range n {
+				sum = acc(sum, t.impl.data[t.impl.offset+i*t.impl.strides[0]+i*t.impl.strides[1]])
+			}
+			return scalarTensor(sum), nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gv := g.impl.data[g.impl.offset]
+			gd := make([]T, n)
+			for i := range gd {
+				gd[i] = gv
+			}
+			g1, err := tensorFrom(gd, []int{n})
+			if err != nil {
+				return nil, err
+			}
+			ga, err := diagScatter(g1, rows, cols, 0)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Trace is the function form of (*Tensor[T]).Trace.
+func Trace[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Trace() }
+
+// Diagonal returns the diagonal of dims dim1, dim2 (aten::diagonal): the
+// selected elements are gathered into a trailing dim while dim1/dim2 drop
+// out. Backward scatters the gradient back onto the diagonal positions.
+func (t *Tensor[T]) Diagonal(offset, dim1, dim2 int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d1, d2 := normDim(dim1, n), normDim(dim2, n)
+	if d1 < 0 || d2 < 0 {
+		return nil, fmt.Errorf("%w: diagonal dims %d,%d of rank %d", ErrDimInvalid, dim1, dim2, n)
+	}
+	if d1 == d2 {
+		return nil, fmt.Errorf("%w: diagonal dims %d and %d identical", ErrDimInvalid, dim1, dim2)
+	}
+	rowOff, colOff := 0, 0
+	if offset >= 0 {
+		colOff = offset
+	} else {
+		rowOff = -offset
+	}
+	diagLen := min(t.impl.sizes[d1]-rowOff, t.impl.sizes[d2]-colOff)
+	if diagLen < 0 {
+		diagLen = 0
+	}
+	kept := make([]int, 0, n-2)
+	for i := range n {
+		if i != d1 && i != d2 {
+			kept = append(kept, i)
+		}
+	}
+	keptSizes := make([]int, len(kept))
+	for j, k := range kept {
+		keptSizes[j] = t.impl.sizes[k]
+	}
+	outSizes := append(append([]int(nil), keptSizes...), diagLen)
+	keptStrides := make([]int, len(kept))
+	for j, k := range kept {
+		keptStrides[j] = t.impl.strides[k]
+	}
+	sd1, sd2 := t.impl.strides[d1], t.impl.strides[d2]
+	return record("Diagonal", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			data := make([]T, product(outSizes))
+			diagEnumerate(keptSizes, keptStrides, diagLen, func(base, i, flat int) {
+				data[flat] = t.impl.data[t.impl.offset+base+(i+rowOff)*sd1+(i+colOff)*sd2]
+			})
+			return tensorFrom(data, outSizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			data := make([]T, t.impl.numel)
+			cs := contigStrides(t.impl.sizes)
+			cStrides := make([]int, len(kept))
+			for j, k := range kept {
+				cStrides[j] = cs[k]
+			}
+			diagEnumerate(keptSizes, cStrides, diagLen, func(base, i, flat int) {
+				data[base+(i+rowOff)*cs[d1]+(i+colOff)*cs[d2]] = g.impl.data[g.impl.offset+flat]
+			})
+			return []*Tensor[T]{contigLike(t, data)}, nil
+		})
+}
+
+// Diagonal is the function form of (*Tensor[T]).Diagonal.
+func Diagonal[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
+	return t.Diagonal(offset, dim1, dim2)
+}
+
+// diagEnumerate walks the kept dims row-major with the diagonal index
+// innermost, emitting (keptBase, diagIdx, outFlat) per element.
+func diagEnumerate(keptSizes, keptStrides []int, diagLen int, emit func(base, i, flat int)) {
+	ki := make([]int, len(keptSizes))
+	flat := 0
+	for {
+		base := 0
+		for j := range ki {
+			base += ki[j] * keptStrides[j]
+		}
+		for i := range diagLen {
+			emit(base, i, flat)
+			flat++
+		}
+		wrap := true
+		for j := len(ki) - 1; j >= 0; j-- {
+			ki[j]++
+			if ki[j] < keptSizes[j] {
+				wrap = false
+				break
+			}
+			ki[j] = 0
+		}
+		if wrap {
+			return
+		}
+	}
+}
+
+// Dist returns the p-norm of (self − other) as a 0-dim tensor (aten::dist).
+// p must be 1, 2 or +Inf. Backward reuses the norm gradient on the
+// difference, negated for other.
+func (t *Tensor[T]) Dist(other *Tensor[T], p float64) (*Tensor[T], error) {
+	if p != 1 && p != 2 && !math.IsInf(p, 1) {
+		return nil, fmt.Errorf("%w: dist p=%v (supported 1, 2, +Inf)", ErrShapeMismatch, p)
+	}
+	var diff *Tensor[T]
+	var vals, maxAbs []float64
+	allDropped := func(d *Tensor[T]) []bool {
+		m := make([]bool, len(d.impl.sizes))
+		for i := range m {
+			m[i] = true
+		}
+		return m
+	}
+	return record("Dist", []*Tensor[T]{t, other},
+		func() (*Tensor[T], error) {
+			d, err := binaryOp(nil, t, other, arith[T]().sub)
+			if err != nil {
+				return nil, err
+			}
+			diff = d
+			out, v, m, err := normForward(d, allDropped(d), []int{}, []int{}, p, false)
+			vals, maxAbs = v, m
+			return out, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gds, err := normBackward(g, diff, allDropped(diff), vals, maxAbs, p)
+			if err != nil {
+				return nil, err
+			}
+			gd := gds[0]
+			gn, err := unary(gd, fnNeg[T])
+			return []*Tensor[T]{gd, gn}, err
+		})
+}
+
+// Dist is the function form of (*Tensor[T]).Dist.
+func Dist[T DType](t, other *Tensor[T], p float64) (*Tensor[T], error) { return t.Dist(other, p) }
+
+// Cross computes the 3-D vector cross product of self and other along dim
+// (aten::linalg_cross). Shapes must match and the cross dim must have size
+// 3. Backward uses the cross-product antisymmetry (torch convention,
+// FD-verified): da = other×g, db = g×self.
+func (t *Tensor[T]) Cross(other *Tensor[T], dim int) (*Tensor[T], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: cross dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	if !slices.Equal(t.impl.sizes, other.impl.sizes) {
+		return nil, fmt.Errorf("%w: cross %v vs %v", ErrShapeMismatch, t.impl.sizes, other.impl.sizes)
+	}
+	if t.impl.sizes[d] != 3 {
+		return nil, fmt.Errorf("%w: cross dim %d has size %d (want 3)", ErrShapeMismatch, d, t.impl.sizes[d])
+	}
+	return record("Cross", []*Tensor[T]{t, other},
+		func() (*Tensor[T], error) { return crossInto(t, other, d), nil },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{crossInto(other, g, d), crossInto(g, t, d)}, nil
+		})
+}
+
+// Cross is the function form of (*Tensor[T]).Cross.
+func Cross[T DType](t, other *Tensor[T], dim int) (*Tensor[T], error) { return t.Cross(other, dim) }
+
+// crossInto evaluates a×b along dim on a fresh contiguous tensor.
+func crossInto[T DType](a, b *Tensor[T], d int) *Tensor[T] {
+	sizes := a.impl.sizes
+	aBases := laneBases(a.impl.offset, sizes, a.impl.strides, d)
+	bBases := laneBases(b.impl.offset, sizes, b.impl.strides, d)
+	oStrides := contigStrides(sizes)
+	oBases := laneBases(0, sizes, oStrides, d)
+	sd, bsd, osd := a.impl.strides[d], b.impl.strides[d], oStrides[d]
+	mul, sub := arith[T]().mul, arith[T]().sub
+	data := make([]T, product(sizes))
+	for lane := range aBases {
+		a0 := a.impl.data[aBases[lane]]
+		a1 := a.impl.data[aBases[lane]+sd]
+		a2 := a.impl.data[aBases[lane]+2*sd]
+		b0 := b.impl.data[bBases[lane]]
+		b1 := b.impl.data[bBases[lane]+bsd]
+		b2 := b.impl.data[bBases[lane]+2*bsd]
+		data[oBases[lane]] = sub(mul(a1, b2), mul(a2, b1))
+		data[oBases[lane]+osd] = sub(mul(a2, b0), mul(a0, b2))
+		data[oBases[lane]+2*osd] = sub(mul(a0, b1), mul(a1, b0))
+	}
+	return contigLike(a, data)
+}

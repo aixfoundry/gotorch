@@ -2362,3 +2362,15 @@ func (t *Tensor[T]) MulGammaUnbounded(p int) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
+
+// --- Igamma / Igammac（aten::igamma/igammac = special_gammainc(c) 薄壳） ---
+
+// Igamma returns the regularized lower incomplete gamma P(a,x)
+// (aten::igamma). special_more.go 的 Gammainc 同内核（纯 Go 连分式/级数），
+// 梯度语义透传（∂/∂x 有限、∂/∂a 零——torch 对 a 侧未实现）。探针钉值
+// igamma([0.5,2],[1,3]) = [0.8427, 0.8009]。
+func Igamma[T DType](t, x *Tensor[T]) (*Tensor[T], error) { return t.Gammainc(x) }
+
+// Igammac returns the regularized upper incomplete gamma Q(a,x)
+// (aten::igammac). 同 Gammaincc 薄壳（探针 igammac = 1 − igamma）。
+func Igammac[T DType](t, x *Tensor[T]) (*Tensor[T], error) { return t.Gammaincc(x) }

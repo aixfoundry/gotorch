@@ -394,3 +394,75 @@ func TestFDNormalize(t *testing.T) {
 	}
 	_ = out
 }
+
+// TestRmsNormPinsFD: 探针 [1,2,3] w=[1,0.5,2] →
+// [0.4629100498862757, 0.4629100498862757, 2.7774602993176543]；
+// eps=nil 默认 dtype eps（探针 [1e-7] → 0.9890793030567286）；normalized_shape
+// 非尾维/权重失配报错；FD 双叶。
+func TestRmsNormPinsFD(t *testing.T) {
+	// FD 双叶（探针 autograd 值不同 pin，靠 FD 验证公式）。
+	a := fdLeafT([]float64{1, -2, 0.5, 3, -0.25, 2}, 2, 3)
+	w := fdLeafT([]float64{1, 0.5, 2}, 3)
+	runFDAll(t, "rmsnorm", []*Tensor[float64]{a, w}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return RmsNorm(ls[0], []int{3}, ls[1], nil)
+	})
+	// 钉值（torch 2.12.1）：x=[1,2,3] w=[1,.5,2]。
+	x := mfF(t, []float64{1, 2, 3}, 3)
+	wt := mfF(t, []float64{1, 0.5, 2}, 3)
+	y, err := RmsNorm(x, []int{3}, wt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{0.4629100498862757, 0.4629100498862757, 2.7774602993176543}
+	if !approxF(y.Data(), want, 1e-12) {
+		t.Fatalf("rms_norm %v", y.Data())
+	}
+	// 无权重钉值：[1,2,3] → [0.46291, 0.92582, 1.38873]。
+	y2, err := RmsNorm(x, []int{3}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want2 := []float64{0.4629100498862757, 0.9258200997725514, 1.3887301496588271}
+	if !approxF(y2.Data(), want2, 1e-12) {
+		t.Fatalf("rms_norm now %v", y2.Data())
+	}
+	// 显式 eps：1e-2 → [0.4624148705148565, 0.924829741029713, 1.3872446115445696]。
+	e := 1e-2
+	y3, err := RmsNorm(x, []int{3}, nil, &e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want3 := []float64{0.4624148705148565, 0.924829741029713, 1.3872446115445696}
+	if !approxF(y3.Data(), want3, 1e-12) {
+		t.Fatalf("rms_norm eps %v", y3.Data())
+	}
+	// 多维 normalized_shape 形状校验。
+	if _, err := RmsNorm(mfF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3), []int{3}, nil, nil); err != nil {
+		t.Fatalf("rms (3,) on (2,3) legal: %v", err)
+	}
+	if _, err := RmsNorm(mfF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3), []int{2}, nil, nil); err == nil {
+		t.Fatal("normalized_shape mismatch must error")
+	}
+	w2 := mfF(t, []float64{1, 2}, 2)
+	if _, err := RmsNorm(x, []int{3}, w2, nil); err == nil {
+		t.Fatal("weight shape mismatch must error")
+	}
+	// 双形态：方法版一致。
+	ym, err := x.RmsNorm([]int{3}, wt, nil)
+	if err != nil || !slices.Equal(ym.Data(), y.Data()) {
+		t.Fatalf("rms dual form %v %v", err, ym.Data())
+	}
+}
+
+// TestRmsNormEpsDefaultPin: 探针 [1e-7] eps=nil → 0.9890793030567286（f64
+// dtype eps 默认）。
+func TestRmsNormEpsDefaultPin(t *testing.T) {
+	x := mfF(t, []float64{1e-7}, 1)
+	y, err := RmsNorm(x, []int{1}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(y.Data(), []float64{0.9890793030567286}, 1e-9) {
+		t.Fatalf("rms tiny %v", y.Data())
+	}
+}

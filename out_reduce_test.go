@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"errors"
 	"math"
 	"testing"
 )
@@ -736,5 +737,71 @@ func TestOutReuse(t *testing.T) {
 	outRWant(t, dst.Data(), []float64{math.Log(2), math.Log(5), math.Log(10)}, "log1p.out reuse")
 	if !dst.impl.contig {
 		t.Fatal("out dst must remain contiguous")
+	}
+}
+
+// TestOutFinalReduce：归约补缺（探针 prod([[1,2,3],[4,5,6]], dim=1) =
+// [6,120]；sum 同 dim = [6,15]；mean 全量 3.5）。
+func TestOutFinalReduce(t *testing.T) {
+	x, err := New([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ProdDims（基核直测）
+	p, err := ProdDims(x, []int{1}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, p.Data(), []float64{6, 120}, 1e-12, "prod dim=1")
+	// keepDim 形状
+	pk, err := ProdDims(x, []int{1}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !shapeEq(pk.impl.sizes, []int{2, 1}) {
+		t.Fatalf("prod keepDim shape %v", pk.impl.sizes)
+	}
+	// ProdIntOut
+	dp := outZeros(t, 2)
+	if err := ProdIntOut(dp, x, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dp.Data(), []float64{6, 120}, 1e-12, "prod.int_out")
+	// SumIntListOut
+	ds := outZeros(t, 2)
+	if err := SumIntListOut(ds, x, []int{1}); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, ds.Data(), []float64{6, 15}, 1e-12, "sum.IntList_out")
+	// 空列表全量归约（探针 sum 全量 = 21）
+	d0 := outZeros(t)
+	if err := SumIntListOut(d0, x, nil); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, d0.Data(), []float64{21}, 1e-12, "sum []")
+	// MeanDtypeOut（同 dtype；mean.out dtype=None → 3.5）
+	dm := outZeros(t)
+	if err := MeanDtypeOut(dm, x); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dm.Data(), []float64{3.5}, 1e-12, "mean.dtype_out")
+	dmd := outZeros(t, 2)
+	if err := MeanDtypeOut(dmd, x, 1); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dmd.Data(), []float64{2, 5}, 1e-12, "mean.dtype_out dim=1")
+	// 跨 dtype 钉 torch 报不支持（f32 目标对 f64 输入）
+	dm32, _ := Zeros[float32]()
+	if err := MeanDtypeOut(dm32, x); !errors.Is(err, ErrDTypeMismatch) {
+		t.Fatalf("cross-dtype mean must be ErrDTypeMismatch, got %v", err)
+	}
+	// EmptyOut：no-op，值/形状不动
+	de, _ := New([]float64{7, 8}, 2)
+	if err := EmptyOut[float64](de); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, de.Data(), []float64{7, 8}, 0, "empty.out no-op")
+	if err := EmptyOut[float64](nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Fatalf("nil dst EmptyOut must error, got %v", err)
 	}
 }

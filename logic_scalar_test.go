@@ -559,3 +559,52 @@ func TestBitwiseShiftW64Variants(t *testing.T) {
 		t.Fatal("brs_ on grad-tracked tensor must error")
 	}
 }
+
+// TestLogicalInplacePins: 探针 [1,0,1]&[1,1,0]→[1,0,0]、logical_not_ →
+// [0,1]、float self [1.0,0.0,2.0]&[1,0,0]→[1.0,0.0,0.0]、bool 精确写
+// true/false。
+func TestLogicalInplacePins(t *testing.T) {
+	a := mfF(t, []float64{1, 0, 1}, 3)
+	b := mfF(t, []float64{1, 1, 0}, 3)
+	out, err := a.LogicalAndInplace(b)
+	if err != nil || out != a {
+		t.Fatalf("logical_and_ self=%v err=%v", out == a, err)
+	}
+	if !slices.Equal(a.Data(), []float64{1, 0, 0}) {
+		t.Fatalf("logical_and_ %v", a.Data())
+	}
+	n := mfF(t, []float64{1, 0}, 2)
+	if _, err := n.LogicalNotInplace(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(n.Data(), []float64{0, 1}) {
+		t.Fatalf("logical_not_ %v", n.Data())
+	}
+	o := mfF(t, []float64{1, 0}, 2)
+	if _, err := o.LogicalOrInplace(mfF(t, []float64{0, 0}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(o.Data(), []float64{1, 0}) {
+		t.Fatalf("logical_or_ %v", o.Data())
+	}
+	xo := mfF(t, []float64{1, 0}, 2)
+	if _, err := xo.LogicalXorInplace(mfF(t, []float64{1, 1}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(xo.Data(), []float64{0, 1}) {
+		t.Fatalf("logical_xor_ %v", xo.Data())
+	}
+	// bool 张量：结果精确 bool 值。
+	ba, _ := New([]bool{true, false}, 2)
+	bb, _ := New([]bool{true, true}, 2)
+	if _, err := ba.LogicalAndInplace(bb); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ba.Data(), []bool{true, false}) {
+		t.Fatalf("bool and_ %v", ba.Data())
+	}
+	// 广播改 self 形状必须报错（inplaceWrite 守卫）。
+	if _, err := mfF(t, []float64{1, 0}, 2).LogicalAndInplace(mfF(t, []float64{1, 0, 1}, 3)); err == nil {
+		t.Fatal("logical_and_ broadcast must error")
+	}
+}

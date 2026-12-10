@@ -1614,3 +1614,56 @@ func TestInplaceMathShellsW64(t *testing.T) {
 		t.Fatal("heaviside_ shrink must error")
 	}
 }
+
+// TestThresholdMishRad2DegNextAfterInplace: 探针 threshold_ [-2,0.5,3] th=-0.5
+// val=-1 → [-1,0.5,3]、int [-2,5] th=0 val=-1 → [-1,5]；mish_ [-1,0,1] →
+// [-0.30340146137410895, 0, 0.8650983882673103]；rad2deg_ [0.5,1] →
+// [28.64788975654116, 57.29577951308232]；nextafter_ f64 1→2 = 1+2⁻⁵²。
+func TestThresholdMishRad2DegNextAfterInplace(t *testing.T) {
+	a := mfF(t, []float64{-2, 0.5, 3}, 3)
+	ret, err := a.ThresholdInplace(-0.5, -1)
+	if err != nil || ret != a || !slices.Equal(a.Data(), []float64{-1, 0.5, 3}) {
+		t.Fatalf("threshold_ %v self=%v err=%v", a.Data(), ret == a, err)
+	}
+	ai, err := New([]int64{-2, 5}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ai.ThresholdInplace(0, -1); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ai.Data(), []int64{-1, 5}) {
+		t.Fatalf("threshold_ int %v", ai.Data())
+	}
+	m := mfF(t, []float64{-1, 0, 1}, 3)
+	if _, err := m.MishInplace(); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(m.Data(), []float64{-0.30340146137410895, 0, 0.8650983882673103}, 1e-12) {
+		t.Fatalf("mish_ %v", m.Data())
+	}
+	r := mfF(t, []float64{0.5, 1}, 2)
+	if _, err := r.Rad2DegInplace(); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(r.Data(), []float64{28.64788975654116, 57.29577951308232}, 1e-9) {
+		t.Fatalf("rad2deg_ %v", r.Data())
+	}
+	na := mfF(t, []float64{1}, 1)
+	nb := mfF(t, []float64{2}, 1)
+	if _, err := na.NextAfterInplace(nb); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(na.Data(), []float64{1 + math.Pow(2, -52)}, 1e-18) {
+		t.Fatalf("nextafter_ %v", na.Data())
+	}
+	// renorm_ 复用 base（base 已 FD+钉值），仅断言写回 self。
+	rr := mfF(t, []float64{3, 4, 1, 1}, 2, 2)
+	if _, err := rr.RenormInplace(2, 1, 2.5); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(rr.Data(), []float64{2.5 / math.Sqrt(10) * 3, 2.5 / math.Sqrt(17) * 4,
+		2.5 / math.Sqrt(10) * 1, 2.5 / math.Sqrt(17) * 1}, 1e-12) {
+		t.Fatalf("renorm_ %v", rr.Data())
+	}
+}

@@ -238,3 +238,45 @@ func TestIsinSemantics(t *testing.T) {
 		t.Fatalf("isin method %v", m.Data())
 	}
 }
+
+// TestResultTypeScalars: 探针 bool×bool→bool、bool×int→int64、int×float→
+// float64、float×f32→f32（dtype 名组合提升）。
+func TestResultTypeScalars(t *testing.T) {
+	cases := []struct{ a, b, want string }{
+		{"bool", "bool", "bool"},
+		{"bool", "int64", "int64"},
+		{"int64", "bool", "int64"},
+		{"int64", "int64", "int64"},
+		{"bool", "float32", "float32"},
+		{"bool", "float64", "float64"},
+		{"int64", "float32", "float32"},
+		{"int64", "float64", "float64"},
+		{"float32", "float32", "float32"},
+		{"float32", "float64", "float64"},
+		{"float64", "float64", "float64"},
+	}
+	for _, c := range cases {
+		got, err := ResultTypeSS(c.a, c.b)
+		if err != nil || got != c.want {
+			t.Fatalf("ResultTypeSS(%s,%s)=%v err %v want %s", c.a, c.b, got, err, c.want)
+		}
+	}
+	// Scalar_Tensor / Tensor_Scalar：f32 张量 × float 标量 → float32（探针
+	// d32 float×f32→f32）、× int → float32、bool 张量 × int → int64。
+	tf := f64T(t, []float64{1}) // float64 tensor
+	got, err := ResultTypeST("float32", tf)
+	if err != nil || got != "float64" {
+		t.Fatalf("ST f64 tensor × f32 scalar = %s err %v", got, err)
+	}
+	got, err = ResultTypeTS(tf, "int64")
+	if err != nil || got != "float64" {
+		t.Fatalf("TS = %s err %v", got, err)
+	}
+	ti, _ := New([]int64{1})
+	if got, _ := ResultTypeST("float64", ti); got != "float64" {
+		t.Fatalf("ST i64 × f64 = %s", got)
+	}
+	if _, err := ResultTypeSS("nonsense", "bool"); err == nil {
+		t.Fatal("unknown dtype name must error")
+	}
+}

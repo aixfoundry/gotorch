@@ -1235,3 +1235,93 @@ func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []i
 func (input *Tensor[T]) Im2col(kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
 	return Im2col(input, kernelSize, stride, padding, dilation)
 }
+
+// --- conv1d.padding / conv2d.padding（padding="same"/"valid" 字符串重载；
+// 探针钉 same：stride 必须 1（"padding='same' is not supported for strided
+// convolutions"）、每维 pad 总量 d·(k−1) 对半拆 floor/ceil（k4 d1 → (1,2)、
+// k3 d2 → (2,2)、k3 d3 → (3,3)）、stride=1 时输出=输入空间尺寸）---
+
+// convSamePads splits d·(k−1) total padding into (before, after).
+func convSamePads(k, d int) (int, int) {
+	total := d * (k - 1)
+	return total / 2, total - total/2
+}
+
+// Conv1dPaddingMode computes the 1-D cross-correlation with a string padding
+// mode (aten::conv1d.padding). "valid" pads nothing; "same" keeps the input
+// length (stride must be 1).
+func Conv1dPaddingMode[T DType](x, w, b *Tensor[T], stride int, padding string, dilation, groups int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 3 || len(w.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv1d expects [N,C,L] input and rank-3 weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	}
+	switch padding {
+	case "valid":
+		return Conv1d(x, w, b, stride, 0, dilation, groups)
+	case "same":
+		if stride != 1 {
+			return nil, fmt.Errorf("%w: padding='same' is not supported for strided convolutions", ErrShapeMismatch)
+		}
+		kw := w.impl.sizes[2]
+		p0, p1 := convSamePads(kw, dilation)
+		w4, err := w.Reshape(w.impl.sizes[0], w.impl.sizes[1], 1, kw)
+		if err != nil {
+			return nil, err
+		}
+		x4, err := x.Unsqueeze(2)
+		if err != nil {
+			return nil, err
+		}
+		xp, err := x4.ConstantPadNd([]int{p0, p1}, zeroTyped[T]())
+		if err != nil {
+			return nil, err
+		}
+		out, err := convND("conv1d", xp, w4, b, groups, []int{1, kw}, []int{1, 1}, []int{0, 0}, []int{1, dilation})
+		if err != nil {
+			return nil, err
+		}
+		return out.Squeeze(2)
+	}
+	return nil, fmt.Errorf("%w: conv1d padding must be \"same\" or \"valid\", got %q", ErrDimInvalid, padding)
+}
+
+// Conv1dPaddingMode is the method form of Conv1dPaddingMode.
+func (x *Tensor[T]) Conv1dPaddingMode(w, b *Tensor[T], stride int, padding string, dilation, groups int) (*Tensor[T], error) {
+	return Conv1dPaddingMode(x, w, b, stride, padding, dilation, groups)
+}
+
+// Conv2dPaddingMode computes the 2-D cross-correlation with a string padding
+// mode (aten::conv2d.padding). All strides must be 1 for "same".
+func Conv2dPaddingMode[T DType](x, w, b *Tensor[T], strides []int, padding string, dilations []int, groups int) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 || len(w.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: conv2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	}
+	switch padding {
+	case "valid":
+		return Conv2d(x, w, b, strides, []int{0, 0}, dilations, groups)
+	case "same":
+		for _, s := range strides {
+			if s != 1 {
+				return nil, fmt.Errorf("%w: padding='same' is not supported for strided convolutions", ErrShapeMismatch)
+			}
+		}
+		d, err := convNormalize("conv2d", "dilation", dilations, 2)
+		if err != nil {
+			return nil, err
+		}
+		k := w.impl.sizes[2:]
+		// pad 对最后一维（W）先行：ConstantPadNd 右到左。
+		pW0, pW1 := convSamePads(k[1], d[1])
+		pH0, pH1 := convSamePads(k[0], d[0])
+		xp, err := x.ConstantPadNd([]int{pW0, pW1, pH0, pH1}, zeroTyped[T]())
+		if err != nil {
+			return nil, err
+		}
+		return convND("conv2d", xp, w, b, groups, append([]int{}, k...), []int{1, 1}, []int{0, 0}, d)
+	}
+	return nil, fmt.Errorf("%w: conv2d padding must be \"same\" or \"valid\", got %q", ErrDimInvalid, padding)
+}
+
+// Conv2dPaddingMode is the method form of Conv2dPaddingMode.
+func (x *Tensor[T]) Conv2dPaddingMode(w, b *Tensor[T], strides []int, padding string, dilations []int, groups int) (*Tensor[T], error) {
+	return Conv2dPaddingMode(x, w, b, strides, padding, dilations, groups)
+}

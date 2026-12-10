@@ -23,6 +23,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"os"
 	"reflect"
 	"slices"
 	"unicode/utf8"
@@ -430,4 +431,41 @@ func LoadTensorsAs[T DType](r io.Reader) (map[string]*Tensor[T], error) {
 		out[name] = t
 	}
 	return out, nil
+}
+
+// FromFile reads a little-endian binary file of the given dtype into a 1-D
+// tensor (aten::from_file). Supported dtypes: float64, float32, int64, bool.
+func FromFile[T DType](filename string) (*Tensor[T], error) {
+	raw, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf("from_file: %w", err)
+	}
+	switch any(zeroTyped[T]()).(type) {
+	case float64:
+		out := make([]T, len(raw)/8)
+		for i := range out {
+			out[i] = any(math.Float64frombits(bin.LittleEndian.Uint64(raw[i*8:]))).(T)
+		}
+		return tensorFrom(out, []int{len(out)})
+	case float32:
+		out := make([]T, len(raw)/4)
+		for i := range out {
+			out[i] = any(math.Float32frombits(bin.LittleEndian.Uint32(raw[i*4:]))).(T)
+		}
+		return tensorFrom(out, []int{len(out)})
+	case int64:
+		out := make([]T, len(raw)/8)
+		for i := range out {
+			out[i] = any(int64(bin.LittleEndian.Uint64(raw[i*8:]))).(T)
+		}
+		return tensorFrom(out, []int{len(out)})
+	case bool:
+		out := make([]T, len(raw))
+		for i, v := range raw {
+			out[i] = any(v != 0).(T)
+		}
+		return tensorFrom(out, []int{len(out)})
+	default:
+		return nil, fmt.Errorf("from_file: unsupported dtype")
+	}
 }

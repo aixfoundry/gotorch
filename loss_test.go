@@ -197,3 +197,30 @@ func TestMultilabelMarginLossPins(t *testing.T) {
 }
 
 // TestPoissonStats: Knuth（λ<30）与 PTRS（λ≥30）分域统计断言。
+
+// W67 attention/loss/RNG/杂项 tests. All pins come from torch 2.12.1 probe
+// runs (wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3, probe
+// scripts under /tmp/opencode/probe67*.py); random samplers use statistical
+// assertions over the root RNG.
+
+func f32T(data []float64, size ...int) *Tensor[float32] {
+	t, err := tensorFrom(floatsAsT[float32](data), size)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// checkF32 asserts float32 data against pins.
+
+func checkF32(t *testing.T, name string, got []float32, want []float64, tol float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: len %d want %d", name, len(got), len(want))
+	}
+	for i := range got {
+		if math.Abs(float64(got[i])-want[i]) > tol {
+			t.Fatalf("%s[%d] = %v want %v (±%v)", name, i, got[i], want[i], tol)
+		}
+	}
+}

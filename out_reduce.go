@@ -1484,3 +1484,43 @@ func NllLossForwardOut[T DType](dst, dstWeight, input, target, weight *Tensor[T]
 	_, err = outInto(dstWeight, tw)
 	return err
 }
+
+// ProdIntOut writes the product along dim into dst (aten::prod.int_out;
+// schema 的 dtype 走默认 None——同 dtype 计算).
+func ProdIntOut[T DType](dst *Tensor[T], t *Tensor[T], dim int, keepDim bool) error {
+	return outWrite("prod.int_out", dst, func() (*Tensor[T], error) {
+		return ProdDims(t, []int{dim}, keepDim)
+	})
+}
+
+// SumIntListOut writes the sum over the dim list into dst
+// (aten::sum.IntList_out; 空列表 = 全量归约，沿 Sum).
+func SumIntListOut[T DType](dst *Tensor[T], t *Tensor[T], dims []int) error {
+	return outWrite("sum.IntList_out", dst, func() (*Tensor[T], error) { return Sum(t, dims...) })
+}
+
+// MeanDtypeOut writes the mean over dims into dst with an explicit output
+// dtype (aten::mean.out 的 dtype 参数——清单 mean.dtype_out)。C==T 同核
+// （沿 mm.dtype 的 checkOutDtype 先例）；跨 dtype 钉 torch 报不支持.
+func MeanDtypeOut[T, C DType](dst *Tensor[C], t *Tensor[T], dims ...int) error {
+	if err := checkOutDtype[T, C](); err != nil {
+		return err
+	}
+	return outWrite("mean.dtype_out", dst, func() (*Tensor[C], error) {
+		out, err := Mean(t, dims...)
+		if err != nil {
+			return nil, err
+		}
+		return any(out).(*Tensor[C]), nil
+	})
+}
+
+// EmptyOut is a no-op: empty.out's result IS dst itself（torch 探针
+// empty(out=t) 返回 t 原对象，不写值——empty 语义即"未初始化"）。dst 须非
+// nil；值/形状完全不动（doc 注明，清单要求的行为）.
+func EmptyOut[T DType](dst *Tensor[T]) error {
+	if dst == nil {
+		return fmt.Errorf("%w: empty.out: dst must not be nil", ErrShapeMismatch)
+	}
+	return nil
+}

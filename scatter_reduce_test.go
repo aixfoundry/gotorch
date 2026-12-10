@@ -217,3 +217,30 @@ func TestScatterReduceErrors(t *testing.T) {
 		t.Fatal("want src shape error")
 	}
 }
+
+// TestScatterReduceInplace: 探针 ones(3,5) idx=[[0],[1],[2]] src=2 fill →
+// sum inc_self → 对角位 3、返回 self。
+func TestScatterReduceInplace(t *testing.T) {
+	x := mfF(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 5)
+	idx, _ := New([]int64{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2}, 3, 5)
+	src := mfF(t, []float64{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0}, 3, 5)
+	ret, err := x.ScatterReduceInplace(0, idx, src, "sum", true)
+	if err != nil || ret != x {
+		t.Fatalf("self=%v err=%v", ret == x, err)
+	}
+	// 探针 sum inc_self [[3,1,1,1,1],[3,...],[3,...]]。
+	if !slices.Equal(x.Data(), []float64{3, 1, 1, 1, 1, 3, 1, 1, 1, 1, 3, 1, 1, 1, 1}) {
+		t.Fatalf("scatter_reduce_ %v", x.Data())
+	}
+	// sum 精确钉值（1-D 探针）：ones(3) idx=[0,1,1] src=[5,6,7] amax inc →
+	// [5,7,1]。
+	y := mfF(t, []float64{1, 1, 1}, 3)
+	yidx := mfIdx(t, []int64{0, 1, 1}, 3)
+	ysrc := mfF(t, []float64{5, 6, 7}, 3)
+	if _, err := y.ScatterReduceInplace(0, yidx, ysrc, "max", true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(y.Data(), []float64{5, 7, 1}) {
+		t.Fatalf("scatter_reduce_ amax %v", y.Data())
+	}
+}

@@ -99,3 +99,123 @@ func NonZero[T DType](x *Tensor[T]) (*Tensor[int64], error) {
 	}
 	return out, nil
 }
+
+// --- masked_fill.Tensor / masked_fill_（value 仅 0-D，探针 rank-1 numel-1
+// 也报 "only supports a 0-dimensional value tensor"）---
+
+// maskedFillValueOf pins a masked_fill value tensor to 0-D and returns its
+// scalar（torch 拒绝 rank-1 单元素 value）.
+func maskedFillValueOf[T DType](value *Tensor[T]) (T, error) {
+	if len(value.impl.sizes) != 0 {
+		return zeroTyped[T](), fmt.Errorf("%w: masked_fill_ only supports a 0-dimensional value tensor, but got tensor with %d dimension(s)", ErrShapeMismatch, len(value.impl.sizes))
+	}
+	return flatValue(value, 0), nil
+}
+
+// MaskedFillT replaces mask-true elements with the 0-D tensor value
+// (aten::masked_fill.Tensor).
+func MaskedFillT[T DType](t *Tensor[T], mask *Tensor[bool], value *Tensor[T]) (*Tensor[T], error) {
+	v, err := maskedFillValueOf(value)
+	if err != nil {
+		return nil, err
+	}
+	return t.MaskedFill(mask, v)
+}
+
+// MaskedFillT is the method form of MaskedFillT.
+func (t *Tensor[T]) MaskedFillT(mask *Tensor[bool], value *Tensor[T]) (*Tensor[T], error) {
+	return MaskedFillT(t, mask, value)
+}
+
+// MaskedFillSInplace writes masked_fill(mask, value) into t in place
+// (aten::masked_fill_.Scalar；返回 self).
+func MaskedFillSInplace[T DType](t *Tensor[T], mask *Tensor[bool], value T) (*Tensor[T], error) {
+	return inplaceWrite("masked_fill_", t, func() (*Tensor[T], error) { return t.MaskedFill(mask, value) })
+}
+
+// MaskedFillSInplace is the method form of MaskedFillSInplace.
+func (t *Tensor[T]) MaskedFillSInplace(mask *Tensor[bool], value T) (*Tensor[T], error) {
+	return MaskedFillSInplace(t, mask, value)
+}
+
+// MaskedFillInplace is the .Scalar overload's primary in-place name（与
+// MaskedFillSInplace 同核的薄别名）.
+func MaskedFillInplace[T DType](t *Tensor[T], mask *Tensor[bool], value T) (*Tensor[T], error) {
+	return MaskedFillSInplace(t, mask, value)
+}
+
+// MaskedFillInplace is the method form of MaskedFillInplace.
+func (t *Tensor[T]) MaskedFillInplace(mask *Tensor[bool], value T) (*Tensor[T], error) {
+	return MaskedFillInplace(t, mask, value)
+}
+
+// MaskedFillTInplace writes masked_fill(mask, 0-D tensor value) into t in
+// place (aten::masked_fill_.Tensor；返回 self).
+func MaskedFillTInplace[T DType](t *Tensor[T], mask *Tensor[bool], value *Tensor[T]) (*Tensor[T], error) {
+	v, err := maskedFillValueOf(value)
+	if err != nil {
+		return nil, err
+	}
+	return MaskedFillSInplace(t, mask, v)
+}
+
+// MaskedFillTInplace is the method form of MaskedFillTInplace.
+func (t *Tensor[T]) MaskedFillTInplace(mask *Tensor[bool], value *Tensor[T]) (*Tensor[T], error) {
+	return MaskedFillTInplace(t, mask, value)
+}
+
+// --- nonzero_static（探针钉：输出 [size, rank]，非零坐标行主序；溢出截断；
+// 尾行填 fill（默认 −1）；size<0 报 "'size' must be an non-negative
+// integer"；无梯度，同 nonzero）---
+
+// NonzeroStatic returns the first `size` nonzero coordinates as [size, rank]
+// int64, padding trailing rows with −1 (aten::nonzero_static; fill 默认 −1，
+// 显式 fill 用 NonzeroStaticFill).
+func NonzeroStatic[T DType](t *Tensor[T], size int) (*Tensor[int64], error) {
+	return nonzeroStatic(t, size, -1)
+}
+
+// NonzeroStaticFill is NonzeroStatic with an explicit pad value.
+func NonzeroStaticFill[T DType](t *Tensor[T], size int, fill int64) (*Tensor[int64], error) {
+	return nonzeroStatic(t, size, fill)
+}
+
+// nonzeroStatic is the shared kernel.
+func nonzeroStatic[T DType](t *Tensor[T], size int, fill int64) (*Tensor[int64], error) {
+	if size < 0 {
+		return nil, fmt.Errorf("%w: nonzero_static: 'size' must be an non-negative integer", ErrDimInvalid)
+	}
+	rank := len(t.impl.sizes)
+	out := make([]int64, size*rank)
+	for i := range out {
+		out[i] = fill
+	}
+	idx := make([]int, rank)
+	k := 0
+	for v := range t.iterSeq() {
+		if v != zeroTyped[T]() && k < size {
+			for j := range rank {
+				out[k*rank+j] = int64(idx[j])
+			}
+			k++
+		}
+		increment(idx, t.impl.sizes)
+	}
+	return tensorFrom(out, []int{size, rank})
+}
+
+// NonzeroStatic is the method form of NonzeroStatic.
+func (t *Tensor[T]) NonzeroStatic(size int) (*Tensor[int64], error) { return NonzeroStatic(t, size) }
+
+// MaskedScatterInplace writes source values at mask positions in place
+// (aten::masked_scatter_). Same semantics as MaskedScatter, returned self.
+func MaskedScatterInplace[T DType](t *Tensor[T], mask *Tensor[bool], source *Tensor[T]) (*Tensor[T], error) {
+	res, err := MaskedScatter(t, mask, source)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := outInto(t, res); err != nil {
+		return nil, err
+	}
+	return t, nil
+}

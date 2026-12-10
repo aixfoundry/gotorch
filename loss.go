@@ -5,21 +5,117 @@ import (
 	"math"
 )
 
-// loss_misc.go (W67): loss 补全根包函数态（nn/loss.go 只调用其模式不动）。
-// NllLoss2d/NllLossNd 空间 NLL、NllLossForward/NllLoss2dForward 双返回薄壳、
-// MultilabelMarginLoss(+Forward)。全部 torch 2.12.1 探针钉值 + 可微者 FD。
-//
-// NLL 语义（探针钉）：input [N,C,...] log-probs，target [N,...] class map；
-// 元素损失 = −input[n, c(n), ...]；weight[c] 加权后 mean 按 totalWeight
-// 归一（weight 和），sum 直接累加（total_weight 副产物）；ignoreIndex 位置
-// 剔除。torch nll_loss2d mean 的 grad = −w[c]/totalWeight 探针核对。
-//
-// MultilabelMarginLoss 语义（探针钉 + 公式反推）：target 的非 −1 前缀是
-// 标签集 Y；对每个标签 y_l 累加 Σ_{j∉Y} max(0, 1 − x[y_l] + x[j])，除以 C；
-// margin 恒 1（F 层不暴露 margin）。is_target 副产物（forward 双返回）钉
-// multilabel_margin_loss_forward。
+type Reduction int
 
-// nllPlan validates [N,C,...] input vs [N,...] target and the class map.
+const (
+	// ReduceMean averages element losses (torch "mean").
+	ReduceMean Reduction = iota
+	// ReduceSum adds element losses (torch "sum").
+	ReduceSum
+	// ReduceNone returns the element-wise loss tensor (torch "none").
+	ReduceNone
+)
+
+// firstErr returns the first non-nil error (mirrors nn/loss_more.go).
+func firstErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SmoothL1Loss computes mean/sum/none of the Huber-C平滑 L1
+// (aten::smooth_l1_loss)：|d| < β 取 0.5·d²/β，否则 |d|−β/2；β=0 退化为 L1。
+// 与 nn.SmoothL1Loss（nn/loss_more.go，gotorch.Custom 内核）共享公式，此处是
+// 根包函数态（torch 的 F.smooth_l1_loss 双实现分居 torch/nn/functional.py 与
+// torch/nn/modules/loss.py）。Backward: |d|<β → g·d/β（reduction mean 除
+// numel），否则 g·sign(d)。
+func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Reduction) (*Tensor[T], error) {
+	if !shapeEq(input.impl.sizes, target.impl.sizes) {
+		return nil, fmt.Errorf("%w: smooth_l1_loss shapes %v vs %v", ErrShapeMismatch, input.impl.sizes, target.impl.sizes)
+	}
+	if beta < 0 {
+		return nil, fmt.Errorf("%w: smooth_l1_loss does not support negative values for beta (got %v)", ErrDimInvalid, beta)
+	}
+	n := input.impl.numel
+	// 根包无 nn.Reduction，用闭包返回的元素张量做 mean/sum（reduction 语义
+	// 与 torch "mean"/"sum"/"none" 对齐，默认 mean）。
+	elem := func() (*Tensor[T], error) {
+		out := make([]T, n)
+		for i := range out {
+			d := math.Abs(asFloat64(flatValue(input, i)) - asFloat64(flatValue(target, i)))
+			switch {
+			case beta == 0:
+				out[i] = fromFloat64[T](d)
+			case d < beta:
+				out[i] = fromFloat64[T](0.5 * d * d / beta)
+			default:
+				out[i] = fromFloat64[T](d - 0.5*beta)
+			}
+		}
+		return record("SmoothL1Loss", []*Tensor[T]{input, target},
+			func() (*Tensor[T], error) { return tensorFrom(out, input.impl.sizes) },
+			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+				// 归约缩放由上游 Mean/Sum 图节点完成：这里 seed 取 g 的首个
+				// 元素（标量种子约定，沿 nn/loss_more.go reductionSeed），
+				// ReduceNone 时逐元素输出 backward 的 g 已是元素形状。
+				seed := asFloat64(flatValue(g, 0))
+				gx := make([]T, n)
+				for i := range gx {
+					d := asFloat64(flatValue(input, i)) - asFloat64(flatValue(target, i))
+					abs := math.Abs(d)
+					var v float64
+					switch {
+					case beta == 0:
+						v = sign64(d)
+					case abs < beta:
+						v = d / beta
+					default:
+						v = sign64(d)
+					}
+					gx[i] = fromFloat64[T](seed * v)
+				}
+				gi, ferr := tensorFrom(gx, input.impl.sizes)
+				// d/dtarget = −d/dinput（torch 探针：gt = −gi）。
+				gtData := make([]T, n)
+				for i := range gx {
+					gtData[i] = scaleFloat(gx[i], -1)
+				}
+				gt, ferr2 := tensorFrom(gtData, input.impl.sizes)
+				return []*Tensor[T]{gi, gt}, firstErr(ferr, ferr2)
+			})
+	}
+	loss, err := elem()
+	if err != nil {
+		return nil, err
+	}
+	switch reduction {
+	case ReduceSum:
+		return loss.Sum()
+	case ReduceNone:
+		return loss, nil
+	default:
+		return loss.Mean()
+	}
+}
+
+// sign64 is ±1 (0 → +1, matching torch sign at zero? torch sign(0)=0, but
+// smooth_l1's |d|≥β branch never sees d=0 unless β=0 and d=0; grad is 0 there
+// either way via the seed multiply — documented tie behavior).
+func sign64(v float64) float64 {
+	if v < 0 {
+		return -1
+	}
+	return 1
+}
+
+// SmoothL1Loss is the method form of SmoothL1Loss.
+func (input *Tensor[T]) SmoothL1Loss(target *Tensor[T], beta float64, reduction Reduction) (*Tensor[T], error) {
+	return SmoothL1Loss(input, target, beta, reduction)
+}
+
 func nllPlan[T DType](input, target *Tensor[T], name string) (n, c int, err error) {
 	is, ts := input.impl.sizes, target.impl.sizes
 	if len(is) < 2 {

@@ -361,3 +361,37 @@ func scatterExtreme[T DType](t, g *Tensor[T], wantMax bool) (*Tensor[T], error) 
 	out.impl.data[flat] = g.impl.data[g.impl.offset]
 	return out, nil
 }
+
+// --- 梯度旗标/句柄族 ---
+
+// RequiresGradSet toggles the leaf grad flag (aten::requires_grad_;
+// SetRequiresGrad 的薄壳映射，非 leaf 报错同 torch).
+func RequiresGradSet[T DType](t *Tensor[T], v bool) error { return t.SetRequiresGrad(v) }
+
+// RequiresGradSet is the method form of RequiresGradSet.
+func (t *Tensor[T]) RequiresGradSet(v bool) error { return t.SetRequiresGrad(v) }
+
+// RetainGrad is a no-op (aten::retain_grad): 本仓库 backward 后梯度恒保留在
+// 各节点上，无需 retain 旗标。torch 差异：requires_grad=False 的张量调用
+// retain_grad 会报错，本壳不设防（doc-only divergence）。
+func (t *Tensor[T]) RetainGrad() {}
+
+// RetainGrad is the function form of (*Tensor[T]).RetainGrad.
+func RetainGrad[T DType](t *Tensor[T]) {}
+
+// RetainsGrad reports the torch retains_grad flag (aten::retains_grad;
+// 探针：leaf 恒 False、retain 过的非 leaf True). 本仓库非 leaf 梯度总保留，
+// 故非 leaf → True（torch 未 retain 的非 leaf 为 False——doc 差异）。
+func (t *Tensor[T]) RetainsGrad() bool { return !t.IsLeaf() }
+
+// RetainsGrad is the function form of (*Tensor[T]).RetainsGrad.
+func RetainsGrad[T DType](t *Tensor[T]) bool { return t.RetainsGrad() }
+
+// SetData points t's logical tensor at src's content (aten::set_data; Set_
+// 薄壳). torch set_data/set_ 交换底层 Storage（self.data_ptr == src.data_ptr
+// 而 self 的旧视图保留旧 storage）——本仓库无 storage 对象，语义=内容拷贝+
+// 形状替换（W54 Set_ 先例，doc 差异）；图内张量沿 Set_ 的守卫拒绝。
+func SetData[T DType](t, src *Tensor[T]) (*Tensor[T], error) { return t.Set_(src) }
+
+// SetData is the method form of SetData.
+func (t *Tensor[T]) SetData(src *Tensor[T]) (*Tensor[T], error) { return t.Set_(src) }

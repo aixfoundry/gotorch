@@ -582,3 +582,68 @@ func BitwiseRightShiftTInplace[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 func (a *Tensor[T]) BitwiseRightShiftTInplace(b *Tensor[T]) (*Tensor[T], error) {
 	return BitwiseRightShiftTInplace(a, b)
 }
+
+// boolAsT converts a bool tensor to T values in logical order（复用
+// tensor_meta.go 的 boolToT）.
+
+// LogicalAndInplace writes a&&b into a in place (aten::logical_and_).
+func LogicalAndInplace[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("logical_and_", a, func() (*Tensor[T], error) {
+		out, err := LogicalAnd(a, b)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](out), nil
+	})
+}
+
+// LogicalAndInplace is the method form of LogicalAndInplace.
+func (a *Tensor[T]) LogicalAndInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return LogicalAndInplace(a, b)
+}
+
+// LogicalNotInplace writes ¬a into a in place (aten::logical_not_).
+func LogicalNotInplace[T DType](a *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("logical_not_", a, func() (*Tensor[T], error) {
+		out, err := a.LogicalNot()
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](out), nil
+	})
+}
+
+// LogicalNotInplace is the method form of LogicalNotInplace.
+func (a *Tensor[T]) LogicalNotInplace() (*Tensor[T], error) { return LogicalNotInplace(a) }
+
+// LogicalOrInplace writes a||b into a in place (aten::logical_or_).
+func LogicalOrInplace[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("logical_or_", a, func() (*Tensor[T], error) {
+		out, err := LogicalOr(a, b)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](out), nil
+	})
+}
+
+// LogicalOrInplace is the method form of LogicalOrInplace.
+func (a *Tensor[T]) LogicalOrInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return LogicalOrInplace(a, b)
+}
+
+// LogicalXorInplace writes a!=b into a in place (aten::logical_xor_).
+func LogicalXorInplace[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("logical_xor_", a, func() (*Tensor[T], error) {
+		out, err := LogicalXor(a, b)
+		if err != nil {
+			return nil, err
+		}
+		return boolToT[T](out), nil
+	})
+}
+
+// LogicalXorInplace is the method form of LogicalXorInplace.
+func (a *Tensor[T]) LogicalXorInplace(b *Tensor[T]) (*Tensor[T], error) {
+	return LogicalXorInplace(a, b)
+}

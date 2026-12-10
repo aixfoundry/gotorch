@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"math/cmplx"
 )
 
 // 一元数学族（W31 大批量）：三角/双曲/反三角、cbrt/frac/trunc、square、
@@ -391,3 +392,212 @@ func (t *Tensor[T]) Signbit() (*Tensor[bool], error) {
 
 // Signbit is the function form of (*Tensor[T]).Signbit.
 func Signbit[T DType](t *Tensor[T]) (*Tensor[bool], error) { return t.Signbit() }
+
+// MatrixSqrth returns the square root of a symmetric positive-definite matrix
+// via eigendecomposition: V·diag(√λ)·Vᵀ (aten::linalg_matrix_sqrth).
+// Non-positive eigenvalues yield NaN per LAPACK convention.
+func MatrixSqrth[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	vals, vecs, err := t.Eigh("L")
+	if err != nil {
+		return nil, err
+	}
+	n := vals.impl.numel
+	sqrtD := make([]float64, n*n)
+	for i := range n {
+		lam := asFloat64(vals.impl.data[i])
+		v := math.Sqrt(lam)
+		if math.IsNaN(lam) || lam < 0 {
+			v = math.NaN()
+		}
+		sqrtD[i*n+i] = v
+	}
+	d, err := tensorFrom(toT[T](sqrtD), []int{n, n})
+	if err != nil {
+		return nil, err
+	}
+	vt, err := vecs.Transpose(0, 1)
+	if err != nil {
+		return nil, err
+	}
+	vd, err := MatMul(vecs, d)
+	if err != nil {
+		return nil, err
+	}
+	return MatMul(vd, vt)
+}
+
+func toT[T DType](v []float64) []T {
+	out := make([]T, len(v))
+	for i, x := range v {
+		out[i] = fromFloat64[T](x)
+	}
+	return out
+}
+
+// --- Frexp / Ldexp（aten::frexp/ldexp；不可微/半可微） ---
+
+// Frexp splits t into mantissa ∈ [0.5,1)∪(-1,-0.5] and int64 exponent with
+// x = mantissa·2^exp (aten::frexp，返回 (mantissa, exp) 两张量). torch 探针
+// 特值：0/±Inf/NaN → mantissa 原样、exp 0；负数尾数符号随输入。不可微：
+// torch 对 frexp 输出标记 requires_grad=False（探针 mn.requires_grad ==
+// False），这里不挂图。exp 固定 int64（torch f32 输出 int32，本仓库统一
+// int64 —— int64 是 torch f64 frexp 的 exp dtype，行为超集）。
+func Frexp[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
+	switch any(t.impl.data).(type) {
+	case []float32, []float64:
+	default:
+		return nil, nil, fmt.Errorf("%w: frexp() only supports floating-point dtypes", ErrShapeMismatch)
+	}
+	mant := make([]T, t.impl.numel)
+	exp := make([]int64, t.impl.numel)
+	i := 0
+	for v := range t.iterSeq() {
+		m, e := math.Frexp(asFloat64(v))
+		mant[i] = fromFloat64[T](m)
+		exp[i] = int64(e)
+		i++
+	}
+	mOut, err := tensorFrom(mant, t.impl.sizes)
+	if err != nil {
+		return nil, nil, err
+	}
+	eOut, err := tensorFrom(exp, t.impl.sizes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return mOut, eOut, nil
+}
+
+// Frexp is the method form of Frexp.
+func (t *Tensor[T]) Frexp() (*Tensor[T], *Tensor[int64], error) { return Frexp(t) }
+
+// Ldexp returns mantissa·2^exp elementwise (aten::ldexp), exp an int64
+// tensor broadcast against mantissa. torch 探针：int64 exp 走精确缩放；
+// 非浮点 mantissa 报错沿 torch（ldexp only float）。可微：∂/∂m = g·2^exp
+// （torch 探针 ldexp grad [2,8] 即 2^exp），∂/∂exp 无（int 不参与图）。
+func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
+	switch any(t.impl.data).(type) {
+	case []float32, []float64:
+	default:
+		return nil, fmt.Errorf("%w: ldexp() not implemented for non-float dtype", ErrShapeMismatch)
+	}
+	return record("Ldexp", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return ldexpScale(t, exp) },
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ones, err := Ones[T](t.impl.sizes...)
+			if err != nil {
+				return nil, err
+			}
+			scale, err := ldexpScale(ones, exp)
+			if err != nil {
+				return nil, err
+			}
+			gm, err := binaryOp(nil, g, scale, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gm, err = sumToShape(gm, t.impl.sizes)
+			return []*Tensor[T]{gm}, err
+		})
+}
+
+// ldexpScale computes m·2^exp with broadcasting over the exp tensor
+// （graph-free 内核；梯度侧用它造 2^exp 因子）。
+func ldexpScale[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
+	shape, err := broadcastShapes(t.impl.sizes, exp.impl.sizes)
+	if err != nil {
+		return nil, err
+	}
+	tc := broadcastImpls(shape, t)
+	ec := broadcastImpls(shape, exp)
+	data := make([]T, product(shape))
+	for i := range data {
+		e := ec.data[broadcastIndex(ec, shape, i)]
+		data[i] = floatKernel(tc.data[broadcastIndex(tc, shape, i)], func(f float64) float64 {
+			return math.Ldexp(f, int(e))
+		})
+	}
+	return tensorFrom(data, shape)
+}
+
+// Ldexp is the method form of Ldexp.
+func (t *Tensor[T]) Ldexp(exp *Tensor[int64]) (*Tensor[T], error) { return Ldexp(t, exp) }
+
+// --- Fix（aten::fix = trunc 薄别名；探针确认逐位一致含 -0.0/Inf/NaN） ---
+
+// Fix returns the integer part toward zero (aten::fix). torch 探针 fix 与
+// trunc 在 [-0.0, ±Inf, NaN] 上逐位一致，因此复用 Trunc 内核与零梯度反向。
+func (t *Tensor[T]) Fix() (*Tensor[T], error) {
+	return record("Fix", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return intSafe(v, math.Trunc) }) },
+		zeroGradOf[T])
+}
+
+// Fix is the function form of (*Tensor[T]).Fix.
+func Fix[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Fix() }
+
+// --- W67 追加（文件尾）：Sgn / RoundDecimals / Relu6 / Tensordot /
+// 杂项 in-place 尾巴 / EmbeddingRenorm_ / SegmentReduce / FlattenDense ---
+
+// fnSgn computes z/|z| for complex（0/NaN → 0/NaN 探针钉：sgn(complex 0)=0、
+// sgn(NaN)=NaN 但 sgn(real NaN)=0 — torch sgn 复数路径 cmul(z, 1/|z|) NaN
+// 传播、实数路径 sign(NaN)=0），real → sign。
+func fnSgn[T DType](v T) T {
+	if cmplxVal(v) != 0 || isComplexT[T]() {
+		m := cmplx.Abs(cmplxVal(v))
+		if m == 0 {
+			return fromCmplx[T](complex(0, 0))
+		}
+		return fromCmplx[T](cmplxVal(v) / complex(m, 0))
+	}
+	f := asFloat64(v)
+	if math.IsNaN(f) {
+		return zeroTyped[T]() // torch sign(NaN) = 0（sgn 实数路径同款）
+	}
+	return signVal(v)
+}
+
+// isComplexT reports whether T is a complex dtype.
+func isComplexT[T DType]() bool {
+	switch any(zeroTyped[T]()).(type) {
+	case complex64, complex128:
+		return true
+	}
+	return false
+}
+
+// Sgn returns z/|z| (complex) or sign (real) elementwise (aten::sgn).
+// 探针钉特值：sgn(NaN)=0（实）、sgn(±Inf)=±1、sgn(±0)=0、复数 0 → 0、
+// NaN 复数 → NaN（z/|z| 传播）。反向零（torch sgn 无导数）。
+func (t *Tensor[T]) Sgn() (*Tensor[T], error) {
+	return record("Sgn", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, fnSgn[T]) },
+		zeroGradOf[T])
+}
+
+// Sgn is the function form of (*Tensor[T]).Sgn.
+func Sgn[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sgn() }
+
+// RoundDecimals rounds to the given decimal places, halves to even (aten
+// ::round.decimals)。torch round.decimals 实测：整体仍是 half-to-even
+// （探针 2.675@dec2 → 2.68 是二进制表示 nearest-even、0.125@dec2 → 0.12、
+// 2.25@dec1 → 2.2、1.25@dec1 → 1.2）；负 decimals 十位缩舍（123.456@dec-1
+// → 120）。实现：x·10^d 后 math.RoundToEven 再 /10^d（与 torch CPU 一致到
+// ulp 的二进制舍入链）。反向零（同 Round）。
+func (t *Tensor[T]) RoundDecimals(decimals int) (*Tensor[T], error) {
+	scale := math.Pow(10, float64(decimals))
+	return record("RoundDecimals", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(f float64) float64 {
+					return math.RoundToEven(f*scale) / scale
+				})
+			})
+		},
+		zeroGradOf[T])
+}
+
+// RoundDecimals is the function form of (*Tensor[T]).RoundDecimals.
+func RoundDecimals[T DType](t *Tensor[T], decimals int) (*Tensor[T], error) {
+	return t.RoundDecimals(decimals)
+}

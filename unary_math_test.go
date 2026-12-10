@@ -395,3 +395,218 @@ func TestUnaryDualForm(t *testing.T) {
 		t.Fatal("BitwiseNot bool dual form mismatch")
 	}
 }
+
+// --- Frexp / Ldexp ---
+
+// torch 探针：frexp([0.5,-0.75,inf,-inf,nan,0]) mantissa 原样、exp 全 0；
+// frexp([3,0.3,100]) → mantissa [0.75,0.6,0.78125] exp [2,-1,7]。
+func TestFrexp(t *testing.T) {
+	inf, nan := math.Inf(1), math.NaN()
+	x, _ := New([]float64{0.5, -0.75, inf, -inf, nan, 0}, 6)
+	m, e, err := Frexp(x)
+	if err != nil {
+		t.Fatalf("Frexp: %v", err)
+	}
+	for i, w := range []float64{0.5, -0.75, inf, -inf, nan, 0} {
+		got := flatValue(m, i)
+		if w != w { // NaN 槽位
+			if got == got {
+				t.Errorf("frexp mantissa[%d] = %v, want NaN", i, got)
+			}
+		} else if got != w {
+			t.Errorf("frexp mantissa[%d] = %v, want %v", i, got, w)
+		}
+		if flatValue(e, i) != 0 {
+			t.Errorf("frexp exp[%d] = %v, want 0", i, flatValue(e, i))
+		}
+	}
+	x2, _ := New([]float64{3, 0.3, 100}, 3)
+	m2, e2, err := Frexp(x2)
+	if err != nil {
+		t.Fatalf("Frexp2: %v", err)
+	}
+	for i, w := range []float64{0.75, 0.6, 0.78125} {
+		if math.Abs(flatValue(m2, i)-w) > 1e-12 {
+			t.Errorf("frexp2 m[%d] = %v, want %v", i, flatValue(m2, i), w)
+		}
+	}
+	for i, w := range []int64{2, -1, 7} {
+		if flatValue(e2, i) != w {
+			t.Errorf("frexp2 e[%d] = %v, want %v", i, flatValue(e2, i), w)
+		}
+	}
+	// int64 报错沿 torch（"frexp() only supports floating-point dtypes"）。
+	xi, _ := New([]int64{1, 2}, 2)
+	if _, _, err := Frexp(xi); err == nil {
+		t.Error("frexp int64: want error")
+	}
+	// 方法形态一致。
+	m3, e3, err := x2.Frexp()
+	if err != nil || !slices.Equal(m3.impl.data, m2.impl.data) || !slices.Equal(e3.impl.data, e2.impl.data) {
+		t.Errorf("Frexp method form mismatch: %v", err)
+	}
+}
+
+// torch 探针：ldexp([0.5,1],[1,3]) = [1,8]；ldexp([2],[0,-1,3]) = [2,1,16]；
+// backward grad = 2^exp（探针 [2,8]）。
+func TestLdexp(t *testing.T) {
+	x, _ := New([]float64{0.5, 1}, 2)
+	e, _ := New([]int64{1, 3}, 2)
+	y, err := Ldexp(x, e)
+	if err != nil {
+		t.Fatalf("Ldexp: %v", err)
+	}
+	wantF64(t, "ldexp", y, []float64{1, 8}, 1e-12)
+	x2, _ := New([]float64{2, 2, 2}, 3)
+	e2, _ := New([]int64{0, -1, 3}, 3)
+	y2, err := x2.Ldexp(e2)
+	if err != nil {
+		t.Fatalf("Ldexp2: %v", err)
+	}
+	wantF64(t, "ldexp2", y2, []float64{2, 1, 16}, 1e-12)
+	// 广播（torch 探针 ldexp([[1],[2]],[1,2,3]) shape (2,3)，grad [14],[14]）。
+	xm, _ := New([]float64{1, 2}, 2, 1)
+	eb, _ := New([]int64{1, 2, 3}, 3)
+	yb, err := Ldexp(xm, eb)
+	if err != nil {
+		t.Fatalf("Ldexp bc: %v", err)
+	}
+	if !slices.Equal(yb.impl.sizes, []int{2, 3}) {
+		t.Errorf("ldexp bc shape %v, want [2,3]", yb.impl.sizes)
+	}
+	// FD 梯度（∂/∂m = 2^exp）。
+	xg, _ := New([]float64{0.5, 1}, 2)
+	_ = xg.SetRequiresGrad(true)
+	eg, _ := New([]int64{1, 3}, 2)
+	yg, err := Ldexp(xg, eg)
+	if err != nil {
+		t.Fatalf("Ldexp grad: %v", err)
+	}
+	sg, _ := yg.Sum()
+	if err := sg.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	g := xg.Grad()
+	for i, w := range []float64{2, 8} {
+		if math.Abs(flatValue(g, i)-w) > 1e-12 {
+			t.Errorf("ldexp grad[%d] = %v, want %v", i, flatValue(g, i), w)
+		}
+	}
+	// int64 mantissa 报错沿 torch。
+	xi, _ := New([]int64{1, 2}, 2)
+	if _, err := Ldexp(xi, e); err == nil {
+		t.Error("ldexp int64: want error")
+	}
+}
+
+// --- Fix ---
+
+// torch 探针：fix == trunc 逐位一致（含 -0.0、±Inf、NaN）。
+func TestFix(t *testing.T) {
+	inf, nan := math.Inf(1), math.NaN()
+	x, _ := New([]float64{-1.7, 1.7, 0, math.Copysign(0, -1), inf, nan}, 6)
+	f, err := Fix(x)
+	if err != nil {
+		t.Fatalf("Fix: %v", err)
+	}
+	tr, _ := Trunc(x)
+	for i := range 6 {
+		got, want := flatValue(f, i), flatValue(tr, i)
+		if got != got && want != want {
+			continue // both NaN
+		}
+		if got != want {
+			t.Errorf("fix[%d] = %v, trunc = %v", i, got, want)
+		}
+	}
+	// 梯度为零（沿 trunc）。
+	xg, _ := New([]float64{-1.7, 1.7}, 2)
+	_ = xg.SetRequiresGrad(true)
+	fg, _ := Fix(xg)
+	sg, _ := fg.Sum()
+	if err := sg.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	g := xg.Grad()
+	for i := range 2 {
+		if flatValue(g, i) != 0 {
+			t.Errorf("fix grad[%d] = %v, want 0", i, flatValue(g, i))
+		}
+	}
+}
+
+// TestSgnPins: torch sgn f64 探针钉值（real: NaN→0；complex z/|z|）。
+
+func TestSgnPins(t *testing.T) {
+	z, _ := tensorFrom([]float64{0, math.Copysign(0, -1), 3, -4, math.NaN(), math.Inf(1), math.Inf(-1)}, []int{7})
+	s, err := z.Sgn()
+	if err != nil {
+		t.Fatalf("sgn: %v", err)
+	}
+	got := logicalFloats(s)
+	for i, want := range []float64{0, 0, 1, -1, 0, 1, -1} {
+		if math.Abs(got[i]-want) > 0 {
+			t.Fatalf("sgn[%d]=%v want %v", i, got[i], want)
+		}
+	}
+	// 复数：z/|z|（探针 [3+4j,1+0j,0,−1+1j] → [0.6+0.8j,1,0,−0.7071+0.7071j]）。
+	c, _ := tensorFrom([]complex128{3 + 4i, 1, 0, -1 + 1i}, []int{4})
+	sc, err := Sgn(c)
+	if err != nil {
+		t.Fatalf("sgn complex: %v", err)
+	}
+	cd := sc.Data()
+	checks := []complex128{0.6 + 0.8i, 1, 0, complex(-1/math.Sqrt2, 1/math.Sqrt2)}
+	for i, want := range checks {
+		if math.Abs(real(cd[i])-real(want)) > 1e-6 || math.Abs(imag(cd[i])-imag(want)) > 1e-6 {
+			t.Fatalf("sgn c[%d]=%v want %v", i, cd[i], want)
+		}
+	}
+	// in-place + 零梯度。
+	zi, _ := tensorFrom([]float64{2, -3}, []int{2})
+	if _, err := zi.SgnInplace(); err != nil {
+		t.Fatalf("sgn_: %v", err)
+	}
+	checkW67F64(t, "sgn_", zi.Data(), []float64{1, -1}, 0)
+	zg, _ := tensorFrom([]float64{1, 2}, []int{2})
+	_ = zg.SetRequiresGrad(true)
+	sg, _ := zg.Sgn()
+	sgSum, sgerr := sg.Sum()
+	if sgerr != nil {
+		t.Fatalf("sgn sum: %v", sgerr)
+	}
+	if err := sgSum.Backward(nil); err != nil {
+		t.Fatalf("sgn backward: %v", err)
+	}
+	for _, v := range zg.Grad().Data() {
+		if asFloat64(v) != 0 {
+			t.Fatalf("sgn grad %v want 0", v)
+		}
+	}
+}
+
+// TestRoundDecimalsPins: torch round.decimals 探针钉值（half-to-even）。
+
+func TestRoundDecimalsPins(t *testing.T) {
+	tt, _ := tensorFrom([]float64{0.5, 1.5, 2.5, math.Copysign(0.5, -1), 2.675, 1.005, 3.14159, 123.456}, []int{8})
+	r0, _ := tt.RoundDecimals(0)
+	checkW67F64(t, "round dec0", logicalFloats(r0), []float64{0, 2, 2, math.Copysign(0, -1), 3, 1, 3, 123}, 0)
+	r1, _ := tt.RoundDecimals(1)
+	checkW67F64(t, "round dec1", logicalFloats(r1), []float64{0.5, 1.5, 2.5, -0.5, 2.7, 1.0, 3.1, 123.5}, 1e-12)
+	r2, _ := tt.RoundDecimals(2)
+	checkW67F64(t, "round dec2", logicalFloats(r2), []float64{0.5, 1.5, 2.5, -0.5, 2.68, 1.0, 3.14, 123.46}, 1e-12)
+	rn, _ := tt.RoundDecimals(-1)
+	checkW67F64(t, "round dec-1", logicalFloats(rn), []float64{0, 0, 0, 0, 0, 0, 0, 120}, 0)
+	// 特值探针：0.125→0.12、0.135→0.14、2.25→2.2、1.25→1.2（half-to-even）。
+	special, _ := tensorFrom([]float64{2.15, 2.25, 0.125, 0.135, 1.25, 1.35, -1.25, -1.35}, []int{8})
+	rs, _ := special.RoundDecimals(2)
+	checkW67F64(t, "round dec2 special", logicalFloats(rs), []float64{2.15, 2.25, 0.12, 0.14, 1.25, 1.35, -1.25, -1.35}, 1e-12)
+	rs1, _ := special.RoundDecimals(1)
+	checkW67F64(t, "round dec1 half", logicalFloats(rs1), []float64{2.2, 2.2, 0.1, 0.1, 1.2, 1.4, -1.2, -1.4}, 1e-12)
+	// in-place。
+	ti, _ := tensorFrom([]float64{1.25, -1.35}, []int{2})
+	if _, err := ti.RoundDecimalsInplace(1); err != nil {
+		t.Fatalf("round_: %v", err)
+	}
+	checkW67F64(t, "round_", ti.Data(), []float64{1.2, -1.4}, 1e-12)
+}

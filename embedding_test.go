@@ -69,3 +69,35 @@ func TestEmbeddingErrors(t *testing.T) {
 		t.Fatal("non-2-D weight must error")
 	}
 }
+
+// TestEmbeddingRenorm: 探针钉值（行 2-范数 5 → 缩到 5；p=1 [3,4]→[2.1429,
+// 2.8571]；范数内行不动）。
+
+func TestEmbeddingRenorm(t *testing.T) {
+	w, _ := tensorFrom([]float64{3, 4, 1, 1, 0.3, 0.4}, []int{3, 2})
+	idx, _ := tensorFrom([]int64{0, 1, 2, 0}, []int{4})
+	if _, err := EmbeddingRenorm_(w, idx, 5, 2); err != nil {
+		t.Fatalf("renorm: %v", err)
+	}
+	// 行 0：‖(3,4)‖=5 不超（torch 探针恰好 5 不缩 — >maxNorm 才缩）。
+	checkW67F64(t, "row0 kept", []float64{w.Data()[0], w.Data()[1]}, []float64{3, 4}, 0)
+	// p=1 探针：[3,4] 1-范数 7 > 5 → ×5/7。
+	w1, _ := tensorFrom([]float64{3, 4}, []int{1, 2})
+	idx1, _ := tensorFrom([]int64{0, 0}, []int{2})
+	if _, err := EmbeddingRenorm_(w1, idx1, 5, 1); err != nil {
+		t.Fatalf("renorm p1: %v", err)
+	}
+	checkW67F64(t, "p1 row", []float64{w1.Data()[0], w1.Data()[1]}, []float64{2.142857, 2.857143}, 1e-5)
+	// 错误路径。
+	bad, _ := tensorFrom([]float64{1, 1}, []int{1, 2})
+	if _, err := EmbeddingRenorm_(bad, idx1, 0, 2); err == nil {
+		t.Fatal("max_norm 0 should error")
+	}
+	if _, err := EmbeddingRenorm_(bad, idx1, 5, 3); err == nil {
+		t.Fatal("norm_type 3 should error")
+	}
+	idxoob, _ := tensorFrom([]int64{5}, []int{1})
+	if _, err := EmbeddingRenorm_(bad, idxoob, 5, 2); err == nil {
+		t.Fatal("index out of range should error")
+	}
+}

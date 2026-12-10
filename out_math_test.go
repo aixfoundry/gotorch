@@ -886,3 +886,97 @@ func TestOutChaining(t *testing.T) {
 		t.Fatal("diff.out shape mismatch must error")
 	}
 }
+
+func TestOutFinalArithmetic(t *testing.T) {
+	mk := func(vals []float64, sizes ...int) *Tensor[float64] {
+		t.Helper()
+		tt, err := New(vals, sizes...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tt
+	}
+	// AddOut / MulOut / MultiplyOut
+	dst := outZeros(t, 2)
+	if err := AddOut(dst, mk([]float64{1, 2}, 2), mk([]float64{10, 20}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{11, 22}, 1e-12, "add.out")
+	if err := MulOut(dst, mk([]float64{3, 4}, 2), mk([]float64{5, 6}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{15, 24}, 1e-12, "mul.out")
+	if err := MultiplyOut(dst, mk([]float64{2, 2}, 2), mk([]float64{3, 3}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{6, 6}, 1e-12, "multiply.out")
+	// SubOut / SubtractOut（alpha 默认 1，探针 sub(a,a)=0）
+	if err := SubOut(dst, mk([]float64{7, 9}, 2), mk([]float64{7, 4}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{0, 5}, 1e-12, "sub.out")
+	if err := SubtractOut(dst, mk([]float64{1, 1}, 2), mk([]float64{3, 3}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{-2, -2}, 1e-12, "subtract.out")
+	// DivOut / DivideOut / TrueDivideOut（真除）
+	if err := DivOut(dst, mk([]float64{7, -7}, 2), mk([]float64{2, 2}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{3.5, -3.5}, 1e-12, "div.out")
+	if err := DivideOut(dst, mk([]float64{1, 1}, 2), mk([]float64{4, 8}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{0.25, 0.125}, 1e-12, "divide.out")
+	if err := TrueDivideOut(dst, mk([]float64{-7, 7}, 2), mk([]float64{2, -2}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{-3.5, -3.5}, 1e-12, "true_divide.out")
+	// CopysignOut（探针 [-1,2]×[1,-1] → [1,-2]）
+	if err := CopysignOut(dst, mk([]float64{-1, 2}, 2), mk([]float64{1, -1}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{1, -2}, 1e-12, "copysign.out")
+	// LdexpOut（探针 [1,2]×2^[2,3] → [4,16]）
+	expi, _ := New([]int64{2, 3}, 2)
+	if err := LdexpOut(dst, mk([]float64{1, 2}, 2), expi); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst.Data(), []float64{4, 16}, 1e-12, "ldexp.out")
+	// 广播 dst 形状（add [1]+[3] → [3]）
+	dst3 := outZeros(t, 3)
+	if err := AddOut(dst3, mk([]float64{1}, 1), mk([]float64{1, 2, 3}, 3)); err != nil {
+		t.Fatal(err)
+	}
+	outWant(t, dst3.Data(), []float64{2, 3, 4}, 1e-12, "add broadcast")
+}
+
+// TestOutFinalErrors：本批新签名共享主体的三类错误抽样（nil dst、shape
+// 不匹配、非连续 dst）。
+func TestOutFinalErrors(t *testing.T) {
+	x := outF64(t, []float64{1, 2}, 2)
+	// nil dst
+	if err := AddOut(nil, x, x); err == nil {
+		t.Fatal("nil dst must error")
+	}
+	// shape 不匹配
+	bad, _ := Zeros[float64](3)
+	if err := AddOut(bad, x, x); err == nil {
+		t.Fatal("shape mismatch must error")
+	}
+	// 非连续 dst
+	x22 := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
+	tv, _ := x22.T()
+	if err := AddOut(tv, outF64(t, []float64{1, 2, 3, 4}, 2, 2), outF64(t, []float64{1, 1, 1, 1}, 2, 2)); err == nil {
+		t.Fatal("non-contiguous dst must error")
+	}
+	// 基础算子先失败时不写 dst（ldexp 非 float mantissa）
+	dst := outZeros(t, 2)
+	xi, _ := New([]int64{1, 2}, 2)
+	expi, _ := New([]int64{1, 1}, 2)
+	dstI, _ := Zeros[int64](2)
+	if err := LdexpOut(dstI, xi, expi); err == nil {
+		t.Fatal("ldexp non-float must error")
+	}
+	outWant(t, dst.Data(), []float64{0, 0}, 0, "no partial write")
+}

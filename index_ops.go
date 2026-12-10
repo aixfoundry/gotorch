@@ -849,3 +849,121 @@ func (x *Tensor[T]) IndexPut(indices []*Tensor[int64], values *Tensor[T], accumu
 func IndexPut[T DType](x *Tensor[T], indices []*Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
 	return x.IndexPut(indices, values, accumulate)
 }
+
+// --- index_fill_.int_Scalar / .int_Tensor（既有 IndexFill=.Scalar 的显式
+// 命名薄壳；Tensor 版 value 仅 0-D，探针拒绝 per-index 张量）---
+
+// IndexFillSDim fills positions along dim with a scalar (aten::index_fill_
+// .int_Scalar) — explicit-name shell over IndexFill.
+func IndexFillSDim[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return t.IndexFill(dim, index, value)
+}
+
+// IndexFillSDim is the method form of IndexFillSDim.
+func (t *Tensor[T]) IndexFillSDim(dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return t.IndexFill(dim, index, value)
+}
+
+// IndexFillTDim fills positions along dim with a 0-D tensor value
+// (aten::index_fill_.int_Tensor).
+func IndexFillTDim[T DType](t *Tensor[T], dim int, index *Tensor[int64], value *Tensor[T]) (*Tensor[T], error) {
+	if len(value.impl.sizes) != 0 {
+		return nil, fmt.Errorf("%w: index_fill_ only supports a 0-dimensional value tensor, but got tensor with %d dimension(s)", ErrShapeMismatch, len(value.impl.sizes))
+	}
+	return t.IndexFill(dim, index, flatValue(value, 0))
+}
+
+// IndexFillTDim is the method form of IndexFillTDim.
+func (t *Tensor[T]) IndexFillTDim(dim int, index *Tensor[int64], value *Tensor[T]) (*Tensor[T], error) {
+	return IndexFillTDim(t, dim, index, value)
+}
+
+// --- Tensor.put / put_（flat 1-D 索引变体；探针钉：返回拷贝、put_ 返回
+// self、负索引折叠、越界报 "out of range: tried to access index %d on a
+// tensor of %d elements."、values.numel 须等于 index.numel、0-D index 视作
+// [1]、accumulate=true 重复位累加 [1,1]+[10,20] → 31）---
+
+// Put writes values at flat positions of x, returning a copy (aten::put).
+// index is 0-D or 1-D int64 (0-D treated as [1]); values may be any shape
+// with numel == index numel (flattened); negative indices fold. Backward
+// (torch pin): x's gradient passes everywhere except written positions
+// ([1,0,1,…]); values' gradient gathers g at the positions — duplicates with
+// accumulate=false are last-write-wins in forward and gradient-UNDEFINED
+// (documented limitation, same as IndexPut).
+func Put[T DType](x *Tensor[T], index *Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	if len(index.impl.sizes) > 1 {
+		return nil, fmt.Errorf("%w: put index must be 0-D or 1-D, got %v", ErrShapeMismatch, index.impl.sizes)
+	}
+	ints := indexInts(index)
+	n := x.impl.numel
+	if values.impl.numel != len(ints) {
+		return nil, fmt.Errorf("%w: put_(): Expected source and index to have the same number of elements, but got source.numel() = %d, index.numel() = %d", ErrShapeMismatch, values.impl.numel, len(ints))
+	}
+	for i, iv := range ints {
+		if iv < 0 {
+			ints[i] = iv + int64(n)
+		}
+		if ints[i] < 0 || int(ints[i]) >= n {
+			return nil, fmt.Errorf("%w: out of range: tried to access index %d on a tensor of %d elements.", ErrDimInvalid, iv, n)
+		}
+	}
+	return record("Put", []*Tensor[T]{x, values},
+		func() (*Tensor[T], error) {
+			out := x.Clone()
+			oc := out.contiguousInto()
+			add := arith[T]().add
+			vs := values.contiguousInto()
+			for i, p := range ints {
+				v := flatValue(vs, i)
+				if accumulate {
+					oc.impl.data[int(p)] = add(oc.impl.data[int(p)], v)
+				} else {
+					oc.impl.data[int(p)] = v
+				}
+			}
+			return oc, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gc := g.contiguousInto()
+			gx := gc.Clone()
+			var zero T
+			if !accumulate {
+				for _, p := range ints {
+					gx.impl.data[int(p)] = zero
+				}
+			}
+			gd := make([]T, len(ints))
+			for i, p := range ints {
+				gd[i] = flatValue(gc, int(p))
+			}
+			gv, err := tensorFrom(gd, values.impl.sizes)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gx, gv}, nil
+		})
+}
+
+// Put is the method form of Put.
+func (x *Tensor[T]) Put(index *Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	return Put(x, index, values, accumulate)
+}
+
+// PutInplace writes values at flat positions of x in place (aten::put_;
+// 返回 self).
+func PutInplace[T DType](x *Tensor[T], index *Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	if err := inplaceGuard("put_", x); err != nil {
+		return nil, err
+	}
+	out, err := x.Put(index, values, accumulate)
+	if err != nil {
+		return nil, err
+	}
+	inplaceCopy(x, out)
+	return x, nil
+}
+
+// PutInplace is the method form of PutInplace (torch 的 Tensor.put_).
+func (x *Tensor[T]) PutInplace(index *Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	return PutInplace(x, index, values, accumulate)
+}

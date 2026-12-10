@@ -220,3 +220,50 @@ func TestSumToShapeRejectsIncompatible(t *testing.T) {
 		t.Fatalf("want ErrShapeMismatch, got %v", err)
 	}
 }
+
+// TestGradFlagFamily: requires_grad_ 薄壳、retain_grad no-op、retains_grad、
+// set_data 沿 Set_ 语义。
+func TestGradFlagFamily(t *testing.T) {
+	x := mfF(t, []float64{1, 2}, 2)
+	if err := x.RequiresGradSet(true); err != nil {
+		t.Fatal(err)
+	}
+	if !requiresGradOf(x) {
+		t.Fatal("requires_grad_ true")
+	}
+	x.RetainGrad() // no-op
+	if x.RetainsGrad() {
+		t.Fatal("leaf retains_grad must be false (torch pin)")
+	}
+	if err := x.RequiresGradSet(false); err != nil {
+		t.Fatal(err)
+	}
+	// 非 leaf requires_grad_ 报错（torch 探针 "you can only change requires
+	// grad flags of leaf variables"）。
+	y := fdLeafT([]float64{1, 2}, 2)
+	wrong, err := y.Mul(Scalar(2.0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wrong.RequiresGradSet(false); err == nil {
+		t.Fatal("non-leaf requires_grad_ must error")
+	}
+	// 非 leaf retains_grad：本仓库非 leaf 恒 True（doc 差异）。
+	if !wrong.RetainsGrad() {
+		t.Fatal("non-leaf retains_grad true in this repo")
+	}
+	// set_data：内容拷贝+形状替换（探针 set_ shape swap (3,)→(2,2)）。
+	sd := mfF(t, []float64{0, 0, 0}, 3)
+	src := mfF(t, []float64{1, 2, 3, 4}, 2, 2)
+	if _, err := sd.SetData(src); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sd.Shape(), []int{2, 2}) || !slices.Equal(sd.Data(), []float64{1, 2, 3, 4}) {
+		t.Fatalf("set_data %v %v", sd.Shape(), sd.Data())
+	}
+	// src 修改不影响 sd（内容拷贝语义）。
+	src.writeFlat(0, 99)
+	if sd.Data()[0] != 1 {
+		t.Fatal("set_data must copy")
+	}
+}

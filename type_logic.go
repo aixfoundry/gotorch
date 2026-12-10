@@ -1,5 +1,7 @@
 package gotorch
 
+import "fmt"
+
 // type_logic.go：torch dtype 类型提升逻辑的纯域函数（无张量 I/O）。
 // 对齐 torch.result_type / torch.can_cast / torch.promote_types，用真
 // torch 2.12.1 探针钉全组合表（6 dtypes × 6 dtypes）。
@@ -156,4 +158,72 @@ func Isin[T DType](elements, testElements *Tensor[T], assumeUnique, invert bool)
 // Isin is the method form of Isin; the receiver is elements.
 func (t *Tensor[T]) Isin(testElements *Tensor[T], assumeUnique, invert bool) (*Tensor[bool], error) {
 	return Isin(t, testElements, assumeUnique, invert)
+}
+
+// --- result_type.Scalar_Scalar/Scalar_Tensor/Tensor_Scalar（dtype 名字符串
+// 组合提升；探针钉标量按其 dtype 名的 rank 参与提升：bool×int64→int64、
+// float×f32→f64（f64 标量默认）/f32（f32 默认）——即 max-rank 规则）---
+
+// dtypeRankOfName maps a torch dtype name to its promotion rank.
+func dtypeRankOfName(name string) (int, error) {
+	switch name {
+	case "bool":
+		return 0, nil
+	case "int64":
+		return 1, nil
+	case "float32":
+		return 2, nil
+	case "float64":
+		return 3, nil
+	case "complex64":
+		return 4, nil
+	case "complex128":
+		return 5, nil
+	}
+	return 0, fmt.Errorf("%w: unknown dtype name %q", ErrDTypeMismatch, name)
+}
+
+// rankOfT is T's promotion rank.
+func rankOfT[T DType]() int {
+	var v T
+	return dtypeRank[any(v)]
+}
+
+// resultTypeNames combines two ranks into the promoted dtype name.
+func resultTypeNames(ra, rb int) (string, error) {
+	if ra < 0 || rb < 0 {
+		return "", fmt.Errorf("%w: unknown dtype rank", ErrDTypeMismatch)
+	}
+	return rankName[combinePromotion(ra, rb)], nil
+}
+
+// ResultTypeSS returns result_type(s, t) for two scalars given by dtype name
+// (aten::result_type.Scalar_Scalar; 探针 bool×bool→bool、bool×int→int64、
+// int×float→float64、float×float→标量默认 dtype 的 rank).
+func ResultTypeSS(a, b string) (string, error) {
+	ra, err := dtypeRankOfName(a)
+	if err != nil {
+		return "", err
+	}
+	rb, err := dtypeRankOfName(b)
+	if err != nil {
+		return "", err
+	}
+	return resultTypeNames(ra, rb)
+}
+
+// ResultTypeST returns result_type(scalar, tensor) with the scalar's dtype
+// given by name (aten::result_type.Scalar_Tensor).
+func ResultTypeST[T DType](s string, t *Tensor[T]) (string, error) {
+	ra, err := dtypeRankOfName(s)
+	if err != nil {
+		return "", err
+	}
+	return resultTypeNames(ra, rankOfT[T]())
+}
+
+// ResultTypeTS returns result_type(tensor, scalar) (aten::result_type
+// .Tensor_Scalar).
+func ResultTypeTS[T DType](t *Tensor[T], s string) (string, error) {
+	return ResultTypeST[T](s, t)
 }

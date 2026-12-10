@@ -1309,3 +1309,105 @@ func LinearCombination[T DType](tensors, coeffs *Tensor[T]) (*Tensor[T], error) 
 func (t *Tensor[T]) LinearCombination(coeffs *Tensor[T]) (*Tensor[T], error) {
 	return LinearCombination(t, coeffs)
 }
+
+// Tensordot contracts a's dimsA with b's dimsB then reorders the remaining
+// dims (aten::tensordot；F.tensordot)。dimsA/dimsB 等长列表语义（torch
+// 探针 tensordot([2,3,4],[3,4,5],([1,2],[0,1])) → [2,5]）；batch 维不广播
+// （torch 探针尺寸不匹配即报错）；整数 dims 形式（前 n 维收缩）是列表薄壳。
+// 实现：收缩维 permute 到末尾 → reshape → MatMul → reshape 回剩余维拼接。
+// 可微走 MatMul 链（FD 验证）。
+func Tensordot[T DType](a, b *Tensor[T], dimsA, dimsB []int) (*Tensor[T], error) {
+	as, bs := a.impl.sizes, b.impl.sizes
+	if len(dimsA) != len(dimsB) {
+		return nil, fmt.Errorf("%w: tensordot %d vs %d contraction dims", ErrShapeMismatch, len(dimsA), len(dimsB))
+	}
+	ra, rb := len(as), len(bs)
+	normA := make([]int, len(dimsA))
+	for i, d := range dimsA {
+		dd := normDim(d, ra)
+		if dd < 0 {
+			return nil, fmt.Errorf("%w: tensordot dim %d of rank %d", ErrDimInvalid, d, ra)
+		}
+		normA[i] = dd
+	}
+	normB := make([]int, len(dimsB))
+	for i, d := range dimsB {
+		dd := normDim(d, rb)
+		if dd < 0 {
+			return nil, fmt.Errorf("%w: tensordot dim %d of rank %d", ErrDimInvalid, d, rb)
+		}
+		normB[i] = dd
+	}
+	for i := range normA {
+		if as[normA[i]] != bs[normB[i]] {
+			return nil, fmt.Errorf("%w: tensordot contracted dimensions need to match, but first has size %d in dim %d and second has size %d in dim %d", ErrShapeMismatch, as[normA[i]], dimsA[i], bs[normB[i]], dimsB[i])
+		}
+	}
+	// 剩余维：torch 语义 = a 未收缩维接 b 未收缩维（a 的在前）。
+	permA := append(append([]int(nil), remainingDims(ra, normA)...), normA...)
+	permB := append(append([]int(nil), normB...), remainingDims(rb, normB)...)
+	aa, err := a.Permute(permA...)
+	if err != nil {
+		return nil, err
+	}
+	bb, err := b.Permute(permB...)
+	if err != nil {
+		return nil, err
+	}
+	k := 1
+	for _, d := range normA {
+		k *= as[d]
+	}
+	// restA = Π a 的未收缩维；restB 同理。
+	restA := 1
+	for _, d := range remainingDims(ra, normA) {
+		restA *= as[d]
+	}
+	restB := 1
+	for _, d := range remainingDims(rb, normB) {
+		restB *= bs[d]
+	}
+	a2, err := aa.Reshape(restA, k)
+	if err != nil {
+		return nil, err
+	}
+	b2, err := bb.Reshape(k, restB)
+	if err != nil {
+		return nil, err
+	}
+	prod, err := a2.MatMul(b2)
+	if err != nil {
+		return nil, err
+	}
+	out := append(append([]int(nil), remainingSizes(as, normA)...), remainingSizes(bs, normB)...)
+	return prod.Reshape(out...)
+}
+
+// remainingDims lists the dims of rank r not in dims (ascending).
+func remainingDims(r int, dims []int) []int {
+	kept := make([]bool, r)
+	for _, d := range dims {
+		kept[d] = true
+	}
+	out := make([]int, 0, r-len(dims))
+	for i := range r {
+		if !kept[i] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// remainingSizes lists the sizes of sizes not at dims positions.
+func remainingSizes(sizes []int, dims []int) []int {
+	out := make([]int, 0, len(sizes)-len(dims))
+	for _, d := range remainingDims(len(sizes), dims) {
+		out = append(out, sizes[d])
+	}
+	return out
+}
+
+// Tensordot is the method form of Tensordot (the receiver is a).
+func (a *Tensor[T]) Tensordot(b *Tensor[T], dimsA, dimsB []int) (*Tensor[T], error) {
+	return Tensordot(a, b, dimsA, dimsB)
+}

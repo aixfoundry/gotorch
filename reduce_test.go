@@ -741,3 +741,253 @@ func TestFDCumProd(t *testing.T) {
 		})
 	})
 }
+
+// --- Diff ---
+
+// torch: diff([1,3,5]) = [2,2]; n=2 = [0]; grad（探针）= [-1,0,1]。
+func TestDiffBasic(t *testing.T) {
+	x, _ := New([]float64{1, 3, 5}, 3)
+	d1, err := Diff(x, 1, -1, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	wantF64(t, "diff n1", d1, []float64{2, 2}, 1e-12)
+	d2, err := Diff(x, 2, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff n2: %v", err)
+	}
+	wantF64(t, "diff n2", d2, []float64{0}, 1e-12)
+	// int64 沿 torch（diff int = 同语义）。
+	xi, _ := New([]int64{1, 4, 9}, 3)
+	di, err := Diff(xi, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff int: %v", err)
+	}
+	for i, w := range []int64{3, 5} {
+		if flatValue(di, i) != w {
+			t.Errorf("diff int[%d] = %v, want %v", i, flatValue(di, i), w)
+		}
+	}
+}
+
+// torch: diff([1,3,5,7,9], prepend=[0], append=[0]) = [1,2,2,2,2,-9]；
+// n=2 双侧各补 2 个 = [1,1,0,0,0,-11,9]（探针）。
+func TestDiffEdges(t *testing.T) {
+	x, _ := New([]float64{1, 3, 5, 7, 9}, 5)
+	p, _ := New([]float64{0}, 1)
+	a, _ := New([]float64{0}, 1)
+	d, err := Diff(x, 1, 0, p, a)
+	if err != nil {
+		t.Fatalf("Diff edges: %v", err)
+	}
+	wantF64(t, "diff edges", d, []float64{1, 2, 2, 2, 2, -9}, 1e-12)
+	p2, _ := New([]float64{0, 0}, 2)
+	a2, _ := New([]float64{0, 0}, 2)
+	d2, err := Diff(x, 2, 0, p2, a2)
+	if err != nil {
+		t.Fatalf("Diff n2 edges: %v", err)
+	}
+	wantF64(t, "diff n2 edges", d2, []float64{1, 1, 0, 0, 0, -11, 9}, 1e-12)
+	// edges 只拼一次（探针 diff([1,3,5], n=2, pp=[9]) = [10,0]，非 [-17,10,0]）。
+	p9, _ := New([]float64{9}, 1)
+	x3, _ := New([]float64{1, 3, 5}, 3)
+	d3, err := Diff(x3, 2, 0, p9, nil)
+	if err != nil {
+		t.Fatalf("Diff once-only: %v", err)
+	}
+	wantF64(t, "diff once-only", d3, []float64{10, 0}, 1e-12)
+}
+
+// torch: diff(arange(6).reshape(2,3), dim=1) = 全 1（2,2）；dim=0 → [3,3,3]；
+// prepend 沿 dim0 [[7,8]] → [[-7,-7],[2,2]]。
+func TestDiffDim(t *testing.T) {
+	x, _ := New([]float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	d1, err := Diff(x, 1, 1, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff dim1: %v", err)
+	}
+	wantF64(t, "diff dim1", d1, []float64{1, 1, 1, 1}, 1e-12)
+	d0, err := Diff(x, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff dim0: %v", err)
+	}
+	wantF64(t, "diff dim0", d0, []float64{3, 3, 3}, 1e-12)
+	pp, _ := New([]float64{7, 8, 9}, 1, 3)
+	dd, err := Diff(x, 1, 0, pp, nil)
+	if err != nil {
+		t.Fatalf("Diff dim0 pp: %v", err)
+	}
+	wantF64(t, "diff dim0 pp", dd, []float64{-7, -7, -7, 3, 3, 3}, 1e-12)
+}
+
+// torch 探针：n<0 报错；diff([1.]) → 空（shape [0]，无错）；
+// edge rank 不匹配报错；2D 非 dim 维不匹配报错；rank1 dim0 时 edge 长度自由。
+func TestDiffErrors(t *testing.T) {
+	x, _ := New([]float64{1, 2}, 2)
+	if _, err := Diff(x, -1, 0, nil, nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("diff n<0: %v", err)
+	}
+	s, _ := New([]float64{1}, 1)
+	d, err := Diff(s, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("diff len1: %v", err)
+	}
+	if len(d.impl.sizes) != 1 || d.impl.sizes[0] != 0 {
+		t.Errorf("diff len1 shape %v, want [0]", d.impl.sizes)
+	}
+	bad, _ := New([]float64{9}, 1, 1)
+	if _, err := Diff(x, 1, 0, bad, nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("diff rank mismatch: %v", err)
+	}
+	// 2D 非 dim 维不匹配（torch 文案 "except along the differencing dimension"）。
+	x2, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	bad2, _ := New([]float64{9, 8, 7}, 3, 1)
+	if _, err := Diff(x2, 1, 1, bad2, nil); !errors.Is(err, ErrShapeMismatch) {
+		t.Errorf("diff non-dim size mismatch: %v", err)
+	}
+	// rank1 dim0：edge 长度自由（探针 pp=[9,8] → [-1,-7,1]）。
+	p2, _ := New([]float64{9, 8}, 2)
+	d2, err := Diff(x, 1, 0, p2, nil)
+	if err != nil {
+		t.Fatalf("diff edge free dim: %v", err)
+	}
+	wantF64(t, "diff edge free", d2, []float64{-1, -7, 1}, 1e-12)
+}
+
+// torch 探针：diff([1,3,5]) backward → grad [-1,0,1]。
+func TestDiffGrad(t *testing.T) {
+	x, _ := New([]float64{1, 3, 5}, 3)
+	_ = x.SetRequiresGrad(true)
+	d, err := Diff(x, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	sum, err := d.Sum()
+	if err != nil {
+		t.Fatalf("Sum: %v", err)
+	}
+	if err := sum.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	g := x.Grad()
+	for i, w := range []float64{-1, 0, 1} {
+		if math.Abs(flatValue(g, i)-w) > 1e-12 {
+			t.Errorf("diff grad[%d] = %v, want %v", i, flatValue(g, i), w)
+		}
+	}
+}
+
+// TestSegmentReducePins: torch segment_reduce 探针钉值（lengths/offsets、
+// sum/max/mean、initial）。
+
+func TestSegmentReducePins(t *testing.T) {
+	data, _ := tensorFrom([]float64{1, 2, 3, 4, 5}, []int{5})
+	lengths, _ := tensorFrom([]int64{2, 1, 2}, []int{3})
+	s, err := SegmentReduce(data, "sum", lengths, nil, 0)
+	if err != nil {
+		t.Fatalf("segment sum: %v", err)
+	}
+	checkW67F64(t, "segment sum", s.Data(), []float64{3, 3, 9}, 0)
+	mx, err := SegmentReduce(data, "max", lengths, nil, 0)
+	if err != nil {
+		t.Fatalf("segment max: %v", err)
+	}
+	checkW67F64(t, "segment max", mx.Data(), []float64{2, 3, 5}, 0)
+	mn, err := SegmentReduce(data, "mean", lengths, nil, 0)
+	if err != nil {
+		t.Fatalf("segment mean: %v", err)
+	}
+	checkW67F64(t, "segment mean", mn.Data(), []float64{1.5, 3, 4.5}, 0)
+	offsets, _ := tensorFrom([]int64{0, 2, 3}, []int{3})
+	so, err := SegmentReduce(data, "sum", nil, offsets, 0)
+	if err != nil {
+		t.Fatalf("segment offsets: %v", err)
+	}
+	checkW67F64(t, "segment offsets", so.Data(), []float64{3, 3}, 0)
+	// initial 值语义（sum 加 initial）。
+	si, err := SegmentReduce(data, "sum", lengths, nil, 10)
+	if err != nil {
+		t.Fatalf("segment initial: %v", err)
+	}
+	checkW67F64(t, "segment initial", si.Data(), []float64{13, 13, 19}, 0)
+	// 错误路径：非法 reduction、双参、越界。
+	if _, err := SegmentReduce(data, "prod", lengths, nil, 0); err == nil {
+		t.Fatal("bad reduction should error")
+	}
+	if _, err := SegmentReduce(data, "sum", lengths, offsets, 0); err == nil {
+		t.Fatal("lengths+offsets should error")
+	}
+	badOff, _ := tensorFrom([]int64{0, 99}, []int{2})
+	if _, err := SegmentReduce(data, "sum", nil, badOff, 0); err == nil {
+		t.Fatal("offsets out of range should error")
+	}
+}
+
+// TestCumMaxMin forward values, first-seen tie indices and scatter backward.
+func TestCumMaxMin(t *testing.T) {
+	x := f64T(t, []float64{3, 1, 3, 2}, 4)
+	cm, im, err := x.CumMax(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(cm.Data(), []float64{3, 3, 3, 3}, 0) {
+		t.Fatalf("cummax %v", cm.Data())
+	}
+	// tie at index 2 (value 3) keeps the first-seen index 0.
+	if !slices.Equal(im.Data(), []int64{0, 0, 0, 0}) {
+		t.Fatalf("cummax idx %v", im.Data())
+	}
+	cn, in, err := x.CumMin(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(cn.Data(), []float64{3, 1, 1, 1}, 0) {
+		t.Fatalf("cummin %v", cn.Data())
+	}
+	if !slices.Equal(in.Data(), []int64{0, 1, 1, 1}) {
+		t.Fatalf("cummin idx %v", in.Data())
+	}
+	// 2-D along dim 1 (row lanes).
+	y := f64T(t, []float64{5, 2, 8, 2}, 2, 2)
+	cm2, im2, err := y.CumMax(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// row0 [5,2] → [5,5] idx [0,0]; row1 [8,2] → [8,8] idx [0,0].
+	if !approxF(cm2.Data(), []float64{5, 5, 8, 8}, 0) || !slices.Equal(im2.Data(), []int64{0, 0, 0, 0}) {
+		t.Fatalf("cummax2 %v %v", cm2.Data(), im2.Data())
+	}
+	// backward scatters through indices: row lane.
+	a := fdLeafT([]float64{1, 3, 2}, 3)
+	v, _, _ := a.CumMax(0)
+	if err := v.Backward(fdLeafT([]float64{10, 20, 30}, 3)); err != nil {
+		t.Fatal(err)
+	}
+	// cummax = [1,3,3], idx = [0,1,1]: grad [10,0,0]+[0,20,0]+[0,0,30] → [10,50,0].
+	if !approxF(a.Grad().Data(), []float64{10, 50, 0}, 0) {
+		t.Fatalf("cummax grad %v", a.Grad().Data())
+	}
+	if _, _, err := x.CumMax(5); err == nil {
+		t.Fatal("bad dim must error")
+	}
+}
+
+// TestFDCumMaxMin FD over cummax/cummin on a lane with interior extrema.
+func TestFDCumMaxMin(t *testing.T) {
+	a := fdLeafT([]float64{0.3, 1.4, 0.9, 1.1}, 4)
+	runFDAll(t, "cummax", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		v, _, err := ls[0].CumMax(0)
+		return v, err
+	})
+	b := fdLeafT([]float64{2.2, -0.6, -1.1, 0.8}, 4)
+	runFDAll(t, "cummin", []*Tensor[float64]{b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		v, _, err := ls[0].CumMin(0)
+		return v, err
+	})
+	// 2-D along a middle dim.
+	c := fdLeafT([]float64{0.5, 1.2, 0.3, 1.8, -0.4, 1.0}, 2, 3)
+	runFDAll(t, "cummaxDim", []*Tensor[float64]{c}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		v, _, err := ls[0].CumMax(1)
+		return v, err
+	})
+}

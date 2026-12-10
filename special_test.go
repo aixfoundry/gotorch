@@ -1993,3 +1993,60 @@ func TestMvLgammaPinned(t *testing.T) {
 		})
 	})
 }
+
+// --- Igamma / Igammac ---
+
+// torch 探针：igamma([0.5,2],[1,3]) = [0.8427,0.8009]；igammac = 1−igamma。
+// 与 special Gammainc/Gammaincc 同内核。
+func TestIgammaIgammac(t *testing.T) {
+	a, _ := New([]float64{0.5, 2}, 2)
+	x, _ := New([]float64{1, 3}, 2)
+	// 特值钉值沿本仓库 Gammainc 内核（special_more_test.go 同容差约定）。
+	lo, err := Igamma(a, x)
+	if err != nil {
+		t.Fatalf("Igamma: %v", err)
+	}
+	for i, w := range []float64{0.8427007929497151, 0.8008517265285442} {
+		if math.Abs(flatValue(lo, i)-w) > 1e-9*math.Max(1, math.Abs(w)) {
+			t.Errorf("igamma[%d] = %v, want %v", i, flatValue(lo, i), w)
+		}
+	}
+	hi, err := Igammac(a, x)
+	if err != nil {
+		t.Fatalf("Igammac: %v", err)
+	}
+	for i, w := range []float64{0.15729920705028505, 0.1991482734714558} {
+		if math.Abs(flatValue(hi, i)-w) > 1e-9*math.Max(1, math.Abs(w)) {
+			t.Errorf("igammac[%d] = %v, want %v", i, flatValue(hi, i), w)
+		}
+	}
+	// 互补恒等：lo + hi ≈ 1。
+	for i := range 2 {
+		if math.Abs(flatValue(lo, i)+flatValue(hi, i)-1) > 1e-12 {
+			t.Errorf("igamma+igammac[%d] = %v, want 1", i, flatValue(lo, i)+flatValue(hi, i))
+		}
+	}
+	// 与既有 special 薄壳一致。
+	gm, _ := a.Gammainc(x)
+	gc, _ := a.Gammaincc(x)
+	for i := range 2 {
+		if flatValue(gm, i) != flatValue(lo, i) || flatValue(gc, i) != flatValue(hi, i) {
+			t.Errorf("igamma vs Gammainc mismatch at %d", i)
+		}
+	}
+	// 梯度透传：∂/∂x = e^{−x}x^{a−1}/Γ(a)（Gammainc 既有 FD 覆盖；此处锚定图挂载）。
+	ag, _ := New([]float64{0.5, 2}, 2)
+	xg, _ := New([]float64{1, 3}, 2)
+	_ = xg.SetRequiresGrad(true)
+	ig, err := Igamma(ag, xg)
+	if err != nil {
+		t.Fatalf("Igamma grad: %v", err)
+	}
+	s, _ := ig.Sum()
+	if err := s.Backward(nil); err != nil {
+		t.Fatalf("Backward: %v", err)
+	}
+	if xg.Grad() == nil {
+		t.Error("igamma x grad missing")
+	}
+}
