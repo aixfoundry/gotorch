@@ -24,7 +24,7 @@ func BroadcastTo[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) {
 
 // ExpandAs broadcasts t to other's shape (aten::expand_as = Expand(other)).
 func (t *Tensor[T]) ExpandAs(other *Tensor[T]) (*Tensor[T], error) {
-	return t.Expand(other.impl.sizes...)
+	return t.Expand(other.Impl.Sizes...)
 }
 
 // ExpandAs is the function form of (*Tensor[T]).ExpandAs.
@@ -32,7 +32,7 @@ func ExpandAs[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.Expan
 
 // ViewAs views t with other's shape (aten::view_as; t 必须连续).
 func (t *Tensor[T]) ViewAs(other *Tensor[T]) (*Tensor[T], error) {
-	return t.View(other.impl.sizes...)
+	return t.View(other.Impl.Sizes...)
 }
 
 // ViewAs is the function form of (*Tensor[T]).ViewAs.
@@ -40,7 +40,7 @@ func ViewAs[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.ViewAs(
 
 // ReshapeAs reshapes t to other's shape (aten::reshape_as).
 func (t *Tensor[T]) ReshapeAs(other *Tensor[T]) (*Tensor[T], error) {
-	return t.Reshape(other.impl.sizes...)
+	return t.Reshape(other.Impl.Sizes...)
 }
 
 // ReshapeAs is the function form of (*Tensor[T]).ReshapeAs.
@@ -49,7 +49,7 @@ func ReshapeAs[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.Resh
 // Movedim moves the dim at source to destination, other dims keep order
 // (aten::movedim). Backward 是逆 move（Permute 的逆变换）。
 func (t *Tensor[T]) Movedim(source, destination int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	s, d := normDim(source, n), normDim(destination, n)
 	if s < 0 || d < 0 {
 		return nil, fmt.Errorf("%w: movedim source %d dest %d of rank %d", ErrDimInvalid, source, destination, n)
@@ -102,12 +102,12 @@ func Swapaxes[T DType](t *Tensor[T], dim0, dim1 int) (*Tensor[T], error) {
 // Unbind removes dim, returning a slice of views (aten::unbind): 分片后去掉
 // size-1 维（torch 输出 rank-1），backward 经 Squeeze/Narrow 链免费。
 func (t *Tensor[T]) Unbind(dim int) ([]*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: unbind dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	parts, err := t.TensorSplit(t.impl.sizes[d], d)
+	parts, err := t.TensorSplit(t.Impl.Sizes[d], d)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func DStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
 	}
 	prom := make([]*Tensor[T], len(tensors))
 	for i, t := range tensors {
-		sizes := append(append([]int(nil), t.impl.sizes...), 1)
+		sizes := append(append([]int(nil), t.Impl.Sizes...), 1)
 		if len(sizes) < 3 {
 			sizes = append([]int{1}, sizes...)
 		}
@@ -158,7 +158,7 @@ func HStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
 	}
 	all1D := true
 	for _, t := range tensors {
-		if len(t.impl.sizes) != 1 {
+		if len(t.Impl.Sizes) != 1 {
 			all1D = false
 		}
 	}
@@ -167,8 +167,8 @@ func HStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
 	}
 	prom := make([]*Tensor[T], len(tensors))
 	for i, t := range tensors {
-		if len(t.impl.sizes) == 1 {
-			r, err := t.Reshape(1, t.impl.numel)
+		if len(t.Impl.Sizes) == 1 {
+			r, err := t.Reshape(1, t.Impl.Numel)
 			if err != nil {
 				return nil, err
 			}
@@ -190,7 +190,7 @@ func VStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
 	}
 	prom := make([]*Tensor[T], len(tensors))
 	for i, t := range tensors {
-		switch len(t.impl.sizes) {
+		switch len(t.Impl.Sizes) {
 		case 0:
 			r, err := t.Reshape(1, 1)
 			if err != nil {
@@ -198,7 +198,7 @@ func VStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
 			}
 			prom[i] = r
 		case 1:
-			r, err := t.Reshape(1, t.impl.numel)
+			r, err := t.Reshape(1, t.Impl.Numel)
 			if err != nil {
 				return nil, err
 			}
@@ -227,13 +227,13 @@ func ColumnStack[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
 	}
 	prom := make([]*Tensor[T], len(tensors))
 	for i, t := range tensors {
-		if len(t.impl.sizes) == 1 {
-			r, err := t.Reshape(t.impl.numel, 1)
+		if len(t.Impl.Sizes) == 1 {
+			r, err := t.Reshape(t.Impl.Numel, 1)
 			if err != nil {
 				return nil, err
 			}
 			prom[i] = r
-		} else if len(t.impl.sizes) == 0 {
+		} else if len(t.Impl.Sizes) == 0 {
 			r, err := t.Reshape(1, 1)
 			if err != nil {
 				return nil, err
@@ -254,7 +254,7 @@ func (t *Tensor[T]) ColumnStack(tensors []*Tensor[T]) (*Tensor[T], error) {
 // Diagflat flattens t and places it on the diagonal of a square matrix at the
 // given offset (aten::diagflat). 可微：经 1-D Diag 的 backward 免费获得。
 func (t *Tensor[T]) Diagflat(diagonal int) (*Tensor[T], error) {
-	flat, err := t.Reshape(t.impl.numel)
+	flat, err := t.Reshape(t.Impl.Numel)
 	if err != nil {
 		return nil, err
 	}
@@ -318,10 +318,10 @@ func indexPairTensor(ri, ci []int64) (*Tensor[int64], error) {
 // 幂用连乘避免 pow 精度损失；torch 2.12.1 vander autograd 自身断链
 // （inplace buffer），故无 record backward（torch 同不可微）。
 func Vander[T Float](x *Tensor[T], N int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: vander expects 1-D input, rank %d", ErrShapeMismatch, len(x.impl.sizes))
+	if len(x.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: vander expects 1-D input, rank %d", ErrShapeMismatch, len(x.Impl.Sizes))
 	}
-	n := x.impl.numel
+	n := x.Impl.Numel
 	if N < 0 {
 		N = n
 	}
@@ -337,9 +337,9 @@ func Vander[T Float](x *Tensor[T], N int) (*Tensor[T], error) {
 			p = arith[T]().mul(p, flatValue(x, i))
 		}
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 	// setSizesAndStrides 不会失败：sizes 合法。
-	_ = res.impl.setSizesAndStrides([]int{n, N}, nil)
+	_ = res.Impl.SetSizesAndStrides([]int{n, N}, nil)
 	return res, nil
 }
 
@@ -347,14 +347,14 @@ func Vander[T Float](x *Tensor[T], N int) (*Tensor[T], error) {
 // index, output shaped like index (aten::take). 重复索引 backward scatter-add
 // 累加（derivatives.yaml take: self: scatter_add 摊平语义）。
 func (x *Tensor[T]) Take(index *Tensor[int64]) (*Tensor[T], error) {
-	n := x.impl.numel
+	n := x.Impl.Numel
 	iv := indexInts(index)
 	for _, v := range iv {
 		if v < 0 || int(v) >= n {
 			return nil, fmt.Errorf("%w: take index %d out of range %d", ErrDimInvalid, v, n)
 		}
 	}
-	idxSizes := append([]int(nil), index.impl.sizes...)
+	idxSizes := append([]int(nil), index.Impl.Sizes...)
 	return record("Take", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, len(iv))
@@ -364,11 +364,11 @@ func (x *Tensor[T]) Take(index *Tensor[int64]) (*Tensor[T], error) {
 			return tensorFrom(data, idxSizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			out := &Tensor[T]{impl: contigImpl(make([]T, x.impl.numel), x.impl.sizes)}
+			gc := g.ContiguousInto()
+			out := &Tensor[T]{Impl: contigImpl(make([]T, x.Impl.Numel), x.Impl.Sizes)}
 			add := arith[T]().add
 			for k, v := range iv {
-				out.impl.data[v] = add(out.impl.data[v], gc.impl.data[k])
+				out.Impl.Data[v] = add(out.Impl.Data[v], gc.Impl.Data[k])
 			}
 			return []*Tensor[T]{out}, nil
 		})
@@ -382,30 +382,30 @@ func Take[T DType](x *Tensor[T], index *Tensor[int64]) (*Tensor[T], error) { ret
 // source 须有至少与 true 位等数的元素（多余忽略，不足错误，torch 同）。
 // Backward：t 的梯度恒等（填充位归零）；source 的梯度按填充顺序 gather。
 func (t *Tensor[T]) MaskedScatter(mask *Tensor[bool], source *Tensor[T]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(mask.impl.sizes, t.impl.sizes)
+	shape, err := broadcastShapes(mask.Impl.Sizes, t.Impl.Sizes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: masked_scatter mask %v for %v", ErrShapeMismatch, mask.impl.sizes, t.impl.sizes)
+		return nil, fmt.Errorf("%w: masked_scatter mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
 	}
 	mc := broadcastImpls(shape, mask)
 	// t 的 row-major 逻辑步幅（t 可能是 strided 视图；填充按逻辑序）。
-	ts := make([]int, len(t.impl.sizes))
+	ts := make([]int, len(t.Impl.Sizes))
 	mul := 1
 	for j := len(ts) - 1; j >= 0; j-- {
 		ts[j] = mul
-		mul *= t.impl.sizes[j]
+		mul *= t.Impl.Sizes[j]
 	}
-	rankT := len(t.impl.sizes)
+	rankT := len(t.Impl.Sizes)
 	var fillFlat []int // 每个 true 位在 t 逻辑坐标下的扁平位
 	idx := make([]int, len(shape))
 	for i := range product(shape) {
-		if mc.data[broadcastIndex(mc, shape, i)] {
+		if mc.Data[broadcastIndex(mc, shape, i)] {
 			// 广播维（jw<0 或 t 对应维 size 1）折 0；size-1 折 0 与
 			// MaskedSelect 的映射一致（多个 true 命中同一逻辑位时 torch
 			// 仍按输出序逐个填 source，backward 只散一次到该位）。
 			f := 0
 			for j, d := range idx {
 				jw := j - (len(shape) - rankT)
-				if jw < 0 || t.impl.sizes[jw] == 1 {
+				if jw < 0 || t.Impl.Sizes[jw] == 1 {
 					continue
 				}
 				f += d * ts[jw]
@@ -414,8 +414,8 @@ func (t *Tensor[T]) MaskedScatter(mask *Tensor[bool], source *Tensor[T]) (*Tenso
 		}
 		increment(idx, shape)
 	}
-	if len(fillFlat) > source.impl.numel {
-		return nil, fmt.Errorf("%w: masked_scatter needs %d source elements for %d true mask entries, have %d", ErrShapeMismatch, len(fillFlat), len(fillFlat), source.impl.numel)
+	if len(fillFlat) > source.Impl.Numel {
+		return nil, fmt.Errorf("%w: masked_scatter needs %d source elements for %d true mask entries, have %d", ErrShapeMismatch, len(fillFlat), len(fillFlat), source.Impl.Numel)
 	}
 	fillVals := make([]T, len(fillFlat))
 	for k := range fillVals {
@@ -423,8 +423,8 @@ func (t *Tensor[T]) MaskedScatter(mask *Tensor[bool], source *Tensor[T]) (*Tenso
 	}
 	return record("MaskedScatter", []*Tensor[T]{t, source},
 		func() (*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
-			for i := range t.impl.numel {
+			data := make([]T, t.Impl.Numel)
+			for i := range t.Impl.Numel {
 				data[i] = flatValue(t, i)
 			}
 			for k, f := range fillFlat {
@@ -433,19 +433,19 @@ func (t *Tensor[T]) MaskedScatter(mask *Tensor[bool], source *Tensor[T]) (*Tenso
 			return contigLike(t, data), nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gs := make([]T, source.impl.numel)
+			gc := g.ContiguousInto()
+			gs := make([]T, source.Impl.Numel)
 			for k, f := range fillFlat {
-				gs[k] = gc.impl.data[f]
+				gs[k] = gc.Impl.Data[f]
 			}
-			gt := make([]T, t.impl.numel)
+			gt := make([]T, t.Impl.Numel)
 			for i := range gt {
-				gt[i] = gc.impl.data[i]
+				gt[i] = gc.Impl.Data[i]
 			}
 			for _, f := range fillFlat {
 				gt[f] = zeroTyped[T]()
 			}
-			gst, err := tensorFrom(gs, source.impl.sizes)
+			gst, err := tensorFrom(gs, source.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -463,17 +463,17 @@ func MaskedScatter[T DType](t *Tensor[T], mask *Tensor[bool], source *Tensor[T])
 // 维替换，size = 该维长度 + |offset|（torch 2.12.1 实测同）。默认坐标
 // dim1=-2, dim2=-1 即输出末两维。Backward：梯度散射回对角位置。
 func (t *Tensor[T]) DiagEmbed(offset, dim1, dim2 int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	outRank := n + 1
 	d1, d2 := normDim(dim1, outRank), normDim(dim2, outRank)
 	if d1 < 0 || d2 < 0 || d1 == d2 {
 		return nil, fmt.Errorf("%w: diag_embed dims %d,%d of out rank %d", ErrDimInvalid, dim1, dim2, outRank)
 	}
 	matPos := min(d1, d2)
-	diagLen := t.impl.sizes[matPos]
+	diagLen := t.Impl.Sizes[matPos]
 	size := diagLen + max(offset, -offset)
 	outSizes := make([]int, 0, outRank)
-	for i, s := range t.impl.sizes {
+	for i, s := range t.Impl.Sizes {
 		if i == matPos {
 			outSizes = append(outSizes, size, size)
 		} else {
@@ -507,7 +507,7 @@ func (t *Tensor[T]) DiagEmbed(offset, dim1, dim2 int) (*Tensor[T], error) {
 				continue // 已计入 i
 			}
 			f += outIdx[od] * mul
-			mul *= t.impl.sizes[j]
+			mul *= t.Impl.Sizes[j]
 		}
 		return f, true
 	}
@@ -524,9 +524,9 @@ func (t *Tensor[T]) DiagEmbed(offset, dim1, dim2 int) (*Tensor[T], error) {
 			return tensorFrom(data, outSizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, outRank)
-			for v := range g.iterSeq() {
+			for v := range g.IterSeq() {
 				if f, on := inCoords(idx); on {
 					data[f] = v
 				}
@@ -572,7 +572,7 @@ func splitAtBounds[T DType](t *Tensor[T], dim, dimSize int, bounds []int) ([]*Te
 // splitRankCheck enforces the minimum rank of the h/d split family and
 // returns the split dim (2 for dsplit, 1 for hsplit).
 func splitRankCheck[T DType](t *Tensor[T], name string, minRank, dim int) (int, error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if n < minRank {
 		return 0, fmt.Errorf("%w: %s requires a tensor with at least %d dimension, but got a tensor with %d dimensions!", ErrShapeMismatch, name, minRank, n)
 	}
@@ -594,7 +594,7 @@ func HSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := splitIntCheck(t.impl.sizes[dim], sections, dim); err != nil {
+	if err := splitIntCheck(t.Impl.Sizes[dim], sections, dim); err != nil {
 		return nil, err
 	}
 	return t.TensorSplit(sections, dim)
@@ -613,7 +613,7 @@ func HSplitArray[T DType](t *Tensor[T], sections []int) ([]*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return splitAtBounds(t, dim, t.impl.sizes[dim], sections)
+	return splitAtBounds(t, dim, t.Impl.Sizes[dim], sections)
 }
 
 // HSplitArray is the method form of HSplitArray.
@@ -628,7 +628,7 @@ func DSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := splitIntCheck(t.impl.sizes[dim], sections, dim); err != nil {
+	if err := splitIntCheck(t.Impl.Sizes[dim], sections, dim); err != nil {
 		return nil, err
 	}
 	return t.TensorSplit(sections, dim)
@@ -644,7 +644,7 @@ func DSplitArray[T DType](t *Tensor[T], sections []int) ([]*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return splitAtBounds(t, dim, t.impl.sizes[dim], sections)
+	return splitAtBounds(t, dim, t.Impl.Sizes[dim], sections)
 }
 
 // DSplitArray is the method form of DSplitArray.
@@ -668,7 +668,7 @@ func (t *Tensor[T]) SqueezeCopy(dim ...int) (*Tensor[T], error) { return t.Squee
 // equal lengths and rejects repeated sources (pinned error texts).
 // Remaining sources fill the unfilled destination slots in input order.
 func MovedimIntlist[T DType](t *Tensor[T], source, destination []int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if len(source) != len(destination) {
 		return nil, fmt.Errorf("%w: movedim: Invalid source or destination dims: source (%v dims) should contain the same number of dims as destination (%v dims)", ErrDimInvalid, source, destination)
 	}
@@ -738,13 +738,13 @@ func MeshgridIndexing[T DType](tensors []*Tensor[T], indexing string) ([]*Tensor
 
 // atLeastView re-shapes t without copying (all size products match).
 func atLeastView[T DType](t *Tensor[T], sizes []int) (*Tensor[T], error) {
-	if product(sizes) != t.impl.numel {
-		return nil, fmt.Errorf("%w: atleast shape %v vs numel %d", ErrShapeMismatch, sizes, t.impl.numel)
+	if product(sizes) != t.Impl.Numel {
+		return nil, fmt.Errorf("%w: atleast shape %v vs numel %d", ErrShapeMismatch, sizes, t.Impl.Numel)
 	}
-	if t.impl.contig {
-		res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
-		_ = res.setSizesAndStrides(sizes, nil)
-		return &Tensor[T]{impl: res}, nil
+	if t.Impl.Contig {
+		res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+		_ = res.SetSizesAndStrides(sizes, nil)
+		return &Tensor[T]{Impl: res}, nil
 	}
 	// 非连续视图按逻辑序物化（torch 返回连续张量）。
 	out, err := New(append([]T{}, t.Data()...), sizes...)
@@ -757,10 +757,10 @@ func atLeastView[T DType](t *Tensor[T], sizes []int) (*Tensor[T], error) {
 // AtLeast1d promotes t to at least 1 dimension (aten::atleast_1d): a 0-D
 // tensor becomes [1], anything else is returned as a (contiguous) view.
 func (t *Tensor[T]) AtLeast1d() (*Tensor[T], error) {
-	if len(t.impl.sizes) == 0 {
+	if len(t.Impl.Sizes) == 0 {
 		return atLeastView(t, []int{1})
 	}
-	return atLeastView(t, t.impl.sizes)
+	return atLeastView(t, t.Impl.Sizes)
 }
 
 // AtLeast1d is the function form of (*Tensor[T]).AtLeast1d.
@@ -768,13 +768,13 @@ func AtLeast1d[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.AtLeast1d()
 
 // AtLeast2d promotes t to at least 2 dimensions (aten::atleast_2d).
 func (t *Tensor[T]) AtLeast2d() (*Tensor[T], error) {
-	switch n := len(t.impl.sizes); {
+	switch n := len(t.Impl.Sizes); {
 	case n == 0:
 		return atLeastView(t, []int{1, 1})
 	case n == 1:
-		return atLeastView(t, []int{1, t.impl.sizes[0]})
+		return atLeastView(t, []int{1, t.Impl.Sizes[0]})
 	default:
-		return atLeastView(t, t.impl.sizes)
+		return atLeastView(t, t.Impl.Sizes)
 	}
 }
 
@@ -784,15 +784,15 @@ func AtLeast2d[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.AtLeast2d()
 // AtLeast3d promotes t to at least 3 dimensions (aten::atleast_3d): 0-D ->
 // [1,1,1], 1-D [n] -> [1,n,1], 2-D [a,b] -> [a,b,1].
 func (t *Tensor[T]) AtLeast3d() (*Tensor[T], error) {
-	switch n := len(t.impl.sizes); {
+	switch n := len(t.Impl.Sizes); {
 	case n == 0:
 		return atLeastView(t, []int{1, 1, 1})
 	case n == 1:
-		return atLeastView(t, []int{1, t.impl.sizes[0], 1})
+		return atLeastView(t, []int{1, t.Impl.Sizes[0], 1})
 	case n == 2:
-		return atLeastView(t, []int{t.impl.sizes[0], t.impl.sizes[1], 1})
+		return atLeastView(t, []int{t.Impl.Sizes[0], t.Impl.Sizes[1], 1})
 	default:
-		return atLeastView(t, t.impl.sizes)
+		return atLeastView(t, t.Impl.Sizes)
 	}
 }
 

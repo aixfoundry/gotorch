@@ -292,7 +292,7 @@ func TestBernoulliPinned(t *testing.T) {
 		}
 		// 未记录：backward 应无图可走（grad 为 nil）。
 		s, _ := v.Sum()
-		if s.impl.gradFn != nil {
+		if s.Impl.GradFn != nil {
 			t.Fatal("bernoulli should not be recorded")
 		}
 	})
@@ -364,12 +364,12 @@ func dualCheckNaN(t *testing.T, name string, mk func() (*Tensor[float64], error)
 		})
 	}
 	a, b := run(), run()
-	if !slices.Equal(a.impl.sizes, b.impl.sizes) {
-		t.Fatalf("%s: shape %v vs %v", name, a.impl.sizes, b.impl.sizes)
+	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
+		t.Fatalf("%s: shape %v vs %v", name, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	for i := range a.impl.data {
-		if math.IsNaN(a.impl.data[i]) != math.IsNaN(b.impl.data[i]) || (!math.IsNaN(a.impl.data[i]) && a.impl.data[i] != b.impl.data[i]) {
-			t.Fatalf("%s: data[%d] %v vs %v", name, i, a.impl.data[i], b.impl.data[i])
+	for i := range a.Impl.Data {
+		if math.IsNaN(a.Impl.Data[i]) != math.IsNaN(b.Impl.Data[i]) || (!math.IsNaN(a.Impl.Data[i]) && a.Impl.Data[i] != b.Impl.Data[i]) {
+			t.Fatalf("%s: data[%d] %v vs %v", name, i, a.Impl.Data[i], b.Impl.Data[i])
 		}
 	}
 }
@@ -383,13 +383,13 @@ func assertSameNaNF64(t *testing.T, name string, a, b *Tensor[float64], errA, er
 	if errA != nil {
 		return
 	}
-	if !slices.Equal(a.impl.sizes, b.impl.sizes) {
-		t.Fatalf("%s: shape %v vs %v", name, a.impl.sizes, b.impl.sizes)
+	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
+		t.Fatalf("%s: shape %v vs %v", name, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	for i := range a.impl.data {
-		na, nb := math.IsNaN(a.impl.data[i]), math.IsNaN(b.impl.data[i])
-		if na != nb || (!na && a.impl.data[i] != b.impl.data[i]) {
-			t.Fatalf("%s: data[%d] %v vs %v", name, i, a.impl.data[i], b.impl.data[i])
+	for i := range a.Impl.Data {
+		na, nb := math.IsNaN(a.Impl.Data[i]), math.IsNaN(b.Impl.Data[i])
+		if na != nb || (!na && a.Impl.Data[i] != b.Impl.Data[i]) {
+			t.Fatalf("%s: data[%d] %v vs %v", name, i, a.Impl.Data[i], b.Impl.Data[i])
 		}
 	}
 }

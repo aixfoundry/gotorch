@@ -23,7 +23,7 @@ func Triu[T DType](t *Tensor[T], diagonal int) (*Tensor[T], error) { return t.Tr
 
 // triangle is the shared tril/triu implementation over the last two dims.
 func (t *Tensor[T]) triangle(name string, lower bool, diagonal int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if n < 2 {
 		return nil, fmt.Errorf("%w: tril/triu expects rank>=2, got %d", ErrDimInvalid, n)
 	}
@@ -36,11 +36,11 @@ func (t *Tensor[T]) triangle(name string, lower bool, diagonal int) (*Tensor[T],
 
 // triangleCopy returns a contiguous masked copy of t.
 func triangleCopy[T DType](t *Tensor[T], lower bool, diagonal int) *Tensor[T] {
-	n := len(t.impl.sizes)
-	data := make([]T, t.impl.numel)
+	n := len(t.Impl.Sizes)
+	data := make([]T, t.Impl.Numel)
 	idx := make([]int, n)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		r, c := idx[n-2], idx[n-1]
 		keep := c <= r+diagonal
 		if !lower {
@@ -50,7 +50,7 @@ func triangleCopy[T DType](t *Tensor[T], lower bool, diagonal int) *Tensor[T] {
 			data[i] = v
 		}
 		i++
-		increment(idx, t.impl.sizes)
+		increment(idx, t.Impl.Sizes)
 	}
 	return contigLike(t, data)
 }
@@ -59,7 +59,7 @@ func triangleCopy[T DType](t *Tensor[T], lower bool, diagonal int) *Tensor[T] {
 // becomes a square diagonal matrix with the vector on the given diagonal; a
 // 2-D input yields that diagonal. Backward is the inverse mapping.
 func (t *Tensor[T]) Diag(diagonal int) (*Tensor[T], error) {
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	switch len(src) {
 	case 1:
 		return record("Diag", []*Tensor[T]{t},
@@ -85,7 +85,7 @@ func Diag[T DType](t *Tensor[T], diagonal int) (*Tensor[T], error) { return t.Di
 
 // diagEmbed builds the square matrix holding v on the given diagonal.
 func diagEmbed[T DType](v *Tensor[T], k int) *Tensor[T] {
-	n := v.impl.sizes[0]
+	n := v.Impl.Sizes[0]
 	size := n + max(k, -k)
 	data := make([]T, size*size)
 	rowOff, colOff := 0, 0
@@ -95,18 +95,18 @@ func diagEmbed[T DType](v *Tensor[T], k int) *Tensor[T] {
 		rowOff = -k
 	}
 	i := 0
-	for x := range v.iterSeq() {
+	for x := range v.IterSeq() {
 		data[(i+rowOff)*size+(i+colOff)] = x
 		i++
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides([]int{size, size}, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides([]int{size, size}, nil)
 	return res
 }
 
 // diagExtract pulls the given diagonal out of a 2-D matrix.
 func diagExtract[T DType](t *Tensor[T], k int) (*Tensor[T], error) {
-	rows, cols := t.impl.sizes[0], t.impl.sizes[1]
+	rows, cols := t.Impl.Sizes[0], t.Impl.Sizes[1]
 	rowOff, colOff := 0, 0
 	if k >= 0 {
 		colOff = k
@@ -119,11 +119,11 @@ func diagExtract[T DType](t *Tensor[T], k int) (*Tensor[T], error) {
 	}
 	data := make([]T, n)
 	for i := range n {
-		off := t.impl.offset + (i+rowOff)*t.impl.strides[0] + (i+colOff)*t.impl.strides[1]
-		data[i] = t.impl.data[off]
+		off := t.Impl.Offset + (i+rowOff)*t.Impl.Strides[0] + (i+colOff)*t.Impl.Strides[1]
+		data[i] = t.Impl.Data[off]
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides([]int{n}, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides([]int{n}, nil)
 	return res, nil
 }
 
@@ -140,16 +140,16 @@ func diagScatter[T DType](v *Tensor[T], rows, cols, k int) (*Tensor[T], error) {
 	if n < 0 {
 		n = 0
 	}
-	if n != v.impl.numel {
-		return nil, fmt.Errorf("%w: diag grad has %d elements, want %d", ErrShapeMismatch, v.impl.numel, n)
+	if n != v.Impl.Numel {
+		return nil, fmt.Errorf("%w: diag grad has %d elements, want %d", ErrShapeMismatch, v.Impl.Numel, n)
 	}
 	data := make([]T, rows*cols)
 	i := 0
-	for x := range v.iterSeq() {
+	for x := range v.IterSeq() {
 		data[(i+rowOff)*cols+(i+colOff)] = x
 		i++
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides([]int{rows, cols}, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides([]int{rows, cols}, nil)
 	return res, nil
 }

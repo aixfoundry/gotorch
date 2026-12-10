@@ -79,18 +79,18 @@ func (x *Tensor[T]) ReplicationPad3d(padding []int) (*Tensor[T], error) {
 // g at the composed source position (axis crossings scatter through the
 // composed map, which equals torch's kernel behavior for the supported pad
 // ranges).
-func reflectReplicatePad[T DType](x *Tensor[T], _ []int, pad []int, reflect bool) (*Tensor[T], error) {
-	rank := len(x.impl.sizes)
+func ReflectReplicatePad[T DType](x *Tensor[T], _ []int, pad []int, reflect bool) (*Tensor[T], error) {
+	rank := len(x.Impl.Sizes)
 	if rank == 0 || len(pad) == 0 || len(pad) > 2*rank || len(pad)%2 != 0 {
 		return nil, fmt.Errorf("%w: pad %v for rank %d", ErrShapeMismatch, pad, rank)
 	}
 	nd := len(pad) / 2
 	before := make([]int, rank)
-	outSizes := append([]int(nil), x.impl.sizes...)
+	outSizes := append([]int(nil), x.Impl.Sizes...)
 	for k := range nd {
 		d := rank - nd + k
 		b, a := pad[2*k], pad[2*k+1]
-		size := x.impl.sizes[d]
+		size := x.Impl.Sizes[d]
 		if size+b+a <= 0 {
 			return nil, fmt.Errorf("%w: pad %v empties dim %d (size %d)", ErrShapeMismatch, pad, d, size)
 		}
@@ -104,7 +104,7 @@ func reflectReplicatePad[T DType](x *Tensor[T], _ []int, pad []int, reflect bool
 		before[d] = b
 		outSizes[d] = size + b + a
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	return record("ReflectReplicatePad", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return rrPadForward(x, before, outSizes, reflect) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -143,22 +143,22 @@ func mapIndex(i, before, size int, reflect bool) int {
 func rrPadForward[T DType](x *Tensor[T], before, outSizes []int, reflect bool) (*Tensor[T], error) {
 	rank := len(outSizes)
 	data := make([]T, product(outSizes))
-	xi := x.impl
+	xi := x.Impl
 	idx := make([]int, rank)
 	srcIdx := make([]int, rank)
 	for p := range data {
 		for d := range rank {
-			srcIdx[d] = mapIndex(idx[d], before[d], xi.sizes[d], reflect)
+			srcIdx[d] = mapIndex(idx[d], before[d], xi.Sizes[d], reflect)
 		}
-		off := xi.offset
+		off := xi.Offset
 		for d := range rank {
-			off += srcIdx[d] * xi.strides[d]
+			off += srcIdx[d] * xi.Strides[d]
 		}
-		data[p] = xi.data[off]
+		data[p] = xi.Data[off]
 		bumpIndex(idx, outSizes)
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(outSizes, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(outSizes, nil)
 	return out, nil
 }
 
@@ -168,8 +168,8 @@ func rrPadForward[T DType](x *Tensor[T], before, outSizes []int, reflect bool) (
 // accumulate).
 func rrPadBackward[T DType](g *Tensor[T], src, before, outSizes []int, reflect bool) *Tensor[T] {
 	rank := len(src)
-	gg := g.contiguousInto()
-	gd := gg.impl.data
+	gg := g.ContiguousInto()
+	gd := gg.Impl.Data
 	data := make([]T, product(src))
 	add := arith[T]().add
 	idx := make([]int, rank)
@@ -187,7 +187,14 @@ func rrPadBackward[T DType](g *Tensor[T], src, before, outSizes []int, reflect b
 		data[flat] = add(data[flat], gd[p])
 		bumpIndex(idx, outSizes)
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
+}
+
+// reflectReplicatePad is the package-internal spelling of
+// ReflectReplicatePad (extension packages call the exported form); thin
+// shell keeps in-package call sites unchanged.
+func reflectReplicatePad[T DType](x *Tensor[T], sizes []int, pad []int, reflect bool) (*Tensor[T], error) {
+	return ReflectReplicatePad(x, sizes, pad, reflect)
 }

@@ -10,20 +10,20 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	if err := checkUpsampleShape(x, oH, oW); err != nil {
 		return nil, err
 	}
-	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
-	src := append([]int(nil), x.impl.sizes...)
+	n, c, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3]
+	src := append([]int(nil), x.Impl.Sizes...)
 	yMap, xMap := nearestMaps(h, oH), nearestMaps(w, oW)
 	return record("UpsampleNearest2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, n*c*oH*oW)
-			sh, sw := x.impl.strides[2], x.impl.strides[3]
+			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for oh := range oH {
 						for ow := range oW {
-							data[on] = x.impl.data[base+yMap[oh]*sh+xMap[ow]*sw]
+							data[on] = x.Impl.Data[base+yMap[oh]*sh+xMap[ow]*sw]
 							on++
 						}
 					}
@@ -32,7 +32,7 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 			return tensorFrom(data, []int{n, c, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			sN, sC, sH, sW := src[0], src[1], src[2], src[3]
@@ -47,8 +47,8 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }
@@ -69,8 +69,8 @@ func nearestMaps(in, out int) []int {
 
 // checkUpsampleShape validates [N,C,H,W] and positive output sizes.
 func checkUpsampleShape[T DType](x *Tensor[T], oH, oW int) error {
-	if len(x.impl.sizes) != 4 {
-		return fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 4 {
+		return fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oH <= 0 || oW <= 0 {
 		return fmt.Errorf("%w: upsample output %dx%d", ErrShapeMismatch, oH, oW)
@@ -140,24 +140,24 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 	if alignCorners {
 		table = cornerTable
 	}
-	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
-	src := append([]int(nil), x.impl.sizes...)
+	n, c, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3]
+	src := append([]int(nil), x.Impl.Sizes...)
 	h0, h1, hw0, hw1 := table(h, oH)
 	w0, w1, ww0, ww1 := table(w, oW)
 	return record("UpsampleBilinear2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, n*c*oH*oW)
-			sh, sw := x.impl.strides[2], x.impl.strides[3]
+			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for oh := range oH {
 						for ow := range oW {
-							v := asFloat64(x.impl.data[base+h0[oh]*sh+w0[ow]*sw])*hw0[oh]*ww0[ow] +
-								asFloat64(x.impl.data[base+h0[oh]*sh+w1[ow]*sw])*hw0[oh]*ww1[ow] +
-								asFloat64(x.impl.data[base+h1[oh]*sh+w0[ow]*sw])*hw1[oh]*ww0[ow] +
-								asFloat64(x.impl.data[base+h1[oh]*sh+w1[ow]*sw])*hw1[oh]*ww1[ow]
+							v := asFloat64(x.Impl.Data[base+h0[oh]*sh+w0[ow]*sw])*hw0[oh]*ww0[ow] +
+								asFloat64(x.Impl.Data[base+h0[oh]*sh+w1[ow]*sw])*hw0[oh]*ww1[ow] +
+								asFloat64(x.Impl.Data[base+h1[oh]*sh+w0[ow]*sw])*hw1[oh]*ww0[ow] +
+								asFloat64(x.Impl.Data[base+h1[oh]*sh+w1[ow]*sw])*hw1[oh]*ww1[ow]
 							data[on] = fromFloat64[T](v)
 							on++
 						}
@@ -167,7 +167,7 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 			return tensorFrom(data, []int{n, c, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			sN, sC, sH, sW := src[0], src[1], src[2], src[3]
@@ -186,8 +186,8 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }
@@ -206,7 +206,7 @@ func addTap[T DType](data []T, i int, v T, add func(T, T) T) {
 // (aten::repeat_interleave.self_int). Backward scatter-adds the segments back
 // onto the source positions.
 func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], error) {
-	rank := len(x.impl.sizes)
+	rank := len(x.Impl.Sizes)
 	d := normDim(dim, rank)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: repeat_interleave dim %d of rank %d", ErrDimInvalid, dim, rank)
@@ -214,8 +214,8 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 	if repeats <= 0 {
 		return nil, fmt.Errorf("%w: repeat_interleave repeats %d", ErrShapeMismatch, repeats)
 	}
-	src := append([]int(nil), x.impl.sizes...)
-	outSizes := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
+	outSizes := append([]int(nil), x.Impl.Sizes...)
 	outSizes[d] = src[d] * repeats
 	return record("RepeatInterleave", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
@@ -239,7 +239,7 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 			return tensorFrom(data, outSizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			seg := product(src[d+1:])
@@ -256,8 +256,8 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }

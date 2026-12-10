@@ -27,11 +27,11 @@ func TestAsStrided(t *testing.T) {
 		}
 		// 零拷贝：写视图应影响 base（视图语义探针）。
 		w, _ := AsStrided(x, []int{2, 3}, []int{4, 1}, 1)
-		w.impl.data[w.impl.offset] = 99
-		if x.impl.data[1] != 99 {
+		w.Impl.Data[w.Impl.Offset] = 99
+		if x.Impl.Data[1] != 99 {
 			t.Fatal("as_strided must alias base storage")
 		}
-		x.impl.data[1] = 1
+		x.Impl.Data[1] = 1
 	})
 	t.Run("illegalCombos", func(t *testing.T) {
 		if _, err := AsStrided(x, []int{2}, []int{-1}, 0); err == nil {
@@ -108,7 +108,7 @@ func TestAsStridedCopy(t *testing.T) {
 		if !slices.Equal(c.Shape(), []int{2, 3}) || !appx(c.Data(), []float64{1, 2, 3, 5, 6, 7}, 0) {
 			t.Fatalf("copy %v", c.Data())
 		}
-		if &c.impl.data[0] == &x.impl.data[1] {
+		if &c.Impl.Data[0] == &x.Impl.Data[1] {
 			t.Fatal("as_strided_copy must materialize fresh storage")
 		}
 	})

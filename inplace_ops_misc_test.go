@@ -195,8 +195,8 @@ func TestNuclearNormPinned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("nuclear keepdim: %v", err)
 	}
-	if !slices.Equal(vk.impl.sizes, []int{2, 1, 1}) {
-		t.Fatalf("keepdim shape %v", vk.impl.sizes)
+	if !slices.Equal(vk.Impl.Sizes, []int{2, 1, 1}) {
+		t.Fatalf("keepdim shape %v", vk.Impl.Sizes)
 	}
 	// nil dims 对 2-D 归约成标量；错误路径：重复/越界 dim、rank<2。
 	if _, err := a.NuclearNorm([]int{0, 0}, false); err == nil {
@@ -263,7 +263,7 @@ func TestW58SmoothL1LossBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sl1 mean: %v", err)
 	}
-	if got := lm.impl.data[0]; math.Abs(got-0.6683333333333333) > 1e-9 {
+	if got := lm.Impl.Data[0]; math.Abs(got-0.6683333333333333) > 1e-9 {
 		t.Fatalf("sl1 mean: %v != 0.6683333...", got)
 	}
 	// β=0 → L1。
@@ -271,7 +271,7 @@ func TestW58SmoothL1LossBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sl1 b=0: %v", err)
 	}
-	if got := l0.impl.data[0]; math.Abs(got-3.1) > 1e-12 {
+	if got := l0.Impl.Data[0]; math.Abs(got-3.1) > 1e-12 {
 		t.Fatalf("sl1 b=0 sum: %v != 3.1", got)
 	}
 	// 梯度（torch 探针 β=1 mean grad=[0.03333334,1/3,1/3]；target grad=0）。

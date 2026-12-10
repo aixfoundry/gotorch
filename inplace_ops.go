@@ -32,8 +32,8 @@ func inplaceGuard[T DType](name string, t *Tensor[T]) error {
 // (in-place write entry; writeFlat 复用 foreach.go 的私有实现，同包直接调用).
 func inplaceCopy[T DType](t, out *Tensor[T]) {
 	i := 0
-	for v := range out.iterSeq() {
-		t.writeFlat(i, v)
+	for v := range out.IterSeq() {
+		t.WriteFlat(i, v)
 		i++
 	}
 }
@@ -50,8 +50,8 @@ func inplaceWrite[T DType](name string, t *Tensor[T], f func() (*Tensor[T], erro
 	if err != nil {
 		return nil, err
 	}
-	if !shapeEq(out.impl.sizes, t.impl.sizes) {
-		return nil, fmt.Errorf("%w: %s: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, name, t.impl.sizes, out.impl.sizes)
+	if !shapeEq(out.Impl.Sizes, t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: %s: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, name, t.Impl.Sizes, out.Impl.Sizes)
 	}
 	inplaceCopy(t, out)
 	return t, nil
@@ -140,8 +140,8 @@ func FillInplace[T DType](t *Tensor[T], v T) (*Tensor[T], error) {
 	if err := inplaceGuard("fill_", t); err != nil {
 		return nil, err
 	}
-	for i := range t.impl.numel {
-		t.writeFlat(i, v)
+	for i := range t.Impl.Numel {
+		t.WriteFlat(i, v)
 	}
 	return t, nil
 }
@@ -154,8 +154,8 @@ func ZeroInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	if err := inplaceGuard("zero_", t); err != nil {
 		return nil, err
 	}
-	for i := range t.impl.numel {
-		t.writeFlat(i, zeroTyped[T]())
+	for i := range t.Impl.Numel {
+		t.WriteFlat(i, zeroTyped[T]())
 	}
 	return t, nil
 }
@@ -309,11 +309,11 @@ func BernoulliInplace[T DType](t *Tensor[T], p T) (*Tensor[T], error) {
 	if f < 0 || f > 1 {
 		return nil, fmt.Errorf("%w: bernoulli_ expects p to be in [0, 1], but got p=%v", ErrShapeMismatch, f)
 	}
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		if rootRand.Float64() < f {
-			t.writeFlat(i, oneTyped[T]())
+			t.WriteFlat(i, oneTyped[T]())
 		} else {
-			t.writeFlat(i, zeroTyped[T]())
+			t.WriteFlat(i, zeroTyped[T]())
 		}
 	}
 	return t, nil
@@ -335,8 +335,8 @@ func UniformInplace[T DType](t *Tensor[T], low, high float64) (*Tensor[T], error
 	if low > high {
 		return nil, fmt.Errorf("%w: uniform_ expects to return a [from, to) range, but found from=%v > to=%v", ErrShapeMismatch, low, high)
 	}
-	for i := range t.impl.numel {
-		t.writeFlat(i, fromFloat64[T](low+rootRand.Float64()*(high-low)))
+	for i := range t.Impl.Numel {
+		t.WriteFlat(i, fromFloat64[T](low+rootRand.Float64()*(high-low)))
 	}
 	return t, nil
 }
@@ -358,8 +358,8 @@ func NormalInplace[T DType](t *Tensor[T], mean, std float64) (*Tensor[T], error)
 	if std < 0 {
 		return nil, fmt.Errorf("%w: normal expects std >= 0.0, but found std %v", ErrShapeMismatch, std)
 	}
-	for i := range t.impl.numel {
-		t.writeFlat(i, fromFloat64[T](mean+std*rootRand.NormFloat64()))
+	for i := range t.Impl.Numel {
+		t.WriteFlat(i, fromFloat64[T](mean+std*rootRand.NormFloat64()))
 	}
 	return t, nil
 }
@@ -385,7 +385,7 @@ func RandomInplace[T DType](t *Tensor[T], low, high int64) (*Tensor[T], error) {
 	if high <= low {
 		return nil, fmt.Errorf("%w: random_ expects to return a [from, to) range, but found from=%d >= to=%d", ErrShapeMismatch, low, high)
 	}
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		v := low + rootRand.Int64N(high-low)
 		var w T
 		if _, isInt := any(w).(int64); isInt {
@@ -393,7 +393,7 @@ func RandomInplace[T DType](t *Tensor[T], low, high int64) (*Tensor[T], error) {
 		} else {
 			w = fromFloat64[T](float64(v))
 		}
-		t.writeFlat(i, w)
+		t.WriteFlat(i, w)
 	}
 	return t, nil
 }
@@ -438,7 +438,7 @@ func ScatterInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], src *T
 	if err != nil {
 		return nil, err
 	}
-	out := scatterInto(t.Clone(), d, indexInts(indT), src, len(t.impl.sizes), false)
+	out := scatterInto(t.Clone(), d, indexInts(indT), src, len(t.Impl.Sizes), false)
 	inplaceCopy(t, out)
 	return t, nil
 }
@@ -458,7 +458,7 @@ func IndexAddInplace[T DType](t *Tensor[T], dim int, indices *Tensor[int64], sou
 	if err != nil {
 		return nil, err
 	}
-	out := scatterInto(t.Clone(), d, indexInts(indT), source, len(t.impl.sizes), true)
+	out := scatterInto(t.Clone(), d, indexInts(indT), source, len(t.Impl.Sizes), true)
 	inplaceCopy(t, out)
 	return t, nil
 }
@@ -766,14 +766,14 @@ func ClampT[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
 	if min == nil && max == nil {
 		return nil, fmt.Errorf("%w: clamp: At least one of 'min' or 'max' must not be nil", ErrShapeMismatch)
 	}
-	ts := t.impl.sizes
+	ts := t.Impl.Sizes
 	minReal, maxReal := min, max
 	var ms, xs []int
 	if min != nil {
-		ms = min.impl.sizes
+		ms = min.Impl.Sizes
 	}
 	if max != nil {
-		xs = max.impl.sizes
+		xs = max.Impl.Sizes
 	}
 	// record 不接受 nil 输入：nil 界用占位标量（0 值、无梯度需求）补槽，
 	// backward 沿 minReal/maxReal 只给真实存在的界分配梯度（对应槽 nil）。
@@ -795,12 +795,12 @@ func ClampT[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
 // clampTBroadcast computes clamp over the broadcast of (t, min, max);
 // nil bounds skip. 逐元素走 iterSeq 逻辑序（自然处理 stride=0 广播视图）。
 func clampTBroadcast[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
-	shape := t.impl.sizes
+	shape := t.Impl.Sizes
 	for _, b := range []*Tensor[T]{min, max} {
 		if b == nil {
 			continue
 		}
-		s, err := broadcastShapes(shape, b.impl.sizes)
+		s, err := broadcastShapes(shape, b.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -808,15 +808,15 @@ func clampTBroadcast[T DType](t, min, max *Tensor[T]) (*Tensor[T], error) {
 	}
 	data := make([]T, product(shape))
 	for i := range data {
-		v := flatValue(t, broadcastFlat(t.impl.sizes, shape, i))
+		v := flatValue(t, broadcastFlat(t.Impl.Sizes, shape, i))
 		if min != nil {
-			mv := flatValue(min, broadcastFlat(min.impl.sizes, shape, i))
+			mv := flatValue(min, broadcastFlat(min.Impl.Sizes, shape, i))
 			if gtAny(any(mv), any(v)) {
 				v = mv
 			}
 		}
 		if max != nil {
-			xv := flatValue(max, broadcastFlat(max.impl.sizes, shape, i))
+			xv := flatValue(max, broadcastFlat(max.Impl.Sizes, shape, i))
 			if gtAny(any(v), any(xv)) {
 				v = xv
 			}
@@ -839,12 +839,12 @@ func clampTBackward[T DType](g, t, min, max *Tensor[T], ts, ms, xs []int) ([]*Te
 	if max != nil {
 		gx = make([]T, product(xs))
 	}
-	shape := g.impl.sizes
+	shape := g.Impl.Sizes
 	add := func(dst []T, di int, v T) {
 		dst[di] = fromFloat64[T](asFloat64(dst[di]) + asFloat64(v))
 	}
 	i := 0
-	for gv := range g.iterSeq() {
+	for gv := range g.IterSeq() {
 		ti := broadcastFlat(ts, shape, i)
 		xv := flatValue(t, ti)
 		pass := true
@@ -936,11 +936,11 @@ func AlphaDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[
 		return t, nil
 	}
 	ap, scale, shift := alphaDropoutTransform(p)
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		if rootRand.Float64() < p {
-			t.writeFlat(i, fromFloat64[T](scale*ap+shift))
+			t.WriteFlat(i, fromFloat64[T](scale*ap+shift))
 		} else {
-			t.writeFlat(i, fromFloat64[T](scale*asFloat64(flatValue(t, i))+shift))
+			t.WriteFlat(i, fromFloat64[T](scale*asFloat64(flatValue(t, i))+shift))
 		}
 	}
 	return t, nil
@@ -1065,11 +1065,11 @@ func DropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tensor[T], e
 		return t, nil
 	}
 	scale := 1 / (1 - p)
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		if rootRand.Float64() < p {
-			t.writeFlat(i, zeroTyped[T]())
+			t.WriteFlat(i, zeroTyped[T]())
 		} else {
-			t.writeFlat(i, scaleFloat(flatValue(t, i), scale))
+			t.WriteFlat(i, scaleFloat(flatValue(t, i), scale))
 		}
 	}
 	return t, nil
@@ -1091,24 +1091,24 @@ func FeatureDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*Tenso
 	if p < 0 || p > 1 {
 		return nil, fmt.Errorf("%w: feature_dropout_ probability has to be between 0 and 1, but got %v", ErrDimInvalid, p)
 	}
-	if len(t.impl.sizes) < 2 {
-		return nil, fmt.Errorf("%w: feature_dropout_ requires at least 2 dimensions in the input, got %v", ErrShapeMismatch, t.impl.sizes)
+	if len(t.Impl.Sizes) < 2 {
+		return nil, fmt.Errorf("%w: feature_dropout_ requires at least 2 dimensions in the input, got %v", ErrShapeMismatch, t.Impl.Sizes)
 	}
 	if !train || p == 0 {
 		return t, nil
 	}
 	scale := 1 / (1 - p)
-	plane := product(t.impl.sizes[2:])
-	nPlanes := t.impl.numel / plane
+	plane := product(t.Impl.Sizes[2:])
+	nPlanes := t.Impl.Numel / plane
 	drops := make([]bool, nPlanes)
 	for pi := range drops {
 		drops[pi] = rootRand.Float64() < p
 	}
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		if drops[i/plane] {
-			t.writeFlat(i, zeroTyped[T]())
+			t.WriteFlat(i, zeroTyped[T]())
 		} else {
-			t.writeFlat(i, scaleFloat(flatValue(t, i), scale))
+			t.WriteFlat(i, scaleFloat(flatValue(t, i), scale))
 		}
 	}
 	return t, nil
@@ -1130,24 +1130,24 @@ func FeatureAlphaDropoutInplace[T DType](t *Tensor[T], p float64, train bool) (*
 	if p < 0 || p >= 1 {
 		return nil, fmt.Errorf("%w: feature_alpha_dropout_ probability %v outside [0,1)", ErrDimInvalid, p)
 	}
-	if len(t.impl.sizes) < 2 {
-		return nil, fmt.Errorf("%w: feature_alpha_dropout_ requires at least 2 dimensions in the input, got %v", ErrShapeMismatch, t.impl.sizes)
+	if len(t.Impl.Sizes) < 2 {
+		return nil, fmt.Errorf("%w: feature_alpha_dropout_ requires at least 2 dimensions in the input, got %v", ErrShapeMismatch, t.Impl.Sizes)
 	}
 	if !train || p == 0 {
 		return t, nil
 	}
 	ap, scale, shift := alphaDropoutTransform(p)
-	plane := product(t.impl.sizes[2:])
-	nPlanes := t.impl.numel / plane
+	plane := product(t.Impl.Sizes[2:])
+	nPlanes := t.Impl.Numel / plane
 	drops := make([]bool, nPlanes)
 	for pi := range drops {
 		drops[pi] = rootRand.Float64() < p
 	}
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		if drops[i/plane] {
-			t.writeFlat(i, fromFloat64[T](scale*ap+shift))
+			t.WriteFlat(i, fromFloat64[T](scale*ap+shift))
 		} else {
-			t.writeFlat(i, fromFloat64[T](scale*asFloat64(flatValue(t, i))+shift))
+			t.WriteFlat(i, fromFloat64[T](scale*asFloat64(flatValue(t, i))+shift))
 		}
 	}
 	return t, nil
@@ -1172,13 +1172,13 @@ func ExponentialInplace[T DType](t *Tensor[T], lam float64) (*Tensor[T], error) 
 	if lam <= 0 {
 		return nil, fmt.Errorf("%w: exponential_ expects lambda > 0.0, but found lambda=%v", ErrShapeMismatch, lam)
 	}
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		// u=0 概率为零但防御一下（math.Log(0) = −Inf）。
 		u := rootRand.Float64()
 		for u == 0 {
 			u = rootRand.Float64()
 		}
-		t.writeFlat(i, fromFloat64[T](-math.Log(u)/lam))
+		t.WriteFlat(i, fromFloat64[T](-math.Log(u)/lam))
 	}
 	return t, nil
 }

@@ -4,15 +4,15 @@ package gotorch
 // inputs (aten::where.self). cond is non-differentiable; backward routes the
 // gradient to x or y by the broadcast mask, then sums back to each input.
 func Where[T DType](cond *Tensor[bool], x, y *Tensor[T]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(cond.impl.sizes, x.impl.sizes)
+	shape, err := broadcastShapes(cond.Impl.Sizes, x.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
-	shape, err = broadcastShapes(shape, y.impl.sizes)
+	shape, err = broadcastShapes(shape, y.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
-	xs, ys := x.impl.sizes, y.impl.sizes
+	xs, ys := x.Impl.Sizes, y.Impl.Sizes
 	condSrc := cond
 	return record("Where", []*Tensor[T]{x, y},
 		func() (*Tensor[T], error) {
@@ -21,14 +21,14 @@ func Where[T DType](cond *Tensor[bool], x, y *Tensor[T]) (*Tensor[T], error) {
 			iy := broadcastImpls(shape, y)
 			data := make([]T, product(shape))
 			for i := range data {
-				if ic.data[broadcastIndex(ic, shape, i)] {
-					data[i] = ix.data[broadcastIndex(ix, shape, i)]
+				if ic.Data[broadcastIndex(ic, shape, i)] {
+					data[i] = ix.Data[broadcastIndex(ix, shape, i)]
 				} else {
-					data[i] = iy.data[broadcastIndex(iy, shape, i)]
+					data[i] = iy.Data[broadcastIndex(iy, shape, i)]
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(shape, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(shape, nil)
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -51,12 +51,12 @@ func maskedGrad[T DType](g *Tensor[T], cond *Tensor[bool], shape []int, want boo
 	ic := broadcastImpls(shape, cond)
 	data := make([]T, product(shape))
 	for i := range data {
-		if ic.data[broadcastIndex(ic, shape, i)] == want {
+		if ic.Data[broadcastIndex(ic, shape, i)] == want {
 			data[i] = flatValue(g, i)
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(shape, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(shape, nil)
 	return out
 }
 

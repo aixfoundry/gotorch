@@ -69,8 +69,8 @@ func IsReal[T DType](t *Tensor[T]) bool { return t.IsReal() }
 // NaN 为非零——torch 探针；>1 元素报错 "Boolean value of Tensor with more
 // than one value is ambiguous").
 func (t *Tensor[T]) IsNonzero() (bool, error) {
-	if t.impl.numel != 1 {
-		return false, fmt.Errorf("%w: IsNonzero on tensor with %d elements (0-dim only)", ErrShapeMismatch, t.impl.numel)
+	if t.Impl.Numel != 1 {
+		return false, fmt.Errorf("%w: IsNonzero on tensor with %d elements (0-dim only)", ErrShapeMismatch, t.Impl.Numel)
 	}
 	return !eqAny(any(flatValue(t, 0)), any(zeroTyped[T]())), nil
 }
@@ -81,7 +81,7 @@ func IsNonzero[T DType](t *Tensor[T]) (bool, error) { return t.IsNonzero() }
 // IsSameSize reports identical shapes (aten::is_same_size; probe: 0-dim
 // vs 0-dim true, 0-dim vs [1] false).
 func (t *Tensor[T]) IsSameSize(other *Tensor[T]) bool {
-	return slices.Equal(t.impl.sizes, other.impl.sizes)
+	return slices.Equal(t.Impl.Sizes, other.Impl.Sizes)
 }
 
 // IsSameSize is the function form of (*Tensor[T]).IsSameSize.
@@ -92,20 +92,20 @@ func IsSameSize[T DType](a, b *Tensor[T]) bool { return a.IsSameSize(b) }
 // narrow[1:4] vs narrow[1:4] true, narrow vs base false, different backing
 // arrays with identical shapes false, transposed shape false).
 func (t *Tensor[T]) IsSetTo(other *Tensor[T]) bool {
-	if len(t.impl.data) > 0 && len(other.impl.data) > 0 && &t.impl.data[0] != &other.impl.data[0] {
+	if len(t.Impl.Data) > 0 && len(other.Impl.Data) > 0 && &t.Impl.Data[0] != &other.Impl.Data[0] {
 		return false
 	}
 	// 空 storage 无法取地址，退化为形状/offset 判据（numel==0 边界，torch 未钉）。
-	return t.impl.offset == other.impl.offset &&
-		slices.Equal(t.impl.sizes, other.impl.sizes) &&
-		slices.Equal(t.impl.strides, other.impl.strides)
+	return t.Impl.Offset == other.Impl.Offset &&
+		slices.Equal(t.Impl.Sizes, other.Impl.Sizes) &&
+		slices.Equal(t.Impl.Strides, other.Impl.Strides)
 }
 
 // IsSetTo is the function form of (*Tensor[T]).IsSetTo.
 func IsSetTo[T DType](a, b *Tensor[T]) bool { return a.IsSetTo(b) }
 
 // Ndim returns the rank（aten::dim 的 Go 语义；方法名避开既有 Dim(i) 取维长）.
-func (t *Tensor[T]) Ndim() int { return len(t.impl.sizes) }
+func (t *Tensor[T]) Ndim() int { return len(t.Impl.Sizes) }
 
 // GetDevice returns the device ordinal: -1 on CPU（torch 探针：CPU 张量
 // get_device() == -1，不是 0——任务描述与探针不一致，按探针钉）.
@@ -119,10 +119,10 @@ func (t *Tensor[T]) GetDevice() int { return -1 }
 // (aten::detach; probes: same storage, requires_grad false, grad_fn nil;
 // 写穿会影响原张量).
 func (t *Tensor[T]) Detach() *Tensor[T] {
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
 	// setSizesAndStrides 不会失败：复制自合法张量。
-	_ = res.setSizesAndStrides(t.impl.sizes, t.impl.strides)
-	return &Tensor[T]{impl: res}
+	_ = res.SetSizesAndStrides(t.Impl.Sizes, t.Impl.Strides)
+	return &Tensor[T]{Impl: res}
 }
 
 // Detach is the function form of (*Tensor[T]).Detach.
@@ -131,8 +131,8 @@ func Detach[T DType](t *Tensor[T]) *Tensor[T] { return t.Detach() }
 // DetachInplace clears the graph flags on t itself and returns self
 // (aten::detach_; probe: 非 leaf 也合法、返回 self、图被切断).
 func (t *Tensor[T]) DetachInplace() *Tensor[T] {
-	t.impl.gradFn = nil
-	t.impl.requiresGrad = false
+	t.Impl.GradFn = nil
+	t.Impl.RequiresGrad = false
 	return t
 }
 
@@ -141,7 +141,7 @@ func DetachInplace[T DType](t *Tensor[T]) *Tensor[T] { return t.DetachInplace() 
 
 // DetachCopy returns an untracked value copy（torch detach().clone() 语义，
 // 独立 storage）.
-func (t *Tensor[T]) DetachCopy() *Tensor[T] { return &Tensor[T]{impl: t.cloneImpl()} }
+func (t *Tensor[T]) DetachCopy() *Tensor[T] { return &Tensor[T]{Impl: t.CloneImpl()} }
 
 // DetachCopy is the function form of (*Tensor[T]).DetachCopy.
 func DetachCopy[T DType](t *Tensor[T]) *Tensor[T] { return t.DetachCopy() }
@@ -165,14 +165,14 @@ func CopyInplace[T DType](t, src *Tensor[T]) (*Tensor[T], error) {
 	if err := inplaceGuard("copy_", t); err != nil {
 		return nil, err
 	}
-	shape, err := broadcastShapes(t.impl.sizes, src.impl.sizes)
+	shape, err := broadcastShapes(t.Impl.Sizes, src.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
-	if !shapeEq(shape, t.impl.sizes) {
-		return nil, fmt.Errorf("%w: copy_: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, t.impl.sizes, shape)
+	if !shapeEq(shape, t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: copy_: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, t.Impl.Sizes, shape)
 	}
-	inplaceCopy(t, &Tensor[T]{impl: broadcastImpls(shape, src)})
+	inplaceCopy(t, &Tensor[T]{Impl: broadcastImpls(shape, src)})
 	return t, nil
 }
 
@@ -182,8 +182,8 @@ func (t *Tensor[T]) CopyInplace(src *Tensor[T]) (*Tensor[T], error) { return Cop
 // CopyFrom writes src's values into t in place（aten 内部件 _copy_from 的
 // 薄壳：同形状、无广播、无图处理——doc 注明内部部件）.
 func CopyFrom[T DType](t, src *Tensor[T]) (*Tensor[T], error) {
-	if !shapeEq(t.impl.sizes, src.impl.sizes) {
-		return nil, fmt.Errorf("%w: copy_from: %v vs %v", ErrShapeMismatch, t.impl.sizes, src.impl.sizes)
+	if !shapeEq(t.Impl.Sizes, src.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: copy_from: %v vs %v", ErrShapeMismatch, t.Impl.Sizes, src.Impl.Sizes)
 	}
 	inplaceCopy(t, src)
 	return t, nil
@@ -196,17 +196,17 @@ func (t *Tensor[T]) CopyFrom(src *Tensor[T]) (*Tensor[T], error) { return CopyFr
 // （aten 内部件 _copy_from_and_resize 薄壳。差异注明：本仓库共享 impl 的视图
 // 会跟着换存储，torch 视图保旧存储；图标志清除）.
 func CopyFromAndResize[T DType](t, src *Tensor[T]) (*Tensor[T], error) {
-	data := make([]T, 0, src.impl.numel)
-	for v := range src.iterSeq() {
+	data := make([]T, 0, src.Impl.Numel)
+	for v := range src.IterSeq() {
 		data = append(data, v)
 	}
-	t.impl.data = data
-	if err := t.impl.setSizesAndStrides(src.impl.sizes, nil); err != nil {
+	t.Impl.Data = data
+	if err := t.Impl.SetSizesAndStrides(src.Impl.Sizes, nil); err != nil {
 		return nil, err
 	}
-	t.impl.offset = 0
-	t.impl.gradFn = nil
-	t.impl.requiresGrad = false
+	t.Impl.Offset = 0
+	t.Impl.GradFn = nil
+	t.Impl.RequiresGrad = false
 	return t, nil
 }
 
@@ -221,10 +221,10 @@ func AsStridedInplace[T DType](t *Tensor[T], sizes, strides []int, offset int) (
 	if err := asStridedCheck(t, sizes, strides, offset); err != nil {
 		return nil, err
 	}
-	if err := t.impl.setSizesAndStrides(sizes, strides); err != nil {
+	if err := t.Impl.SetSizesAndStrides(sizes, strides); err != nil {
 		return nil, err
 	}
-	t.impl.offset += offset
+	t.Impl.Offset += offset
 	return t, nil
 }
 
@@ -236,14 +236,14 @@ func (t *Tensor[T]) AsStridedInplace(sizes, strides []int, offset int) (*Tensor[
 // ExpandCopy returns a materialized contiguous copy of the expand view
 // (aten::expand_copy; probe FD: 每个源元素梯度为展开倍数——sumToShape).
 func (t *Tensor[T]) ExpandCopy(sizes ...int) (*Tensor[T], error) {
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	return record("ExpandCopy", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			e, err := t.expandInto(sizes)
 			if err != nil {
 				return nil, err
 			}
-			return &Tensor[T]{impl: e.cloneImpl()}, nil
+			return &Tensor[T]{Impl: e.CloneImpl()}, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := sumToShape(g, src)
@@ -271,7 +271,7 @@ func DiagonalCopy[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], er
 // the new tensor (aten::diagonal_scatter; probes: src 须等于 diagonal 切片
 // 形状 keptSizes+[diagLen]；可微——g 对角位清零直传、src 梯度为对角收集).
 func (t *Tensor[T]) DiagonalScatter(src *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d1, d2 := normDim(dim1, n), normDim(dim2, n)
 	if d1 < 0 || d2 < 0 {
 		return nil, fmt.Errorf("%w: diagonal_scatter dims %d,%d of rank %d", ErrDimInvalid, dim1, dim2, n)
@@ -285,7 +285,7 @@ func (t *Tensor[T]) DiagonalScatter(src *Tensor[T], offset, dim1, dim2 int) (*Te
 	} else {
 		rowOff = -offset
 	}
-	diagLen := min(t.impl.sizes[d1]-rowOff, t.impl.sizes[d2]-colOff)
+	diagLen := min(t.Impl.Sizes[d1]-rowOff, t.Impl.Sizes[d2]-colOff)
 	if diagLen < 0 {
 		diagLen = 0
 	}
@@ -297,38 +297,38 @@ func (t *Tensor[T]) DiagonalScatter(src *Tensor[T], offset, dim1, dim2 int) (*Te
 	}
 	keptSizes := make([]int, len(kept))
 	for j, k := range kept {
-		keptSizes[j] = t.impl.sizes[k]
+		keptSizes[j] = t.Impl.Sizes[k]
 	}
 	want := append(append([]int(nil), keptSizes...), diagLen)
-	if !shapeEq(src.impl.sizes, want) {
-		return nil, fmt.Errorf("%w: diagonal_scatter expected src to have a size equal to the slice of self %v, got %v", ErrShapeMismatch, want, src.impl.sizes)
+	if !shapeEq(src.Impl.Sizes, want) {
+		return nil, fmt.Errorf("%w: diagonal_scatter expected src to have a size equal to the slice of self %v, got %v", ErrShapeMismatch, want, src.Impl.Sizes)
 	}
 	keptStrides := make([]int, len(kept))
 	for j, k := range kept {
-		keptStrides[j] = t.impl.strides[k]
+		keptStrides[j] = t.Impl.Strides[k]
 	}
 	_ = keptStrides
 	return record("DiagonalScatter", []*Tensor[T]{t, src},
 		func() (*Tensor[T], error) {
 			out := t.Clone()
-			cs := contigStrides(t.impl.sizes)
+			cs := contigStrides(t.Impl.Sizes)
 			cKept := make([]int, len(kept))
 			for j, k := range kept {
 				cKept[j] = cs[k]
 			}
-			sc := src.contiguousInto()
+			sc := src.ContiguousInto()
 			flat := 0
 			diagEnumerate(keptSizes, cKept, diagLen, func(base, i, f int) {
-				out.impl.data[out.impl.offset+base+(i+rowOff)*cs[d1]+(i+colOff)*cs[d2]] = sc.impl.data[flat]
+				out.Impl.Data[out.Impl.Offset+base+(i+rowOff)*cs[d1]+(i+colOff)*cs[d2]] = sc.Impl.Data[flat]
 				flat++
 			})
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			gx := gc.Clone()
 			gsrc := make([]T, product(want))
-			cs := contigStrides(t.impl.sizes)
+			cs := contigStrides(t.Impl.Sizes)
 			cKept := make([]int, len(kept))
 			for j, k := range kept {
 				cKept[j] = cs[k]
@@ -337,8 +337,8 @@ func (t *Tensor[T]) DiagonalScatter(src *Tensor[T], offset, dim1, dim2 int) (*Te
 			flat := 0
 			diagEnumerate(keptSizes, cKept, diagLen, func(base, i, f int) {
 				p := base + (i+rowOff)*cs[d1] + (i+colOff)*cs[d2]
-				gsrc[flat] = gc.impl.data[gc.impl.offset+p]
-				gx.impl.data[gx.impl.offset+p] = zero
+				gsrc[flat] = gc.Impl.Data[gc.Impl.Offset+p]
+				gx.Impl.Data[gx.Impl.Offset+p] = zero
 				flat++
 			})
 			gsrcT, err := tensorFrom(gsrc, want)
@@ -357,7 +357,7 @@ func DiagonalScatter[T DType](t, src *Tensor[T], offset, dim1, dim2 int) (*Tenso
 // FillScalar returns a new tensor of t's sizes filled with v（aten::fill 的
 // 函数态薄壳；fill 无导数，不建图）.
 func FillScalar[T DType](t *Tensor[T], v T) (*Tensor[T], error) {
-	return Full(v, t.impl.sizes...)
+	return Full(v, t.Impl.Sizes...)
 }
 
 // FillScalar is the method form of FillScalar.
@@ -371,44 +371,44 @@ func FillDiagonal[T DType](t *Tensor[T], v T, wrap bool) (*Tensor[T], error) {
 	if err := inplaceGuard("fill_diagonal_", t); err != nil {
 		return nil, err
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if n < 2 {
 		return nil, fmt.Errorf("%w: fill_diagonal requires at least 2 dimensions", ErrDimInvalid)
 	}
 	if n > 2 {
 		// nD（≥3）要求各维等长（torch 探针 [2,3,4] 报错）；2D 允许矩形。
 		for i := 1; i < n; i++ {
-			if t.impl.sizes[i] != t.impl.sizes[0] {
-				return nil, fmt.Errorf("%w: fill_diagonal: all dimensions of input must be of equal length, got %v", ErrShapeMismatch, t.impl.sizes)
+			if t.Impl.Sizes[i] != t.Impl.Sizes[0] {
+				return nil, fmt.Errorf("%w: fill_diagonal: all dimensions of input must be of equal length, got %v", ErrShapeMismatch, t.Impl.Sizes)
 			}
 		}
 	}
 	if n == 2 {
-		m, cols := t.impl.sizes[0], t.impl.sizes[1]
+		m, cols := t.Impl.Sizes[0], t.Impl.Sizes[1]
 		d := min(m, cols)
 		if wrap {
 			for start := 0; start < m; start += d + 1 {
 				for i := range d {
 					if r := start + i; r < m {
-						t.writeFlat(r*cols+i, v)
+						t.WriteFlat(r*cols+i, v)
 					}
 				}
 			}
 			return t, nil
 		}
 		for i := range d {
-			t.writeFlat(i*cols+i, v)
+			t.WriteFlat(i*cols+i, v)
 		}
 		return t, nil
 	}
 	idx := make([]int, n)
-	for p := range t.impl.sizes[0] {
-		off := t.impl.offset
+	for p := range t.Impl.Sizes[0] {
+		off := t.Impl.Offset
 		for j := range idx {
 			idx[j] = p
-			off += p * t.impl.strides[j]
+			off += p * t.Impl.Strides[j]
 		}
-		t.impl.data[off] = v
+		t.Impl.Data[off] = v
 	}
 	return t, nil
 }
@@ -427,10 +427,10 @@ func (t *Tensor[T]) FillDiagonal(v T, wrap bool) (*Tensor[T], error) {
 // input [*, in]、h0 [*, H]（batched——torch 1-D 报错，探针钉）；bIh/bHh 可为
 // nil（torch 默认 None）。可微：Add/Mul/Sub/Sigmoid/Tanh 组合建图。
 func GruCell[T DType](input, h0, wIh, wHh, bIh, bHh *Tensor[T]) (*Tensor[T], error) {
-	if len(input.impl.sizes) < 2 || len(h0.impl.sizes) < 2 {
+	if len(input.Impl.Sizes) < 2 || len(h0.Impl.Sizes) < 2 {
 		return nil, fmt.Errorf("%w: gru_cell expects batched 2-D input and hidden", ErrDimInvalid)
 	}
-	h := h0.impl.sizes[len(h0.impl.sizes)-1]
+	h := h0.Impl.Sizes[len(h0.Impl.Sizes)-1]
 	wit, err := wIh.T()
 	if err != nil {
 		return nil, err
@@ -530,17 +530,17 @@ func Linear[T DType](input, weight, bias *Tensor[T]) (*Tensor[T], error) {
 // boolToT maps a bool tensor to T's 0/1 values（eq_ 写回探针钉：int 写 0/1、
 // float 写 0.0/1.0、bool 写 true/false——torch 2.12.1 in-place 比较全部合法）.
 func boolToT[T DType](b *Tensor[bool]) *Tensor[T] {
-	data := make([]T, b.impl.numel)
-	for i, v := range b.impl.data {
+	data := make([]T, b.Impl.Numel)
+	for i, v := range b.Impl.Data {
 		if v {
 			data[i] = oneTyped[T]()
 		} else {
 			data[i] = zeroTyped[T]()
 		}
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 	// setSizesAndStrides 不会失败：shape 复制自合法张量。
-	_ = res.impl.setSizesAndStrides(b.impl.sizes, nil)
+	_ = res.Impl.SetSizesAndStrides(b.Impl.Sizes, nil)
 	return res
 }
 

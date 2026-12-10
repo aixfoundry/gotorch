@@ -53,7 +53,7 @@ func Ge[T DType](a, b *Tensor[T]) (*Tensor[bool], error) { return a.Ge(b) }
 
 // compareOp broadcasts and applies a comparison, producing bool data.
 func compareOp[T DType](a, b *Tensor[T], f func(any, any) bool) (*Tensor[bool], error) {
-	shape, err := broadcastShapes(a.impl.sizes, b.impl.sizes)
+	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
@@ -61,10 +61,10 @@ func compareOp[T DType](a, b *Tensor[T], f func(any, any) bool) (*Tensor[bool], 
 	ia := broadcastImpls(shape, a)
 	ib := broadcastImpls(shape, b)
 	for i := range data {
-		data[i] = f(any(ia.data[broadcastIndex(ia, shape, i)]), any(ib.data[broadcastIndex(ib, shape, i)]))
+		data[i] = f(any(ia.Data[broadcastIndex(ia, shape, i)]), any(ib.Data[broadcastIndex(ib, shape, i)]))
 	}
-	out := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-	_ = out.impl.setSizesAndStrides(shape, nil)
+	out := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(shape, nil)
 	return out, nil
 }
 

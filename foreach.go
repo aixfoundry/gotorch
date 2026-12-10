@@ -45,7 +45,7 @@ func checkSameLen[T DType](name string, ts []*Tensor[T], ns []int, labels ...str
 }
 
 // shapeEq compares sizes elementwise (nil == 0-dim == empty).
-func shapeEq(a, b []int) bool {
+func ShapeEq(a, b []int) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -81,8 +81,8 @@ func zipEach[T DType](name string, as, bs []*Tensor[T], label string, f func(a, 
 	}
 	out := make([]*Tensor[T], len(as))
 	for i, a := range as {
-		if !shapeEq(a.impl.sizes, bs[i].impl.sizes) {
-			return nil, fmt.Errorf("%w: %s: pair %d shape %v vs %v", forEachError, name, i, a.impl.sizes, bs[i].impl.sizes)
+		if !shapeEq(a.Impl.Sizes, bs[i].Impl.Sizes) {
+			return nil, fmt.Errorf("%w: %s: pair %d shape %v vs %v", forEachError, name, i, a.Impl.Sizes, bs[i].Impl.Sizes)
 		}
 		r, err := f(a, bs[i])
 		if err != nil {
@@ -97,16 +97,16 @@ func zipEach[T DType](name string, as, bs []*Tensor[T], label string, f func(a, 
 // (in-place write entry, stride+offset aware).
 func forEachWrite[T DType](dst, src *Tensor[T]) {
 	i := 0
-	for v := range src.iterSeq() {
-		dst.writeFlat(i, v)
+	for v := range src.IterSeq() {
+		dst.WriteFlat(i, v)
 		i++
 	}
 }
 
 // writeFlat writes the logically row-major flat-indexed element of t
 // (mirror of strides.go flatValue).
-func (t *Tensor[T]) writeFlat(flat int, v T) {
-	t.impl.data[t.impl.offset+revMapOffset(t.impl.sizes, t.impl.strides, flat)] = v
+func (t *Tensor[T]) WriteFlat(flat int, v T) {
+	t.Impl.Data[t.Impl.Offset+revMapOffset(t.Impl.Sizes, t.Impl.Strides, flat)] = v
 }
 
 // forEachInplace computes fresh results per tensor then writes them back
@@ -136,8 +136,8 @@ func forEachZipInplace[T DType](name string, as, bs []*Tensor[T], label string, 
 		return err
 	}
 	for i, a := range as {
-		if !shapeEq(a.impl.sizes, bs[i].impl.sizes) {
-			return fmt.Errorf("%w: %s: pair %d shape %v vs %v", forEachError, name, i, a.impl.sizes, bs[i].impl.sizes)
+		if !shapeEq(a.Impl.Sizes, bs[i].Impl.Sizes) {
+			return fmt.Errorf("%w: %s: pair %d shape %v vs %v", forEachError, name, i, a.Impl.Sizes, bs[i].Impl.Sizes)
 		}
 	}
 	out := make([]*Tensor[T], len(as))
@@ -570,8 +570,8 @@ func ForEachCopy[T DType](dst, src []*Tensor[T]) ([]*Tensor[T], error) {
 		return nil, err
 	}
 	for i := range dst {
-		if !shapeEq(dst[i].impl.sizes, src[i].impl.sizes) {
-			return nil, fmt.Errorf("%w: foreach_copy: pair %d shape %v vs %v", forEachError, i, dst[i].impl.sizes, src[i].impl.sizes)
+		if !shapeEq(dst[i].Impl.Sizes, src[i].Impl.Sizes) {
+			return nil, fmt.Errorf("%w: foreach_copy: pair %d shape %v vs %v", forEachError, i, dst[i].Impl.Sizes, src[i].Impl.Sizes)
 		}
 	}
 	for i := range dst {
@@ -588,8 +588,8 @@ func ForEachZero[T DType](ts []*Tensor[T]) error {
 	var zero T
 	for _, t := range ts {
 		i := 0
-		for range t.iterSeq() {
-			t.writeFlat(i, zero)
+		for range t.IterSeq() {
+			t.WriteFlat(i, zero)
 			i++
 		}
 	}
@@ -748,7 +748,7 @@ func ForEachPowSum[T DType](ts []*Tensor[T], p float64) ([]*Tensor[T], error) {
 		return record("foreach_powsum", []*Tensor[T]{t},
 			func() (*Tensor[T], error) {
 				var sum float64
-				for v := range t.iterSeq() {
+				for v := range t.IterSeq() {
 					sum += math.Pow(math.Abs(asFloat64(v)), p)
 				}
 				return scalarTensor(fromFloat64[T](sum)), nil
@@ -776,11 +776,11 @@ func ForEachPowSum[T DType](ts []*Tensor[T], p float64) ([]*Tensor[T], error) {
 // torch's .Tensor overloads pass per-pair packed scalars as 0-dim tensors;
 // non-scalar carriers are rejected (torch: "scalar tensor expected to be 0 dim").
 func scalarTensorValue[T DType](name string, i int, t *Tensor[T]) (T, error) {
-	if t.impl.numel != 1 {
+	if t.Impl.Numel != 1 {
 		var zero T
-		return zero, fmt.Errorf("%w: %s: value %d must be a scalar tensor, numel %d", forEachError, name, i, t.impl.numel)
+		return zero, fmt.Errorf("%w: %s: value %d must be a scalar tensor, numel %d", forEachError, name, i, t.Impl.Numel)
 	}
-	return t.impl.data[t.impl.offset], nil
+	return t.Impl.Data[t.Impl.Offset], nil
 }
 
 // ForEachAddTensor returns tensors[i] + alpha*other per element: the single
@@ -1126,11 +1126,11 @@ func packedScalars[T DType](name string, inputs, values []*Tensor[T]) ([]T, erro
 	if err := checkTensorList(name, inputs); err != nil {
 		return nil, err
 	}
-	if len(values) != 1 || values[0].impl.numel != len(inputs) {
+	if len(values) != 1 || values[0].Impl.Numel != len(inputs) {
 		return nil, fmt.Errorf("%w: %s: value tensor must pack %d scalars, got numel %d",
-			forEachError, name, len(inputs), values[0].impl.numel)
+			forEachError, name, len(inputs), values[0].Impl.Numel)
 	}
-	return values[0].impl.data[values[0].impl.offset : values[0].impl.offset+values[0].impl.numel], nil
+	return values[0].Impl.Data[values[0].Impl.Offset : values[0].Impl.Offset+values[0].Impl.Numel], nil
 }
 
 // ForEachAcos returns acos(t) per tensor (torch._foreach_acos).
@@ -1393,3 +1393,7 @@ func ForEachRound[T DType](ts []*Tensor[T]) ([]*Tensor[T], error) {
 func ForEachRoundInplace[T DType](ts []*Tensor[T]) error {
 	return forEachInplace("foreach_round", ts, Round[T])
 }
+
+// shapeEq is the package-internal spelling of ShapeEq (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func shapeEq(a, b []int) bool { return ShapeEq(a, b) }

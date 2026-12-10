@@ -211,7 +211,7 @@ func TestW58FunctionalDropout(t *testing.T) {
 	Seed(21)
 	y, _ := New(make([]float64, 256), 256)
 	for i := range 256 {
-		y.writeFlat(i, 1)
+		y.WriteFlat(i, 1)
 	}
 	yo, err := y.Dropout(0.4, true)
 	if err != nil {
@@ -229,7 +229,7 @@ func TestW58FunctionalDropout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("graph fwd: %v", err)
 	}
-	if out.impl.gradFn == nil {
+	if out.Impl.GradFn == nil {
 		t.Fatal("dropout train must build graph")
 	}
 	seed, _ := Ones[float64](4)

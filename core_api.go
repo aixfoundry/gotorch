@@ -141,11 +141,11 @@ func (s *GradScaler[T]) Scaled(loss *Tensor[T]) (*Tensor[T], error) {
 func (s *GradScaler[T]) Unscale(params []*Tensor[T]) {
 	s.foundInf = false
 	for _, p := range params {
-		g := p.impl.grad
+		g := p.Impl.Grad
 		if g == nil {
 			continue
 		}
-		d := g.impl.data
+		d := g.Impl.Data
 		inv := T(1 / s.scale)
 		for i := range d {
 			d[i] *= inv

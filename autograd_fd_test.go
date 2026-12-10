@@ -22,21 +22,21 @@ func checkGrad(t *testing.T, name string, loss func() (float64, error), x *Tenso
 	if ana == nil {
 		t.Fatalf("%s: no analytic grad", name)
 	}
-	for i := range x.impl.numel {
-		saved := x.impl.data[x.impl.offset+i]
-		x.impl.data[x.impl.offset+i] = saved + fdEps
+	for i := range x.Impl.Numel {
+		saved := x.Impl.Data[x.Impl.Offset+i]
+		x.Impl.Data[x.Impl.Offset+i] = saved + fdEps
 		lp, err := loss()
 		if err != nil {
 			t.Fatalf("%s: loss(+eps) at %d: %v", name, i, err)
 		}
-		x.impl.data[x.impl.offset+i] = saved - fdEps
+		x.Impl.Data[x.Impl.Offset+i] = saved - fdEps
 		lm, err := loss()
 		if err != nil {
 			t.Fatalf("%s: loss(-eps) at %d: %v", name, i, err)
 		}
-		x.impl.data[x.impl.offset+i] = saved
+		x.Impl.Data[x.Impl.Offset+i] = saved
 		num := (lp - lm) / (2 * fdEps)
-		want := ana.impl.data[ana.impl.offset+i]
+		want := ana.Impl.Data[ana.Impl.Offset+i]
 		if denom := math.Max(math.Abs(num), math.Abs(want)); denom > 1e-8 {
 			if rel := math.Abs(num-want) / denom; rel > fdTol {
 				t.Fatalf("%s: d/dx[%d] analytic %v vs numeric %v (rel %v)", name, i, want, num, rel)

@@ -15,7 +15,7 @@ func IndexAdd[T DType](x *Tensor[T], dim int, indices *Tensor[int64], source *Te
 		return nil, err
 	}
 	ind := indexInts(indT)
-	xs := x.impl.sizes
+	xs := x.Impl.Sizes
 	n := len(xs)
 	return record("IndexAdd", []*Tensor[T]{x, source},
 		func() (*Tensor[T], error) { return scatterInto(x.Clone(), d, ind, source, n, true), nil },
@@ -23,7 +23,7 @@ func IndexAdd[T DType](x *Tensor[T], dim int, indices *Tensor[int64], source *Te
 			// out[i]=x[i] 处处成立（ind 行只是加了 source）：dx=g 恒等；
 			// dsrc = g 沿 dim 的 index_select（derivatives.yaml index_add:
 			// self: grad, source: grad.index_select(dim, index)）。
-			gs := indexSelectForward(g.contiguousInto(), d, ind, source.impl.sizes)
+			gs := indexSelectForward(g.ContiguousInto(), d, ind, source.Impl.Sizes)
 			return []*Tensor[T]{g.Clone(), gs}, nil
 		})
 }
@@ -45,23 +45,23 @@ func Scatter[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T
 		return nil, err
 	}
 	ind := indexInts(indT)
-	xs := x.impl.sizes
+	xs := x.Impl.Sizes
 	n := len(xs)
 	return record("Scatter", []*Tensor[T]{x, src},
 		func() (*Tensor[T], error) { return scatterInto(x.Clone(), d, ind, src, n, false), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			last := scatterLastWrite(g, d, ind, src, n)
-			gx := &Tensor[T]{impl: contigImpl(make([]T, product(xs)), xs)}
-			gc := g.contiguousInto()
+			gx := &Tensor[T]{Impl: contigImpl(make([]T, product(xs)), xs)}
+			gc := g.ContiguousInto()
 			for i, lv := range last {
 				if lv < 0 {
-					gx.impl.data[i] = gc.impl.data[i]
+					gx.Impl.Data[i] = gc.Impl.Data[i]
 				}
 			}
-			gs := &Tensor[T]{impl: contigImpl(make([]T, src.impl.numel), src.impl.sizes)}
+			gs := &Tensor[T]{Impl: contigImpl(make([]T, src.Impl.Numel), src.Impl.Sizes)}
 			for i, lv := range last {
 				if lv >= 0 {
-					gs.impl.data[lv] = gc.impl.data[i]
+					gs.Impl.Data[lv] = gc.Impl.Data[i]
 				}
 			}
 			return []*Tensor[T]{gx, gs}, nil
@@ -83,14 +83,14 @@ func ScatterAdd[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tenso
 		return nil, err
 	}
 	ind := indexInts(indT)
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	return record("ScatterAdd", []*Tensor[T]{x, src},
 		func() (*Tensor[T], error) { return scatterInto(x.Clone(), d, ind, src, n, true), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// out[non-ind]+=x、out[ind]+=src：x 的梯度恒等（未覆盖位置照样
 			// 传递）；src 位置 (k,j) 读 g[ind[k],j]（沿 d 的 gather，dup 聚
 			// 合与 forward 对称、确定）。
-			gs := indexSelectForward(g.contiguousInto(), d, ind, src.impl.sizes)
+			gs := indexSelectForward(g.ContiguousInto(), d, ind, src.Impl.Sizes)
 			return []*Tensor[T]{g.Clone(), gs}, nil
 		})
 }
@@ -104,24 +104,24 @@ func (x *Tensor[T]) ScatterAdd(dim int, index *Tensor[int64], src *Tensor[T]) (*
 // with in-range values and src must be x's shape with dim sized len(index).
 // Returns the normalized dim, the required src shape and the raw index.
 func scatterDims[T DType](name string, x *Tensor[T], dim int, indices *Tensor[int64], src *Tensor[T]) (int, []int, *Tensor[int64], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return 0, nil, nil, fmt.Errorf("%w: %s dim %d of rank %d", ErrDimInvalid, name, dim, n)
 	}
-	if len(indices.impl.sizes) != 1 {
-		return 0, nil, nil, fmt.Errorf("%w: %s index rank %d", ErrShapeMismatch, name, len(indices.impl.sizes))
+	if len(indices.Impl.Sizes) != 1 {
+		return 0, nil, nil, fmt.Errorf("%w: %s index rank %d", ErrShapeMismatch, name, len(indices.Impl.Sizes))
 	}
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	for _, iv := range indexInts(indices) {
 		if iv < 0 || int(iv) >= size {
 			return 0, nil, nil, fmt.Errorf("%w: %s index %d out of range %d", ErrDimInvalid, name, iv, size)
 		}
 	}
-	srcSizes := append([]int(nil), x.impl.sizes...)
-	srcSizes[d] = indices.impl.sizes[0]
-	if !slices.Equal(src.impl.sizes, srcSizes) {
-		return 0, nil, nil, fmt.Errorf("%w: %s src %v, want %v", ErrShapeMismatch, name, src.impl.sizes, srcSizes)
+	srcSizes := append([]int(nil), x.Impl.Sizes...)
+	srcSizes[d] = indices.Impl.Sizes[0]
+	if !slices.Equal(src.Impl.Sizes, srcSizes) {
+		return 0, nil, nil, fmt.Errorf("%w: %s src %v, want %v", ErrShapeMismatch, name, src.Impl.Sizes, srcSizes)
 	}
 	return d, srcSizes, indices, nil
 }
@@ -131,9 +131,9 @@ func scatterDims[T DType](name string, x *Tensor[T], dim int, indices *Tensor[in
 // positions along d.
 func scatterInto[T DType](out *Tensor[T], d int, ind []int64, src *Tensor[T], n int, add bool) *Tensor[T] {
 	op := arith[T]().add
-	s := src.contiguousInto()
+	s := src.ContiguousInto()
 	idx := make([]int, n)
-	for v := range s.iterSeq() {
+	for v := range s.IterSeq() {
 		off := 0
 		mul := 1
 		for i := n - 1; i >= 0; i-- {
@@ -142,14 +142,14 @@ func scatterInto[T DType](out *Tensor[T], d int, ind []int64, src *Tensor[T], n 
 				di = int(ind[idx[i]])
 			}
 			off += di * mul
-			mul *= out.impl.sizes[i]
+			mul *= out.Impl.Sizes[i]
 		}
 		if add {
-			out.impl.data[off] = op(out.impl.data[off], v)
+			out.Impl.Data[off] = op(out.Impl.Data[off], v)
 		} else {
-			out.impl.data[off] = v
+			out.Impl.Data[off] = v
 		}
-		increment(idx, s.impl.sizes)
+		increment(idx, s.Impl.Sizes)
 	}
 	return out
 }
@@ -157,14 +157,14 @@ func scatterInto[T DType](out *Tensor[T], d int, ind []int64, src *Tensor[T], n 
 // scatterLastWrite records, for every output position, the src logical flat
 // coordinate that wrote it last (-1 when untouched by scatter).
 func scatterLastWrite[T DType](out *Tensor[T], d int, ind []int64, src *Tensor[T], n int) []int {
-	last := make([]int, product(out.impl.sizes))
+	last := make([]int, product(out.Impl.Sizes))
 	for i := range last {
 		last[i] = -1
 	}
-	s := src.contiguousInto()
+	s := src.ContiguousInto()
 	idx := make([]int, n)
 	flat := 0
-	for range s.impl.numel {
+	for range s.Impl.Numel {
 		off := 0
 		mul := 1
 		for i := n - 1; i >= 0; i-- {
@@ -173,10 +173,10 @@ func scatterLastWrite[T DType](out *Tensor[T], d int, ind []int64, src *Tensor[T
 				di = int(ind[idx[i]])
 			}
 			off += di * mul
-			mul *= out.impl.sizes[i]
+			mul *= out.Impl.Sizes[i]
 		}
 		last[off] = flat
-		increment(idx, s.impl.sizes)
+		increment(idx, s.Impl.Sizes)
 		flat++
 	}
 	return last
@@ -199,7 +199,7 @@ func scatterLastWrite[T DType](out *Tensor[T], d int, ind []int64, src *Tensor[T
 // other writes; min/max: gradient to the winning value only, ties split
 // evenly — matching torch's scatter_reduce backward probes).
 func ScatterReduce[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: scatter_reduce dim %d of rank %d", ErrDimInvalid, dim, n)
@@ -211,18 +211,18 @@ func ScatterReduce[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Te
 	}
 	// torch allows N-D index matching x's rank with dim sized per lane; src
 	// matches index's shape exactly.
-	if !slices.Equal(index.impl.sizes, src.impl.sizes) {
-		return nil, fmt.Errorf("%w: scatter_reduce src %v, want index shape %v", ErrShapeMismatch, src.impl.sizes, index.impl.sizes)
+	if !slices.Equal(index.Impl.Sizes, src.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: scatter_reduce src %v, want index shape %v", ErrShapeMismatch, src.Impl.Sizes, index.Impl.Sizes)
 	}
-	if len(index.impl.sizes) != n {
-		return nil, fmt.Errorf("%w: scatter_reduce index rank %d, want %d", ErrShapeMismatch, len(index.impl.sizes), n)
+	if len(index.Impl.Sizes) != n {
+		return nil, fmt.Errorf("%w: scatter_reduce index rank %d, want %d", ErrShapeMismatch, len(index.Impl.Sizes), n)
 	}
 	for i := range n {
-		if i != d && index.impl.sizes[i] != x.impl.sizes[i] {
-			return nil, fmt.Errorf("%w: scatter_reduce index %v vs x %v", ErrShapeMismatch, index.impl.sizes, x.impl.sizes)
+		if i != d && index.Impl.Sizes[i] != x.Impl.Sizes[i] {
+			return nil, fmt.Errorf("%w: scatter_reduce index %v vs x %v", ErrShapeMismatch, index.Impl.Sizes, x.Impl.Sizes)
 		}
 	}
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	for _, iv := range indexInts(index) {
 		if iv < 0 || int(iv) >= size {
 			return nil, fmt.Errorf("%w: scatter_reduce index %d out of bounds for dimension %d with size %d", ErrDimInvalid, iv, d, size)
@@ -262,10 +262,10 @@ func scatterReduceForward[T DType](out *Tensor[T], d int, ind []int64, src *Tens
 	}
 	add, mul := arith[T]().add, arith[T]().mul
 	acc := map[int]*slot{}
-	s := src.contiguousInto()
+	s := src.ContiguousInto()
 	idx := make([]int, n)
 	flat := 0
-	for v := range s.iterSeq() {
+	for v := range s.IterSeq() {
 		off := 0
 		m := 1
 		for i := n - 1; i >= 0; i-- {
@@ -276,15 +276,15 @@ func scatterReduceForward[T DType](out *Tensor[T], d int, ind []int64, src *Tens
 				di = int(ind[flat])
 			}
 			off += di * m
-			m *= out.impl.sizes[i]
+			m *= out.Impl.Sizes[i]
 		}
 		sl := acc[off]
 		if sl == nil {
-			sl = &slot{self: out.impl.data[off]}
+			sl = &slot{self: out.Impl.Data[off]}
 			acc[off] = sl
 		}
 		sl.vals = append(sl.vals, v)
-		increment(idx, s.impl.sizes)
+		increment(idx, s.Impl.Sizes)
 		flat++
 	}
 	for off, sl := range acc {
@@ -292,7 +292,7 @@ func scatterReduceForward[T DType](out *Tensor[T], d int, ind []int64, src *Tens
 		if !includeSelf {
 			seed = scatterNeutral[T](reduce)
 		}
-		out.impl.data[off] = foldReduce(seed, sl.vals, reduce, add, mul, includeSelf)
+		out.Impl.Data[off] = foldReduce(seed, sl.vals, reduce, add, mul, includeSelf)
 	}
 	return out
 }
@@ -364,11 +364,11 @@ func foldReduce[T DType](seed T, vals []T, reduce string, add, mul func(T, T) T,
 //     strictly better than self takes all of g, self wins otherwise
 //     (torch probes: [5,1,2,1]->amin dsrc=[1,1,0]; NaN src wins min)
 func scatterReduceBackward[T DType](g *Tensor[T], x, src *Tensor[T], d int, ind []int64, n int, reduce string, includeSelf bool) ([]*Tensor[T], error) {
-	s := src.contiguousInto()
+	s := src.ContiguousInto()
 	groups := map[int][]int{} // target position (x flat) -> src flat coords
 	order := []int{}          // target positions in first-touch order
 	idx := make([]int, n)
-	for flat := range s.impl.numel {
+	for flat := range s.Impl.Numel {
 		off := 0
 		m := 1
 		for i := n - 1; i >= 0; i-- {
@@ -377,26 +377,26 @@ func scatterReduceBackward[T DType](g *Tensor[T], x, src *Tensor[T], d int, ind 
 				di = int(ind[flat])
 			}
 			off += di * m
-			m *= x.impl.sizes[i]
+			m *= x.Impl.Sizes[i]
 		}
 		if groups[off] == nil {
 			order = append(order, off)
 		}
 		groups[off] = append(groups[off], flat)
-		increment(idx, s.impl.sizes)
+		increment(idx, s.Impl.Sizes)
 	}
-	gc := g.contiguousInto()
-	xc := x.contiguousInto()
+	gc := g.ContiguousInto()
+	xc := x.ContiguousInto()
 	// x's gradient starts from g (identity for untouched positions; indexed
 	// positions overwrite per the reduce below).
-	gx := make([]T, product(x.impl.sizes))
-	copy(gx, gc.impl.data[gc.impl.offset:])
-	gs := make([]T, s.impl.numel)
+	gx := make([]T, product(x.Impl.Sizes))
+	copy(gx, gc.Impl.Data[gc.Impl.Offset:])
+	gs := make([]T, s.Impl.Numel)
 	op := arith[T]()
 	add := op.add
 	for _, off := range order {
 		grp := groups[off]
-		gout := gc.impl.data[gc.impl.offset+off]
+		gout := gc.Impl.Data[gc.Impl.Offset+off]
 		switch reduce {
 		case "sum":
 			for _, c := range grp {
@@ -423,31 +423,31 @@ func scatterReduceBackward[T DType](g *Tensor[T], x, src *Tensor[T], d int, ind 
 		case "prod":
 			prod := oneTyped[T]()
 			if includeSelf {
-				prod = xc.impl.data[off]
+				prod = xc.Impl.Data[off]
 			}
 			for _, c := range grp {
-				prod = op.mul(prod, s.impl.data[c])
+				prod = op.mul(prod, s.Impl.Data[c])
 			}
 			if includeSelf {
 				// d(self) = g*out/self (out/self = product of src factors)
-				gx[off] = op.mul(gout, op.div(prod, xc.impl.data[off]))
+				gx[off] = op.mul(gout, op.div(prod, xc.Impl.Data[off]))
 			} else {
 				gx[off] = zeroTyped[T]()
 			}
 			for _, c := range grp {
 				// d(src_i) = g*out/src_i — identical rule with self folded in
 				// or out (inc=false: out/src_i = product of the others).
-				gs[c] = add(gs[c], op.mul(gout, op.div(prod, s.impl.data[c])))
+				gs[c] = add(gs[c], op.mul(gout, op.div(prod, s.Impl.Data[c])))
 			}
 		case "min", "max":
 			gx[off] = zeroTyped[T]()
 			best := -2 // -2 none, -1 self, else src flat
 			var bv T
 			if includeSelf {
-				best, bv = -1, xc.impl.data[off]
+				best, bv = -1, xc.Impl.Data[off]
 			}
 			for _, c := range grp {
-				v := s.impl.data[c]
+				v := s.Impl.Data[c]
 				if best == -2 || isNaNAny(any(v)) ||
 					(reduce == "max" && gtAny(any(v), any(bv))) ||
 					(reduce == "min" && ltAny(any(v), any(bv))) {
@@ -461,17 +461,17 @@ func scatterReduceBackward[T DType](g *Tensor[T], x, src *Tensor[T], d int, ind 
 			}
 		}
 	}
-	return []*Tensor[T]{&Tensor[T]{impl: contigImpl(gx, x.impl.sizes)}, &Tensor[T]{impl: contigImpl(gs, s.impl.sizes)}}, nil
+	return []*Tensor[T]{&Tensor[T]{Impl: contigImpl(gx, x.Impl.Sizes)}, &Tensor[T]{Impl: contigImpl(gs, s.Impl.Sizes)}}, nil
 }
 
 // gatherAtDim scatter-adds g into a zero tensor of sizes, replacing the d
 // coordinate by ind (gather backward for scatter-add style ops).
 func gatherAtDim[T DType](g *Tensor[T], d int, ind []int64, sizes []int, n int) *Tensor[T] {
-	out := &Tensor[T]{impl: contigImpl(make([]T, product(sizes)), sizes)}
-	gc := g.contiguousInto()
+	out := &Tensor[T]{Impl: contigImpl(make([]T, product(sizes)), sizes)}
+	gc := g.ContiguousInto()
 	add := arith[T]().add
 	idx := make([]int, n)
-	for v := range gc.iterSeq() {
+	for v := range gc.IterSeq() {
 		off := 0
 		mul := 1
 		for i := n - 1; i >= 0; i-- {
@@ -482,16 +482,16 @@ func gatherAtDim[T DType](g *Tensor[T], d int, ind []int64, sizes []int, n int) 
 			off += di * mul
 			mul *= sizes[i]
 		}
-		out.impl.data[off] = add(out.impl.data[off], v)
-		increment(idx, gc.impl.sizes)
+		out.Impl.Data[off] = add(out.Impl.Data[off], v)
+		increment(idx, gc.Impl.Sizes)
 	}
 	return out
 }
 
 // contigImpl wraps data as a contiguous impl of sizes.
-func contigImpl[T DType](data []T, sizes []int) *tensorImpl[T] {
-	res := &tensorImpl[T]{data: data}
-	_ = res.setSizesAndStrides(sizes, nil)
+func contigImpl[T DType](data []T, sizes []int) *TensorImpl[T] {
+	res := &TensorImpl[T]{Data: data}
+	_ = res.SetSizesAndStrides(sizes, nil)
 	return res
 }
 

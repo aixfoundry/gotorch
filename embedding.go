@@ -9,10 +9,10 @@ import (
 // returns a tensor of shape indices.shape + [dim] (aten::embedding).
 // Backward scatter-adds the output gradient into the selected weight rows.
 func Embedding[T DType](weight *Tensor[T], indices *Tensor[int64]) (*Tensor[T], error) {
-	if len(weight.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: embedding weight must be 2-D, got %v", ErrShapeMismatch, weight.impl.sizes)
+	if len(weight.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: embedding weight must be 2-D, got %v", ErrShapeMismatch, weight.Impl.Sizes)
 	}
-	ws := weight.impl.sizes
+	ws := weight.Impl.Sizes
 	return record("Embedding", []*Tensor[T]{weight},
 		func() (*Tensor[T], error) { return embeddingForward(weight, indices) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -27,41 +27,41 @@ func (weight *Tensor[T]) Embedding(indices *Tensor[int64]) (*Tensor[T], error) {
 
 // embeddingForward gathers weight rows, validating every index.
 func embeddingForward[T DType](w *Tensor[T], idx *Tensor[int64]) (*Tensor[T], error) {
-	rows, dim := w.impl.sizes[0], w.impl.sizes[1]
-	data := make([]T, idx.impl.numel*dim)
+	rows, dim := w.Impl.Sizes[0], w.Impl.Sizes[1]
+	data := make([]T, idx.Impl.Numel*dim)
 	r := 0
-	for v := range idx.iterSeq() {
+	for v := range idx.IterSeq() {
 		if v < 0 || v >= int64(rows) {
 			return nil, fmt.Errorf("%w: embedding index %d out of range [0,%d)", ErrDimInvalid, v, rows)
 		}
-		ro := w.impl.offset + int(v)*w.impl.strides[0]
+		ro := w.Impl.Offset + int(v)*w.Impl.Strides[0]
 		for j := range dim {
-			data[r*dim+j] = w.impl.data[ro+j*w.impl.strides[1]]
+			data[r*dim+j] = w.Impl.Data[ro+j*w.Impl.Strides[1]]
 		}
 		r++
 	}
-	sizes := append(append([]int(nil), idx.impl.sizes...), dim)
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(sizes, nil)
+	sizes := append(append([]int(nil), idx.Impl.Sizes...), dim)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(sizes, nil)
 	return out, nil
 }
 
 // embeddingBackward scatter-adds each output row gradient onto its weight row.
 func embeddingBackward[T DType](ws []int, idx *Tensor[int64], g *Tensor[T]) *Tensor[T] {
 	dim := ws[1]
-	gg := g.contiguousInto()
+	gg := g.ContiguousInto()
 	data := make([]T, product(ws))
 	add := arith[T]().add
 	r := 0
-	for v := range idx.iterSeq() {
+	for v := range idx.IterSeq() {
 		ro := int(v) * dim
 		for j := range dim {
-			data[ro+j] = add(data[ro+j], gg.impl.data[gg.impl.offset+r*dim+j])
+			data[ro+j] = add(data[ro+j], gg.Impl.Data[gg.Impl.Offset+r*dim+j])
 		}
 		r++
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(ws, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(ws, nil)
 	return out
 }
 
@@ -77,18 +77,18 @@ func EmbeddingRenorm_[T DType](weight *Tensor[T], indices *Tensor[int64], maxNor
 	if normType != 1 && normType != 2 && !math.IsInf(normType, 1) {
 		return nil, fmt.Errorf("%w: embedding_renorm norm_type %v (supported 1, 2, +Inf)", ErrShapeMismatch, normType)
 	}
-	if len(weight.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: embedding_renorm weight must be 2-D, got %v", ErrShapeMismatch, weight.impl.sizes)
+	if len(weight.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: embedding_renorm weight must be 2-D, got %v", ErrShapeMismatch, weight.Impl.Sizes)
 	}
-	rows, dim := weight.impl.sizes[0], weight.impl.sizes[1]
-	for v := range indices.iterSeq() {
+	rows, dim := weight.Impl.Sizes[0], weight.Impl.Sizes[1]
+	for v := range indices.IterSeq() {
 		if v < 0 || v >= int64(rows) {
 			return nil, fmt.Errorf("%w: embedding_renorm index %d out of range [0,%d)", ErrDimInvalid, v, rows)
 		}
-		ro := weight.impl.offset + int(v)*weight.impl.strides[0]
+		ro := weight.Impl.Offset + int(v)*weight.Impl.Strides[0]
 		norm := 0.0
 		for j := range dim {
-			x := math.Abs(asFloat64(weight.impl.data[ro+j*weight.impl.strides[1]]))
+			x := math.Abs(asFloat64(weight.Impl.Data[ro+j*weight.Impl.Strides[1]]))
 			if math.IsInf(normType, 1) {
 				norm = math.Max(norm, x)
 			} else {
@@ -101,8 +101,8 @@ func EmbeddingRenorm_[T DType](weight *Tensor[T], indices *Tensor[int64], maxNor
 		if norm > maxNorm {
 			s := maxNorm / norm
 			for j := range dim {
-				po := ro + j*weight.impl.strides[1]
-				weight.impl.data[po] = scaleFloat(weight.impl.data[po], s)
+				po := ro + j*weight.Impl.Strides[1]
+				weight.Impl.Data[po] = scaleFloat(weight.Impl.Data[po], s)
 			}
 		}
 	}

@@ -22,10 +22,10 @@ type histddSpec struct {
 // 每维边界。int 维在给定 range 的 [lo, hi] 上 linspace（无 range 时用该
 // 维 min/max，torch 自动 range 语义）；Tensor 维直接取边界值。
 func histddEdgesFor[T DType](x *Tensor[T], bins []any, ranges [][]float64) (*histddSpec, error) {
-	if len(x.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: histogramdd input must be [N, D], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: histogramdd input must be [N, D], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	d := x.impl.sizes[1] // [N, D]：D = 列数（bins 条目数）
+	d := x.Impl.Sizes[1] // [N, D]：D = 列数（bins 条目数）
 	if len(bins) != d {
 		return nil, fmt.Errorf("%w: histogramdd bins size %d != input D %d", ErrShapeMismatch, len(bins), d)
 	}
@@ -117,14 +117,14 @@ func histogramddForward[T DType](x *Tensor[T], spec *histddSpec, weight *Tensor[
 	d := len(spec.bins)
 	hist := make([]float64, product(spec.bins))
 	// 每样本贡献：无 weight 全 1（长度 N），有 weight 按值。
-	ws := make([]float64, x.impl.sizes[0])
+	ws := make([]float64, x.Impl.Sizes[0])
 	for i := range ws {
 		ws[i] = 1
 	}
 	if weight != nil {
 		ws = logicalFloats(weight)
-		if weight.impl.numel != x.impl.sizes[0] {
-			return nil, fmt.Errorf("%w: histogramdd weight numel %d != N %d", ErrShapeMismatch, weight.impl.numel, x.impl.sizes[0])
+		if weight.Impl.Numel != x.Impl.Sizes[0] {
+			return nil, fmt.Errorf("%w: histogramdd weight numel %d != N %d", ErrShapeMismatch, weight.Impl.Numel, x.Impl.Sizes[0])
 		}
 	}
 	sumW := 0.0
@@ -218,11 +218,11 @@ func Histogramdd[T DType](x *Tensor[T], bins []any, ranges [][]float64, weight *
 		wd := logicalFloats(weight)
 		node := &Node[float64]{Name: "Histogramdd", NextEdges: []Edge[float64]{}}
 		node.Apply = func(g *Tensor[float64]) ([]*Tensor[float64], error) {
-			gg := g.contiguousInto()
+			gg := g.ContiguousInto()
 			gf := logicalFloats(gg)
 			sp := specSave
 			d := len(sp.bins)
-			gw := make([]T, weight.impl.numel)
+			gw := make([]T, weight.Impl.Numel)
 			flat := logicalFloats(x)
 			for i := 0; i+d <= len(flat); i += d {
 				width := 1.0
@@ -258,7 +258,7 @@ func Histogramdd[T DType](x *Tensor[T], bins []any, ranges [][]float64, weight *
 				}
 				gw[i/d] = fromFloat64[T](grad)
 			}
-			gt, err := tensorFrom(gw, weight.impl.sizes)
+			gt, err := tensorFrom(gw, weight.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -267,8 +267,8 @@ func Histogramdd[T DType](x *Tensor[T], bins []any, ranges [][]float64, weight *
 			}
 			return nil, nil
 		}
-		h.impl.gradFn = node
-		h.impl.requiresGrad = true
+		h.Impl.GradFn = node
+		h.Impl.RequiresGrad = true
 	}
 	return h, nil
 }
@@ -384,8 +384,8 @@ func HistogramBins[T DType](t *Tensor[T], bins int, lo, hi float64) (*Tensor[flo
 	if bins <= 0 {
 		return nil, nil, fmt.Errorf("gotorch: histogram(): bins must be > 0, but got %d for dimension 0", bins)
 	}
-	if len(t.impl.sizes) != 1 {
-		return nil, nil, fmt.Errorf("%w: histogram expects 1-D input, got %v", ErrShapeMismatch, t.impl.sizes)
+	if len(t.Impl.Sizes) != 1 {
+		return nil, nil, fmt.Errorf("%w: histogram expects 1-D input, got %v", ErrShapeMismatch, t.Impl.Sizes)
 	}
 	e := histddLinspace(lo, hi, bins)
 	edges, err := tensorFrom(e, []int{len(e)})

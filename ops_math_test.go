@@ -29,8 +29,8 @@ func TestFloatPowerPinned(t *testing.T) {
 	}
 	// negative base fractional exponent => NaN (torch nan)
 	neg, _ := FloatPowerS(f64X(t, []float64{-8}, 1), 1.0/3.0)
-	if !math.IsNaN(neg.impl.data[0]) {
-		t.Fatalf("float_power (-8)^(1/3) = %v, want NaN", neg.impl.data[0])
+	if !math.IsNaN(neg.Impl.Data[0]) {
+		t.Fatalf("float_power (-8)^(1/3) = %v, want NaN", neg.Impl.Data[0])
 	}
 	_ = base
 	// Tensor-Tensor form with broadcasting (torch [[2,4]] f64)
@@ -284,8 +284,8 @@ func TestMiscFinal2Closures(t *testing.T) {
 
 func wantF64(t *testing.T, name string, got *Tensor[float64], want []float64, tol float64) {
 	t.Helper()
-	if got.impl.numel != len(want) {
-		t.Fatalf("%s: numel %d, want %d", name, got.impl.numel, len(want))
+	if got.Impl.Numel != len(want) {
+		t.Fatalf("%s: numel %d, want %d", name, got.Impl.Numel, len(want))
 	}
 	for i, w := range want {
 		gotV := flatValue(got, i)
@@ -439,8 +439,8 @@ func TestGcdLcm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Gcd bc: %v", err)
 	}
-	if !slices.Equal(g2.impl.sizes, []int{3}) {
-		t.Errorf("gcd bc shape %v", g2.impl.sizes)
+	if !slices.Equal(g2.Impl.Sizes, []int{3}) {
+		t.Errorf("gcd bc shape %v", g2.Impl.Sizes)
 	}
 	// float 报错沿 torch（"gcd_cpu not implemented for Float"）。
 	af, _ := New([]float64{1.5}, 1)
@@ -454,7 +454,7 @@ func TestGcdLcm(t *testing.T) {
 	// 方法/函数双形态一致。
 	gm, _ := a.Gcd(b)
 	gf, _ := Gcd(a, b)
-	if !slices.Equal(gm.impl.data, gf.impl.data) {
+	if !slices.Equal(gm.Impl.Data, gf.Impl.Data) {
 		t.Error("gcd dual form mismatch")
 	}
 }
@@ -469,16 +469,16 @@ func TestGcdLcmInplace(t *testing.T) {
 	if _, err := GcdInplace(a, b); err != nil {
 		t.Fatalf("GcdInplace: %v", err)
 	}
-	if !slices.Equal(a.impl.data, []int64{6, 6}) {
-		t.Errorf("gcd_ = %v, want [6,6]", a.impl.data)
+	if !slices.Equal(a.Impl.Data, []int64{6, 6}) {
+		t.Errorf("gcd_ = %v, want [6,6]", a.Impl.Data)
 	}
 	c, _ := New([]int64{4, 6}, 2)
 	d, _ := New([]int64{6, 8}, 2)
 	if _, err := c.LcmInplace(d); err != nil {
 		t.Fatalf("LcmInplace: %v", err)
 	}
-	if !slices.Equal(c.impl.data, []int64{12, 24}) {
-		t.Errorf("lcm_ = %v, want [12,24]", c.impl.data)
+	if !slices.Equal(c.Impl.Data, []int64{12, 24}) {
+		t.Errorf("lcm_ = %v, want [12,24]", c.Impl.Data)
 	}
 	// 广播保形（探针 [12,18].gcd_([4]) = [4,2]）。
 	e, _ := New([]int64{12, 18}, 2)
@@ -486,8 +486,8 @@ func TestGcdLcmInplace(t *testing.T) {
 	if _, err := GcdInplace(e, f); err != nil {
 		t.Fatalf("GcdInplace bc: %v", err)
 	}
-	if !slices.Equal(e.impl.data, []int64{4, 2}) {
-		t.Errorf("gcd_ bc = %v, want [4,2]", e.impl.data)
+	if !slices.Equal(e.Impl.Data, []int64{4, 2}) {
+		t.Errorf("gcd_ bc = %v, want [4,2]", e.Impl.Data)
 	}
 	// 保形失败（torch: size mismatch）。
 	g, _ := New([]int64{12, 18}, 2)
@@ -519,15 +519,15 @@ func TestInplaceMisc(t *testing.T) {
 	if _, err := FloorDivideInplace(c, d); err != nil {
 		t.Fatalf("FloorDivideInplace: %v", err)
 	}
-	if !slices.Equal(c.impl.data, []float64{3, 1}) {
-		t.Errorf("floor_divide_ = %v, want [3,1]", c.impl.data)
+	if !slices.Equal(c.Impl.Data, []float64{3, 1}) {
+		t.Errorf("floor_divide_ = %v, want [3,1]", c.Impl.Data)
 	}
 	e, _ := New([]float64{3, -4}, 2)
 	if _, err := CopysignSInplace(e, -2.0); err != nil {
 		t.Fatalf("CopysignSInplace: %v", err)
 	}
-	if !slices.Equal(e.impl.data, []float64{-3, -4}) {
-		t.Errorf("copysign_ = %v, want [-3,-4]", e.impl.data)
+	if !slices.Equal(e.Impl.Data, []float64{-3, -4}) {
+		t.Errorf("copysign_ = %v, want [-3,-4]", e.Impl.Data)
 	}
 	// 方法形态。
 	f, _ := New([]float64{3, 4}, 2)
@@ -535,7 +535,7 @@ func TestInplaceMisc(t *testing.T) {
 	if _, err := f.HypotInplace(g); err != nil {
 		t.Fatalf("hypot_ method: %v", err)
 	}
-	if !slices.Equal(f.impl.data, a.impl.data) {
+	if !slices.Equal(f.Impl.Data, a.Impl.Data) {
 		t.Error("hypot_ method form mismatch")
 	}
 	// 广播保形（torch 探针：hypot_ 接受 0-dim/[1] 广播；形状不匹配才报）。
@@ -690,12 +690,12 @@ func TestDivModePins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DivMode int floor: %v", err)
 	}
-	if !slices.Equal(ifl.impl.data, []int64{-4, 3, -2}) {
-		t.Errorf("div int floor = %v, want [-4,3,-2]", ifl.impl.data)
+	if !slices.Equal(ifl.Impl.Data, []int64{-4, 3, -2}) {
+		t.Errorf("div int floor = %v, want [-4,3,-2]", ifl.Impl.Data)
 	}
 	itr, _ := DivMode(ai, bi, "trunc")
-	if !slices.Equal(itr.impl.data, []int64{-3, 3, -1}) {
-		t.Errorf("div int trunc = %v, want [-3,3,-1]", itr.impl.data)
+	if !slices.Equal(itr.Impl.Data, []int64{-3, 3, -1}) {
+		t.Errorf("div int trunc = %v, want [-3,3,-1]", itr.Impl.Data)
 	}
 	// float 除零 → ±Inf（探针 trunc/floor mode 同，不报错）。
 	fz, _ := New([]float64{1, -1}, 2)
@@ -704,8 +704,8 @@ func TestDivModePins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DivMode 0div: %v", err)
 	}
-	if !math.IsInf(dz.impl.data[0], 1) || !math.IsInf(dz.impl.data[1], -1) {
-		t.Errorf("div trunc 0div = %v, want ±Inf", dz.impl.data)
+	if !math.IsInf(dz.Impl.Data[0], 1) || !math.IsInf(dz.Impl.Data[1], -1) {
+		t.Errorf("div trunc 0div = %v, want ±Inf", dz.Impl.Data)
 	}
 	// f32 mode 非空 → f32（探针钉 dtype 语义）。
 	f32a, _ := New([]float32{-7}, 1)
@@ -741,9 +741,9 @@ func TestDivModeGradZero(t *testing.T) {
 	if g := a.Grad(); g == nil {
 		t.Fatal("nil grad a")
 	} else {
-		for _, v := range g.impl.data {
+		for _, v := range g.Impl.Data {
 			if v != 0 {
-				t.Fatalf("trunc grad = %v, want 0", g.impl.data)
+				t.Fatalf("trunc grad = %v, want 0", g.Impl.Data)
 			}
 		}
 	}
@@ -843,8 +843,8 @@ func TestFloorDivideScalarW61(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FloorDivideS 0div: %v", err)
 	}
-	if !math.IsInf(z0.impl.data[0], -1) || !math.IsInf(z0.impl.data[1], 1) {
-		t.Errorf("floor_divide 0div = %v, want ±Inf", z0.impl.data)
+	if !math.IsInf(z0.Impl.Data[0], -1) || !math.IsInf(z0.Impl.Data[1], 1) {
+		t.Errorf("floor_divide 0div = %v, want ±Inf", z0.Impl.Data)
 	}
 	// int 0 除 → 硬错误（探针 ZeroDivisionError；写值前失败）。
 	ai := int64T(t, []int64{-7, 7}, 2)
@@ -856,8 +856,8 @@ func TestFloorDivideScalarW61(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FloorDivideS int: %v", err)
 	}
-	if !slices.Equal(fdI.impl.data, []int64{-4, 3}) {
-		t.Errorf("floor_divideS int = %v, want [-4,3]", fdI.impl.data)
+	if !slices.Equal(fdI.Impl.Data, []int64{-4, 3}) {
+		t.Errorf("floor_divideS int = %v, want [-4,3]", fdI.Impl.Data)
 	}
 	// in-place 标量（探针 floor_divide_(2.0) = [-4,3]）。
 	ip, _ := New([]float64{-7, 7}, 2)

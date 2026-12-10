@@ -12,7 +12,7 @@ import (
 // voLogical reads t's elements in row-major logical order.
 func voLogical(t *Tensor[float64]) []float64 {
 	out := make([]float64, 0, t.Numel())
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		out = append(out, v)
 	}
 	return out
@@ -74,13 +74,13 @@ func TestViewInplaceTransposeFamily(t *testing.T) {
 	t.Run("swapaxes_swapdims", func(t *testing.T) {
 		x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		r, err := x.SwapaxesInplace(0, 1)
-		if err != nil || r.impl.sizes[0] != 3 {
-			t.Fatalf("swapaxes_: %v %v", r.impl.sizes, err)
+		if err != nil || r.Impl.Sizes[0] != 3 {
+			t.Fatalf("swapaxes_: %v %v", r.Impl.Sizes, err)
 		}
 		x2 := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		r2, err := x2.SwapdimsInplace(1, 0)
-		if err != nil || r2.impl.sizes[0] != 3 {
-			t.Fatalf("swapdims_: %v %v", r2.impl.sizes, err)
+		if err != nil || r2.Impl.Sizes[0] != 3 {
+			t.Fatalf("swapdims_: %v %v", r2.Impl.Sizes, err)
 		}
 	})
 	t.Run("squeeze_unsqueeze", func(t *testing.T) {
@@ -94,8 +94,8 @@ func TestViewInplaceTransposeFamily(t *testing.T) {
 		}
 		voWant(t, "squeeze_", r, []int{2, 3}, []float64{0, 1, 2, 3, 4, 5})
 		// 非该维 no-op（torch 探针 squeeze_(1) on [2,3] 形状不变）
-		if _, err := r.SqueezeInplace(1); err != nil || r.impl.sizes[1] != 3 {
-			t.Fatalf("squeeze_ non-1 dim noop: %v %v", r.impl.sizes, err)
+		if _, err := r.SqueezeInplace(1); err != nil || r.Impl.Sizes[1] != 3 {
+			t.Fatalf("squeeze_ non-1 dim noop: %v %v", r.Impl.Sizes, err)
 		}
 		// unsqueeze_：形状原地变大
 		u, err := r.UnsqueezeInplace(0)
@@ -163,7 +163,7 @@ func TestViewInplaceTrilTriu(t *testing.T) {
 	m, _ := x2.TrilInplace(0)
 	x3 := voNew(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
 	f, errF := TrilInplace(x3, 0)
-	if errF != nil || !slices.Equal(m.impl.data, f.impl.data) {
+	if errF != nil || !slices.Equal(m.Impl.Data, f.Impl.Data) {
 		t.Fatal("TrilInplace dual form mismatch")
 	}
 }
@@ -179,13 +179,13 @@ func TestViewCopyFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 	voWant(t, "view_copy", vc, []int{3, 2}, []float64{0, 1, 2, 3, 4, 5})
-	if !vc.IsContiguous() || len(vc.impl.data) != 6 {
+	if !vc.IsContiguous() || len(vc.Impl.Data) != 6 {
 		t.Fatal("view_copy must materialize contiguous fresh storage")
 	}
 	// -1 推断（torch 钉）
 	vc2, _ := x.ViewCopy(-1, 2)
-	if !slices.Equal(vc2.impl.sizes, []int{3, 2}) {
-		t.Fatalf("view_copy -1: %v", vc2.impl.sizes)
+	if !slices.Equal(vc2.Impl.Sizes, []int{3, 2}) {
+		t.Fatalf("view_copy -1: %v", vc2.Impl.Sizes)
 	}
 	// 非连续输入合法（torch 探针 view_copy(t.t()) 合法）
 	xt, _ := x.T()
@@ -243,7 +243,7 @@ func TestViewCopyFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(ub) != 2 || !slices.Equal(voLogical(ub[0]), []float64{0, 1, 2}) || !slices.Equal(voLogical(ub[1]), []float64{3, 4, 5}) {
-		t.Fatalf("unbind_copy: %v %v", ub[0].impl.data, ub[1].impl.data)
+		t.Fatalf("unbind_copy: %v %v", ub[0].Impl.Data, ub[1].Impl.Data)
 	}
 	if !ub[0].IsContiguous() {
 		t.Fatal("unbind_copy must materialize")
@@ -270,8 +270,8 @@ func TestViewCopyFamily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(ufc.impl.sizes, []int{2, 2, 2}) {
-		t.Fatalf("unfold_copy shape %v", ufc.impl.sizes)
+	if !slices.Equal(ufc.Impl.Sizes, []int{2, 2, 2}) {
+		t.Fatalf("unfold_copy shape %v", ufc.Impl.Sizes)
 	}
 
 	tc, err := x.TCopy()
@@ -283,7 +283,7 @@ func TestViewCopyFamily(t *testing.T) {
 	// 双形态：函数 vs 方法
 	pf, errF := PermuteCopy(x, 1, 0)
 	pm, _ := x.PermuteCopy(1, 0)
-	if errF != nil || !slices.Equal(pf.impl.data, pm.impl.data) {
+	if errF != nil || !slices.Equal(pf.Impl.Data, pm.Impl.Data) {
 		t.Fatal("PermuteCopy dual form mismatch")
 	}
 }
@@ -296,8 +296,8 @@ func TestViewAsCopyFamily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(c.impl.sizes, []int{2}) {
-		t.Fatalf("view_as_complex_copy shape %v", c.impl.sizes)
+	if !slices.Equal(c.Impl.Sizes, []int{2}) {
+		t.Fatalf("view_as_complex_copy shape %v", c.Impl.Sizes)
 	}
 	// complex→real（view_as_real_copy：torch 探针 shape [...,2]）
 	rr, err := ViewAsRealCopy[complex128, float64](c)
@@ -307,7 +307,7 @@ func TestViewAsCopyFamily(t *testing.T) {
 	voWant(t, "view_as_real_copy", rr, []int{2, 2}, []float64{1, 2, 3, 4})
 	// 方法形态
 	cm, err2 := r.ViewAsComplexCopy[complex128]()
-	if err2 != nil || !slices.Equal(cm.impl.sizes, c.impl.sizes) {
+	if err2 != nil || !slices.Equal(cm.Impl.Sizes, c.Impl.Sizes) {
 		t.Fatal("ViewAsComplexCopy method form mismatch")
 	}
 }
@@ -326,7 +326,7 @@ func TestSelectScatterPinned(t *testing.T) {
 	}
 	voWant(t, "select_scatter", y, []int{2, 3}, []float64{0, 9, 2, 3, 7, 5})
 	// x 未被改（copy 语义）
-	if !slices.Equal(x.impl.data, []float64{0, 1, 2, 3, 4, 5}) {
+	if !slices.Equal(x.Impl.Data, []float64{0, 1, 2, 3, 4, 5}) {
 		t.Fatal("select_scatter must not modify self")
 	}
 	// dim0（torch 钉 [0,1,2],[7,8,9]）
@@ -364,7 +364,7 @@ func TestSliceScatterPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	voWant(t, "slice_scatter", y, []int{2, 3}, []float64{5, 5, 2, 6, 6, 5})
-	if !slices.Equal(x.impl.data, []float64{0, 1, 2, 3, 4, 5}) {
+	if !slices.Equal(x.Impl.Data, []float64{0, 1, 2, 3, 4, 5}) {
 		t.Fatal("slice_scatter must not modify self")
 	}
 	// 负 start（torch 钉 start=-2, end 缺省=维长 → [0,7,7],[3,8,8]）
@@ -473,8 +473,8 @@ func TestRot90Pinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r3.impl.sizes, []int{2, 2, 3}) {
-		t.Fatalf("rot90 3d shape %v", r3.impl.sizes)
+	if !slices.Equal(r3.Impl.Sizes, []int{2, 2, 3}) {
+		t.Fatalf("rot90 3d shape %v", r3.Impl.Sizes)
 	}
 	// 错误路径（torch 文案钉）
 	if _, err := x.Rot90(1, []int{0, 0}); err == nil {
@@ -493,7 +493,7 @@ func TestRot90Pinned(t *testing.T) {
 	// 双形态
 	rf, errF := Rot90(x, 1, []int{0, 1})
 	rm, _ := x.Rot90(1, []int{0, 1})
-	if errF != nil || !slices.Equal(rf.impl.data, rm.impl.data) {
+	if errF != nil || !slices.Equal(rf.Impl.Data, rm.Impl.Data) {
 		t.Fatal("Rot90 dual form mismatch")
 	}
 }
@@ -506,14 +506,14 @@ func TestUnflattenIntPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(y.impl.sizes, []int{2, 3, 1}) {
-		t.Fatalf("unflatten shape %v", y.impl.sizes)
+	if !slices.Equal(y.Impl.Sizes, []int{2, 3, 1}) {
+		t.Fatalf("unflatten shape %v", y.Impl.Sizes)
 	}
 	voWant(t, "unflatten", y, []int{2, 3, 1}, []float64{0, 1, 2, 3, 4, 5})
 	// -1 推断（torch 钉 [2,3,1] 同形）
 	y2, err := x.UnflattenInt(-1, []int{3, 1})
-	if err != nil || !slices.Equal(y2.impl.sizes, []int{2, 3, 1}) {
-		t.Fatalf("unflatten -1 dim: %v %v", y2.impl.sizes, err)
+	if err != nil || !slices.Equal(y2.Impl.Sizes, []int{2, 3, 1}) {
+		t.Fatalf("unflatten -1 dim: %v %v", y2.Impl.Sizes, err)
 	}
 	// 积不等（torch 文案钉）
 	if _, err := x.UnflattenInt(1, []int{2, 2}); err == nil {
@@ -535,8 +535,8 @@ func TestRepeatInterleaveTPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(idx.impl.data, []int64{0, 0, 1}) {
-		t.Fatalf("repeat_interleave.Tensor %v", idx.impl.data)
+	if !slices.Equal(idx.Impl.Data, []int64{0, 0, 1}) {
+		t.Fatalf("repeat_interleave.Tensor %v", idx.Impl.Data)
 	}
 	// 负值报错（torch 文案钉）
 	neg, _ := New([]int64{1, -1}, 2)
@@ -583,8 +583,8 @@ func TestResizeAsNarrowTensor(t *testing.T) {
 	if r != a {
 		t.Fatal("resize_as_ must return self")
 	}
-	if !slices.Equal(r.impl.sizes, []int{3, 2}) {
-		t.Fatalf("resize_as_ shape %v", r.impl.sizes)
+	if !slices.Equal(r.Impl.Sizes, []int{3, 2}) {
+		t.Fatalf("resize_as_ shape %v", r.Impl.Sizes)
 	}
 	// 图守卫（torch: cannot resize variables that require grad）
 	g := voNew(t, []float64{1, 2}, 2)
@@ -652,11 +652,11 @@ func TestSplitAuditPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(sw) != 2 || !slices.Equal(voLogical(sw[0]), []float64{0, 3}) {
-		t.Fatalf("split_with_sizes: %v", sw[0].impl.data)
+		t.Fatalf("split_with_sizes: %v", sw[0].Impl.Data)
 	}
 	// unsafe 系列同值（torch 探针：连续输入 unsafe==safe）
 	uc, err := x.UnsafeChunk(2, 0)
-	if err != nil || len(uc) != 2 || !slices.Equal(uc[0].Contiguous().impl.data[:3], []float64{0, 1, 2}) {
+	if err != nil || len(uc) != 2 || !slices.Equal(uc[0].Contiguous().Impl.Data[:3], []float64{0, 1, 2}) {
 		t.Fatalf("unsafe_chunk: %v", err)
 	}
 	us, _ := x.UnsafeSplit(1, 1)
@@ -684,8 +684,8 @@ func TestSplitAuditPinned(t *testing.T) {
 	if len(tss) != 12 {
 		t.Fatalf("tensor_split sections>size: %d parts", len(tss))
 	}
-	if !slices.Equal(voLogical(tss[7]), []float64{7}) || tss[8].impl.numel != 0 {
-		t.Fatalf("tensor_split sections>size tail: %v %d", tss[7].impl.data, tss[8].impl.numel)
+	if !slices.Equal(voLogical(tss[7]), []float64{7}) || tss[8].Impl.Numel != 0 {
+		t.Fatalf("tensor_split sections>size tail: %v %d", tss[7].Impl.Data, tss[8].Impl.Numel)
 	}
 	// sections<=0 报错
 	if _, err := v8.TensorSplitSections(0, 0); err == nil {
@@ -709,7 +709,7 @@ func TestSplitAuditPinned(t *testing.T) {
 	// 双形态
 	df, _ := SplitTensor(x, 1, 1)
 	dm, _ := x.SplitTensor(1, 1)
-	if len(df) != len(dm) || !slices.Equal(df[0].impl.data, dm[0].impl.data) {
+	if len(df) != len(dm) || !slices.Equal(df[0].Impl.Data, dm[0].Impl.Data) {
 		t.Fatal("SplitTensor dual form mismatch")
 	}
 }
@@ -720,46 +720,46 @@ func TestViewOpsDualFormAudit(t *testing.T) {
 	// ViewCopy
 	f, errF := ViewCopy(x, 3, 2)
 	m, errM := x.ViewCopy(3, 2)
-	if errF != nil || errM != nil || !slices.Equal(f.impl.data, m.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(f.Impl.Data, m.Impl.Data) {
 		t.Fatal("ViewCopy dual form mismatch")
 	}
 	// NarrowCopy
 	nf, errF := NarrowCopy(x, 1, 0, 2)
 	nm, errM := x.NarrowCopy(1, 0, 2)
-	if errF != nil || errM != nil || !slices.Equal(nf.impl.data, nm.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(nf.Impl.Data, nm.Impl.Data) {
 		t.Fatal("NarrowCopy dual form mismatch")
 	}
 	// SelectScatter
 	src := voNew(t, []float64{9, 7}, 2)
 	sf, errF := SelectScatter(x, src, 1, 1)
 	sm, errM := x.SelectScatter(src, 1, 1)
-	if errF != nil || errM != nil || !slices.Equal(sf.impl.data, sm.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(sf.Impl.Data, sm.Impl.Data) {
 		t.Fatal("SelectScatter dual form mismatch")
 	}
 	// SliceScatter
 	src2 := voNew(t, []float64{5, 5, 6, 6}, 2, 2)
 	sf2, errF := SliceScatter(x, src2, 1, 0, 2, 1)
 	sm2, errM := x.SliceScatter(src2, 1, 0, 2, 1)
-	if errF != nil || errM != nil || !slices.Equal(sf2.impl.data, sm2.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(sf2.Impl.Data, sm2.Impl.Data) {
 		t.Fatal("SliceScatter dual form mismatch")
 	}
 	// IndexTensor
 	i0, _ := New([]int64{1, 0}, 2)
 	ifn, errF := IndexTensor(x, []*Tensor[int64]{i0})
 	im, errM := x.IndexTensor([]*Tensor[int64]{i0})
-	if errF != nil || errM != nil || !slices.Equal(ifn.impl.data, im.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(ifn.Impl.Data, im.Impl.Data) {
 		t.Fatal("IndexTensor dual form mismatch")
 	}
 	// UnflattenInt
 	uf, errF := UnflattenInt(x, 1, []int{3, 1})
 	um, errM := x.UnflattenInt(1, []int{3, 1})
-	if errF != nil || errM != nil || !slices.Equal(uf.impl.data, um.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(uf.Impl.Data, um.Impl.Data) {
 		t.Fatal("UnflattenInt dual form mismatch")
 	}
 	// ResizeAs_
 	rf2, errF := ResizeAs_(voNew(t, []float64{1, 2, 3, 4}, 2, 2), voNew(t, make([]float64, 4), 4))
 	rm2, errM := voNew(t, []float64{1, 2, 3, 4}, 2, 2).ResizeAs_(voNew(t, make([]float64, 4), 4))
-	if errF != nil || errM != nil || !slices.Equal(rf2.impl.sizes, rm2.impl.sizes) {
+	if errF != nil || errM != nil || !slices.Equal(rf2.Impl.Sizes, rm2.Impl.Sizes) {
 		t.Fatal("ResizeAs_ dual form mismatch")
 	}
 	// NarrowTensor
@@ -767,7 +767,7 @@ func TestViewOpsDualFormAudit(t *testing.T) {
 	lv, _ := New([]int64{2}, 1)
 	ntf, errF := NarrowTensor(x, 1, sv, lv)
 	ntm, errM := x.NarrowTensor(1, sv, lv)
-	if errF != nil || errM != nil || !slices.Equal(ntf.impl.data, ntm.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(ntf.Impl.Data, ntm.Impl.Data) {
 		t.Fatal("NarrowTensor dual form mismatch")
 	}
 	// UnsafeChunk
@@ -785,7 +785,7 @@ func TestViewOpsDualFormAudit(t *testing.T) {
 	// TCopy
 	tcf, errF := TCopy(x)
 	tcm, errM := x.TCopy()
-	if errF != nil || errM != nil || !slices.Equal(tcf.impl.data, tcm.impl.data) {
+	if errF != nil || errM != nil || !slices.Equal(tcf.Impl.Data, tcm.Impl.Data) {
 		t.Fatal("TCopy dual form mismatch")
 	}
 }
@@ -846,8 +846,8 @@ func mfF(t *testing.T, data []float64, size ...int) *Tensor[float64] {
 // logicalData reads the tensor's logical-order elements (Data() returns the
 // whole shared storage for contiguous views, so tests need this).
 func logicalData[T DType](t *Tensor[T]) []T {
-	out := make([]T, 0, t.impl.numel)
-	for v := range t.iterSeq() {
+	out := make([]T, 0, t.Impl.Numel)
+	for v := range t.IterSeq() {
 		out = append(out, v)
 	}
 	return out

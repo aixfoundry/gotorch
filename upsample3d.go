@@ -8,8 +8,8 @@ import "fmt"
 
 // checkUpsampleShape3d validates [N,C,D,H,W] and positive output sizes.
 func checkUpsampleShape3d[T DType](x *Tensor[T], oD, oH, oW int) error {
-	if len(x.impl.sizes) != 5 {
-		return fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 5 {
+		return fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oD <= 0 || oH <= 0 || oW <= 0 {
 		return fmt.Errorf("%w: upsample output %dx%dx%d", ErrShapeMismatch, oD, oH, oW)
@@ -32,18 +32,18 @@ func nearestExactMaps(in, out int) []int {
 
 // nearestGather3d replicates [N,C,D,H,W] → (oD,oH,oW) with per-dim maps.
 func nearestGather3d[T DType](x *Tensor[T], dm, hm, wm []int, oD, oH, oW int) []T {
-	outNum := x.impl.sizes[0] * x.impl.sizes[1] * oD * oH * oW
+	outNum := x.Impl.Sizes[0] * x.Impl.Sizes[1] * oD * oH * oW
 	data := make([]T, outNum)
-	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
 	on := 0
-	for ni := range x.impl.sizes[0] {
-		for ci := range x.impl.sizes[1] {
-			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+	for ni := range x.Impl.Sizes[0] {
+		for ci := range x.Impl.Sizes[1] {
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 			for od := range oD {
 				for oh := range oH {
 					row := base + dm[od]*sd
 					for ow := range oW {
-						data[on] = x.impl.data[row+hm[oh]*sh+wm[ow]*sw]
+						data[on] = x.Impl.Data[row+hm[oh]*sh+wm[ow]*sw]
 						on++
 					}
 				}
@@ -56,7 +56,7 @@ func nearestGather3d[T DType](x *Tensor[T], dm, hm, wm []int, oD, oH, oW int) []
 // scatterNearest3d adds each output gradient onto its nearest source
 // position (nearest backward shares the forward index maps).
 func scatterNearest3d[T DType](g *Tensor[T], dm, hm, wm []int, src []int, oD, oH, oW int) *Tensor[T] {
-	gg := g.contiguousInto().impl.data
+	gg := g.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	n, c := src[0], src[1]
@@ -74,8 +74,8 @@ func scatterNearest3d[T DType](g *Tensor[T], dm, hm, wm []int, src []int, oD, oH
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
 
@@ -87,8 +87,8 @@ func UpsampleNearest3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 	if err := checkUpsampleShape3d(x, oD, oH, oW); err != nil {
 		return nil, err
 	}
-	src := append([]int(nil), x.impl.sizes...)
-	dm, hm, wm := nearestMaps(x.impl.sizes[2], oD), nearestMaps(x.impl.sizes[3], oH), nearestMaps(x.impl.sizes[4], oW)
+	src := append([]int(nil), x.Impl.Sizes...)
+	dm, hm, wm := nearestMaps(x.Impl.Sizes[2], oD), nearestMaps(x.Impl.Sizes[3], oH), nearestMaps(x.Impl.Sizes[4], oW)
 	return record("UpsampleNearest3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			return tensorFrom(nearestGather3d(x, dm, hm, wm, oD, oH, oW), []int{src[0], src[1], oD, oH, oW})
@@ -110,7 +110,7 @@ func UpsampleNearestExact3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], 
 	if err := checkUpsampleShape3d(x, oD, oH, oW); err != nil {
 		return nil, err
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	dm, hm, wm := nearestExactMaps(src[2], oD), nearestExactMaps(src[3], oH), nearestExactMaps(src[4], oW)
 	return record("UpsampleNearestExact3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
@@ -131,26 +131,26 @@ func (x *Tensor[T]) UpsampleNearestExact3d(oD, oH, oW int) (*Tensor[T], error) {
 // 2D bilinear op: false uses the half-pixel mapping, true uses exact corner
 // identity. Weight tables shared by forward and scatter-add backward.
 func UpsampleLinear1d[T DType](x *Tensor[T], oL int, alignCorners bool) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oL <= 0 {
 		return nil, fmt.Errorf("%w: upsample output %d", ErrShapeMismatch, oL)
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	i0, i1, w0, w1 := linearTable(src[2], oL, alignCorners)
 	return record("UpsampleLinear1d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			n, c := src[0], src[1]
-			sl := x.impl.strides[2]
+			sl := x.Impl.Strides[2]
 			data := make([]T, n*c*oL)
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for ol := range oL {
-						v := asFloat64(x.impl.data[base+i0[ol]*sl])*w0[ol] +
-							asFloat64(x.impl.data[base+i1[ol]*sl])*w1[ol]
+						v := asFloat64(x.Impl.Data[base+i0[ol]*sl])*w0[ol] +
+							asFloat64(x.Impl.Data[base+i1[ol]*sl])*w1[ol]
 						data[on] = fromFloat64[T](v)
 						on++
 					}
@@ -159,7 +159,7 @@ func UpsampleLinear1d[T DType](x *Tensor[T], oL int, alignCorners bool) (*Tensor
 			return tensorFrom(data, []int{n, c, oL})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			n, c := src[0], src[1]
@@ -175,8 +175,8 @@ func UpsampleLinear1d[T DType](x *Tensor[T], oL int, alignCorners bool) (*Tensor
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }
@@ -203,19 +203,19 @@ func UpsampleTrilinear[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool)
 	if err := checkUpsampleShape3d(x, oD, oH, oW); err != nil {
 		return nil, err
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	d0, d1, dw0, dw1 := linearTable(src[2], oD, alignCorners)
 	h0, h1, hw0, hw1 := linearTable(src[3], oH, alignCorners)
 	w0, w1, ww0, ww1 := linearTable(src[4], oW, alignCorners)
 	return record("UpsampleTrilinear", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			n, c := src[0], src[1]
-			sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+			sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
 			data := make([]T, n*c*oD*oH*oW)
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for od := range oD {
 						for oh := range oH {
 							for ow := range oW {
@@ -242,7 +242,7 @@ func UpsampleTrilinear[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool)
 									} else {
 										wgt *= dw0[od]
 									}
-									v += asFloat64(x.impl.data[base+dd*sd+hd*sh+wd*sw]) * wgt
+									v += asFloat64(x.Impl.Data[base+dd*sd+hd*sh+wd*sw]) * wgt
 								}
 								data[on] = fromFloat64[T](v)
 								on++
@@ -254,7 +254,7 @@ func UpsampleTrilinear[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool)
 			return tensorFrom(data, []int{n, c, oD, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			n, c := src[0], src[1]
@@ -282,8 +282,8 @@ func UpsampleTrilinear[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool)
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }
@@ -295,8 +295,8 @@ func (x *Tensor[T]) UpsampleTrilinear(oD, oH, oW int, alignCorners bool) (*Tenso
 
 // checkUpsampleShape1d validates [N,C,L] and a positive output length.
 func checkUpsampleShape1d[T DType](x *Tensor[T], oL int) error {
-	if len(x.impl.sizes) != 3 {
-		return fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oL <= 0 {
 		return fmt.Errorf("%w: upsample output %d", ErrShapeMismatch, oL)
@@ -314,7 +314,7 @@ func checkUpsampleShape2d[T DType](x *Tensor[T], oH, oW int) error {
 // same maps (upsample_nearest1d / upsample_nearest_exact1d /
 // upsample_nearest2d / upsample_nearest_exact2d share this body).
 func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName string) (*Tensor[T], error) {
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	d := len(maps)
 	plane := product(src[2 : 2+d])
 	outPlane := product(out)
@@ -324,14 +324,14 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 			on := 0
 			for ni := range src[0] {
 				for ci := range src[1] {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					idx := make([]int, d)
 					for range outPlane {
 						flat := base
 						for k := range d {
-							flat += maps[k][idx[k]] * x.impl.strides[2+k]
+							flat += maps[k][idx[k]] * x.Impl.Strides[2+k]
 						}
-						data[on] = x.impl.data[flat]
+						data[on] = x.Impl.Data[flat]
 						on++
 						for k := d - 1; k >= 0; k-- {
 							idx[k]++
@@ -346,7 +346,7 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 			return tensorFrom(data, append(append([]int(nil), src[:2]...), out...))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			on := 0
@@ -373,8 +373,8 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }
@@ -385,7 +385,7 @@ func UpsampleNearest1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
 	if err := checkUpsampleShape1d(x, oL); err != nil {
 		return nil, err
 	}
-	return nearestGatherScatter(x, [][]int{nearestMaps(x.impl.sizes[2], oL)}, []int{oL}, "UpsampleNearest1d")
+	return nearestGatherScatter(x, [][]int{nearestMaps(x.Impl.Sizes[2], oL)}, []int{oL}, "UpsampleNearest1d")
 }
 
 // UpsampleNearest1d is the method form of UpsampleNearest1d.
@@ -400,7 +400,7 @@ func UpsampleNearestExact1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
 	if err := checkUpsampleShape1d(x, oL); err != nil {
 		return nil, err
 	}
-	return nearestGatherScatter(x, [][]int{nearestExactMaps(x.impl.sizes[2], oL)}, []int{oL}, "UpsampleNearestExact1d")
+	return nearestGatherScatter(x, [][]int{nearestExactMaps(x.Impl.Sizes[2], oL)}, []int{oL}, "UpsampleNearestExact1d")
 }
 
 // UpsampleNearestExact1d is the method form of UpsampleNearestExact1d.
@@ -416,7 +416,7 @@ func UpsampleNearestExact2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], erro
 		return nil, err
 	}
 	return nearestGatherScatter(x,
-		[][]int{nearestExactMaps(x.impl.sizes[2], oH), nearestExactMaps(x.impl.sizes[3], oW)},
+		[][]int{nearestExactMaps(x.Impl.Sizes[2], oH), nearestExactMaps(x.Impl.Sizes[3], oW)},
 		[]int{oH, oW}, "UpsampleNearestExact2d")
 }
 

@@ -34,27 +34,27 @@ import (
 // ceilMode uses the torch ceil window plan; countIncludePad counts padding as
 // zeros (window length min(start+k, L+pad)−start).
 func AvgPool2dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, padding, dilation int, ceilMode, countIncludePad bool, divisorOverride *Tensor[int64]) (*Tensor[T], error) {
-	if len(self.impl.sizes) != 4 || len(grad.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: avg_pool2d_backward expects 4-D grad and self, got %v and %v", ErrShapeMismatch, grad.impl.sizes, self.impl.sizes)
+	if len(self.Impl.Sizes) != 4 || len(grad.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: avg_pool2d_backward expects 4-D grad and self, got %v and %v", ErrShapeMismatch, grad.Impl.Sizes, self.Impl.Sizes)
 	}
-	pm, err := avgPool2dPlan(self.impl.sizes, kernel, stride, padding, dilation, ceilMode)
+	pm, err := avgPool2dPlan(self.Impl.Sizes, kernel, stride, padding, dilation, ceilMode)
 	if err != nil {
 		return nil, err
 	}
-	gs := grad.impl.sizes
+	gs := grad.Impl.Sizes
 	if gs[2] != pm.outH || gs[3] != pm.outW || gs[0] != pm.n || gs[1] != pm.c {
 		return nil, fmt.Errorf("%w: avg_pool2d_backward grad %v for output %v", ErrShapeMismatch, gs, []int{pm.n, pm.c, pm.outH, pm.outW})
 	}
-	src := self.impl.sizes
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	src := self.Impl.Sizes
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	add := arith[T]().add
 	// per-window divisor: override wins, else countIncludePad ? kH·kW : count
 	// (ceil tail trims the window at L+pad exactly like the forward kernel).
 	on := 0
 	for ni := range pm.n {
 		for ci := range pm.c {
-			base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+			base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
 			for oh := range pm.outH {
 				for ow := range pm.outW {
 					div := 0
@@ -74,8 +74,8 @@ func AvgPool2dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, pad
 					}
 					gv := scaleFloat(flatValue(grad, on), 1/float64(div))
 					forEachPoolPosCeil(pm, oh, ow, func(ih, iw int) {
-						off := base + ih*out.impl.strides[2] + iw*out.impl.strides[3]
-						out.impl.data[off] = add(out.impl.data[off], gv)
+						off := base + ih*out.Impl.Strides[2] + iw*out.Impl.Strides[3]
+						out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 					})
 					on++
 				}
@@ -129,10 +129,10 @@ func forEachPoolPosCeil(p pool2dParams, oh, ow int, fn func(ih, iw int)) {
 // AvgPool3dBackward is the formula form of avgPool3d's input gradient
 // (aten::avg_pool3d_backward); see AvgPool2dBackward for the divisor rules.
 func AvgPool3dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, padding, dilation int, ceilMode, countIncludePad bool, divisorOverride *Tensor[int64]) (*Tensor[T], error) {
-	if len(self.impl.sizes) != 5 || len(grad.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: avg_pool3d_backward expects 5-D grad and self, got %v and %v", ErrShapeMismatch, grad.impl.sizes, self.impl.sizes)
+	if len(self.Impl.Sizes) != 5 || len(grad.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: avg_pool3d_backward expects 5-D grad and self, got %v and %v", ErrShapeMismatch, grad.Impl.Sizes, self.Impl.Sizes)
 	}
-	pm, err := newPool3dParams(self.impl.sizes, kernel, stride, padding, dilation)
+	pm, err := newPool3dParams(self.Impl.Sizes, kernel, stride, padding, dilation)
 	if err != nil {
 		return nil, err
 	}
@@ -150,18 +150,18 @@ func AvgPool3dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, pad
 			*outs[i] = o
 		}
 	}
-	gs := grad.impl.sizes
+	gs := grad.Impl.Sizes
 	if !shapeEq(gs, []int{pm.n, pm.c, pm.outD, pm.outH, pm.outW}) {
 		return nil, fmt.Errorf("%w: avg_pool3d_backward grad %v for output %v", ErrShapeMismatch, gs, []int{pm.n, pm.c, pm.outD, pm.outH, pm.outW})
 	}
-	src := self.impl.sizes
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	src := self.Impl.Sizes
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	add := arith[T]().add
 	on := 0
 	for ni := range pm.n {
 		for ci := range pm.c {
-			base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+			base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
 			for od := range pm.outD {
 				for oh := range pm.outH {
 					for ow := range pm.outW {
@@ -183,8 +183,8 @@ func AvgPool3dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, pad
 						}
 						gv := scaleFloat(flatValue(grad, on), 1/float64(div))
 						forEachPool3dPos(pm, od, oh, ow, func(id, ih, iw int) {
-							off := base + id*out.impl.strides[2] + ih*out.impl.strides[3] + iw*out.impl.strides[4]
-							out.impl.data[off] = add(out.impl.data[off], gv)
+							off := base + id*out.Impl.Strides[2] + ih*out.Impl.Strides[3] + iw*out.Impl.Strides[4]
+							out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 						})
 						on++
 					}
@@ -204,15 +204,15 @@ func (x *Tensor[T]) AvgPool3dBackward(grad *Tensor[T], kernel, stride []int, pad
 // scatter-add each output gradient at the recorded per-plane argmax flat
 // index. ceilMode input only validates the output shape.
 func MaxPool2dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, padding, dilation int, ceilMode bool, indices *Tensor[int64]) (*Tensor[T], error) {
-	if len(self.impl.sizes) != 4 || len(grad.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: max_pool2d_backward expects 4-D grad and self, got %v and %v", ErrShapeMismatch, grad.impl.sizes, self.impl.sizes)
+	if len(self.Impl.Sizes) != 4 || len(grad.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: max_pool2d_backward expects 4-D grad and self, got %v and %v", ErrShapeMismatch, grad.Impl.Sizes, self.Impl.Sizes)
 	}
-	if !shapeEq(grad.impl.sizes, indices.impl.sizes) {
-		return nil, fmt.Errorf("%w: max_pool2d_backward grad %v vs indices %v", ErrShapeMismatch, grad.impl.sizes, indices.impl.sizes)
+	if !shapeEq(grad.Impl.Sizes, indices.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: max_pool2d_backward grad %v vs indices %v", ErrShapeMismatch, grad.Impl.Sizes, indices.Impl.Sizes)
 	}
-	src := self.impl.sizes
-	arg := make([]int, indices.impl.numel)
-	for i, v := range indices.impl.data {
+	src := self.Impl.Sizes
+	arg := make([]int, indices.Impl.Numel)
+	for i, v := range indices.Impl.Data {
 		arg[i] = int(v)
 	}
 	return scatterPoolGrad(arg, src, grad), nil
@@ -225,15 +225,15 @@ func (x *Tensor[T]) MaxPool2dBackward(grad *Tensor[T], kernel, stride []int, pad
 
 // MaxPool3dBackward is the formula form of max_pool3d_with_indices_backward.
 func MaxPool3dBackward[T DType](grad, self *Tensor[T], kernel, stride []int, padding, dilation int, ceilMode bool, indices *Tensor[int64]) (*Tensor[T], error) {
-	if len(self.impl.sizes) != 5 || len(grad.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: max_pool3d_backward expects 5-D grad and self, got %v and %v", ErrShapeMismatch, grad.impl.sizes, self.impl.sizes)
+	if len(self.Impl.Sizes) != 5 || len(grad.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: max_pool3d_backward expects 5-D grad and self, got %v and %v", ErrShapeMismatch, grad.Impl.Sizes, self.Impl.Sizes)
 	}
-	if !shapeEq(grad.impl.sizes, indices.impl.sizes) {
-		return nil, fmt.Errorf("%w: max_pool3d_backward grad %v vs indices %v", ErrShapeMismatch, grad.impl.sizes, indices.impl.sizes)
+	if !shapeEq(grad.Impl.Sizes, indices.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: max_pool3d_backward grad %v vs indices %v", ErrShapeMismatch, grad.Impl.Sizes, indices.Impl.Sizes)
 	}
-	src := self.impl.sizes
-	arg := make([]int, indices.impl.numel)
-	for i, v := range indices.impl.data {
+	src := self.Impl.Sizes
+	arg := make([]int, indices.Impl.Numel)
+	for i, v := range indices.Impl.Data {
 		arg[i] = int(v)
 	}
 	return scatterPoolGrad(arg, src, grad), nil
@@ -269,12 +269,12 @@ func (x *Tensor[T]) FractionalMaxPool3dBackward(grad *Tensor[T], kernel, outputS
 
 // fracMaxPoolBackward shares the indices scatter of both fractional ranks.
 func fracMaxPoolBackward[T DType](grad, self *Tensor[T], indices *Tensor[int64]) (*Tensor[T], error) {
-	if !shapeEq(grad.impl.sizes, indices.impl.sizes) {
-		return nil, fmt.Errorf("%w: fractional_max_pool_backward grad %v vs indices %v", ErrShapeMismatch, grad.impl.sizes, indices.impl.sizes)
+	if !shapeEq(grad.Impl.Sizes, indices.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: fractional_max_pool_backward grad %v vs indices %v", ErrShapeMismatch, grad.Impl.Sizes, indices.Impl.Sizes)
 	}
-	src := self.impl.sizes
-	arg := make([]int, indices.impl.numel)
-	for i, v := range indices.impl.data {
+	src := self.Impl.Sizes
+	arg := make([]int, indices.Impl.Numel)
+	for i, v := range indices.Impl.Data {
 		arg[i] = int(v)
 	}
 	return scatterPoolGrad(arg, src, grad), nil
@@ -284,7 +284,7 @@ func fracMaxPoolBackward[T DType](grad, self *Tensor[T], indices *Tensor[int64])
 // _adaptive_avg_pool2d_backward: spread each gradient over its adaptive
 // region (floor start, ceil end) divided by the region size.
 func AdaptiveAvgPool2dBackward[T DType](grad, self *Tensor[T]) (*Tensor[T], error) {
-	gs, src := grad.impl.sizes, self.impl.sizes
+	gs, src := grad.Impl.Sizes, self.Impl.Sizes
 	if len(src) != 4 || len(gs) != 4 {
 		return nil, fmt.Errorf("%w: adaptive_avg_pool2d_backward expects 4-D grad and self, got %v and %v", ErrShapeMismatch, gs, src)
 	}
@@ -299,7 +299,7 @@ func (x *Tensor[T]) AdaptiveAvgPool2dBackward(grad *Tensor[T]) (*Tensor[T], erro
 // AdaptiveAvgPool3dBackward is the formula form of
 // _adaptive_avg_pool3d_backward.
 func AdaptiveAvgPool3dBackward[T DType](grad, self *Tensor[T]) (*Tensor[T], error) {
-	gs, src := grad.impl.sizes, self.impl.sizes
+	gs, src := grad.Impl.Sizes, self.Impl.Sizes
 	if len(src) != 5 || len(gs) != 5 {
 		return nil, fmt.Errorf("%w: adaptive_avg_pool3d_backward expects 5-D grad and self, got %v and %v", ErrShapeMismatch, gs, src)
 	}
@@ -337,12 +337,12 @@ func (x *Tensor[T]) AdaptiveMaxPool3dBackward(grad *Tensor[T], indices *Tensor[i
 // adaptiveMaxPoolBackward shares the indices scatter of both adaptive max
 // ranks (indices per-plane flat, first-seen ties).
 func adaptiveMaxPoolBackward[T DType](grad, self *Tensor[T], indices *Tensor[int64]) (*Tensor[T], error) {
-	if !shapeEq(grad.impl.sizes, indices.impl.sizes) {
-		return nil, fmt.Errorf("%w: adaptive_max_pool_backward grad %v vs indices %v", ErrShapeMismatch, grad.impl.sizes, indices.impl.sizes)
+	if !shapeEq(grad.Impl.Sizes, indices.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: adaptive_max_pool_backward grad %v vs indices %v", ErrShapeMismatch, grad.Impl.Sizes, indices.Impl.Sizes)
 	}
-	src := self.impl.sizes
-	arg := make([]int, indices.impl.numel)
-	for i, v := range indices.impl.data {
+	src := self.Impl.Sizes
+	arg := make([]int, indices.Impl.Numel)
+	for i, v := range indices.Impl.Data {
 		arg[i] = int(v)
 	}
 	return scatterPoolGrad(arg, src, grad), nil
@@ -356,7 +356,7 @@ func adaptiveMaxPoolBackward[T DType](grad, self *Tensor[T], indices *Tensor[int
 func graphGrad[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), ins []*Tensor[T], seed *Tensor[T], want []int) ([]*Tensor[T], error) {
 	clones := make([]*Tensor[T], len(ins))
 	for i, in := range ins {
-		c, err := tensorFrom(append([]T(nil), in.Contiguous().Data()...), in.impl.sizes)
+		c, err := tensorFrom(append([]T(nil), in.Contiguous().Data()...), in.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -391,12 +391,12 @@ func insertDim(sizes []int, dim int) []int {
 // batchSlice extracts the logical bI-th plane along dim 1 of a row-major
 // contiguous tensor ([T,B,C] conv_tbc layouts) as a flat [T,C] row.
 func batchSlice[T DType](t *Tensor[T], bI int) []T {
-	B, C := t.impl.sizes[1], t.impl.sizes[2]
-	Tn := t.impl.numel / (B * C)
+	B, C := t.Impl.Sizes[1], t.Impl.Sizes[2]
+	Tn := t.Impl.Numel / (B * C)
 	row := make([]T, 0, Tn*C)
 	for ti := range Tn {
 		base := ti*B*C + bI*C
-		row = append(row, t.impl.data[base:base+C]...)
+		row = append(row, t.Impl.Data[base:base+C]...)
 	}
 	return row
 }
@@ -408,10 +408,10 @@ func batchSlice[T DType](t *Tensor[T], bI int) []T {
 // single-row seed and summing the input/weight gradients reproduces torch
 // convolution_backward bit-exactly for every n.
 func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), ins []*Tensor[T], seed *Tensor[T], batchDim int, want []int) ([]*Tensor[T], error) {
-	n := seed.impl.sizes[batchDim]
+	n := seed.Impl.Sizes[batchDim]
 	clones := make([]*Tensor[T], len(ins))
 	for i, in := range ins {
-		c, err := tensorFrom(append([]T(nil), in.Contiguous().Data()...), in.impl.sizes)
+		c, err := tensorFrom(append([]T(nil), in.Contiguous().Data()...), in.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -422,8 +422,8 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 	}
 	var fullGrad *Tensor[T]
 	rowGrads := make(map[int]*Tensor[T])
-	gd := seed.impl.data
-	perRow := seed.impl.numel / n
+	gd := seed.Impl.Data
+	perRow := seed.Impl.Numel / n
 	for bI := range n {
 		var seedRow []T
 		if batchDim == 0 {
@@ -431,7 +431,7 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 		} else {
 			seedRow = batchSlice(seed, bI)
 		}
-		seedSizes := dropDim(seed.impl.sizes, batchDim)
+		seedSizes := dropDim(seed.Impl.Sizes, batchDim)
 		seedSizes = insertDim(seedSizes, batchDim)
 		rowSeed, err := tensorFrom(seedRow, seedSizes)
 		if err != nil {
@@ -439,25 +439,25 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 		}
 		rowClones := make([]*Tensor[T], len(clones))
 		for i, c := range clones {
-			if i == 0 && c.impl.sizes[batchDim] == n {
+			if i == 0 && c.Impl.Sizes[batchDim] == n {
 				// input tensor: slice its batch row along batchDim. The contiguous
 				// clone is row-major; for conv batchDim 0 is the outermost plane
 				// (flat slice); for conv_tbc dim 1 gather each row logically.
-				plane := c.impl.numel / n
+				plane := c.Impl.Numel / n
 				var row []T
 				if batchDim == 0 {
-					row = append([]T(nil), c.impl.data[bI*plane:(bI+1)*plane]...)
+					row = append([]T(nil), c.Impl.Data[bI*plane:(bI+1)*plane]...)
 				} else {
 					// [T,B,C]: row gathers x[t][bI][c] per (t,c)
-					Cdim := c.impl.sizes[len(c.impl.sizes)-1]
+					Cdim := c.Impl.Sizes[len(c.Impl.Sizes)-1]
 					Tdim := plane / Cdim
 					row = make([]T, 0, plane)
 					for t := range Tdim {
 						base := t*n*Cdim + bI*Cdim
-						row = append(row, c.impl.data[base:base+Cdim]...)
+						row = append(row, c.Impl.Data[base:base+Cdim]...)
 					}
 				}
-				rowSizes := dropDim(c.impl.sizes, batchDim)
+				rowSizes := dropDim(c.Impl.Sizes, batchDim)
 				rowSizes = insertDim(rowSizes, batchDim)
 				rc, err := tensorFrom(row, rowSizes)
 				if err != nil {
@@ -472,7 +472,7 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 			// fresh leaf per row: reusing one weight/bias clone across rows
 			// corrupts the conv graphs' saved tensors
 			if i > 0 {
-				fc, ferr := tensorFrom(append([]T(nil), c.Contiguous().Data()...), c.impl.sizes)
+				fc, ferr := tensorFrom(append([]T(nil), c.Contiguous().Data()...), c.Impl.Sizes)
 				if ferr != nil {
 					return nil, ferr
 				}
@@ -500,7 +500,7 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 				// scatter the row grad into slot 0's full grad at the batch
 				// offset (batch rows are independent for conv/conv_tbc)
 				if fullGrad == nil {
-					fg, terr := tensorFrom(make([]T, clones[i].impl.numel), clones[i].impl.sizes)
+					fg, terr := tensorFrom(make([]T, clones[i].Impl.Numel), clones[i].Impl.Sizes)
 					if terr != nil {
 						return nil, terr
 					}
@@ -509,18 +509,18 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 				fd := gr.Contiguous().Data()
 				var rowOff int
 				if batchDim == 0 {
-					rowOff = bI * (clones[i].impl.numel / n)
+					rowOff = bI * (clones[i].Impl.Numel / n)
 				} else {
-					Cdim := clones[i].impl.sizes[len(clones[i].impl.sizes)-1]
-					Tdim := clones[i].impl.numel / (n * Cdim)
+					Cdim := clones[i].Impl.Sizes[len(clones[i].Impl.Sizes)-1]
+					Tdim := clones[i].Impl.Numel / (n * Cdim)
 					for t := range Tdim {
 						base := t*n*Cdim + bI*Cdim
-						copy(fullGrad.impl.data[base:base+Cdim], fd[t*Cdim:(t+1)*Cdim])
+						copy(fullGrad.Impl.Data[base:base+Cdim], fd[t*Cdim:(t+1)*Cdim])
 					}
 					rowOff = -1 // already scattered
 				}
 				if rowOff >= 0 {
-					copy(fullGrad.impl.data[rowOff:rowOff+len(fd)], fd)
+					copy(fullGrad.Impl.Data[rowOff:rowOff+len(fd)], fd)
 				}
 			} else {
 				// weight/bias grads accumulate over batch rows
@@ -555,12 +555,12 @@ func graphGradPerBatch[T DType](fn func(ins []*Tensor[T]) (*Tensor[T], error), i
 // the ConvTranspose kernels; plain convolutions through convND's im2col
 // graph (torch-pinned numerics via the forward ops' own backward).
 func ConvolutionBackward[T DType](grad, self, weight *Tensor[T], biasSizes []int, stride, padding, dilation []int, transposed bool, outputPadding []int, groups int, outputMask [3]bool) (*Tensor[T], *Tensor[T], *Tensor[T], error) {
-	rank := len(self.impl.sizes) - 2
+	rank := len(self.Impl.Sizes) - 2
 	if rank < 1 || rank > 3 {
-		return nil, nil, nil, fmt.Errorf("%w: convolution_backward expects rank 3..5 input, got %v", ErrShapeMismatch, self.impl.sizes)
+		return nil, nil, nil, fmt.Errorf("%w: convolution_backward expects rank 3..5 input, got %v", ErrShapeMismatch, self.Impl.Sizes)
 	}
-	if biasSizes != nil && !shapeEq(biasSizes, []int{weight.impl.sizes[0]}) {
-		return nil, nil, nil, fmt.Errorf("%w: convolution_backward bias_sizes %v vs weight %v", ErrShapeMismatch, biasSizes, weight.impl.sizes)
+	if biasSizes != nil && !shapeEq(biasSizes, []int{weight.Impl.Sizes[0]}) {
+		return nil, nil, nil, fmt.Errorf("%w: convolution_backward bias_sizes %v vs weight %v", ErrShapeMismatch, biasSizes, weight.Impl.Sizes)
 	}
 	ins := []*Tensor[T]{self, weight}
 	var seed *Tensor[T] = grad
@@ -624,8 +624,8 @@ func convBiasGrad[T DType](grad *Tensor[T], biasSizes []int) (*Tensor[T], error)
 	if biasSizes == nil {
 		return nil, nil
 	}
-	gd := grad.contiguousInto().impl.data
-	gs := grad.impl.sizes
+	gd := grad.ContiguousInto().Impl.Data
+	gs := grad.Impl.Sizes
 	oc, per := gs[1], product(gs)/gs[1]
 	gb := make([]T, oc)
 	add := arith[T]().add
@@ -754,14 +754,14 @@ func nearestBackward[T DType](grad, self *Tensor[T], outputSize []int, scales []
 		if len(scales) == 0 {
 			return nil, fmt.Errorf("%w: %s needs output_size or scales", ErrShapeMismatch, name)
 		}
-		o, err := resolveVecSizes(self.impl.sizes[2:], scales)
+		o, err := resolveVecSizes(self.Impl.Sizes[2:], scales)
 		if err != nil {
 			return nil, err
 		}
 		outputSize = o
 	}
-	src := self.impl.sizes
-	gs := grad.impl.sizes
+	src := self.Impl.Sizes
+	gs := grad.Impl.Sizes
 	if len(src) != 3 || len(gs) != 3 || gs[2] != outputSize[0] {
 		return nil, fmt.Errorf("%w: %s grad %v self %v out %v", ErrShapeMismatch, name, gs, src, outputSize)
 	}
@@ -775,14 +775,14 @@ func nearestBackward2[T DType](grad, self *Tensor[T], outputSize []int, scalesH,
 		return nil, fmt.Errorf("%w: %s needs output_size or scales", ErrShapeMismatch, name)
 	}
 	if len(outputSize) == 0 {
-		o, err := resolveVecSizes(self.impl.sizes[2:], append(append([]float64(nil), scalesH...), scalesW...))
+		o, err := resolveVecSizes(self.Impl.Sizes[2:], append(append([]float64(nil), scalesH...), scalesW...))
 		if err != nil {
 			return nil, err
 		}
 		outputSize = o
 	}
-	src := self.impl.sizes
-	gs := grad.impl.sizes
+	src := self.Impl.Sizes
+	gs := grad.Impl.Sizes
 	if len(src) != 4 || len(gs) != 4 || gs[2] != outputSize[0] || gs[3] != outputSize[1] {
 		return nil, fmt.Errorf("%w: %s grad %v self %v out %v", ErrShapeMismatch, name, gs, src, outputSize)
 	}
@@ -797,14 +797,14 @@ func nearestBackward3[T DType](grad, self *Tensor[T], outputSize []int, scalesD,
 		return nil, fmt.Errorf("%w: %s needs output_size or scales", ErrShapeMismatch, name)
 	}
 	if len(outputSize) == 0 {
-		o, err := resolveVecSizes(self.impl.sizes[2:], append(append(append([]float64(nil), scalesD...), scalesH...), scalesW...))
+		o, err := resolveVecSizes(self.Impl.Sizes[2:], append(append(append([]float64(nil), scalesD...), scalesH...), scalesW...))
 		if err != nil {
 			return nil, err
 		}
 		outputSize = o
 	}
-	src := self.impl.sizes
-	gs := grad.impl.sizes
+	src := self.Impl.Sizes
+	gs := grad.Impl.Sizes
 	if len(src) != 5 || len(gs) != 5 || gs[2] != outputSize[0] || gs[3] != outputSize[1] || gs[4] != outputSize[2] {
 		return nil, fmt.Errorf("%w: %s grad %v self %v out %v", ErrShapeMismatch, name, gs, src, outputSize)
 	}
@@ -816,7 +816,7 @@ func nearestBackward3[T DType](grad, self *Tensor[T], outputSize []int, scalesD,
 
 // scatterNearest1d scatter-adds grad onto its source positions [N,C,L].
 func scatterNearest1d[T DType](grad *Tensor[T], m []int, src []int, outL int) *Tensor[T] {
-	gg := grad.contiguousInto().impl.data
+	gg := grad.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	on := 0
@@ -829,14 +829,14 @@ func scatterNearest1d[T DType](grad *Tensor[T], m []int, src []int, outL int) *T
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
 
 // scatterNearest2d scatter-adds grad onto its source positions [N,C,H,W].
 func scatterNearest2d[T DType](grad *Tensor[T], hm, wm []int, src []int, oH, oW int) *Tensor[T] {
-	gg := grad.contiguousInto().impl.data
+	gg := grad.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	on := 0
@@ -851,8 +851,8 @@ func scatterNearest2d[T DType](grad *Tensor[T], hm, wm []int, src []int, oH, oW 
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
 
@@ -941,8 +941,8 @@ func aaBackward2d[T DType](grad, self *Tensor[T], outputSize []int, alignCorners
 	if alignCorners {
 		return nil, fmt.Errorf("%w: %s supports align_corners=False only (torch AA ops)", ErrDimInvalid, name)
 	}
-	src := self.impl.sizes
-	gs := grad.impl.sizes
+	src := self.Impl.Sizes
+	gs := grad.Impl.Sizes
 	if len(src) != 4 || len(gs) != 4 {
 		return nil, fmt.Errorf("%w: %s expects 4-D grad and self, got %v and %v", ErrShapeMismatch, name, gs, src)
 	}
@@ -962,7 +962,7 @@ func aaBackward2d[T DType](grad, self *Tensor[T], outputSize []int, alignCorners
 	}
 	hXmin, hW := aaBackwardTable(src[2], oH, radius, kernel)
 	wXmin, wW := aaBackwardTable(src[3], oW, radius, kernel)
-	gg := grad.contiguousInto().impl.data
+	gg := grad.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	on := 0
@@ -984,8 +984,8 @@ func aaBackward2d[T DType](grad, self *Tensor[T], outputSize []int, alignCorners
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out, nil
 }
 
@@ -1103,16 +1103,16 @@ func linBackwardOut(srcDims []int, outputSize []int, scales []float64, name stri
 // UpsampleLinear1dBackward scatter-adds grad onto [N,C,L] with the same
 // two-tap table as UpsampleLinear1d (aten::upsample_linear1d_backward).
 func UpsampleLinear1dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scales []float64) (*Tensor[T], error) {
-	src := self.impl.sizes
-	if len(src) != 3 || len(grad.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: upsample_linear1d_backward expects [N,C,L], got %v and %v", ErrShapeMismatch, grad.impl.sizes, src)
+	src := self.Impl.Sizes
+	if len(src) != 3 || len(grad.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample_linear1d_backward expects [N,C,L], got %v and %v", ErrShapeMismatch, grad.Impl.Sizes, src)
 	}
 	out, err := linBackwardOut(src[2:], outputSize, scales, "upsample_linear1d_backward")
 	if err != nil {
 		return nil, err
 	}
-	if grad.impl.sizes[2] != out[0] {
-		return nil, fmt.Errorf("%w: upsample_linear1d_backward grad %v for output %v", ErrShapeMismatch, grad.impl.sizes, out)
+	if grad.Impl.Sizes[2] != out[0] {
+		return nil, fmt.Errorf("%w: upsample_linear1d_backward grad %v for output %v", ErrShapeMismatch, grad.Impl.Sizes, out)
 	}
 	i0, i1, w0, w1 := linearTable(src[2], out[0], alignCorners)
 	return linScatter1d(grad, src, out[0], i0, i1, w0, w1), nil
@@ -1125,7 +1125,7 @@ func (x *Tensor[T]) UpsampleLinear1dBackward(grad *Tensor[T], outputSize []int, 
 
 // linScatter1d scatter-adds the two-tap weights per output position.
 func linScatter1d[T DType](grad *Tensor[T], src []int, oL int, i0, i1 []int, w0, w1 []float64) *Tensor[T] {
-	gg := grad.contiguousInto().impl.data
+	gg := grad.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	on := 0
@@ -1140,8 +1140,8 @@ func linScatter1d[T DType](grad *Tensor[T], src []int, oL int, i0, i1 []int, w0,
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
 
@@ -1170,9 +1170,9 @@ func (x *Tensor[T]) UpsampleBicubic2dBackward(grad *Tensor[T], outputSize []int,
 
 // linBicubic2dBackward is the shared 2-D linear/cubic backward body.
 func linBicubic2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scalesH, scalesW []float64, cubic bool, name string) (*Tensor[T], error) {
-	src := self.impl.sizes
-	if len(src) != 4 || len(grad.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: %s expects [N,C,H,W], got %v and %v", ErrShapeMismatch, name, grad.impl.sizes, src)
+	src := self.Impl.Sizes
+	if len(src) != 4 || len(grad.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: %s expects [N,C,H,W], got %v and %v", ErrShapeMismatch, name, grad.Impl.Sizes, src)
 	}
 	var scales []float64
 	if len(outputSize) == 0 {
@@ -1182,8 +1182,8 @@ func linBicubic2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alig
 	if err != nil {
 		return nil, err
 	}
-	if grad.impl.sizes[2] != out[0] || grad.impl.sizes[3] != out[1] {
-		return nil, fmt.Errorf("%w: %s grad %v for output %v", ErrShapeMismatch, name, grad.impl.sizes, out)
+	if grad.Impl.Sizes[2] != out[0] || grad.Impl.Sizes[3] != out[1] {
+		return nil, fmt.Errorf("%w: %s grad %v for output %v", ErrShapeMismatch, name, grad.Impl.Sizes, out)
 	}
 	var hIdx, wIdx [][]int
 	var hW, wW [][]float64
@@ -1198,7 +1198,7 @@ func linBicubic2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alig
 		wIdx = [][]int{w0, w1}
 		wW = [][]float64{ww0, ww1}
 	}
-	gg := grad.contiguousInto().impl.data
+	gg := grad.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	on := 0
@@ -1232,17 +1232,17 @@ func linBicubic2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alig
 			}
 		}
 	}
-	outT := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = outT.impl.setSizesAndStrides(src, nil)
+	outT := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = outT.Impl.SetSizesAndStrides(src, nil)
 	return outT, nil
 }
 
 // UpsampleTrilinear3dBackward scatter-adds grad onto [N,C,D,H,W] with the
 // eight taps of the trilinear tables (aten::upsample_trilinear3d_backward).
 func UpsampleTrilinear3dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scalesD, scalesH, scalesW []float64) (*Tensor[T], error) {
-	src := self.impl.sizes
-	if len(src) != 5 || len(grad.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: upsample_trilinear3d_backward expects [N,C,D,H,W], got %v and %v", ErrShapeMismatch, grad.impl.sizes, src)
+	src := self.Impl.Sizes
+	if len(src) != 5 || len(grad.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample_trilinear3d_backward expects [N,C,D,H,W], got %v and %v", ErrShapeMismatch, grad.Impl.Sizes, src)
 	}
 	var scales []float64
 	if len(outputSize) == 0 {
@@ -1252,13 +1252,13 @@ func UpsampleTrilinear3dBackward[T DType](grad, self *Tensor[T], outputSize []in
 	if err != nil {
 		return nil, err
 	}
-	if grad.impl.sizes[2] != out[0] || grad.impl.sizes[3] != out[1] || grad.impl.sizes[4] != out[2] {
-		return nil, fmt.Errorf("%w: upsample_trilinear3d_backward grad %v for output %v", ErrShapeMismatch, grad.impl.sizes, out)
+	if grad.Impl.Sizes[2] != out[0] || grad.Impl.Sizes[3] != out[1] || grad.Impl.Sizes[4] != out[2] {
+		return nil, fmt.Errorf("%w: upsample_trilinear3d_backward grad %v for output %v", ErrShapeMismatch, grad.Impl.Sizes, out)
 	}
 	d0, d1, dw0, dw1 := linearTable(src[2], out[0], alignCorners)
 	h0, h1, hw0, hw1 := linearTable(src[3], out[1], alignCorners)
 	w0, w1, ww0, ww1 := linearTable(src[4], out[2], alignCorners)
-	gg := grad.contiguousInto().impl.data
+	gg := grad.ContiguousInto().Impl.Data
 	add := arith[T]().add
 	data := make([]T, product(src))
 	on := 0
@@ -1299,8 +1299,8 @@ func UpsampleTrilinear3dBackward[T DType](grad, self *Tensor[T], outputSize []in
 			}
 		}
 	}
-	outT := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = outT.impl.setSizesAndStrides(src, nil)
+	outT := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = outT.Impl.SetSizesAndStrides(src, nil)
 	return outT, nil
 }
 
@@ -1316,7 +1316,7 @@ func (x *Tensor[T]) UpsampleTrilinear3dBackward(grad *Tensor[T], outputSize []in
 
 // fold2 collapses all but the last dim into one batch dim.
 func fold2[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	s := t.impl.sizes
+	s := t.Impl.Sizes
 	return t.Reshape(product(s[:len(s)-1]), s[len(s)-1])
 }
 
@@ -1325,12 +1325,12 @@ func fold2[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // \uff081-D \u8f93\u5165\u9000\u5316\u4e3a\u5916\u79ef g\u1d40\u00b7x\uff09\u3001dBias = g \u6cbf\u524d\u5bfc\u6279\u7ef4\u6c42\u548c\u5230 [outFeatures]
 // \uff081-D \u8f93\u5165\u6052\u7b49\uff09\u3002outputMask=false \u7684\u69fd\u8fd4\u56de nil\uff08\u63a2\u9488\u9489 aten \u5f62\u6001\uff09\u3002
 func LinearBackward[T DType](self, gradOutput, weight *Tensor[T], outputMask [3]bool) (*Tensor[T], *Tensor[T], *Tensor[T], error) {
-	sw := weight.impl.sizes
+	sw := weight.Impl.Sizes
 	if len(sw) != 2 {
 		return nil, nil, nil, fmt.Errorf("%w: linear_backward weight must be 2-D, got %v", ErrShapeMismatch, sw)
 	}
-	sx := self.impl.sizes
-	sg := gradOutput.impl.sizes
+	sx := self.Impl.Sizes
+	sg := gradOutput.Impl.Sizes
 	if len(sx) < 1 || len(sx) != len(sg) || sg[len(sg)-1] != sw[0] {
 		return nil, nil, nil, fmt.Errorf("%w: linear_backward self %v grad %v weight %v", ErrShapeMismatch, sx, sg, sw)
 	}

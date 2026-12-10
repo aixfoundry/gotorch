@@ -22,13 +22,13 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 	if size < 1 {
 		return nil, fmt.Errorf("%w: local_response_norm size %d", ErrShapeMismatch, size)
 	}
-	r := len(x.impl.sizes)
+	r := len(x.Impl.Sizes)
 	if r < 3 {
-		return nil, fmt.Errorf("%w: local_response_norm expects rank ≥ 3, got %v", ErrShapeMismatch, x.impl.sizes)
+		return nil, fmt.Errorf("%w: local_response_norm expects rank ≥ 3, got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	c := x.impl.sizes[1]
-	n := x.impl.sizes[0]
-	numel := x.impl.numel
+	c := x.Impl.Sizes[1]
+	n := x.Impl.Sizes[0]
+	numel := x.Impl.Numel
 	// channel-window sums of x² per element (functional recipe: zero pad
 	// size//2 before, (size-1)//2 after, then a size-long average)
 	padL := size / 2
@@ -38,7 +38,7 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 	{
 		sq := make([]float64, numel)
 		for i := range numel {
-			sq[i] = asFloat64(x.impl.data[x.impl.offset+i]) * asFloat64(x.impl.data[x.impl.offset+i])
+			sq[i] = asFloat64(x.Impl.Data[x.Impl.Offset+i]) * asFloat64(x.Impl.Data[x.Impl.Offset+i])
 		}
 		for i := range numel {
 			ch := (i % perBatch) / channel // channel of flat i
@@ -60,9 +60,9 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 			for i := range numel {
 				d := k + inv*sqSum[i]
 				saved[i] = d
-				data[i] = fromFloat64[T](asFloat64(x.impl.data[x.impl.offset+i]) / math.Pow(d, beta))
+				data[i] = fromFloat64[T](asFloat64(x.Impl.Data[x.Impl.Offset+i]) / math.Pow(d, beta))
 			}
-			return tensorFrom(data, x.impl.sizes)
+			return tensorFrom(data, x.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gf := logicalFloats(g)
@@ -82,7 +82,7 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 				}
 				dx[j] = fromFloat64[T](gf[j]/math.Pow(saved[j], beta) - 2*beta*inv*xf[j]*s)
 			}
-			gx, _ := tensorFrom(dx, x.impl.sizes)
+			gx, _ := tensorFrom(dx, x.Impl.Sizes)
 			return []*Tensor[T]{gx}, nil
 		})
 }

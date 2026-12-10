@@ -220,17 +220,17 @@ func truthy[T DType](v T) bool {
 // boolBinaryT broadcasts a and b and applies a bool kernel, producing bool
 // data (compareOp's shape handling for logical ops).
 func boolBinaryT[T DType](a, b *Tensor[T], f func(bool, bool) bool) (*Tensor[bool], error) {
-	shape, err := broadcastShapes(a.impl.sizes, b.impl.sizes)
+	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
 	ia, ib := broadcastImpls(shape, a), broadcastImpls(shape, b)
 	data := make([]bool, product(shape))
 	for i := range data {
-		data[i] = f(truthy(ia.data[broadcastIndex(ia, shape, i)]), truthy(ib.data[broadcastIndex(ib, shape, i)]))
+		data[i] = f(truthy(ia.Data[broadcastIndex(ia, shape, i)]), truthy(ib.Data[broadcastIndex(ib, shape, i)]))
 	}
-	out := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-	_ = out.impl.setSizesAndStrides(shape, nil)
+	out := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(shape, nil)
 	return out, nil
 }
 
@@ -265,12 +265,12 @@ func (a *Tensor[T]) LogicalXor(b *Tensor[T]) (*Tensor[bool], error) { return Log
 // (aten::equal); NaN never equals NaN, differing shapes are false (not an
 // error, like torch.equal). Non-differentiable: never recorded.
 func Equal[T DType](a, b *Tensor[T]) (bool, error) {
-	if !slices.Equal(a.impl.sizes, b.impl.sizes) {
+	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
 		return false, nil
 	}
-	ca, cb := a.contiguousInto(), b.contiguousInto()
-	for i := range ca.impl.data {
-		if !eqAny(any(ca.impl.data[i]), any(cb.impl.data[i])) {
+	ca, cb := a.ContiguousInto(), b.ContiguousInto()
+	for i := range ca.Impl.Data {
+		if !eqAny(any(ca.Impl.Data[i]), any(cb.Impl.Data[i])) {
 			return false, nil
 		}
 	}
@@ -284,8 +284,8 @@ func (t *Tensor[T]) Equal(other *Tensor[T]) (bool, error) { return Equal(t, othe
 // tolerances (aten::allclose). Shapes must match (torch raises on mismatch).
 // Non-differentiable: never recorded.
 func AllClose[T DType](a, b *Tensor[T], rtol, atol float64, equalNaN bool) (bool, error) {
-	if !slices.Equal(a.impl.sizes, b.impl.sizes) {
-		return false, fmt.Errorf("%w: allclose %v vs %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
+		return false, fmt.Errorf("%w: allclose %v vs %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
 	c, err := a.IsClose(b, rtol, atol, equalNaN)
 	if err != nil {
@@ -304,17 +304,17 @@ func (t *Tensor[T]) AllClose(other *Tensor[T], rtol, atol float64, equalNaN bool
 // [1, 0]; an all-zero input yields [0, ndim]. No gradient (indices are
 // discrete).
 func ArgWhere[T DType](x *Tensor[T]) (*Tensor[int64], error) {
-	n := len(x.impl.sizes)
-	idx := make([]int64, 0, n*x.impl.numel)
+	n := len(x.Impl.Sizes)
+	idx := make([]int64, 0, n*x.Impl.Numel)
 	rows := 0
 	i := 0
-	for v := range x.iterSeq() {
+	for v := range x.IterSeq() {
 		if v != zeroTyped[T]() {
 			k := i
 			coord := make([]int64, n)
 			for j := n - 1; j >= 0; j-- {
-				coord[j] = int64(k % x.impl.sizes[j])
-				k /= x.impl.sizes[j]
+				coord[j] = int64(k % x.Impl.Sizes[j])
+				k /= x.Impl.Sizes[j]
 			}
 			idx = append(idx, coord...)
 			rows++
@@ -347,7 +347,7 @@ func fnCopysign[T DType](a, b T) T {
 // (aten::copysign). Backward: da = g·sign(a)·sign(b) (0 where a = 0, the
 // torch subgradient), db = 0.
 func (t *Tensor[T]) Copysign(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Copysign", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnCopysign[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -407,7 +407,7 @@ func NextAfter[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.NextAfte
 // (aten::logaddexp2), computed stably as max + log2(1 + 2^(−|a−b|)).
 // Backward: da = g·2ᵃ/(2ᵃ+2ᵇ) = g·σ((a−b)·ln2), db symmetric.
 func LogAddExp2[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	return record("LogAddExp2", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, a, b, func(x, y T) T {
@@ -496,7 +496,7 @@ func Heaviside[T DType](t, values *Tensor[T]) (*Tensor[T], error) { return t.Hea
 // zeroGradTo builds a zero gradient of g's broadcast shape folded down to
 // sizes (for non-differentiable inputs of broadcast binary ops).
 func zeroGradTo[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
-	zero, err := Zeros[T](g.impl.sizes...)
+	zero, err := Zeros[T](g.Impl.Sizes...)
 	if err != nil {
 		return nil, err
 	}

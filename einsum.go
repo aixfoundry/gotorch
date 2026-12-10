@@ -208,8 +208,8 @@ func parseEinsumTerm(part string, seen *[26]int) (einsumTerm, error) {
 func einsumSizes[T DType](terms []einsumTerm, operands []*Tensor[T]) ([26]int, error) {
 	var sizes [26]int
 	for i, op := range operands {
-		if len(terms[i].labels) != len(op.impl.sizes) {
-			return sizes, fmt.Errorf("%w: einsum term %q has %d labels for rank %d", ErrShapeMismatch, termStr(terms[i]), len(terms[i].labels), len(op.impl.sizes))
+		if len(terms[i].labels) != len(op.Impl.Sizes) {
+			return sizes, fmt.Errorf("%w: einsum term %q has %d labels for rank %d", ErrShapeMismatch, termStr(terms[i]), len(terms[i].labels), len(op.Impl.Sizes))
 		}
 		for j, l := range terms[i].labels {
 			if isEll(l) {
@@ -217,9 +217,9 @@ func einsumSizes[T DType](terms []einsumTerm, operands []*Tensor[T]) ([26]int, e
 			}
 			switch {
 			case sizes[l] == 0:
-				sizes[l] = op.impl.sizes[j]
-			case sizes[l] != op.impl.sizes[j]:
-				return sizes, fmt.Errorf("%w: einsum letter %q size %d vs %d", ErrShapeMismatch, string(rune('a'+l)), sizes[l], op.impl.sizes[j])
+				sizes[l] = op.Impl.Sizes[j]
+			case sizes[l] != op.Impl.Sizes[j]:
+				return sizes, fmt.Errorf("%w: einsum letter %q size %d vs %d", ErrShapeMismatch, string(rune('a'+l)), sizes[l], op.Impl.Sizes[j])
 			}
 		}
 	}
@@ -237,7 +237,7 @@ func einsumEllSizes[T DType](terms []einsumTerm, operands []*Tensor[T], ellRank 
 		}
 		off := ellRank - t.ell
 		for j := range t.ell {
-			d := operands[i].impl.sizes[t.ellPos+j]
+			d := operands[i].Impl.Sizes[t.ellPos+j]
 			switch {
 			case ellSizes[off+j] == 0, ellSizes[off+j] == 1:
 				ellSizes[off+j] = d
@@ -279,14 +279,14 @@ func einsumNormalize[T DType](t einsumTerm, x *Tensor[T], ellRank int, ellSizes 
 	}
 	// 目标形状 = 广播省略号块 + 命名维原尺寸；Expand 只放大 1 维。
 	target := make([]int, 0, len(labels))
-	for di := range out.impl.sizes {
+	for di := range out.Impl.Sizes {
 		if di >= t.ellPos && di < t.ellPos+ellRank {
 			target = append(target, ellSizes[di-t.ellPos])
 			continue
 		}
-		target = append(target, out.impl.sizes[di])
+		target = append(target, out.Impl.Sizes[di])
 	}
-	same := slices.Equal(out.impl.sizes, target)
+	same := slices.Equal(out.Impl.Sizes, target)
 	if !same {
 		e, err := out.Expand(target...)
 		if err != nil {
@@ -469,7 +469,7 @@ func einsumContract[T DType](x1 *Tensor[T], l1 []int, x2 *Tensor[T], l2 []int, k
 		outSizes[i] = labelSize(l, sizes, ellSizes)
 	}
 	// 中间结果转连续 + 折掉幻影维：形状必须精确等于 produced 字母的尺寸。
-	if !slices.Equal(out.impl.sizes, outSizes) {
+	if !slices.Equal(out.Impl.Sizes, outSizes) {
 		out, err = out.Reshape(outSizes...)
 		if err != nil {
 			return nil, nil, err

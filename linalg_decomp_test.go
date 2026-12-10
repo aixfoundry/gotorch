@@ -104,14 +104,14 @@ func TestLinalgCholeskyPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	linCheck(t, "chol_ex", lx.Data(), l.Data(), 0)
-	if info.impl.data[0] != 0 {
+	if info.Impl.Data[0] != 0 {
 		t.Fatalf("chol_ex info = %v", info.Data())
 	}
 	_, badInfo, err := linMat(t, pinB33).CholeskyEx(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if badInfo.impl.data[0] != 2 {
+	if badInfo.Impl.Data[0] != 2 {
 		t.Fatalf("chol_ex indefinite info = %v want 2", badInfo.Data())
 	}
 	// 非正定报错。
@@ -208,7 +208,7 @@ func TestLinalgQrPinned(t *testing.T) {
 	// （4x4 行主序 → 每 4 项取前 3）。
 	thin := make([]float64, 0, 12)
 	for r := range 4 {
-		thin = append(thin, qh.impl.data[r*4:r*4+3]...)
+		thin = append(thin, qh.Impl.Data[r*4:r*4+3]...)
 	}
 	linCheck(t, "householder_Q thin", thin, []float64{-0.309308886528, 0.668382287025, -0.464902549982, -0.526285707951, -0.124347150326, 0.685958385468, -0.750303685665, -0.396883934736, -0.416122466326, 0.253763079643, -0.616673588753, -0.374391198158}, tolFact)
 	// 双形态。
@@ -235,8 +235,8 @@ func TestLinalgLuPinned(t *testing.T) {
 	// ipiv 1-based：step k 交换行 k ↔ piv[k]-1。
 	wantPiv := []float64{1, 4, 4, 4}
 	for i, w := range wantPiv {
-		if float64(piv.impl.data[i]) != w {
-			t.Fatalf("piv[%d] = %v want %v", i, piv.impl.data[i], w)
+		if float64(piv.Impl.Data[i]) != w {
+			t.Fatalf("piv[%d] = %v want %v", i, piv.Impl.Data[i], w)
 		}
 	}
 	// lu_solve（torch 钉值）。
@@ -285,7 +285,7 @@ func TestLinalgLuPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if singInfo.impl.data[0] == 0 {
+	if singInfo.Impl.Data[0] == 0 {
 		t.Fatalf("exactly singular lu_factor_ex info = 0, want >0")
 	}
 	// 双形态。
@@ -512,9 +512,9 @@ func TestLinalgEigPinned(t *testing.T) {
 		for i := range 3 {
 			av := complex(0, 0)
 			for j := range 3 {
-				av += complex(m33.impl.data[i*3+j], 0) * v.impl.data[j*3+k]
+				av += complex(m33.Impl.Data[i*3+j], 0) * v.Impl.Data[j*3+k]
 			}
-			if d := cmplxAbs(av - lam*v.impl.data[i*3+k]); d > 1e-7 {
+			if d := cmplxAbs(av - lam*v.Impl.Data[i*3+k]); d > 1e-7 {
 				t.Fatalf("eigvec %d row %d err %v", k, i, d)
 			}
 		}
@@ -525,7 +525,7 @@ func TestLinalgEigPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmplxAbs(wr.impl.data[0]-complex(0, 1)) > 1e-8 || cmplxAbs(wr.impl.data[1]-complex(0, -1)) > 1e-8 {
+	if cmplxAbs(wr.Impl.Data[0]-complex(0, 1)) > 1e-8 || cmplxAbs(wr.Impl.Data[1]-complex(0, -1)) > 1e-8 {
 		t.Fatalf("rot eig %v want ±i", wr.Data())
 	}
 	// A44（复对 + 实根；torch eigvals 钉值集合）。
@@ -548,13 +548,13 @@ func TestLinalgEigPinned(t *testing.T) {
 		}
 	}
 	for k := range 4 {
-		lam := w44.impl.data[k]
+		lam := w44.Impl.Data[k]
 		for i := range 4 {
 			av := complex(0, 0)
 			for j := range 4 {
-				av += complex(m44.impl.data[i*4+j], 0) * v44.impl.data[j*4+k]
+				av += complex(m44.Impl.Data[i*4+j], 0) * v44.Impl.Data[j*4+k]
 			}
-			if d := cmplxAbs(av - lam*v44.impl.data[i*4+k]); d > 1e-6 {
+			if d := cmplxAbs(av - lam*v44.Impl.Data[i*4+k]); d > 1e-6 {
 				t.Fatalf("eigvec44 %d row %d err %v", k, i, d)
 			}
 		}
@@ -577,7 +577,7 @@ func TestLinalgLdlPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	linCheck(t, "ldl_LD", ld.Data(), []float64{3.735682249069, 0, 0, -0.124841570854, 4.024747848511, 0, -0.171760812402, 0.082123465836, 3.440609693527}, tolFact)
-	if piv.impl.data[0] != 1 || piv.impl.data[1] != 2 || piv.impl.data[2] != 3 {
+	if piv.Impl.Data[0] != 1 || piv.Impl.Data[1] != 2 || piv.Impl.Data[2] != 3 {
 		t.Fatalf("ldl_piv %v want {1,2,3}", piv.Data())
 	}
 	// ldl_solve（torch 钉值 r31 RHS）。

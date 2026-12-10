@@ -38,7 +38,7 @@ func TestComparisons(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.impl.gradFn != nil || out.impl.requiresGrad {
+		if out.Impl.GradFn != nil || out.Impl.RequiresGrad {
 			t.Fatal("comparison must not build a graph")
 		}
 	})
@@ -138,7 +138,7 @@ func TestBatch10SpecialValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.impl.gradFn != nil || out.impl.requiresGrad {
+		if out.Impl.GradFn != nil || out.Impl.RequiresGrad {
 			t.Fatal("isnan must not build a graph")
 		}
 	})

@@ -301,7 +301,7 @@ func (t *Tensor[T]) Logit() (*Tensor[T], error) {
 				return nil, err
 			}
 			// 域检查须独立于 floatKernel（int64 恒 0 会误报）；float 值出域才报错。
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				switch x := any(v).(type) {
 				case float32:
 					if x <= 0 || x >= 1 {
@@ -414,32 +414,32 @@ func Erfinv[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfinv() }
 // zeroes the gradient at index positions and passes g elsewhere
 // (derivatives.yaml index_fill: self: grad.masked_fill(index, 0)).
 func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: index_fill dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if len(index.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: index_fill index rank %d", ErrShapeMismatch, len(index.impl.sizes))
+	if len(index.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_fill index rank %d", ErrShapeMismatch, len(index.Impl.Sizes))
 	}
-	size := t.impl.sizes[d]
+	size := t.Impl.Sizes[d]
 	for _, iv := range indexInts(index) {
 		if iv < 0 || int(iv) >= size {
 			return nil, fmt.Errorf("%w: index_fill index %d out of range %d", ErrDimInvalid, iv, size)
 		}
 	}
 	ind := indexInts(index)
-	xs := t.impl.sizes
+	xs := t.Impl.Sizes
 	strides := contigStrides(xs)
-	inBases := laneBases(t.impl.offset, xs, t.impl.strides, d)
+	inBases := laneBases(t.Impl.Offset, xs, t.Impl.Strides, d)
 	outBases := laneBases(0, xs, strides, d)
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	return record("IndexFill", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			for lane, base := range inBases {
 				for j := range xs[d] {
-					data[outBases[lane]+j*strides[d]] = t.impl.data[base+j*sd]
+					data[outBases[lane]+j*strides[d]] = t.Impl.Data[base+j*sd]
 				}
 				for _, iv := range ind {
 					data[outBases[lane]+int(iv)*strides[d]] = value
@@ -448,16 +448,16 @@ func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T
 			return contigLike(t, data), nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			masked := make([]bool, size)
 			for _, iv := range ind {
 				masked[iv] = true
 			}
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			for lane := range outBases {
 				for j := range xs[d] {
 					if !masked[j] {
-						data[outBases[lane]+j*strides[d]] = gc.impl.data[outBases[lane]+j*strides[d]]
+						data[outBases[lane]+j*strides[d]] = gc.Impl.Data[outBases[lane]+j*strides[d]]
 					}
 				}
 			}
@@ -474,12 +474,12 @@ func IndexFill[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*
 // (aten::masked_fill.Scalar), broadcasting mask against t's shape. Backward
 // is zero at broadcast-masked positions and the incoming gradient elsewhere.
 func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) {
-	shape, err := broadcastShapes(mask.impl.sizes, t.impl.sizes)
+	shape, err := broadcastShapes(mask.Impl.Sizes, t.Impl.Sizes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.impl.sizes, t.impl.sizes)
+		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
 	}
-	if !slices.Equal(shape, t.impl.sizes) {
-		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.impl.sizes, t.impl.sizes)
+	if !slices.Equal(shape, t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
 	}
 	return record("MaskedFill", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -487,10 +487,10 @@ func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) 
 			tc := broadcastImpls(shape, t)
 			data := make([]T, product(shape))
 			for i := range data {
-				if mc.data[broadcastIndex(mc, shape, i)] {
+				if mc.Data[broadcastIndex(mc, shape, i)] {
 					data[i] = value
 				} else {
-					data[i] = tc.data[broadcastIndex(tc, shape, i)]
+					data[i] = tc.Data[broadcastIndex(tc, shape, i)]
 				}
 			}
 			return tensorFrom(data, shape)
@@ -498,7 +498,7 @@ func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) 
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// 广播掩码回传：mask 为 true 的位置梯度置零（复用 Where 的
 			// maskedGrad，want=false 保留其余梯度）。
-			ga, err := tensorFrom(maskedGrad(g, mask, t.impl.sizes, false).impl.data, t.impl.sizes)
+			ga, err := tensorFrom(maskedGrad(g, mask, t.Impl.Sizes, false).Impl.Data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -693,8 +693,8 @@ func zetaKernel(x, q float64) float64 {
 // 保持前向-only（zeroGradOf），不臆造反向。x ∈ (1,∞)、q > 0，
 // 出域报 torch 风格错误；x→1⁺ 本来发散。
 func (t *Tensor[T]) Zeta(q *Tensor[T]) (*Tensor[T], error) {
-	if !slices.Equal(t.impl.sizes, q.impl.sizes) {
-		return nil, fmt.Errorf("%w: zeta shapes %v vs %v", ErrShapeMismatch, t.impl.sizes, q.impl.sizes)
+	if !slices.Equal(t.Impl.Sizes, q.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: zeta shapes %v vs %v", ErrShapeMismatch, t.Impl.Sizes, q.Impl.Sizes)
 	}
 	if err := checkDomain(t, "zeta", func(x float64) bool { return x > 1 }); err != nil {
 		return nil, err
@@ -704,13 +704,13 @@ func (t *Tensor[T]) Zeta(q *Tensor[T]) (*Tensor[T], error) {
 	}
 	return record("Zeta", []*Tensor[T]{t, q},
 		func() (*Tensor[T], error) {
-			qc := broadcastImpls(t.impl.sizes, q)
-			tc := broadcastImpls(t.impl.sizes, t)
-			data := make([]T, t.impl.numel)
+			qc := broadcastImpls(t.Impl.Sizes, q)
+			tc := broadcastImpls(t.Impl.Sizes, t)
+			data := make([]T, t.Impl.Numel)
 			for i := range data {
-				data[i] = floatKernel2(tc.data[i], qc.data[i], zetaKernel)
+				data[i] = floatKernel2(tc.Data[i], qc.Data[i], zetaKernel)
 			}
-			return tensorFrom(data, t.impl.sizes)
+			return tensorFrom(data, t.Impl.Sizes)
 		},
 		zeroGradOf[T])
 }
@@ -1297,7 +1297,7 @@ func kbesselForward[T DType](t *Tensor[T], name string, k func(float64) float64)
 	if err != nil {
 		return nil, err
 	}
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		switch x := any(v).(type) {
 		case float32:
 			if x < 0 {
@@ -1761,16 +1761,16 @@ func gammaincCF(a, x float64) float64 {
 // with the series/CF 分域（NR：x < a+1 级数，否则连分式）；域 a > 0、x ≥ 0
 // （torch：a=0 → P=1/Q=0、a<0 → NaN、x<0 → NaN，见探针）.
 func gammaincForward[T DType](at, xt *Tensor[T], complement bool) (*Tensor[T], error) {
-	shape, err := broadcastShapes(at.impl.sizes, xt.impl.sizes)
+	shape, err := broadcastShapes(at.Impl.Sizes, xt.Impl.Sizes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: gammainc shapes %v vs %v", ErrShapeMismatch, at.impl.sizes, xt.impl.sizes)
+		return nil, fmt.Errorf("%w: gammainc shapes %v vs %v", ErrShapeMismatch, at.Impl.Sizes, xt.Impl.Sizes)
 	}
 	ac := broadcastImpls(shape, at)
 	xc := broadcastImpls(shape, xt)
 	data := make([]T, product(shape))
 	for i := range data {
-		av := asFloat64(ac.data[i])
-		xv := asFloat64(xc.data[i])
+		av := asFloat64(ac.Data[i])
+		xv := asFloat64(xc.Data[i])
 		var v float64
 		switch {
 		case math.IsNaN(av) || math.IsNaN(xv) || av < 0 || xv < 0:
@@ -1818,7 +1818,7 @@ func (t *Tensor[T]) Gammainc(x *Tensor[T]) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			zero, err := Zeros[T](t.impl.sizes...)
+			zero, err := Zeros[T](t.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
@@ -1828,7 +1828,7 @@ func (t *Tensor[T]) Gammainc(x *Tensor[T]) (*Tensor[T], error) {
 
 // gammaincGradX computes e^{−x}x^{a−1}/Γ(a) elementwise over broadcast(a, x).
 func gammaincGradX[T DType](at, xt *Tensor[T]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(at.impl.sizes, xt.impl.sizes)
+	shape, err := broadcastShapes(at.Impl.Sizes, xt.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
@@ -1836,7 +1836,7 @@ func gammaincGradX[T DType](at, xt *Tensor[T]) (*Tensor[T], error) {
 	xc := broadcastImpls(shape, xt)
 	data := make([]T, product(shape))
 	for i := range data {
-		av, xv := asFloat64(ac.data[i]), asFloat64(xc.data[i])
+		av, xv := asFloat64(ac.Data[i]), asFloat64(xc.Data[i])
 		v := math.Exp(-xv + float64(av-1)*math.Log(xv) - fnLgamma64(av))
 		data[i] = fromFloat64[T](v)
 	}
@@ -1865,7 +1865,7 @@ func (t *Tensor[T]) Gammaincc(x *Tensor[T]) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			zero, err := Zeros[T](t.impl.sizes...)
+			zero, err := Zeros[T](t.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
@@ -1919,9 +1919,9 @@ func fnXlogy(x, y float64) float64 {
 func (t *Tensor[T]) Xlogy(y *Tensor[T]) (*Tensor[T], error) {
 	return record("Xlogy", []*Tensor[T]{t, y},
 		func() (*Tensor[T], error) {
-			shape, err := broadcastShapes(t.impl.sizes, y.impl.sizes)
+			shape, err := broadcastShapes(t.Impl.Sizes, y.Impl.Sizes)
 			if err != nil {
-				return nil, fmt.Errorf("%w: xlogy shapes %v vs %v", ErrShapeMismatch, t.impl.sizes, y.impl.sizes)
+				return nil, fmt.Errorf("%w: xlogy shapes %v vs %v", ErrShapeMismatch, t.Impl.Sizes, y.Impl.Sizes)
 			}
 			tc := broadcastImpls(shape, t)
 			yc := broadcastImpls(shape, y)
@@ -1929,7 +1929,7 @@ func (t *Tensor[T]) Xlogy(y *Tensor[T]) (*Tensor[T], error) {
 			for i := range data {
 				// broadcastIndex 使 0-dim 标量包装（XlogySSelf 等）也能广播
 				// 读取；同形连续布局下偏移不变。
-				data[i] = floatKernel2(tc.data[broadcastIndex(tc, shape, i)], yc.data[broadcastIndex(yc, shape, i)], fnXlogy)
+				data[i] = floatKernel2(tc.Data[broadcastIndex(tc, shape, i)], yc.Data[broadcastIndex(yc, shape, i)], fnXlogy)
 			}
 			return tensorFrom(data, shape)
 		},
@@ -1980,15 +1980,15 @@ func fnXlog1py(x, y float64) float64 {
 func (t *Tensor[T]) Xlog1py(y *Tensor[T]) (*Tensor[T], error) {
 	return record("Xlog1py", []*Tensor[T]{t, y},
 		func() (*Tensor[T], error) {
-			shape, err := broadcastShapes(t.impl.sizes, y.impl.sizes)
+			shape, err := broadcastShapes(t.Impl.Sizes, y.Impl.Sizes)
 			if err != nil {
-				return nil, fmt.Errorf("%w: xlog1py shapes %v vs %v", ErrShapeMismatch, t.impl.sizes, y.impl.sizes)
+				return nil, fmt.Errorf("%w: xlog1py shapes %v vs %v", ErrShapeMismatch, t.Impl.Sizes, y.Impl.Sizes)
 			}
 			tc := broadcastImpls(shape, t)
 			yc := broadcastImpls(shape, y)
 			data := make([]T, product(shape))
 			for i := range data {
-				data[i] = floatKernel2(tc.data[broadcastIndex(tc, shape, i)], yc.data[broadcastIndex(yc, shape, i)], fnXlog1py)
+				data[i] = floatKernel2(tc.Data[broadcastIndex(tc, shape, i)], yc.Data[broadcastIndex(yc, shape, i)], fnXlog1py)
 			}
 			return tensorFrom(data, shape)
 		},
@@ -2058,12 +2058,12 @@ func polygammaN(n int, x float64) float64 {
 // polygamma(5) 的梯度 = polygamma(6)；large n（≳100）级数收敛慢，注释按
 // polygammaK 递推阈值 20 说明）.
 func PolygammaN[T DType](n, t *Tensor[T]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(n.impl.sizes, t.impl.sizes)
+	shape, err := broadcastShapes(n.Impl.Sizes, t.Impl.Sizes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: polygamma shapes %v vs %v", ErrShapeMismatch, n.impl.sizes, t.impl.sizes)
+		return nil, fmt.Errorf("%w: polygamma shapes %v vs %v", ErrShapeMismatch, n.Impl.Sizes, t.Impl.Sizes)
 	}
 	// n 必须非负整数（torch: n < 0 报 "polygamma about 0 not supported"）。
-	for v := range n.iterSeq() {
+	for v := range n.IterSeq() {
 		if ni := asFloat64(v); ni < 0 || ni != math.Trunc(ni) {
 			return nil, fmt.Errorf("gotorch: polygamma: order %v not supported (want non-negative integer)", ni)
 		}
@@ -2072,8 +2072,8 @@ func PolygammaN[T DType](n, t *Tensor[T]) (*Tensor[T], error) {
 	tc := broadcastImpls(shape, t)
 	data := make([]T, product(shape))
 	for i := range data {
-		ni := asFloat64(nc.data[broadcastIndex(nc, shape, i)])
-		xi := tc.data[broadcastIndex(tc, shape, i)]
+		ni := asFloat64(nc.Data[broadcastIndex(nc, shape, i)])
+		xi := tc.Data[broadcastIndex(tc, shape, i)]
 		data[i] = floatKernel(xi, func(x float64) float64 { return polygammaN(int(ni), x) })
 	}
 	nt, tf := n, t
@@ -2087,8 +2087,8 @@ func PolygammaN[T DType](n, t *Tensor[T]) (*Tensor[T], error) {
 			}
 			gx := make([]T, product(shape))
 			for i := range gx {
-				ni := asFloat64(nc.data[broadcastIndex(nc, shape, i)])
-				xi := tc.data[broadcastIndex(tc, shape, i)]
+				ni := asFloat64(nc.Data[broadcastIndex(nc, shape, i)])
+				xi := tc.Data[broadcastIndex(tc, shape, i)]
 				gx[i] = floatKernel(xi, func(x float64) float64 { return polygammaN(int(ni)+1, x) })
 			}
 			gxt, err := tensorFrom(gx, shape)
@@ -2162,8 +2162,8 @@ func XlogyInplace[T DType](x, y *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	if !shapeEq(out.impl.sizes, x.impl.sizes) {
-		return nil, fmt.Errorf("%w: xlogy_: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, x.impl.sizes, out.impl.sizes)
+	if !shapeEq(out.Impl.Sizes, x.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: xlogy_: output with shape %v doesn't match the broadcast shape %v", ErrShapeMismatch, x.Impl.Sizes, out.Impl.Sizes)
 	}
 	inplaceCopy(x, out)
 	return x, nil
@@ -2237,9 +2237,9 @@ func LogitInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	if err := inplaceGuard("logit_", t); err != nil {
 		return nil, err
 	}
-	data := make([]T, t.impl.numel)
+	data := make([]T, t.Impl.Numel)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		data[i] = floatKernel(v, func(x float64) float64 {
 			if x <= 0 || x >= 1 || math.IsNaN(x) {
 				return math.NaN()
@@ -2249,7 +2249,7 @@ func LogitInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 		i++
 	}
 	for j := range data {
-		t.writeFlat(j, data[j])
+		t.WriteFlat(j, data[j])
 	}
 	return t, nil
 }
@@ -2264,9 +2264,9 @@ func (t *Tensor[T]) LogitInplace() (*Tensor[T], error) { return LogitInplace(t) 
 // 钉 eps=.1 梯度 [0,4,0]）。若已有 LogitEps 形态则可并入——本仓库此前只有
 // Logit（无 eps）。
 func (t *Tensor[T]) LogitS(eps float64) (*Tensor[T], error) {
-	clamped := make([]T, t.impl.numel)
+	clamped := make([]T, t.Impl.Numel)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		clamped[i] = floatKernel(v, func(x float64) float64 {
 			if x < eps {
 				return eps
@@ -2278,7 +2278,7 @@ func (t *Tensor[T]) LogitS(eps float64) (*Tensor[T], error) {
 		})
 		i++
 	}
-	cl, err := tensorFrom(clamped, t.impl.sizes)
+	cl, err := tensorFrom(clamped, t.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}

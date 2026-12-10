@@ -11,7 +11,7 @@ import (
 // (−1+1/W)…(1−1/W) otherwise. Backward is analytic: gθ[p,q] gathers the
 // upstream grid grad against the coordinate tables (torch pin verified).
 func AffineGrid[T DType](theta *Tensor[T], size []int, alignCorners bool) (*Tensor[T], error) {
-	ts := theta.impl.sizes
+	ts := theta.Impl.Sizes
 	if len(ts) != 3 || ts[1] != 2 || ts[2] != 3 {
 		return nil, fmt.Errorf("%w: affine_grid expects theta [N,2,3], got %v", ErrShapeMismatch, ts)
 	}
@@ -22,7 +22,7 @@ func AffineGrid[T DType](theta *Tensor[T], size []int, alignCorners bool) (*Tens
 	return record("AffineGrid", []*Tensor[T]{theta},
 		func() (*Tensor[T], error) {
 			xn, yn := affineGridAxes[T](w, h, alignCorners)
-			th := theta.contiguousInto().impl.data
+			th := theta.ContiguousInto().Impl.Data
 			data := make([]T, n*h*w*2)
 			for ni := range n {
 				t := th[ni*6:]
@@ -38,7 +38,7 @@ func AffineGrid[T DType](theta *Tensor[T], size []int, alignCorners bool) (*Tens
 			return tensorFrom(data, []int{n, h, w, 2})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gd := g.contiguousInto().impl.data
+			gd := g.ContiguousInto().Impl.Data
 			xn, yn := affineGridAxes[T](w, h, alignCorners)
 			gt := make([]T, n*6)
 			for ni := range n {
@@ -185,7 +185,7 @@ func gridSampleImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCorner
 	if paddingMode != "zeros" && paddingMode != "border" && paddingMode != "reflection" {
 		return nil, fmt.Errorf("%w: grid_sample padding_mode %q (want zeros, border or reflection)", ErrDimInvalid, paddingMode)
 	}
-	xs, gs := x.impl.sizes, grid.impl.sizes
+	xs, gs := x.Impl.Sizes, grid.Impl.Sizes
 	if len(xs) != 4 || len(gs) != 4 {
 		return nil, fmt.Errorf("%w: grid_sample expects 4-D input and grid, got %v and %v", ErrShapeMismatch, xs, gs)
 	}
@@ -194,8 +194,8 @@ func gridSampleImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCorner
 	}
 	n, c, h, w := xs[0], xs[1], xs[2], xs[3]
 	oh, ow := gs[1], gs[2]
-	xd := x.contiguousInto().impl.data
-	gd := grid.contiguousInto().impl.data
+	xd := x.ContiguousInto().Impl.Data
+	gd := grid.ContiguousInto().Impl.Data
 	dsxD, dsyD := gridScale(w, alignCorners), gridScale(h, alignCorners)
 	out := make([]T, n*c*oh*ow)
 	for ni := range n {
@@ -224,7 +224,7 @@ func gridSampleImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCorner
 	return record("GridSample", []*Tensor[T]{x, grid},
 		func() (*Tensor[T], error) { return res, nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ggIn := g.contiguousInto().impl.data
+			ggIn := g.ContiguousInto().Impl.Data
 			gx := make([]T, len(xd))
 			gg2 := make([]T, len(gd))
 			for ni := range n {
@@ -328,7 +328,7 @@ func gridSampler3dImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCor
 	if paddingMode != "zeros" && paddingMode != "border" && paddingMode != "reflection" {
 		return nil, fmt.Errorf("%w: grid_sampler padding_mode %q (want zeros, border or reflection)", ErrDimInvalid, paddingMode)
 	}
-	xs, gs := x.impl.sizes, grid.impl.sizes
+	xs, gs := x.Impl.Sizes, grid.Impl.Sizes
 	if len(xs) != 5 || len(gs) != 5 {
 		return nil, fmt.Errorf("%w: grid_sampler expects 5-D input and grid, got %v and %v", ErrShapeMismatch, xs, gs)
 	}
@@ -337,8 +337,8 @@ func gridSampler3dImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCor
 	}
 	n, c, d, h, w := xs[0], xs[1], xs[2], xs[3], xs[4]
 	od, oh, ow := gs[1], gs[2], gs[3]
-	xd := x.contiguousInto().impl.data
-	gd := grid.contiguousInto().impl.data
+	xd := x.ContiguousInto().Impl.Data
+	gd := grid.ContiguousInto().Impl.Data
 	dsD, dsH, dsW := gridScale(d, alignCorners), gridScale(h, alignCorners), gridScale(w, alignCorners)
 	out := make([]T, n*c*od*oh*ow)
 	for ni := range n {
@@ -376,7 +376,7 @@ func gridSampler3dImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCor
 	return record("GridSampler3d", []*Tensor[T]{x, grid},
 		func() (*Tensor[T], error) { return res, nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ggIn := g.contiguousInto().impl.data
+			ggIn := g.ContiguousInto().Impl.Data
 			gx := make([]T, len(xd))
 			gg := make([]T, len(gd))
 			for ni := range n {

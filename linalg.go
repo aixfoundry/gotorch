@@ -44,7 +44,7 @@ func rejectComplex[T DType](op string) error {
 // lastMatDims validates rank>=2 (last two dims rows x cols; square=true
 // forces rows==cols) and returns (rows, cols, batch).
 func lastMatDims[T DType](t *Tensor[T], op string, square bool) (int, int, int, error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	n := len(sizes)
 	if n < 2 {
 		return 0, 0, 0, fmt.Errorf("%w: %s expects rank>=2, got %d", ErrShapeMismatch, op, n)
@@ -60,17 +60,17 @@ func lastMatDims[T DType](t *Tensor[T], op string, square bool) (int, int, int, 
 // walked row-major); element (r,c) of batch b sits at bases[b] +
 // r*strides[n-2] + c*strides[n-1].
 func matBases[T DType](t *Tensor[T], batch int) []int {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	bases := make([]int, 1, max(batch, 1))
-	bases[0] = t.impl.offset
+	bases[0] = t.Impl.Offset
 	if n > 2 {
 		bases = bases[:0]
 		idx := make([]int, n-2)
-		lead := t.impl.sizes[:n-2]
+		lead := t.Impl.Sizes[:n-2]
 		for range batch {
-			off := t.impl.offset
+			off := t.Impl.Offset
 			for i := range idx {
-				off += idx[i] * t.impl.strides[i]
+				off += idx[i] * t.Impl.Strides[i]
 			}
 			bases = append(bases, off)
 			increment(idx, lead)
@@ -82,10 +82,10 @@ func matBases[T DType](t *Tensor[T], batch int) []int {
 // matToF64 reads batch matrix b as a dense row-major float64 slice.
 func matToF64[T DType](t *Tensor[T], base, rows, cols int) []float64 {
 	m := make([]float64, rows*cols)
-	sr, sc := t.impl.strides[len(t.impl.sizes)-2], t.impl.strides[len(t.impl.sizes)-1]
+	sr, sc := t.Impl.Strides[len(t.Impl.Sizes)-2], t.Impl.Strides[len(t.Impl.Sizes)-1]
 	for r := range rows {
 		for c := range cols {
-			m[r*cols+c] = asFloat64(t.impl.data[base+r*sr+c*sc])
+			m[r*cols+c] = asFloat64(t.Impl.Data[base+r*sr+c*sc])
 		}
 	}
 	return m
@@ -103,8 +103,8 @@ func f64ToMat[T DType](vals []float64, batchShape []int, rows, cols int) (*Tenso
 
 // batchShapeOf copies the leading (batch) dims; 2-D input gives []int{}.
 func batchShapeOf[T DType](t *Tensor[T]) []int {
-	n := len(t.impl.sizes)
-	s := append([]int(nil), t.impl.sizes[:n-2]...)
+	n := len(t.Impl.Sizes)
+	s := append([]int(nil), t.Impl.Sizes[:n-2]...)
 	if len(s) == 0 {
 		s = []int{}
 	}
@@ -337,20 +337,20 @@ func (t *Tensor[T]) Cholesky(upper bool) (*Tensor[T], error) {
 			return f64ToMat[T](all, shape, rows, rows)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gsr := gc.impl.strides[len(gc.impl.sizes)-2]
-			sr := t.impl.strides[len(t.impl.sizes)-2]
-			sc := t.impl.strides[len(t.impl.sizes)-1]
-			data := make([]T, t.impl.numel)
+			gc := g.ContiguousInto()
+			gsr := gc.Impl.Strides[len(gc.Impl.Sizes)-2]
+			sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+			sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
+			data := make([]T, t.Impl.Numel)
 			for b, base := range bases {
 				gl := make([]float64, rows*rows)
 				for i := range rows {
 					for j := range rows {
 						// upper 输出的梯度 = gUᵀ 喂 lower 公式。
 						if upper {
-							gl[j*rows+i] = asFloat64(gc.impl.data[gc.impl.offset+b*rows*rows+i*gsr+j])
+							gl[j*rows+i] = asFloat64(gc.Impl.Data[gc.Impl.Offset+b*rows*rows+i*gsr+j])
 						} else {
-							gl[i*rows+j] = asFloat64(gc.impl.data[gc.impl.offset+b*rows*rows+i*gsr+j])
+							gl[i*rows+j] = asFloat64(gc.Impl.Data[gc.Impl.Offset+b*rows*rows+i*gsr+j])
 						}
 					}
 				}
@@ -361,7 +361,7 @@ func (t *Tensor[T]) Cholesky(upper bool) (*Tensor[T], error) {
 					}
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -734,8 +734,8 @@ func Lu[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[T], *Tensor[T], error) { ret
 
 // pivInt32s decodes a pivots tensor into per-batch int32 slices (n each).
 func pivInt32s[T DType](piv *Tensor[T], batch, n int) [][]int64 {
-	all := make([]int64, piv.impl.numel)
-	for i := range piv.impl.numel {
+	all := make([]int64, piv.Impl.Numel)
+	for i := range piv.Impl.Numel {
 		all[i] = int64(asFloat64(flatValue(piv, i)))
 	}
 	out := make([][]int64, batch)
@@ -756,23 +756,23 @@ func (lu *Tensor[T]) LuSolve(b, piv *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	bn := len(b.impl.sizes)
-	if bn < 2 || b.impl.sizes[bn-2] != n {
-		return nil, fmt.Errorf("%w: lu_solve B %v against A %v", ErrShapeMismatch, b.impl.sizes, lu.impl.sizes)
+	bn := len(b.Impl.Sizes)
+	if bn < 2 || b.Impl.Sizes[bn-2] != n {
+		return nil, fmt.Errorf("%w: lu_solve B %v against A %v", ErrShapeMismatch, b.Impl.Sizes, lu.Impl.Sizes)
 	}
-	cols := b.impl.sizes[bn-1]
+	cols := b.Impl.Sizes[bn-1]
 	bBases := matBases(b, batch)
 	luBases := matBases(lu, batch)
 	pivInts := pivInt32s(piv, batch, n)
-	sr := b.impl.strides[bn-2]
-	sc := b.impl.strides[bn-1]
+	sr := b.Impl.Strides[bn-2]
+	sc := b.Impl.Strides[bn-1]
 	outData := make([]T, batch*n*cols)
 	for bi := range batch {
 		x := make([]float64, n*cols)
 		base := bBases[bi]
 		for r := range n {
 			for c := range cols {
-				x[r*cols+c] = asFloat64(b.impl.data[base+r*sr+c*sc])
+				x[r*cols+c] = asFloat64(b.Impl.Data[base+r*sr+c*sc])
 			}
 		}
 		luSolvePacked(matToF64(lu, luBases[bi], n, n), pivInts[bi], n, x, cols)
@@ -780,7 +780,7 @@ func (lu *Tensor[T]) LuSolve(b, piv *Tensor[T]) (*Tensor[T], error) {
 			outData[bi*n*cols+i] = fromFloat64[T](v)
 		}
 	}
-	return tensorFrom(outData, b.impl.sizes)
+	return tensorFrom(outData, b.Impl.Sizes)
 }
 
 // LuSolve is the function form (torch order: lu_solve(LU, pivots, B)).
@@ -851,10 +851,10 @@ func (t *Tensor[T]) Det() (*Tensor[T], error) {
 			return tensorFrom(data, shape)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			sr := t.impl.strides[len(t.impl.sizes)-2]
-			sc := t.impl.strides[len(t.impl.sizes)-1]
-			data := make([]T, t.impl.numel)
+			gc := g.ContiguousInto()
+			sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+			sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
+			data := make([]T, t.Impl.Numel)
 			for b, base := range bases {
 				if res[b].singular {
 					continue
@@ -874,7 +874,7 @@ func (t *Tensor[T]) Det() (*Tensor[T], error) {
 					}
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 	if err != nil {
@@ -901,11 +901,11 @@ func (t *Tensor[T]) Solve(b *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	bn := len(b.impl.sizes)
-	if bn < 1 || b.impl.sizes[bn-2] != n {
-		return nil, fmt.Errorf("%w: solve B %v against A %v", ErrShapeMismatch, b.impl.sizes, t.impl.sizes)
+	bn := len(b.Impl.Sizes)
+	if bn < 1 || b.Impl.Sizes[bn-2] != n {
+		return nil, fmt.Errorf("%w: solve B %v against A %v", ErrShapeMismatch, b.Impl.Sizes, t.Impl.Sizes)
 	}
-	cols := b.impl.sizes[bn-1]
+	cols := b.Impl.Sizes[bn-1]
 	bBases := matBases(b, batch)
 	factors := make([][]float64, batch)
 	pivs := make([][]int64, batch)
@@ -917,10 +917,10 @@ func (t *Tensor[T]) Solve(b *Tensor[T]) (*Tensor[T], error) {
 			factors[bi], pivs[bi] = m, piv
 		}
 	}
-	sr := b.impl.strides[bn-2]
-	sc := b.impl.strides[bn-1]
-	sa := t.impl.strides[len(t.impl.sizes)-2]
-	sca := t.impl.strides[len(t.impl.sizes)-1]
+	sr := b.Impl.Strides[bn-2]
+	sc := b.Impl.Strides[bn-1]
+	sa := t.Impl.Strides[len(t.Impl.Sizes)-2]
+	sca := t.Impl.Strides[len(t.Impl.Sizes)-1]
 	return record("Solve", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) {
 			outData := make([]T, batch*n*cols)
@@ -929,7 +929,7 @@ func (t *Tensor[T]) Solve(b *Tensor[T]) (*Tensor[T], error) {
 				base := bBases[bi]
 				for r := range n {
 					for c := range cols {
-						x[r*cols+c] = asFloat64(b.impl.data[base+r*sr+c*sc])
+						x[r*cols+c] = asFloat64(b.Impl.Data[base+r*sr+c*sc])
 					}
 				}
 				luSolvePacked(factors[bi], pivs[bi], n, x, cols)
@@ -937,21 +937,21 @@ func (t *Tensor[T]) Solve(b *Tensor[T]) (*Tensor[T], error) {
 					outData[bi*n*cols+i] = fromFloat64[T](v)
 				}
 			}
-			return tensorFrom(outData, b.impl.sizes)
+			return tensorFrom(outData, b.Impl.Sizes)
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gsr := gc.impl.strides[len(gc.impl.sizes)-2]
-			gsc := gc.impl.strides[len(gc.impl.sizes)-1]
-			gradA := make([]T, t.impl.numel)
-			gradB := make([]T, b.impl.numel)
+			gc := g.ContiguousInto()
+			gsr := gc.Impl.Strides[len(gc.Impl.Sizes)-2]
+			gsc := gc.Impl.Strides[len(gc.Impl.Sizes)-1]
+			gradA := make([]T, t.Impl.Numel)
+			gradB := make([]T, b.Impl.Numel)
 			for bi := range batch {
 				// gb = A⁻ᵀ g（torch solve 导数用转置逆；FD/钉值一致）。
 				sol := make([]float64, n*cols)
-				base := gc.impl.offset + bi*n*cols
+				base := gc.Impl.Offset + bi*n*cols
 				for r := range n {
 					for c := range cols {
-						sol[r*cols+c] = asFloat64(gc.impl.data[base+r*gsr+c*gsc])
+						sol[r*cols+c] = asFloat64(gc.Impl.Data[base+r*gsr+c*gsc])
 					}
 				}
 				// Aᵀ y = g：A = P·L·U ⇒ y = Pᵀ·L⁻ᵀ·U⁻ᵀ·g。先解 Uᵀ（forward），
@@ -989,18 +989,18 @@ func (t *Tensor[T]) Solve(b *Tensor[T]) (*Tensor[T], error) {
 					for c := range n {
 						s := 0.0
 						for k := range cols {
-							xv := asFloat64(out.impl.data[out.impl.offset+bi*n*cols+k*n+c])
+							xv := asFloat64(out.Impl.Data[out.Impl.Offset+bi*n*cols+k*n+c])
 							s -= sol[r*cols+k] * xv
 						}
 						gradA[aBase+r*sa+c*sca] = fromFloat64[T](s)
 					}
 				}
 			}
-			ga, err := tensorFrom(gradA, t.impl.sizes)
+			ga, err := tensorFrom(gradA, t.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := tensorFrom(gradB, b.impl.sizes)
+			gb, err := tensorFrom(gradB, b.Impl.Sizes)
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
@@ -1021,15 +1021,15 @@ func (t *Tensor[T]) SolveEx(b *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	bn := len(b.impl.sizes)
-	if bn < 2 || b.impl.sizes[bn-2] != n {
-		return nil, nil, fmt.Errorf("%w: solve_ex B %v against A %v", ErrShapeMismatch, b.impl.sizes, t.impl.sizes)
+	bn := len(b.Impl.Sizes)
+	if bn < 2 || b.Impl.Sizes[bn-2] != n {
+		return nil, nil, fmt.Errorf("%w: solve_ex B %v against A %v", ErrShapeMismatch, b.Impl.Sizes, t.Impl.Sizes)
 	}
-	cols := b.impl.sizes[bn-1]
+	cols := b.Impl.Sizes[bn-1]
 	aBases := matBases(t, batch)
 	bBases := matBases(b, batch)
-	sr := b.impl.strides[bn-2]
-	sc := b.impl.strides[bn-1]
+	sr := b.Impl.Strides[bn-2]
+	sc := b.Impl.Strides[bn-1]
 	outData := make([]T, batch*n*cols)
 	infos := make([]int64, batch)
 	for bi := range batch {
@@ -1040,7 +1040,7 @@ func (t *Tensor[T]) SolveEx(b *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
 		base := bBases[bi]
 		for r := range n {
 			for c := range cols {
-				x[r*cols+c] = asFloat64(b.impl.data[base+r*sr+c*sc])
+				x[r*cols+c] = asFloat64(b.Impl.Data[base+r*sr+c*sc])
 			}
 		}
 		luSolvePacked(m, piv, n, x, cols)
@@ -1048,7 +1048,7 @@ func (t *Tensor[T]) SolveEx(b *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
 			outData[bi*n*cols+i] = fromFloat64[T](v)
 		}
 	}
-	out, err := tensorFrom(outData, b.impl.sizes)
+	out, err := tensorFrom(outData, b.Impl.Sizes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1076,17 +1076,17 @@ func (t *Tensor[T]) SolveTriangular(b *Tensor[T], upper, left, unitriangular boo
 	if err != nil {
 		return nil, err
 	}
-	bn := len(b.impl.sizes)
-	if bn < 2 || b.impl.sizes[bn-2] != n {
-		return nil, fmt.Errorf("%w: solve_triangular B %v against A %v", ErrShapeMismatch, b.impl.sizes, t.impl.sizes)
+	bn := len(b.Impl.Sizes)
+	if bn < 2 || b.Impl.Sizes[bn-2] != n {
+		return nil, fmt.Errorf("%w: solve_triangular B %v against A %v", ErrShapeMismatch, b.Impl.Sizes, t.Impl.Sizes)
 	}
-	cols := b.impl.sizes[bn-1]
+	cols := b.Impl.Sizes[bn-1]
 	aBases := matBases(t, batch)
 	bBases := matBases(b, batch)
-	sa := t.impl.strides[len(t.impl.sizes)-2]
-	sca := t.impl.strides[len(t.impl.sizes)-1]
-	sr := b.impl.strides[bn-2]
-	sc := b.impl.strides[bn-1]
+	sa := t.Impl.Strides[len(t.Impl.Sizes)-2]
+	sca := t.Impl.Strides[len(t.Impl.Sizes)-1]
+	sr := b.Impl.Strides[bn-2]
+	sc := b.Impl.Strides[bn-1]
 	return record("SolveTriangular", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) {
 			outData := make([]T, batch*n*cols)
@@ -1095,7 +1095,7 @@ func (t *Tensor[T]) SolveTriangular(b *Tensor[T], upper, left, unitriangular boo
 				base := bBases[bi]
 				for r := range n {
 					for c := range cols {
-						x[r*cols+c] = asFloat64(b.impl.data[base+r*sr+c*sc])
+						x[r*cols+c] = asFloat64(b.Impl.Data[base+r*sr+c*sc])
 					}
 				}
 				if !left {
@@ -1108,21 +1108,21 @@ func (t *Tensor[T]) SolveTriangular(b *Tensor[T], upper, left, unitriangular boo
 					outData[bi*n*cols+i] = fromFloat64[T](v)
 				}
 			}
-			return tensorFrom(outData, b.impl.sizes)
+			return tensorFrom(outData, b.Impl.Sizes)
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gsr := gc.impl.strides[len(gc.impl.sizes)-2]
-			gsc := gc.impl.strides[len(gc.impl.sizes)-1]
-			gradA := make([]T, t.impl.numel)
-			gradB := make([]T, b.impl.numel)
+			gc := g.ContiguousInto()
+			gsr := gc.Impl.Strides[len(gc.Impl.Sizes)-2]
+			gsc := gc.Impl.Strides[len(gc.Impl.Sizes)-1]
+			gradA := make([]T, t.Impl.Numel)
+			gradB := make([]T, b.Impl.Numel)
 			for bi := range batch {
 				a := matToF64(t, aBases[bi], n, n)
 				sol := make([]float64, n*cols)
-				base := gc.impl.offset + bi*n*cols
+				base := gc.Impl.Offset + bi*n*cols
 				for r := range n {
 					for c := range cols {
-						sol[r*cols+c] = asFloat64(gc.impl.data[base+r*gsr+c*gsc])
+						sol[r*cols+c] = asFloat64(gc.Impl.Data[base+r*gsr+c*gsc])
 					}
 				}
 				// gb = A⁻¹ g：同一三角求解 g。
@@ -1150,18 +1150,18 @@ func (t *Tensor[T]) SolveTriangular(b *Tensor[T], upper, left, unitriangular boo
 						}
 						s := 0.0
 						for k := range cols {
-							xv := asFloat64(out.impl.data[out.impl.offset+bi*n*cols+k*n+c])
+							xv := asFloat64(out.Impl.Data[out.Impl.Offset+bi*n*cols+k*n+c])
 							s -= gb[r*cols+k] * xv
 						}
 						gradA[aBase+r*sa+c*sca] = fromFloat64[T](s)
 					}
 				}
 			}
-			ga, err := tensorFrom(gradA, t.impl.sizes)
+			ga, err := tensorFrom(gradA, t.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
-			gbT, err := tensorFrom(gradB, b.impl.sizes)
+			gbT, err := tensorFrom(gradB, b.Impl.Sizes)
 			return []*Tensor[T]{ga, gbT}, err
 		})
 }
@@ -1186,8 +1186,8 @@ func (t *Tensor[T]) Inv() (*Tensor[T], error) {
 		return nil, err
 	}
 	aBases := matBases(t, batch)
-	sa := t.impl.strides[len(t.impl.sizes)-2]
-	sca := t.impl.strides[len(t.impl.sizes)-1]
+	sa := t.Impl.Strides[len(t.Impl.Sizes)-2]
+	sca := t.Impl.Strides[len(t.Impl.Sizes)-1]
 	return record("Inv", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			outData := make([]T, batch*n*n)
@@ -1212,14 +1212,14 @@ func (t *Tensor[T]) Inv() (*Tensor[T], error) {
 			return tensorFrom(outData, append(append([]int(nil), shape...), n, n))
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gsr := gc.impl.strides[len(gc.impl.sizes)-2]
-			gsc := gc.impl.strides[len(gc.impl.sizes)-1]
-			gradA := make([]T, t.impl.numel)
+			gc := g.ContiguousInto()
+			gsr := gc.Impl.Strides[len(gc.Impl.Sizes)-2]
+			gsc := gc.Impl.Strides[len(gc.Impl.Sizes)-1]
+			gradA := make([]T, t.Impl.Numel)
 			for bi, base := range aBases {
 				inv := make([]float64, n*n)
 				for i := range n * n {
-					inv[i] = asFloat64(out.impl.data[out.impl.offset+bi*n*n+i])
+					inv[i] = asFloat64(out.Impl.Data[out.Impl.Offset+bi*n*n+i])
 				}
 				// gA = -A⁻ᵀ·g·A⁻ᵀ（torch inv 导数；torch-autograd 钉值）。
 				t1 := make([]float64, n*n)
@@ -1227,7 +1227,7 @@ func (t *Tensor[T]) Inv() (*Tensor[T], error) {
 					for j := range n {
 						s := 0.0
 						for k := range n {
-							s += inv[k*n+i] * asFloat64(gc.impl.data[gc.impl.offset+bi*n*n+k*gsr+j*gsc])
+							s += inv[k*n+i] * asFloat64(gc.Impl.Data[gc.Impl.Offset+bi*n*n+k*gsr+j*gsc])
 						}
 						t1[i*n+j] = s
 					}
@@ -1243,7 +1243,7 @@ func (t *Tensor[T]) Inv() (*Tensor[T], error) {
 					}
 				}
 			}
-			ga, err := tensorFrom(gradA, t.impl.sizes)
+			ga, err := tensorFrom(gradA, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -1442,7 +1442,7 @@ func (a *Tensor[T]) HouseholderProduct(tau *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	p := tau.impl.sizes[len(tau.impl.sizes)-1]
+	p := tau.Impl.Sizes[len(tau.Impl.Sizes)-1]
 	if p > min(m, n) {
 		return nil, fmt.Errorf("%w: householder_product tau length %d > min(m,n) %d", ErrShapeMismatch, p, min(m, n))
 	}
@@ -1710,10 +1710,10 @@ func (t *Tensor[T]) Svd(fullMatrices bool) (*Tensor[T], *Tensor[T], *Tensor[T], 
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// dA = Σ_j g_j·u_j·v_jᵀ（svdvals 闭式；奇异值退化时 U/V 梯度病态，
 			// 测试只用互异谱）。
-			gc := g.contiguousInto()
-			sr := t.impl.strides[len(t.impl.sizes)-2]
-			sc := t.impl.strides[len(t.impl.sizes)-1]
-			data := make([]T, t.impl.numel)
+			gc := g.ContiguousInto()
+			sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+			sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
+			data := make([]T, t.Impl.Numel)
 			for b, base := range aBases {
 				am := matToF64(t, base, m, n)
 				um, _, vm := svdThin(am, m, n)
@@ -1722,7 +1722,7 @@ func (t *Tensor[T]) Svd(fullMatrices bool) (*Tensor[T], *Tensor[T], *Tensor[T], 
 					nn = m
 				}
 				for j := range nn {
-					gj := asFloat64(flatValue(gc, gc.impl.offset+b*nn+j))
+					gj := asFloat64(flatValue(gc, gc.Impl.Offset+b*nn+j))
 					if gj == 0 {
 						continue
 					}
@@ -1734,7 +1734,7 @@ func (t *Tensor[T]) Svd(fullMatrices bool) (*Tensor[T], *Tensor[T], *Tensor[T], 
 					}
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 	if err != nil {
@@ -1967,19 +1967,19 @@ func jacobiEigh(a []float64, n int) (evals []float64, evecs []float64) {
 // (n x n row-major).
 func symFromTri[T DType](t *Tensor[T], base, n int, upper bool) []float64 {
 	m := make([]float64, n*n)
-	sr := t.impl.strides[len(t.impl.sizes)-2]
-	sc := t.impl.strides[len(t.impl.sizes)-1]
+	sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+	sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
 	for i := range n {
 		for j := range n {
 			if upper {
 				if j >= i {
-					m[i*n+j] = asFloat64(t.impl.data[base+i*sr+j*sc])
+					m[i*n+j] = asFloat64(t.Impl.Data[base+i*sr+j*sc])
 				} else {
 					m[i*n+j] = m[j*n+i]
 				}
 			} else {
 				if j <= i {
-					m[i*n+j] = asFloat64(t.impl.data[base+i*sr+j*sc])
+					m[i*n+j] = asFloat64(t.Impl.Data[base+i*sr+j*sc])
 				} else {
 					m[i*n+j] = m[j*n+i]
 				}
@@ -2038,13 +2038,13 @@ func (t *Tensor[T]) Eigh(uplo string) (*Tensor[T], *Tensor[T], error) {
 			return tensorFrom(vData, append(append([]int(nil), shape...), n, n))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			// 梯度广播回 [batch,n,n]（torch sum_to_size 语义：ΣV 标量损失时
 			// seed 形状 []，先展开）。
 			// 梯度广播回 [batch,n,n]（torch sum_to_size 语义）：g 少掉的
 			// 前导维全部视为 reduced。
 			full := append(append([]int(nil), shape...), n, n)
-			kept := len(gc.impl.sizes)
+			kept := len(gc.Impl.Sizes)
 			drop := make([]bool, len(full))
 			for i := range drop {
 				drop[i] = i < len(full)-kept
@@ -2054,22 +2054,22 @@ func (t *Tensor[T]) Eigh(uplo string) (*Tensor[T], *Tensor[T], error) {
 				return nil, err
 			}
 			gc = gExp
-			data := make([]T, t.impl.numel)
-			sr := t.impl.strides[len(t.impl.sizes)-2]
-			sc := t.impl.strides[len(t.impl.sizes)-1]
+			data := make([]T, t.Impl.Numel)
+			sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+			sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
 			for b := range batch {
 				v := vecs[b]
 				lam := lams[b]
-				gvBase := gc.impl.offset + b*n*n
-				gsr := gc.impl.strides[len(gc.impl.sizes)-2]
-				gsc := gc.impl.strides[len(gc.impl.sizes)-1]
+				gvBase := gc.Impl.Offset + b*n*n
+				gsr := gc.Impl.Strides[len(gc.Impl.Sizes)-2]
+				gsc := gc.Impl.Strides[len(gc.Impl.Sizes)-1]
 				// P̂ = Vᵀ·gV（torch derivatives.yaml 中间量；末尾无 ·v）。
 				pMat := make([]float64, n*n)
 				for i := range n {
 					for j := range n {
 						s := 0.0
 						for k := range n {
-							s += v[k*n+i] * asFloat64(gc.impl.data[gvBase+k*gsr+j*gsc])
+							s += v[k*n+i] * asFloat64(gc.Impl.Data[gvBase+k*gsr+j*gsc])
 						}
 						pMat[i*n+j] = s
 					}
@@ -2114,7 +2114,7 @@ func (t *Tensor[T]) Eigh(uplo string) (*Tensor[T], *Tensor[T], error) {
 					}
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 	if err != nil {
@@ -2135,9 +2135,9 @@ func (t *Tensor[T]) Eigh(uplo string) (*Tensor[T], *Tensor[T], error) {
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// W 梯度：dA = V·diag(g)·Vᵀ（g 广播回 [batch,n]）。
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			full := append(append([]int(nil), shape...), n)
-			kept := len(gc.impl.sizes)
+			kept := len(gc.Impl.Sizes)
 			drop := make([]bool, len(full))
 			for i := range drop {
 				drop[i] = i < len(full)-kept
@@ -2147,22 +2147,22 @@ func (t *Tensor[T]) Eigh(uplo string) (*Tensor[T], *Tensor[T], error) {
 				return nil, err
 			}
 			gc = gExp
-			data := make([]T, t.impl.numel)
-			sr := t.impl.strides[len(t.impl.sizes)-2]
-			sc := t.impl.strides[len(t.impl.sizes)-1]
+			data := make([]T, t.Impl.Numel)
+			sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+			sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
 			for b := range batch {
 				v := vecs[b]
 				for i := range n {
 					for j := range n {
 						s := 0.0
 						for k := range n {
-							s += v[i*n+k] * asFloat64(flatValue(gc, gc.impl.offset+b*n+k)) * v[j*n+k]
+							s += v[i*n+k] * asFloat64(flatValue(gc, gc.Impl.Offset+b*n+k)) * v[j*n+k]
 						}
 						data[bases[b]+i*sr+j*sc] = fromFloat64[T](s)
 					}
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 	if err != nil {
@@ -2218,11 +2218,11 @@ func (t *Tensor[T]) Eigvalsh(uplo string) (*Tensor[T], error) {
 			return tensorFrom(wData, append(append([]int(nil), shape...), n))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			data := make([]T, t.impl.numel)
-			sr := t.impl.strides[len(t.impl.sizes)-2]
-			sc := t.impl.strides[len(t.impl.sizes)-1]
-			gn := len(gc.impl.sizes)
+			gc := g.ContiguousInto()
+			data := make([]T, t.Impl.Numel)
+			sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+			sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
+			gn := len(gc.Impl.Sizes)
 			for b := range batch {
 				v := vecs[b]
 				// dA = V·diag(g)·Vᵀ 再对称化。
@@ -2230,14 +2230,14 @@ func (t *Tensor[T]) Eigvalsh(uplo string) (*Tensor[T], error) {
 					for j := range n {
 						s := 0.0
 						for k := range n {
-							s += v[i*n+k] * asFloat64(flatValue(gc, gc.impl.offset+b*n+k)) * v[j*n+k]
+							s += v[i*n+k] * asFloat64(flatValue(gc, gc.Impl.Offset+b*n+k)) * v[j*n+k]
 						}
 						data[bases[b]+i*sr+j*sc] = fromFloat64[T](s)
 					}
 				}
 			}
 			_ = gn
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -2518,19 +2518,19 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	bn := len(b.impl.sizes)
-	if bn < 1 || b.impl.sizes[bn-2] != m {
-		return nil, nil, nil, nil, fmt.Errorf("%w: lstsq B %v against A %v", ErrShapeMismatch, b.impl.sizes, t.impl.sizes)
+	bn := len(b.Impl.Sizes)
+	if bn < 1 || b.Impl.Sizes[bn-2] != m {
+		return nil, nil, nil, nil, fmt.Errorf("%w: lstsq B %v against A %v", ErrShapeMismatch, b.Impl.Sizes, t.Impl.Sizes)
 	}
 	// gels 需要 m >= n。
 	if m < n {
 		return nil, nil, nil, nil, fmt.Errorf("%w: lstsq driver 'gels' requires m>=n, got %dx%d", ErrShapeMismatch, m, n)
 	}
-	cols := b.impl.sizes[bn-1]
+	cols := b.Impl.Sizes[bn-1]
 	aBases := matBases(t, batch)
 	bBases := matBases(b, batch)
-	sr := b.impl.strides[bn-2]
-	sc := b.impl.strides[bn-1]
+	sr := b.Impl.Strides[bn-2]
+	sc := b.Impl.Strides[bn-1]
 	// 逐 batch QR + 三角求解；rank 与 residuals 在 forward 收集。
 	type lsRes struct {
 		rank      int64
@@ -2573,7 +2573,7 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 				ab := make([]float64, (m+n)*cols)
 				for r := range m {
 					for c := range cols {
-						ab[r*cols+c] = asFloat64(b.impl.data[bBases[bi]+r*sr+c*sc])
+						ab[r*cols+c] = asFloat64(b.Impl.Data[bBases[bi]+r*sr+c*sc])
 					}
 				}
 				applyQTFwd(qrF[bi], tauS[bi], m, n, ab, cols)
@@ -2586,15 +2586,15 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 					outData[bi*n*cols+i] = fromFloat64[T](v)
 				}
 			}
-			return tensorFrom(outData, append(append([]int(nil), b.impl.sizes[:bn-2]...), n, cols))
+			return tensorFrom(outData, append(append([]int(nil), b.Impl.Sizes[:bn-2]...), n, cols))
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gradA := make([]T, t.impl.numel)
-			gradB := make([]T, b.impl.numel)
-			gn := len(gc.impl.sizes)
-			gsr := gc.impl.strides[gn-2]
-			gsc := gc.impl.strides[gn-1]
+			gc := g.ContiguousInto()
+			gradA := make([]T, t.Impl.Numel)
+			gradB := make([]T, b.Impl.Numel)
+			gn := len(gc.Impl.Sizes)
+			gsr := gc.Impl.Strides[gn-2]
+			gsc := gc.Impl.Strides[gn-1]
 			for bi := range batch {
 				if res[bi].singular {
 					continue // 秩亏：torch 误差点，梯度 0
@@ -2618,11 +2618,11 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 				piv, _ := luKernel(luW, n)
 				luSolvePacked(luW, piv, n, atai, n)
 				// g（n x cols）。
-				gBase := gc.impl.offset + bi*n*cols
+				gBase := gc.Impl.Offset + bi*n*cols
 				gm := make([]float64, n*cols)
 				for i := range n {
 					for c := range cols {
-						gm[i*cols+c] = asFloat64(gc.impl.data[gBase+i*gsr+c*gsc])
+						gm[i*cols+c] = asFloat64(gc.Impl.Data[gBase+i*gsr+c*gsc])
 					}
 				}
 				// gB = A·(AtA)⁻¹·g。
@@ -2653,17 +2653,17 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 					}
 				}
 				// r = B − A·X（X 来自 forward 输出）。
-				xBase := out.impl.offset + bi*n*cols
+				xBase := out.Impl.Offset + bi*n*cols
 				xm := make([]float64, n*cols)
 				for i := range n {
 					for c := range cols {
-						xm[i*cols+c] = asFloat64(out.impl.data[xBase+i*cols+c])
+						xm[i*cols+c] = asFloat64(out.Impl.Data[xBase+i*cols+c])
 					}
 				}
 				resid := make([]float64, m*cols)
 				for i := range m {
 					for c := range cols {
-						s := asFloat64(b.impl.data[bBase+i*sr+c*sc])
+						s := asFloat64(b.Impl.Data[bBase+i*sr+c*sc])
 						for j := range n {
 							s -= a[i*n+j] * xm[j*cols+c]
 						}
@@ -2683,15 +2683,15 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 							t2 := resid[i*cols+c] * aiu[j*cols+c]
 							s += -t1 + t2
 						}
-						gradA[aBase+i*t.impl.strides[len(t.impl.sizes)-2]+j*t.impl.strides[len(t.impl.sizes)-1]] = fromFloat64[T](s)
+						gradA[aBase+i*t.Impl.Strides[len(t.Impl.Sizes)-2]+j*t.Impl.Strides[len(t.Impl.Sizes)-1]] = fromFloat64[T](s)
 					}
 				}
 			}
-			ga, err := tensorFrom(gradA, t.impl.sizes)
+			ga, err := tensorFrom(gradA, t.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
-			gbT, err := tensorFrom(gradB, b.impl.sizes)
+			gbT, err := tensorFrom(gradB, b.Impl.Sizes)
 			return []*Tensor[T]{ga, gbT}, err
 		})
 	if err != nil {
@@ -2718,14 +2718,14 @@ func (t *Tensor[T]) Lstsq(b *Tensor[T], driver string) (*Tensor[T], *Tensor[int6
 		// residuals 逐列算：Σᵢ rᵢ² 对每个 B 列。
 		rd := make([]T, 0, batch)
 		for bi := range batch {
-			xBase := xT.impl.offset + bi*n*cols
+			xBase := xT.Impl.Offset + bi*n*cols
 			bBase := bBases[bi]
 			sum := 0.0
 			for c := range cols {
 				for i := range m {
-					s := asFloat64(b.impl.data[bBase+i*sr+c*sc])
+					s := asFloat64(b.Impl.Data[bBase+i*sr+c*sc])
 					for j := range n {
-						s -= matToF64(t, aBases[bi], m, n)[i*n+j] * asFloat64(xT.impl.data[xBase+j*cols+c])
+						s -= matToF64(t, aBases[bi], m, n)[i*n+j] * asFloat64(xT.Impl.Data[xBase+j*cols+c])
 					}
 					sum += s * s
 				}
@@ -3171,13 +3171,13 @@ func (t *Tensor[T]) MatrixExp() (*Tensor[T], error) {
 	// norm ‖A‖₁（batch max）。
 	nrm := 0.0
 	aBases := matBases(t, batch)
-	sr := t.impl.strides[len(t.impl.sizes)-2]
-	sc := t.impl.strides[len(t.impl.sizes)-1]
+	sr := t.Impl.Strides[len(t.Impl.Sizes)-2]
+	sc := t.Impl.Strides[len(t.Impl.Sizes)-1]
 	for bi := range batch {
 		for j := range n {
 			col := 0.0
 			for i := range n {
-				col += math.Abs(asFloat64(t.impl.data[aBases[bi]+i*sr+j*sc]))
+				col += math.Abs(asFloat64(t.Impl.Data[aBases[bi]+i*sr+j*sc]))
 			}
 			nrm = math.Max(nrm, col)
 		}
@@ -3400,79 +3400,79 @@ func MultiDot[T DType](mats []*Tensor[T]) (*Tensor[T], error) {
 // default dim = -1). Recorded custom node: backward scatters g along dim to
 // both inputs (da = g·b, db = g·a; derivatives.yaml linalg_vecdot).
 func Vecdot[T DType](a, b *Tensor[T], dim int) (*Tensor[T], error) {
-	n := len(a.impl.sizes)
-	if n != len(b.impl.sizes) {
-		return nil, fmt.Errorf("%w: vecdot ranks %d vs %d", ErrShapeMismatch, n, len(b.impl.sizes))
+	n := len(a.Impl.Sizes)
+	if n != len(b.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: vecdot ranks %d vs %d", ErrShapeMismatch, n, len(b.Impl.Sizes))
 	}
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: vecdot dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if !slices.Equal(a.impl.sizes, b.impl.sizes) {
-		return nil, fmt.Errorf("%w: vecdot shapes %v vs %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: vecdot shapes %v vs %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	outSizes := append(append([]int(nil), a.impl.sizes[:d]...), a.impl.sizes[d+1:]...)
-	od := a.impl.strides[d]
-	ob := b.impl.strides[d]
+	outSizes := append(append([]int(nil), a.Impl.Sizes[:d]...), a.Impl.Sizes[d+1:]...)
+	od := a.Impl.Strides[d]
+	ob := b.Impl.Strides[d]
 	return record("Vecdot", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
-			lanes := a.impl.numel / a.impl.sizes[d]
+			lanes := a.Impl.Numel / a.Impl.Sizes[d]
 			data := make([]T, lanes)
 			// 逐 lane 点积（行主序枚举非 reduce 维的 odometer）。
-			keptSizes := append(append([]int(nil), a.impl.sizes[:d]...), a.impl.sizes[d+1:]...)
+			keptSizes := append(append([]int(nil), a.Impl.Sizes[:d]...), a.Impl.Sizes[d+1:]...)
 			idx := make([]int, len(keptSizes))
 			for range lanes {
-				dst := vecLaneOrdinal(idx, a.impl.sizes, d)
+				dst := vecLaneOrdinal(idx, a.Impl.Sizes, d)
 				s := zeroTyped[T]()
-				ba := a.impl.offset
-				bb := b.impl.offset
+				ba := a.Impl.Offset
+				bb := b.Impl.Offset
 				for k := range keptSizes {
 					if k >= d {
-						ba += idx[k] * a.impl.strides[k+1]
-						bb += idx[k] * b.impl.strides[k+1]
+						ba += idx[k] * a.Impl.Strides[k+1]
+						bb += idx[k] * b.Impl.Strides[k+1]
 					} else {
-						ba += idx[k] * a.impl.strides[k]
-						bb += idx[k] * b.impl.strides[k]
+						ba += idx[k] * a.Impl.Strides[k]
+						bb += idx[k] * b.Impl.Strides[k]
 					}
 				}
-				for k := range a.impl.sizes[d] {
+				for k := range a.Impl.Sizes[d] {
 					s = arith[T]().add(s, arith[T]().mul(
-						a.impl.data[ba+k*od], b.impl.data[bb+k*ob]))
+						a.Impl.Data[ba+k*od], b.Impl.Data[bb+k*ob]))
 				}
 				data[dst] = s
 				increment(idx, keptSizes)
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(outSizes, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(outSizes, nil)
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gd := gc.impl.strides[len(gc.impl.sizes)-1]
+			gc := g.ContiguousInto()
+			gd := gc.Impl.Strides[len(gc.Impl.Sizes)-1]
 			mkGrad := func(src, other *Tensor[T]) *Tensor[T] {
-				data := make([]T, src.impl.numel)
-				keptSizes := append(append([]int(nil), src.impl.sizes[:d]...), src.impl.sizes[d+1:]...)
+				data := make([]T, src.Impl.Numel)
+				keptSizes := append(append([]int(nil), src.Impl.Sizes[:d]...), src.Impl.Sizes[d+1:]...)
 				idx := make([]int, len(keptSizes))
-				for range src.impl.data {
-					lane := vecLaneOrdinal(idx, src.impl.sizes, d)
-					base := src.impl.offset
+				for range src.Impl.Data {
+					lane := vecLaneOrdinal(idx, src.Impl.Sizes, d)
+					base := src.Impl.Offset
 					for k := range keptSizes {
 						if k >= d {
-							base += idx[k] * src.impl.strides[k+1]
+							base += idx[k] * src.Impl.Strides[k+1]
 						} else {
-							base += idx[k] * src.impl.strides[k]
+							base += idx[k] * src.Impl.Strides[k]
 						}
 					}
 					off := otherOffset(other, idx, d)
-					for k := range src.impl.sizes[d] {
+					for k := range src.Impl.Sizes[d] {
 						// da = g·b（other）；db = g·a。
-						data[base+k*src.impl.strides[d]] = arith[T]().mul(
-							gc.impl.data[gc.impl.offset+lane*gd],
-							other.impl.data[off+k*other.impl.strides[d]])
+						data[base+k*src.Impl.Strides[d]] = arith[T]().mul(
+							gc.Impl.Data[gc.Impl.Offset+lane*gd],
+							other.Impl.Data[off+k*other.Impl.Strides[d]])
 					}
 					increment(idx, keptSizes)
 				}
-				out, _ := tensorFrom(data, src.impl.sizes)
+				out, _ := tensorFrom(data, src.Impl.Sizes)
 				return out
 			}
 			// da = g_lane·b、db = g_lane·a（vecdot 导数）。
@@ -3488,7 +3488,7 @@ func Vecdot[T DType](a, b *Tensor[T], dim int) (*Tensor[T], error) {
 // (default dim = -1; kernel reused from shape_misc.go, not reimplemented).
 func LinalgCross[T DType](a, b *Tensor[T], dim int) (*Tensor[T], error) {
 	d := dim
-	if d == 0 && len(a.impl.sizes) > 0 {
+	if d == 0 && len(a.Impl.Sizes) > 0 {
 		d = -1
 	}
 	return a.Cross(b, d)
@@ -3706,7 +3706,7 @@ func LinalgVectorNorm[T DType](t *Tensor[T], ord float64, dims []int, keepdim bo
 // 2-D fro default. dim given with 1-D-like semantics routes to the vector
 // kernel (torch rule: dim is a single int or both dims → matrix norm).
 func LinalgNorm[T DType](t *Tensor[T], ord string, ordNum float64, useNum bool, dims []int, keepdim bool) (*Tensor[T], error) {
-	rank := len(t.impl.sizes)
+	rank := len(t.Impl.Sizes)
 	if rank == 1 || (useNum == false && len(dims) == 1) {
 		d := dims
 		if len(d) == 0 {
@@ -3841,7 +3841,7 @@ func LinalgVander[T Float](x *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	n := dec.impl.sizes
+	n := dec.Impl.Sizes
 	if len(n) != 2 || n[1] == 0 {
 		return dec, nil
 	}
@@ -3849,7 +3849,7 @@ func LinalgVander[T Float](x *Tensor[T]) (*Tensor[T], error) {
 	flat := make([]T, 0, rows*cols)
 	for r := range rows {
 		for j := cols - 1; j >= 0; j-- {
-			flat = append(flat, dec.impl.data[r*cols+j])
+			flat = append(flat, dec.Impl.Data[r*cols+j])
 		}
 	}
 	return tensorFrom(flat, n)
@@ -3871,23 +3871,23 @@ func (t *Tensor[T]) Adjoint() (*Tensor[T], error) {
 	// 复数：逐元素共轭（Custom 节点：backward 共轭回传）。
 	return record("Adjoint", []*Tensor[T]{tr},
 		func() (*Tensor[T], error) {
-			data := make([]T, tr.impl.numel)
+			data := make([]T, tr.Impl.Numel)
 			i := 0
-			for v := range tr.iterSeq() {
+			for v := range tr.IterSeq() {
 				data[i] = conjVal(v)
 				i++
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(tr.impl.sizes, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(tr.Impl.Sizes, nil)
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			data := make([]T, gc.impl.numel)
+			gc := g.ContiguousInto()
+			data := make([]T, gc.Impl.Numel)
 			for i := range data {
-				data[i] = conjVal(gc.impl.data[i])
+				data[i] = conjVal(gc.Impl.Data[i])
 			}
-			ga, err := tensorFrom(data, gc.impl.sizes)
+			ga, err := tensorFrom(data, gc.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -3917,7 +3917,7 @@ func Tensorinv[T DType](t *Tensor[T], ind int) (*Tensor[T], error) {
 	if ind <= 0 {
 		return nil, fmt.Errorf("%w: tensorinv ind %d (want >0)", ErrShapeMismatch, ind)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	if ind > len(sizes)-1 {
 		return nil, fmt.Errorf("%w: tensorinv ind %d of rank %d", ErrShapeMismatch, ind, len(sizes))
 	}
@@ -3949,7 +3949,7 @@ func Tensorinv[T DType](t *Tensor[T], ind int) (*Tensor[T], error) {
 // default all-but-B dims): reshape A to square 2-D (axes from B's shape),
 // solve, reshape x to the trailing-A dims. Recorded nodes ⇒ differentiable.
 func Tensorsolve[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	// B 的元素数须等于 A 前 rank_b 维的乘积（torch: B broadcast 到 A 的
 	// 尾部维）。torch 默认把 A 重排为 [prodB, rest]；这里沿 torch 默认
 	// dims（把 B 的维移到最前）— 钉值用 2x2x2x2 ⊗ 2x2。
@@ -4028,12 +4028,12 @@ func vecLaneOrdinal(idx []int, sizes []int, d int) int {
 // otherOffset maps kept-dim idx to the storage offset prefix of `other`
 // (skipping the reduced dim d).
 func otherOffset[T DType](t *Tensor[T], idx []int, d int) int {
-	off := t.impl.offset
+	off := t.Impl.Offset
 	for k := range idx {
 		if k >= d {
-			off += idx[k] * t.impl.strides[k+1]
+			off += idx[k] * t.Impl.Strides[k+1]
 		} else {
-			off += idx[k] * t.impl.strides[k]
+			off += idx[k] * t.Impl.Strides[k]
 		}
 	}
 	return off
@@ -4048,15 +4048,15 @@ func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
 	if p < 1 && !math.IsInf(p, 1) || math.IsNaN(p) {
 		return nil, fmt.Errorf("%w: cdist p %v: only p >= 1 or +Inf supported", ErrShapeMismatch, p)
 	}
-	if len(x1.impl.sizes) < 2 || len(x2.impl.sizes) < 2 {
-		return nil, fmt.Errorf("%w: cdist expects >= 2-D inputs, got %v / %v", ErrShapeMismatch, x1.impl.sizes, x2.impl.sizes)
+	if len(x1.Impl.Sizes) < 2 || len(x2.Impl.Sizes) < 2 {
+		return nil, fmt.Errorf("%w: cdist expects >= 2-D inputs, got %v / %v", ErrShapeMismatch, x1.Impl.Sizes, x2.Impl.Sizes)
 	}
-	M, P := x1.impl.sizes[len(x1.impl.sizes)-2], x1.impl.sizes[len(x1.impl.sizes)-1]
-	N, P2 := x2.impl.sizes[len(x2.impl.sizes)-2], x2.impl.sizes[len(x2.impl.sizes)-1]
+	M, P := x1.Impl.Sizes[len(x1.Impl.Sizes)-2], x1.Impl.Sizes[len(x1.Impl.Sizes)-1]
+	N, P2 := x2.Impl.Sizes[len(x2.Impl.Sizes)-2], x2.Impl.Sizes[len(x2.Impl.Sizes)-1]
 	if P != P2 {
 		return nil, fmt.Errorf("%w: cdist x1 P %d != x2 P %d", ErrShapeMismatch, P, P2)
 	}
-	bShape, err := broadcastShapes(x1.impl.sizes[:len(x1.impl.sizes)-2], x2.impl.sizes[:len(x2.impl.sizes)-2])
+	bShape, err := broadcastShapes(x1.Impl.Sizes[:len(x1.Impl.Sizes)-2], x2.Impl.Sizes[:len(x2.Impl.Sizes)-2])
 	if err != nil {
 		return nil, fmt.Errorf("cdist: %w", err)
 	}
@@ -4068,18 +4068,18 @@ func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
 			// Direct reads: batch flat over the broadcast shape, then the operand's
 			// own (M|N, P) strides (no broadcast views — the free dims live on the
 			// operand, so flat3-style views would mis-map P).
-			r1, r2 := x1.impl, x2.impl
-			m1s, m2s := r1.sizes[len(r1.sizes)-2], r2.sizes[len(r2.sizes)-2]
-			k1s, k2s := r1.strides[len(r1.strides)-2], r2.strides[len(r2.strides)-2]
-			p1s, p2s := r1.strides[len(r1.strides)-1], r2.strides[len(r2.strides)-1]
-			at := func(r *tensorImpl[T], rows, ks, ps, batch int, row, k int) T {
-				return r.data[r.offset+batch*rows*ks+row*ks+k*ps]
+			r1, r2 := x1.Impl, x2.Impl
+			m1s, m2s := r1.Sizes[len(r1.Sizes)-2], r2.Sizes[len(r2.Sizes)-2]
+			k1s, k2s := r1.Strides[len(r1.Strides)-2], r2.Strides[len(r2.Strides)-2]
+			p1s, p2s := r1.Strides[len(r1.Strides)-1], r2.Strides[len(r2.Strides)-1]
+			at := func(r *TensorImpl[T], rows, ks, ps, batch int, row, k int) T {
+				return r.Data[r.Offset+batch*rows*ks+row*ks+k*ps]
 			}
 			idx := make([]int, len(bShape))
 			for range product(bShape) {
 				// Batch flat with right-aligned broadcast of each operand's batch.
-				batch1 := cdistBatchFlat(x1.impl.sizes[:len(x1.impl.sizes)-2], bShape, idx)
-				batch2 := cdistBatchFlat(x2.impl.sizes[:len(x2.impl.sizes)-2], bShape, idx)
+				batch1 := cdistBatchFlat(x1.Impl.Sizes[:len(x1.Impl.Sizes)-2], bShape, idx)
+				batch2 := cdistBatchFlat(x2.Impl.Sizes[:len(x2.Impl.Sizes)-2], bShape, idx)
 				for m := range M {
 					for n := range N {
 						var acc float64
@@ -4100,8 +4100,8 @@ func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
 				}
 				odometer(idx, bShape)
 			}
-			res := &Tensor[T]{impl: &tensorImpl[T]{data: out}}
-			if err := res.impl.setSizesAndStrides(full, nil); err != nil {
+			res := &Tensor[T]{Impl: &TensorImpl[T]{Data: out}}
+			if err := res.Impl.SetSizesAndStrides(full, nil); err != nil {
 				return nil, err
 			}
 			return res, nil
@@ -4109,13 +4109,13 @@ func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// Chain rule per pair (m,n): d/dx1[m,k] = g * d^(p-1)/D^(p-1) *
 			// sign(x1-x2); the Inf norm scatters sign to all tied max diffs.
-			g1 := make([]T, x1.impl.numel)
-			g2 := make([]T, x2.impl.numel)
-			r1, r2 := x1.impl, x2.impl
-			m1s, m2s := r1.sizes[len(r1.sizes)-2], r2.sizes[len(r2.sizes)-2]
-			k1s, k2s := r1.strides[len(r1.strides)-2], r2.strides[len(r2.strides)-2]
-			p1s, p2s := r1.strides[len(r1.strides)-1], r2.strides[len(r2.strides)-1]
-			b1, b2 := x1.impl.sizes[:len(x1.impl.sizes)-2], x2.impl.sizes[:len(x2.impl.sizes)-2]
+			g1 := make([]T, x1.Impl.Numel)
+			g2 := make([]T, x2.Impl.Numel)
+			r1, r2 := x1.Impl, x2.Impl
+			m1s, m2s := r1.Sizes[len(r1.Sizes)-2], r2.Sizes[len(r2.Sizes)-2]
+			k1s, k2s := r1.Strides[len(r1.Strides)-2], r2.Strides[len(r2.Strides)-2]
+			p1s, p2s := r1.Strides[len(r1.Strides)-1], r2.Strides[len(r2.Strides)-1]
+			b1, b2 := x1.Impl.Sizes[:len(x1.Impl.Sizes)-2], x2.Impl.Sizes[:len(x2.Impl.Sizes)-2]
 			idx := make([]int, len(bShape))
 			og := 0
 			for range product(bShape) {
@@ -4123,14 +4123,14 @@ func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
 				batch2 := cdistBatchFlat(b2, bShape, idx)
 				for m := range M {
 					for n := range N {
-						gOf := asFloat64(g.impl.data[g.impl.offset+og])
+						gOf := asFloat64(g.Impl.Data[g.Impl.Offset+og])
 						og++
 						// Recompute the pair distance for the chain rule.
 						diffs := make([]float64, P)
 						var dnorm float64
 						for k := range P {
-							diffs[k] = asFloat64(r1.data[r1.offset+batch1*m1s*k1s+m*k1s+k*p1s]) -
-								asFloat64(r2.data[r2.offset+batch2*m2s*k2s+n*k2s+k*p2s])
+							diffs[k] = asFloat64(r1.Data[r1.Offset+batch1*m1s*k1s+m*k1s+k*p1s]) -
+								asFloat64(r2.Data[r2.Offset+batch2*m2s*k2s+n*k2s+k*p2s])
 							ad := math.Abs(diffs[k])
 							if pInf {
 								dnorm = max(dnorm, ad)
@@ -4155,10 +4155,10 @@ func Cdist[T DType](x1, x2 *Tensor[T], p float64) (*Tensor[T], error) {
 							default:
 								di = gOf * math.Pow(dnorm, 1-p) * math.Pow(ad, p-1) * math.Copysign(1, d)
 							}
-							i1 := r1.offset + batch1*m1s*k1s + m*k1s + k*p1s
-							i2 := r2.offset + batch2*m2s*k2s + n*k2s + k*p2s
-							g1[i1-r1.offset] = fromFloat64[T](asFloat64(g1[i1-r1.offset]) + di)
-							g2[i2-r2.offset] = fromFloat64[T](asFloat64(g2[i2-r2.offset]) - di)
+							i1 := r1.Offset + batch1*m1s*k1s + m*k1s + k*p1s
+							i2 := r2.Offset + batch2*m2s*k2s + n*k2s + k*p2s
+							g1[i1-r1.Offset] = fromFloat64[T](asFloat64(g1[i1-r1.Offset]) + di)
+							g2[i2-r2.Offset] = fromFloat64[T](asFloat64(g2[i2-r2.Offset]) - di)
 						}
 					}
 				}
@@ -4206,14 +4206,14 @@ func Pdist[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
 	if p < 1 && !math.IsInf(p, 1) || math.IsNaN(p) {
 		return nil, fmt.Errorf("%w: pdist p %v: only p >= 1 or +Inf supported", ErrShapeMismatch, p)
 	}
-	if len(x.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: pdist expects 2-D input, got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: pdist expects 2-D input, got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	rows, cols := x.impl.sizes[0], x.impl.sizes[1]
+	rows, cols := x.Impl.Sizes[0], x.Impl.Sizes[1]
 	pairs := rows * (rows - 1) / 2
 	pInf := math.IsInf(p, 1)
 	at := func(i, k int) float64 {
-		return asFloat64(x.impl.data[x.impl.offset+i*x.impl.strides[0]+k*x.impl.strides[1]])
+		return asFloat64(x.Impl.Data[x.Impl.Offset+i*x.Impl.Strides[0]+k*x.Impl.Strides[1]])
 	}
 	return record("Pdist", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
@@ -4242,11 +4242,11 @@ func Pdist[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
 			return pt, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga := make([]T, x.impl.numel)
+			ga := make([]T, x.Impl.Numel)
 			pi := 0
 			for i := range rows {
 				for j := i + 1; j < rows; j++ {
-					gOf := asFloat64(g.impl.data[g.impl.offset+pi])
+					gOf := asFloat64(g.Impl.Data[g.Impl.Offset+pi])
 					var sum float64
 					for k := range cols {
 						sum += math.Pow(math.Abs(at(i, k)-at(j, k)), p)
@@ -4288,7 +4288,7 @@ func Ormqr[T DType](input, tau, other *Tensor[T], left, transpose bool) (*Tensor
 	if err != nil {
 		return nil, err
 	}
-	qt, err := q.Transpose(len(q.impl.sizes)-2, len(q.impl.sizes)-1)
+	qt, err := q.Transpose(len(q.Impl.Sizes)-2, len(q.Impl.Sizes)-1)
 	if err != nil {
 		return nil, err
 	}
@@ -4307,22 +4307,22 @@ func Ormqr[T DType](input, tau, other *Tensor[T], left, transpose bool) (*Tensor
 // Trace returns the sum of the main diagonal of a 2-D tensor (aten::trace).
 // Backward scatters the scalar gradient onto the diagonal (identity mask).
 func (t *Tensor[T]) Trace() (*Tensor[T], error) {
-	if len(t.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: trace expects 2-D, got rank %d", ErrDimInvalid, len(t.impl.sizes))
+	if len(t.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: trace expects 2-D, got rank %d", ErrDimInvalid, len(t.Impl.Sizes))
 	}
-	rows, cols := t.impl.sizes[0], t.impl.sizes[1]
+	rows, cols := t.Impl.Sizes[0], t.Impl.Sizes[1]
 	n := min(rows, cols)
 	return record("Trace", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			acc := arith[T]().add
 			sum := zeroTyped[T]()
 			for i := range n {
-				sum = acc(sum, t.impl.data[t.impl.offset+i*t.impl.strides[0]+i*t.impl.strides[1]])
+				sum = acc(sum, t.Impl.Data[t.Impl.Offset+i*t.Impl.Strides[0]+i*t.Impl.Strides[1]])
 			}
 			return scalarTensor(sum), nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gv := g.impl.data[g.impl.offset]
+			gv := g.Impl.Data[g.Impl.Offset]
 			gd := make([]T, n)
 			for i := range gd {
 				gd[i] = gv
@@ -4343,7 +4343,7 @@ func Trace[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Trace() }
 // selected elements are gathered into a trailing dim while dim1/dim2 drop
 // out. Backward scatters the gradient back onto the diagonal positions.
 func (t *Tensor[T]) Diagonal(offset, dim1, dim2 int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d1, d2 := normDim(dim1, n), normDim(dim2, n)
 	if d1 < 0 || d2 < 0 {
 		return nil, fmt.Errorf("%w: diagonal dims %d,%d of rank %d", ErrDimInvalid, dim1, dim2, n)
@@ -4357,7 +4357,7 @@ func (t *Tensor[T]) Diagonal(offset, dim1, dim2 int) (*Tensor[T], error) {
 	} else {
 		rowOff = -offset
 	}
-	diagLen := min(t.impl.sizes[d1]-rowOff, t.impl.sizes[d2]-colOff)
+	diagLen := min(t.Impl.Sizes[d1]-rowOff, t.Impl.Sizes[d2]-colOff)
 	if diagLen < 0 {
 		diagLen = 0
 	}
@@ -4369,31 +4369,31 @@ func (t *Tensor[T]) Diagonal(offset, dim1, dim2 int) (*Tensor[T], error) {
 	}
 	keptSizes := make([]int, len(kept))
 	for j, k := range kept {
-		keptSizes[j] = t.impl.sizes[k]
+		keptSizes[j] = t.Impl.Sizes[k]
 	}
 	outSizes := append(append([]int(nil), keptSizes...), diagLen)
 	keptStrides := make([]int, len(kept))
 	for j, k := range kept {
-		keptStrides[j] = t.impl.strides[k]
+		keptStrides[j] = t.Impl.Strides[k]
 	}
-	sd1, sd2 := t.impl.strides[d1], t.impl.strides[d2]
+	sd1, sd2 := t.Impl.Strides[d1], t.Impl.Strides[d2]
 	return record("Diagonal", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			data := make([]T, product(outSizes))
 			diagEnumerate(keptSizes, keptStrides, diagLen, func(base, i, flat int) {
-				data[flat] = t.impl.data[t.impl.offset+base+(i+rowOff)*sd1+(i+colOff)*sd2]
+				data[flat] = t.Impl.Data[t.Impl.Offset+base+(i+rowOff)*sd1+(i+colOff)*sd2]
 			})
 			return tensorFrom(data, outSizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
-			cs := contigStrides(t.impl.sizes)
+			data := make([]T, t.Impl.Numel)
+			cs := contigStrides(t.Impl.Sizes)
 			cStrides := make([]int, len(kept))
 			for j, k := range kept {
 				cStrides[j] = cs[k]
 			}
 			diagEnumerate(keptSizes, cStrides, diagLen, func(base, i, flat int) {
-				data[base+(i+rowOff)*cs[d1]+(i+colOff)*cs[d2]] = g.impl.data[g.impl.offset+flat]
+				data[base+(i+rowOff)*cs[d1]+(i+colOff)*cs[d2]] = g.Impl.Data[g.Impl.Offset+flat]
 			})
 			return []*Tensor[T]{contigLike(t, data)}, nil
 		})
@@ -4443,7 +4443,7 @@ func (t *Tensor[T]) Dist(other *Tensor[T], p float64) (*Tensor[T], error) {
 	var diff *Tensor[T]
 	var vals, maxAbs []float64
 	allDropped := func(d *Tensor[T]) []bool {
-		m := make([]bool, len(d.impl.sizes))
+		m := make([]bool, len(d.Impl.Sizes))
 		for i := range m {
 			m[i] = true
 		}
@@ -4479,16 +4479,16 @@ func Dist[T DType](t, other *Tensor[T], p float64) (*Tensor[T], error) { return 
 // 3. Backward uses the cross-product antisymmetry (torch convention,
 // FD-verified): da = other×g, db = g×self.
 func (t *Tensor[T]) Cross(other *Tensor[T], dim int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: cross dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if !slices.Equal(t.impl.sizes, other.impl.sizes) {
-		return nil, fmt.Errorf("%w: cross %v vs %v", ErrShapeMismatch, t.impl.sizes, other.impl.sizes)
+	if !slices.Equal(t.Impl.Sizes, other.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: cross %v vs %v", ErrShapeMismatch, t.Impl.Sizes, other.Impl.Sizes)
 	}
-	if t.impl.sizes[d] != 3 {
-		return nil, fmt.Errorf("%w: cross dim %d has size %d (want 3)", ErrShapeMismatch, d, t.impl.sizes[d])
+	if t.Impl.Sizes[d] != 3 {
+		return nil, fmt.Errorf("%w: cross dim %d has size %d (want 3)", ErrShapeMismatch, d, t.Impl.Sizes[d])
 	}
 	return record("Cross", []*Tensor[T]{t, other},
 		func() (*Tensor[T], error) { return crossInto(t, other, d), nil },
@@ -4502,21 +4502,21 @@ func Cross[T DType](t, other *Tensor[T], dim int) (*Tensor[T], error) { return t
 
 // crossInto evaluates a×b along dim on a fresh contiguous tensor.
 func crossInto[T DType](a, b *Tensor[T], d int) *Tensor[T] {
-	sizes := a.impl.sizes
-	aBases := laneBases(a.impl.offset, sizes, a.impl.strides, d)
-	bBases := laneBases(b.impl.offset, sizes, b.impl.strides, d)
+	sizes := a.Impl.Sizes
+	aBases := laneBases(a.Impl.Offset, sizes, a.Impl.Strides, d)
+	bBases := laneBases(b.Impl.Offset, sizes, b.Impl.Strides, d)
 	oStrides := contigStrides(sizes)
 	oBases := laneBases(0, sizes, oStrides, d)
-	sd, bsd, osd := a.impl.strides[d], b.impl.strides[d], oStrides[d]
+	sd, bsd, osd := a.Impl.Strides[d], b.Impl.Strides[d], oStrides[d]
 	mul, sub := arith[T]().mul, arith[T]().sub
 	data := make([]T, product(sizes))
 	for lane := range aBases {
-		a0 := a.impl.data[aBases[lane]]
-		a1 := a.impl.data[aBases[lane]+sd]
-		a2 := a.impl.data[aBases[lane]+2*sd]
-		b0 := b.impl.data[bBases[lane]]
-		b1 := b.impl.data[bBases[lane]+bsd]
-		b2 := b.impl.data[bBases[lane]+2*bsd]
+		a0 := a.Impl.Data[aBases[lane]]
+		a1 := a.Impl.Data[aBases[lane]+sd]
+		a2 := a.Impl.Data[aBases[lane]+2*sd]
+		b0 := b.Impl.Data[bBases[lane]]
+		b1 := b.Impl.Data[bBases[lane]+bsd]
+		b2 := b.Impl.Data[bBases[lane]+2*bsd]
 		data[oBases[lane]] = sub(mul(a1, b2), mul(a2, b1))
 		data[oBases[lane]+osd] = sub(mul(a2, b0), mul(a0, b2))
 		data[oBases[lane]+2*osd] = sub(mul(a0, b1), mul(a1, b0))

@@ -9,7 +9,7 @@ import (
 // tensor (aten::all). An empty tensor yields true (torch semantics).
 // Non-differentiable: never records a graph node.
 func All(t *Tensor[bool]) *Tensor[bool] {
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !v {
 			return scalarTensor(false)
 		}
@@ -21,7 +21,7 @@ func All(t *Tensor[bool]) *Tensor[bool] {
 // tensor (aten::any). An empty tensor yields false (torch semantics).
 // Non-differentiable: never records a graph node.
 func Any(t *Tensor[bool]) *Tensor[bool] {
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if v {
 			return scalarTensor(true)
 		}
@@ -37,10 +37,10 @@ func Any(t *Tensor[bool]) *Tensor[bool] {
 func boolAlongDim(t *Tensor[bool], d int, keepdim bool, identity bool, fold func(a, b bool) bool) (*Tensor[bool], error) {
 	// Fold into a keepdim layout (d → 1) so outFlat can place each lane,
 	// then squeeze d away when !keepdim.
-	kept := append([]int(nil), t.impl.sizes...)
+	kept := append([]int(nil), t.Impl.Sizes...)
 	kept[d] = 1
 	data := make([]bool, product(kept)) // zero value false; identities set below
-	lanes := laneBases(t.impl.offset, t.impl.sizes, t.impl.strides, d)
+	lanes := laneBases(t.Impl.Offset, t.Impl.Sizes, t.Impl.Strides, d)
 	if len(lanes) == 0 {
 		// Empty reduction dim: every lane collapses to identity without
 		// reading elements (laneBases enumerates nothing over a 0-size dim).
@@ -50,8 +50,8 @@ func boolAlongDim(t *Tensor[bool], d int, keepdim bool, identity bool, fold func
 	} else {
 		for laneI, base := range lanes {
 			acc := identity
-			for i := range t.impl.sizes[d] {
-				acc = fold(acc, t.impl.data[base+i*t.impl.strides[d]])
+			for i := range t.Impl.Sizes[d] {
+				acc = fold(acc, t.Impl.Data[base+i*t.Impl.Strides[d]])
 			}
 			// laneI enumerates the free dims row-major; outFlat maps (laneI, 0)
 			// to the kept-layout flat slot (the d slot is 0).
@@ -59,14 +59,14 @@ func boolAlongDim(t *Tensor[bool], d int, keepdim bool, identity bool, fold func
 		}
 	}
 	if keepdim {
-		res := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-		if err := res.impl.setSizesAndStrides(kept, nil); err != nil {
+		res := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+		if err := res.Impl.SetSizesAndStrides(kept, nil); err != nil {
 			return nil, err
 		}
 		return res, nil
 	}
-	res := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-	if err := res.impl.setSizesAndStrides(dropDim(kept, d), nil); err != nil {
+	res := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+	if err := res.Impl.SetSizesAndStrides(dropDim(kept, d), nil); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -75,7 +75,7 @@ func boolAlongDim(t *Tensor[bool], d int, keepdim bool, identity bool, fold func
 // boolDimsValid normalizes a dim list (torch.any/all with dim: tuple of
 // ints); duplicates are torch-legal but redundant, keep the first-seen set.
 func boolDimsValid(t *Tensor[bool], dims []int) ([]int, error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	seen := make([]int, 0, len(dims))
 	for _, dim := range dims {
 		d := normDim(dim, n)
@@ -104,16 +104,16 @@ func boolReduceDims(t *Tensor[bool], dims []int, identity bool, fold func(a, b b
 		cur = next
 	}
 	// Squeeze every folded dim (they sit at size 1).
-	outSizes := make([]int, 0, len(cur.impl.sizes))
-	for _, s := range cur.impl.sizes {
+	outSizes := make([]int, 0, len(cur.Impl.Sizes))
+	for _, s := range cur.Impl.Sizes {
 		if s != 1 {
 			outSizes = append(outSizes, s)
 		}
 	}
-	data := make([]bool, len(cur.impl.data))
-	copy(data, cur.impl.data)
-	res := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-	if err := res.impl.setSizesAndStrides(outSizes, nil); err != nil {
+	data := make([]bool, len(cur.Impl.Data))
+	copy(data, cur.Impl.Data)
+	res := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+	if err := res.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -123,7 +123,7 @@ func boolReduceDims(t *Tensor[bool], dims []int, identity bool, fold func(a, b b
 // dim reduces away, or stays at size 1 with keepdim; an empty lane yields
 // false (torch: any over a 0-size dim is false). Non-differentiable (bool).
 func AnyDim(t *Tensor[bool], dim int, keepdim bool) (*Tensor[bool], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: any dim %d of rank %d", ErrDimInvalid, dim, n)
@@ -135,7 +135,7 @@ func AnyDim(t *Tensor[bool], dim int, keepdim bool) (*Tensor[bool], error) {
 // Empty lanes yield true (torch: all over a 0-size dim is true).
 // Non-differentiable (bool).
 func AllDim(t *Tensor[bool], dim int, keepdim bool) (*Tensor[bool], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: all dim %d of rank %d", ErrDimInvalid, dim, n)

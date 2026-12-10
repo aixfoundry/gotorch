@@ -348,6 +348,6 @@ func arangeF64(n int) []float64 {
 
 // OnesValue builds an all-ones seed of t's shape.
 func OnesValue[T DType](t *Tensor[T]) *Tensor[T] {
-	s, _ := Ones[T](t.impl.sizes...)
+	s, _ := Ones[T](t.Impl.Sizes...)
 	return s
 }

@@ -8,7 +8,7 @@ import (
 // Add returns a+b elementwise with broadcasting.
 // derivatives.yaml add.Tensor: self: grad; other: grad (sum_to_shape each).
 func (t *Tensor[T]) Add(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Add", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return AddTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -27,7 +27,7 @@ func Add[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Add(b) }
 // Sub returns a-b elementwise with broadcasting.
 // derivatives.yaml sub.Tensor: self: grad; other: -grad (sum_to_shape each).
 func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Sub", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return SubTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -50,7 +50,7 @@ func Sub[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Sub(b) }
 // Mul returns a*b elementwise with broadcasting.
 // derivatives.yaml mul.Tensor: self: grad*other; other: grad*self.
 func (t *Tensor[T]) Mul(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Mul", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return MulTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -78,7 +78,7 @@ func Mul[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Mul(b) }
 // (±Inf/NaN), int64 is Go truncating division (panics on zero divisor).
 // derivatives.yaml div.Tensor: self: grad/other; other: -grad*self/other².
 func (t *Tensor[T]) Div(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Div", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return DivTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -154,28 +154,28 @@ func DivTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
 }
 
 // binaryOp runs f over broadcast inputs into dst (allocated when nil).
-func binaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error) {
-	shape, err := broadcastShapes(a.impl.sizes, b.impl.sizes)
+func BinaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error) {
+	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
 	if dst == nil {
-		dst = &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(shape))}}
-		if err := dst.impl.setSizesAndStrides(shape, nil); err != nil {
+		dst = &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(shape))}}
+		if err := dst.Impl.SetSizesAndStrides(shape, nil); err != nil {
 			return nil, err
 		}
 	} else {
-		if len(dst.impl.data) < product(shape) {
-			return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.impl.data), product(shape))
+		if len(dst.Impl.Data) < product(shape) {
+			return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.Impl.Data), product(shape))
 		}
-		if err := dst.impl.setSizesAndStrides(shape, nil); err != nil {
+		if err := dst.Impl.SetSizesAndStrides(shape, nil); err != nil {
 			return nil, err
 		}
 	}
 	ia := broadcastImpls(shape, a)
 	ib := broadcastImpls(shape, b)
-	for i := range dst.impl.numel {
-		dst.impl.data[i] = f(ia.data[broadcastIndex(ia, shape, i)], ib.data[broadcastIndex(ib, shape, i)])
+	for i := range dst.Impl.Numel {
+		dst.Impl.Data[i] = f(ia.Data[broadcastIndex(ia, shape, i)], ib.Data[broadcastIndex(ib, shape, i)])
 	}
 	return dst, nil
 }
@@ -305,20 +305,20 @@ func Relu[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu() }
 
 // unary applies f elementwise into a fresh contiguous tensor.
 func unary[T DType](t *Tensor[T], f func(T) T) (*Tensor[T], error) {
-	data := make([]T, t.impl.numel)
+	data := make([]T, t.Impl.Numel)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		data[i] = f(v)
 		i++
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 	// setSizesAndStrides 不会失败：sizes 复制自合法源。
-	_ = out.impl.setSizesAndStrides(t.impl.sizes, nil)
+	_ = out.Impl.SetSizesAndStrides(t.Impl.Sizes, nil)
 	return out, nil
 }
 
 // asFloat64 decodes a numeric value to float64.
-func asFloat64[T DType](v T) float64 {
+func AsFloat64[T DType](v T) float64 {
 	switch x := any(v).(type) {
 	case float32:
 		return float64(x)
@@ -332,7 +332,7 @@ func asFloat64[T DType](v T) float64 {
 }
 
 // fromFloat64 encodes a float64 back into T.
-func fromFloat64[T DType](f float64) T {
+func FromFloat64[T DType](f float64) T {
 	switch any(zeroTyped[T]()).(type) {
 	case float32:
 		return any(float32(f)).(T)
@@ -408,7 +408,7 @@ func ipow(base, exp int64) int64 {
 // derivatives.yaml pow.Tensor_Tensor: self: grad*other*self^(other-1);
 // other: grad*result*ln(self).
 func (t *Tensor[T]) Pow(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Pow", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnPow[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
@@ -507,7 +507,7 @@ func (t *Tensor[T]) Sign() (*Tensor[T], error) {
 	return record("Sign", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, signVal[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			zero, err := Zeros[T](g.impl.sizes...)
+			zero, err := Zeros[T](g.Impl.Sizes...)
 			return []*Tensor[T]{zero}, err
 		})
 }
@@ -573,7 +573,7 @@ func intSafe[T DType](v T, f func(float64) float64) T {
 
 // zeroGradOf is the shared backward for rounding ops: all-zero gradient.
 func zeroGradOf[T DType](g, _ *Tensor[T]) ([]*Tensor[T], error) {
-	zero, err := Zeros[T](g.impl.sizes...)
+	zero, err := Zeros[T](g.Impl.Sizes...)
 	return []*Tensor[T]{zero}, err
 }
 
@@ -624,18 +624,18 @@ func floatKernel2[T DType](a, b T, f func(float64, float64) float64) T {
 // maskedGrad2 keeps g where keep(a, b) holds over the broadcast shape of
 // (a, b); used by Maximum/Minimum whose backward is a comparison mask.
 func maskedGrad2[T DType](g, a, b *Tensor[T], keep func(any, any) bool) *Tensor[T] {
-	shape := g.impl.sizes
+	shape := g.Impl.Sizes
 	ia := broadcastImpls(shape, a)
 	ib := broadcastImpls(shape, b)
 	ig := broadcastImpls(shape, g)
 	data := make([]T, product(shape))
 	for i := range data {
-		if keep(any(ia.data[broadcastIndex(ia, shape, i)]), any(ib.data[broadcastIndex(ib, shape, i)])) {
-			data[i] = ig.data[broadcastIndex(ig, shape, i)]
+		if keep(any(ia.Data[broadcastIndex(ia, shape, i)]), any(ib.Data[broadcastIndex(ib, shape, i)])) {
+			data[i] = ig.Data[broadcastIndex(ig, shape, i)]
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(shape, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(shape, nil)
 	return out
 }
 
@@ -644,7 +644,7 @@ func maskedGrad2[T DType](g, a, b *Tensor[T], keep func(any, any) bool) *Tensor[
 // b > a, and on ties to BOTH inputs in full (PyTorch maximum semantics:
 // grad == (self == result) resp. (other == result)).
 func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Maximum", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, t, b, func(x, y T) T { return maxRed(x, y) })
@@ -665,7 +665,7 @@ func Maximum[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Maximum(b)
 // Minimum returns the elementwise minimum of t and b with broadcasting
 // (aten::minimum). Ties give both inputs the full gradient, like Maximum.
 func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Minimum", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, t, b, func(x, y T) T { return minRed(x, y) })
@@ -686,7 +686,7 @@ func Minimum[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Minimum(b)
 // Atan2 returns atan2(a, b) elementwise with broadcasting (aten::atan2).
 // Backward: da = g*b/(a²+b²), db = -g*a/(a²+b²).
 func Atan2[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	return record("Atan2", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, a, b, func(x, y T) T { return floatKernel2(x, y, math.Atan2) })
@@ -745,7 +745,7 @@ func atan2Denom[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 // (aten::lerp.Tensor). Backward: dstart = g*(1-w), dend = g*w,
 // dweight = g*(end-start), each summed back to its input shape.
 func Lerp[T DType](start, end, weight *Tensor[T]) (*Tensor[T], error) {
-	ss, es, ws := start.impl.sizes, end.impl.sizes, weight.impl.sizes
+	ss, es, ws := start.Impl.Sizes, end.Impl.Sizes, weight.Impl.Sizes
 	return record("Lerp", []*Tensor[T]{start, end, weight},
 		func() (*Tensor[T], error) {
 			diff, err := binaryOp(nil, end, start, arith[T]().sub)
@@ -806,7 +806,7 @@ func scaleByValue[T DType](x *Tensor[T], v T) (*Tensor[T], error) {
 // (aten::addcmul). Backward: dinput = g, dt1 = g*value*t2,
 // dt2 = g*value*t1.
 func AddCMul[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
-	is, as, bs := input.impl.sizes, t1.impl.sizes, t2.impl.sizes
+	is, as, bs := input.Impl.Sizes, t1.Impl.Sizes, t2.Impl.Sizes
 	return record("AddCMul", []*Tensor[T]{input, t1, t2},
 		func() (*Tensor[T], error) {
 			p, err := binaryOp(nil, t1, t2, arith[T]().mul)
@@ -854,7 +854,7 @@ func (input *Tensor[T]) AddCMul(t1, t2 *Tensor[T], value T) (*Tensor[T], error) 
 // AddCDiv returns input + value*t1/t2 with broadcasting (aten::addcdiv).
 // Backward: dinput = g, dt1 = g*value/t2, dt2 = -g*value*t1/t2².
 func AddCDiv[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
-	is, as, bs := input.impl.sizes, t1.impl.sizes, t2.impl.sizes
+	is, as, bs := input.Impl.Sizes, t1.Impl.Sizes, t2.Impl.Sizes
 	return record("AddCDiv", []*Tensor[T]{input, t1, t2},
 		func() (*Tensor[T], error) {
 			q, err := binaryOp(nil, t1, t2, arith[T]().div)
@@ -928,7 +928,7 @@ func fnFmod[T DType](a, b T) T {
 // shortcut: d/db is mathematically -trunc(a/b) but PyTorch zeroes it; we
 // return nil to match. Use Remainder when the divisor gradient is needed.
 func (t *Tensor[T]) Fmod(b *Tensor[T]) (*Tensor[T], error) {
-	as := t.impl.sizes
+	as := t.Impl.Sizes
 	return record("Fmod", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnFmod[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -949,7 +949,7 @@ func fnRemainder[T DType](a, b T) T {
 // Remainder returns the elementwise floor remainder with broadcasting
 // (aten::remainder.Tensor). Backward: da = g, db = -g*floor(a/b).
 func (t *Tensor[T]) Remainder(b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Remainder", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnRemainder[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -1040,7 +1040,7 @@ func addOneTensor[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // Hypot returns sqrt(a²+b²) elementwise with broadcasting (aten::hypot).
 // Backward: da = g*a/out, db = g*b/out.
 func Hypot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	return record("Hypot", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, a, b, func(x, y T) T { return floatKernel2(x, y, math.Hypot) })
@@ -1141,7 +1141,7 @@ func PowS[T DType](t *Tensor[T], exponent T) (*Tensor[T], error) { return t.PowS
 // (aten::logaddexp), computed stably as max+log1p(exp(-|a-b|)).
 // Backward: da = g*σ(a-b), db = g*σ(b-a).
 func LogAddExp[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	return record("LogAddExp", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, a, b, func(x, y T) T {
@@ -1287,7 +1287,7 @@ func Atanh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Atanh() }
 
 // checkDomain validates every element against an inverse-trig domain.
 func checkDomain[T DType](t *Tensor[T], name string, ok func(float64) bool) error {
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !ok(asFloat64(v)) {
 			return fmt.Errorf("%w: %s value %v outside domain", ErrDimInvalid, name, v)
 		}
@@ -1306,9 +1306,9 @@ func floatFn1[T DType](f func(float64) float64) func(T) T {
 // (floats use math.Floor of the true quotient; backward is undefined in
 // torch for ints and zeroed here, matching the div-rounding convention).
 func (t *Tensor[T]) FloorDivide(b *Tensor[T]) (*Tensor[T], error) {
-	as := t.impl.sizes
+	as := t.Impl.Sizes
 	// 除零是硬错误（torch 抛错），在进入 graph 前统一校验。
-	for v := range b.iterSeq() {
+	for v := range b.IterSeq() {
 		if asFloat64(v) == 0 {
 			return nil, fmt.Errorf("%w: floor_divide divisor 0", ErrDimInvalid)
 		}
@@ -1339,3 +1339,15 @@ func (t *Tensor[T]) FloorDivide(b *Tensor[T]) (*Tensor[T], error) {
 
 // FloorDivide is the function form of (*Tensor[T]).FloorDivide.
 func FloorDivide[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.FloorDivide(b) }
+
+// binaryOp is the package-internal spelling of BinaryOp (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func binaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error) {
+	return BinaryOp(dst, a, b, f)
+}
+
+// asFloat64 is the package-internal spelling of AsFloat64.
+func asFloat64[T DType](v T) float64 { return AsFloat64(v) }
+
+// fromFloat64 is the package-internal spelling of FromFloat64.
+func fromFloat64[T DType](f float64) T { return FromFloat64[T](f) }

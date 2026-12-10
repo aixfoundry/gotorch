@@ -19,25 +19,25 @@ func rnnCellGates[T DType](x, h, wIh, wHh, bIh, bHh *Tensor[T]) (*Tensor[T], err
 // rnnCellCheck validates the cell weight shapes ([4H,in]/[H,in] LSTM、
 // [H,in]/[H,H] Elman；bias 形状 [4H]/[H]）。
 func rnnCellCheck[T DType](x, h, wIh, wHh, bIh, bHh *Tensor[T], chunks int) (int, error) {
-	xs, hs := x.impl.sizes, h.impl.sizes
+	xs, hs := x.Impl.Sizes, h.Impl.Sizes
 	if len(xs) != 2 || len(hs) != 2 {
 		return 0, fmt.Errorf("%w: rnn cell expects 2-D [*,in]/[*,H], got %v/%v", ErrShapeMismatch, xs, hs)
 	}
 	if xs[0] != hs[0] {
 		return 0, fmt.Errorf("%w: rnn cell batch %d vs %d", ErrShapeMismatch, xs[0], hs[0])
 	}
-	if len(wIh.impl.sizes) != 2 || len(wHh.impl.sizes) != 2 {
-		return 0, fmt.Errorf("%w: rnn cell weights must be 2-D, got %v/%v", ErrShapeMismatch, wIh.impl.sizes, wHh.impl.sizes)
+	if len(wIh.Impl.Sizes) != 2 || len(wHh.Impl.Sizes) != 2 {
+		return 0, fmt.Errorf("%w: rnn cell weights must be 2-D, got %v/%v", ErrShapeMismatch, wIh.Impl.Sizes, wHh.Impl.Sizes)
 	}
-	if wIh.impl.sizes[1] != xs[1] || wHh.impl.sizes[1] != hs[1] {
-		return 0, fmt.Errorf("%w: rnn cell weight cols %v/%v vs inputs %v/%v", ErrShapeMismatch, wIh.impl.sizes, wHh.impl.sizes, xs, hs)
+	if wIh.Impl.Sizes[1] != xs[1] || wHh.Impl.Sizes[1] != hs[1] {
+		return 0, fmt.Errorf("%w: rnn cell weight cols %v/%v vs inputs %v/%v", ErrShapeMismatch, wIh.Impl.Sizes, wHh.Impl.Sizes, xs, hs)
 	}
-	H := wIh.impl.sizes[0] / chunks
-	if wIh.impl.sizes[0] != H*chunks || wHh.impl.sizes[0] != H*chunks {
-		return 0, fmt.Errorf("%w: rnn cell weight rows %v/%v vs H=%d×%d", ErrShapeMismatch, wIh.impl.sizes, wHh.impl.sizes, H, chunks)
+	H := wIh.Impl.Sizes[0] / chunks
+	if wIh.Impl.Sizes[0] != H*chunks || wHh.Impl.Sizes[0] != H*chunks {
+		return 0, fmt.Errorf("%w: rnn cell weight rows %v/%v vs H=%d×%d", ErrShapeMismatch, wIh.Impl.Sizes, wHh.Impl.Sizes, H, chunks)
 	}
-	if bIh.impl.numel != H*chunks || bHh.impl.numel != H*chunks {
-		return 0, fmt.Errorf("%w: rnn cell bias numel %d/%d vs %d", ErrShapeMismatch, bIh.impl.numel, bHh.impl.numel, H*chunks)
+	if bIh.Impl.Numel != H*chunks || bHh.Impl.Numel != H*chunks {
+		return 0, fmt.Errorf("%w: rnn cell bias numel %d/%d vs %d", ErrShapeMismatch, bIh.Impl.Numel, bHh.Impl.Numel, H*chunks)
 	}
 	return H, nil
 }

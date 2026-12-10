@@ -63,22 +63,22 @@ func maxPool1dPlan(sizes, kernel, stride []int, padding, dilation int) (n, c, l,
 // first-seen on ties, and are plain data — no gradient. Backward scatters
 // the gradient to the recorded argmax positions.
 func MaxPool1dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int) (*Tensor[T], *Tensor[int64], error) {
-	n, c, l, k, s, dil, outL, err := maxPool1dPlan(x.impl.sizes, kernel, stride, padding, dilation)
+	n, c, l, k, s, dil, outL, err := maxPool1dPlan(x.Impl.Sizes, kernel, stride, padding, dilation)
 	if err != nil {
 		return nil, nil, err
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	var arg []int
 	var idx *Tensor[int64]
 	out, err := record("MaxPool1dWithIndices", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
-			sl := x.impl.strides[2]
+			sl := x.Impl.Strides[2]
 			data := make([]T, n*c*outL)
 			arg = make([]int, n*c*outL)
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for ol := range outL {
 						var best T
 						bestFlat := -1
@@ -88,7 +88,7 @@ func MaxPool1dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 							if il < 0 || il >= l {
 								continue
 							}
-							v := x.impl.data[base+il*sl]
+							v := x.Impl.Data[base+il*sl]
 							if !seen || gtAny(any(v), any(best)) {
 								best, bestFlat, seen = v, il, true
 							}
@@ -202,21 +202,21 @@ func avgPool1dPlan(sizes, kernel, stride []int, padding int, countIncludePad, ce
 // the ceil tail is trimmed at L+pad); otherwise by the number of in-bounds
 // positions. ceilMode extends the last window to cover the ragged tail.
 func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIncludePad, ceilMode bool) (*Tensor[T], error) {
-	n, c, l, k, s, pad, outL, err := avgPool1dPlan(x.impl.sizes, kernel, stride, padding, countIncludePad, ceilMode)
+	n, c, l, k, s, pad, outL, err := avgPool1dPlan(x.Impl.Sizes, kernel, stride, padding, countIncludePad, ceilMode)
 	if err != nil {
 		return nil, err
 	}
-	src := x.impl.sizes
+	src := x.Impl.Sizes
 	var divs []int
 	return record("AvgPool1d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, n*c*outL)
 			divs = make([]int, n*c*outL)
-			sl := x.impl.strides[2]
+			sl := x.Impl.Strides[2]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for ol := range outL {
 						start := ol*s - pad
 						sum, count := 0.0, 0
@@ -225,7 +225,7 @@ func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIn
 							if il < 0 || il >= l {
 								continue
 							}
-							sum += asFloat64(x.impl.data[base+il*sl])
+							sum += asFloat64(x.Impl.Data[base+il*sl])
 							count++
 						}
 						if count == 0 {
@@ -252,14 +252,14 @@ func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIn
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// spread g·(1/div) over each window's in-bounds positions
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			add := arith[T]().add
-			sl := out.impl.strides[2]
+			sl := out.Impl.Strides[2]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+					base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
 					for ol := range outL {
 						gv := scaleFloat(flatValue(g, on), 1/float64(divs[on]))
 						for j := range k {
@@ -268,7 +268,7 @@ func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIn
 								continue
 							}
 							off := base + il*sl
-							out.impl.data[off] = add(out.impl.data[off], gv)
+							out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 						}
 						on++
 					}
@@ -287,27 +287,27 @@ func (x *Tensor[T]) AvgPool1d(kernel, stride []int, padding int, countIncludePad
 // adaptive region (aten::adaptive_avg_pool1d); backward spreads the gradient
 // evenly over each region.
 func AdaptiveAvgPool1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: adaptive_avg_pool1d expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: adaptive_avg_pool1d expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oL <= 0 {
 		return nil, fmt.Errorf("%w: adaptive_avg_pool1d output %d", ErrShapeMismatch, oL)
 	}
-	n, c, l := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2]
-	src := x.impl.sizes
+	n, c, l := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2]
+	src := x.Impl.Sizes
 	return record("AdaptiveAvgPool1d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, n*c*oL)
-			sl := x.impl.strides[2]
+			sl := x.Impl.Strides[2]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for ol := range oL {
 						ls, le := adaptiveBounds(ol, l, oL)
 						sum, count := 0.0, 0
 						for il := ls; il < le; il++ {
-							sum += asFloat64(x.impl.data[base+il*sl])
+							sum += asFloat64(x.Impl.Data[base+il*sl])
 							count++
 						}
 						if count == 0 {
@@ -321,20 +321,20 @@ func AdaptiveAvgPool1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
 			return tensorFrom(data, []int{n, c, oL})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			add := arith[T]().add
-			sl := out.impl.strides[2]
+			sl := out.Impl.Strides[2]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+					base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
 					for ol := range oL {
 						ls, le := adaptiveBounds(ol, l, oL)
 						gv := scaleFloat(flatValue(g, on), 1/float64(le-ls))
 						for il := ls; il < le; il++ {
 							off := base + il*sl
-							out.impl.data[off] = add(out.impl.data[off], gv)
+							out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 						}
 						on++
 					}
@@ -354,32 +354,32 @@ func (x *Tensor[T]) AdaptiveAvgPool1d(oL int) (*Tensor[T], error) {
 // first-seen argmax. WithIndices additionally returns the per-output argmax
 // (plain data, no gradient).
 func AdaptiveMaxPool1dWithIndices[T DType](x *Tensor[T], oL int) (*Tensor[T], *Tensor[int64], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, nil, fmt.Errorf("%w: adaptive_max_pool1d expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, nil, fmt.Errorf("%w: adaptive_max_pool1d expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oL <= 0 {
 		return nil, nil, fmt.Errorf("%w: adaptive_max_pool1d output %d", ErrShapeMismatch, oL)
 	}
-	n, c, l := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2]
-	src := x.impl.sizes
+	n, c, l := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2]
+	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
 	out, err := record("AdaptiveMaxPool1dWithIndices", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			data := make([]T, n*c*oL)
 			arg = make([]int, len(data))
-			sl := x.impl.strides[2]
+			sl := x.Impl.Strides[2]
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for ol := range oL {
 						ls, le := adaptiveBounds(ol, l, oL)
 						var best T
 						bestFlat := -1
 						seen := false
 						for il := ls; il < le; il++ {
-							v := x.impl.data[base+il*sl]
+							v := x.Impl.Data[base+il*sl]
 							if !seen || gtAny(any(v), any(best)) {
 								best, bestFlat, seen = v, il, true
 							}

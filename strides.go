@@ -9,10 +9,10 @@ import (
 
 // scalarTensor wraps one value as a 0-dim tensor.
 func scalarTensor[T DType](v T) *Tensor[T] {
-	impl := &tensorImpl[T]{data: []T{v}}
+	impl := &TensorImpl[T]{Data: []T{v}}
 	// setSizesAndStrides 不会失败：空 sizes。
-	_ = impl.setSizesAndStrides([]int{}, nil)
-	return &Tensor[T]{impl: impl}
+	_ = impl.SetSizesAndStrides([]int{}, nil)
+	return &Tensor[T]{Impl: impl}
 }
 
 // mapStrides maps src strides onto a broadcast shape; dims absent from src
@@ -41,12 +41,12 @@ func revMapOffset(shape, strides []int, flat int) int {
 // flatValue reads the logically row-major flat-indexed element of t
 // (stride+offset aware). Used by ops that reference saved tensors by
 // logical position rather than storage offset.
-func flatValue[T DType](t *Tensor[T], flat int) T {
-	return t.impl.data[t.impl.offset+revMapOffset(t.impl.sizes, t.impl.strides, flat)]
+func FlatValue[T DType](t *Tensor[T], flat int) T {
+	return t.Impl.Data[t.Impl.Offset+revMapOffset(t.Impl.Sizes, t.Impl.Strides, flat)]
 }
 
 // contigStrides returns the row-major contiguous strides for sizes.
-func contigStrides(sizes []int) []int {
+func ContigStrides(sizes []int) []int {
 	strides := make([]int, len(sizes))
 	acc := 1
 	for i := len(sizes) - 1; i >= 0; i-- {
@@ -91,24 +91,24 @@ func asStridedCheck[T DType](t *Tensor[T], sizes, strides []int, offset int) err
 		}
 	}
 	need += offset + 1
-	if need > len(t.impl.data)-t.impl.offset {
+	if need > len(t.Impl.Data)-t.Impl.Offset {
 		return fmt.Errorf("%w: as_strided sizes %v strides %v storage offset %d requiring a storage size of %d is out of bounds for storage of size %d",
-			ErrShapeMismatch, sizes, strides, offset, need, len(t.impl.data)-t.impl.offset)
+			ErrShapeMismatch, sizes, strides, offset, need, len(t.Impl.Data)-t.Impl.Offset)
 	}
 	return nil
 }
 
 // asStridedView builds the zero-copy view impl (no graph node).
 func asStridedView[T DType](t *Tensor[T], sizes, strides []int, offset int) *Tensor[T] {
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset + offset}
-	_ = res.setSizesAndStrides(sizes, strides)
-	return &Tensor[T]{impl: res}
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset + offset}
+	_ = res.SetSizesAndStrides(sizes, strides)
+	return &Tensor[T]{Impl: res}
 }
 
 // asStridedBackward scatter-adds the gradient into a zero tensor of the
 // base shape at every storage cell the view maps (torch AsStridedBackward).
 func asStridedBackward[T DType](g *Tensor[T], base *Tensor[T], sizes, strides []int, offset int) (*Tensor[T], error) {
-	out, err := Zeros[T](base.impl.sizes...)
+	out, err := Zeros[T](base.Impl.Sizes...)
 	if err != nil {
 		return nil, err
 	}
@@ -120,8 +120,8 @@ func asStridedBackward[T DType](g *Tensor[T], base *Tensor[T], sizes, strides []
 		for j := range sizes {
 			off += idx[j] * strides[j]
 		}
-		p := v.impl.offset + off
-		out.impl.data[p] = add(out.impl.data[p], flatValue(g, i))
+		p := v.Impl.Offset + off
+		out.Impl.Data[p] = add(out.Impl.Data[p], flatValue(g, i))
 		for j := len(sizes) - 1; j >= 0; j-- {
 			idx[j]++
 			if idx[j] < sizes[j] {
@@ -163,7 +163,7 @@ func (t *Tensor[T]) AsStridedCopy(sizes, strides []int, offset int) (*Tensor[T],
 	}
 	return record("AsStridedCopy", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			return &Tensor[T]{impl: asStridedView(t, sizes, strides, offset).cloneImpl()}, nil
+			return &Tensor[T]{Impl: asStridedView(t, sizes, strides, offset).CloneImpl()}, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := asStridedBackward(g, t, sizes, strides, offset)
@@ -183,8 +183,8 @@ func (t *Tensor[T]) AsStridedScatter(src *Tensor[T], sizes, strides []int, offse
 	if err := asStridedCheck(t, sizes, strides, offset); err != nil {
 		return nil, err
 	}
-	if !slices.Equal(src.impl.sizes, sizes) {
-		return nil, fmt.Errorf("%w: as_strided_scatter src %v, want %v", ErrShapeMismatch, src.impl.sizes, sizes)
+	if !slices.Equal(src.Impl.Sizes, sizes) {
+		return nil, fmt.Errorf("%w: as_strided_scatter src %v, want %v", ErrShapeMismatch, src.Impl.Sizes, sizes)
 	}
 	return record("AsStridedScatter", []*Tensor[T]{t, src},
 		func() (*Tensor[T], error) {
@@ -213,17 +213,17 @@ func AsStridedScatter[T DType](t, src *Tensor[T], sizes, strides []int, offset i
 // copyStrided writes every logical element of src into dst (which must have
 // the same shape), stride-aware on both sides.
 func copyStrided[T DType](dst, src *Tensor[T]) {
-	idx := make([]int, len(src.impl.sizes))
-	for range product(src.impl.sizes) {
+	idx := make([]int, len(src.Impl.Sizes))
+	for range product(src.Impl.Sizes) {
 		do, so := 0, 0
 		for j := range idx {
-			do += idx[j] * dst.impl.strides[j]
-			so += idx[j] * src.impl.strides[j]
+			do += idx[j] * dst.Impl.Strides[j]
+			so += idx[j] * src.Impl.Strides[j]
 		}
-		dst.impl.data[dst.impl.offset+do] = src.impl.data[src.impl.offset+so]
+		dst.Impl.Data[dst.Impl.Offset+do] = src.Impl.Data[src.Impl.Offset+so]
 		for j := len(idx) - 1; j >= 0; j-- {
 			idx[j]++
-			if idx[j] < src.impl.sizes[j] {
+			if idx[j] < src.Impl.Sizes[j] {
 				break
 			}
 			idx[j] = 0
@@ -236,7 +236,7 @@ func copyStrided[T DType](dst, src *Tensor[T]) {
 // overwritten; torch AsStridedScatterBackward pin).
 func scatterViewZero[T DType](g, base *Tensor[T], sizes, strides []int, offset int) *Tensor[T] {
 	covered := make(map[int]bool)
-	voff := base.impl.offset + offset
+	voff := base.Impl.Offset + offset
 	idx := make([]int, len(sizes))
 	for range product(sizes) {
 		off := 0
@@ -252,23 +252,23 @@ func scatterViewZero[T DType](g, base *Tensor[T], sizes, strides []int, offset i
 			idx[j] = 0
 		}
 	}
-	out, err := Zeros[T](base.impl.sizes...)
+	out, err := Zeros[T](base.Impl.Sizes...)
 	if err != nil {
 		return out
 	}
 	// 逐逻辑元素：视图覆盖的单元保持 0，其余从 g 透传。
-	idx = make([]int, len(base.impl.sizes))
-	for i := range base.impl.numel {
+	idx = make([]int, len(base.Impl.Sizes))
+	for i := range base.Impl.Numel {
 		off := 0
 		for j := range idx {
-			off += idx[j] * base.impl.strides[j]
+			off += idx[j] * base.Impl.Strides[j]
 		}
-		if !covered[base.impl.offset+off] {
-			out.impl.data[revMapOffset(base.impl.sizes, out.impl.strides, i)] = flatValue(base, i)
+		if !covered[base.Impl.Offset+off] {
+			out.Impl.Data[revMapOffset(base.Impl.Sizes, out.Impl.Strides, i)] = flatValue(base, i)
 		}
 		for j := len(idx) - 1; j >= 0; j-- {
 			idx[j]++
-			if idx[j] < base.impl.sizes[j] {
+			if idx[j] < base.Impl.Sizes[j] {
 				break
 			}
 			idx[j] = 0
@@ -277,3 +277,14 @@ func scatterViewZero[T DType](g, base *Tensor[T], sizes, strides []int, offset i
 	_ = g
 	return out
 }
+
+// contigStrides is the package-internal spelling of ContigStrides (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func contigStrides(sizes []int) []int {
+	return ContigStrides(sizes)
+}
+
+// flatValue is the package-internal spelling of FlatValue (extension
+// packages call the exported form); thin shell keeps in-package call
+// sites unchanged.
+func flatValue[T DType](t *Tensor[T], flat int) T { return FlatValue(t, flat) }

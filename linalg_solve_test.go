@@ -42,7 +42,7 @@ func TestLinalgSolveInvDetPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.impl.data[0] == 0 {
+	if info.Impl.Data[0] == 0 {
 		t.Fatalf("solve_ex singular info = 0")
 	}
 	// solve_triangular。
@@ -113,7 +113,7 @@ func TestLinalgSolveInvDetPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if iinfo.impl.data[0] != 0 {
+	if iinfo.Impl.Data[0] != 0 {
 		t.Fatalf("inv_ex info %v", iinfo.Data())
 	}
 	if _, err := exSing.Inv(); err == nil {
@@ -163,10 +163,10 @@ func TestLinalgLstsqPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	linCheck(t, "lstsq_solution", x.Data(), []float64{0.144710749388, -0.282268434763, -0.224040403962}, tolCompose)
-	if rank.impl.data[0] != 3 {
+	if rank.Impl.Data[0] != 3 {
 		t.Fatalf("lstsq rank %v", rank.Data())
 	}
-	if math.Abs(resid.impl.data[0]-3.3426599502563477) > 1e-4 {
+	if math.Abs(resid.Impl.Data[0]-3.3426599502563477) > 1e-4 {
 		t.Fatalf("lstsq residuals %v want 3.3426599502563477", resid.Data())
 	}
 	if sv.Numel() != 0 {
@@ -218,14 +218,14 @@ func TestLinalgPinvRankPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r1.impl.data[0] != 1 {
+	if r1.Impl.Data[0] != 1 {
 		t.Fatalf("rank at 2x2 boundary = %v want 1", r1.Data())
 	}
 	r2, err := MatrixRank(linMat(t, [][]float64{{1, 0}, {0, 2.4e-7}}), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r2.impl.data[0] != 2 {
+	if r2.Impl.Data[0] != 2 {
 		t.Fatalf("rank above boundary = %v want 2", r2.Data())
 	}
 	// 显式 tol。
@@ -233,7 +233,7 @@ func TestLinalgPinvRankPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r3.impl.data[0] != 3 {
+	if r3.Impl.Data[0] != 3 {
 		t.Fatalf("rank tol=0.5 = %v want 3", r3.Data())
 	}
 	// pinv 梯度：组合链（SvdS→diag→MatMul）目前无 record 连接（Svd 的 U/V
@@ -397,7 +397,7 @@ func TestLinalgWrappersPinned(t *testing.T) {
 	if vn.Shape()[0] != 5 || vn.Shape()[1] != 5 {
 		t.Fatalf("vander shape %v", vn.Shape())
 	}
-	if d := vn.impl.data[0]; d != 1 {
+	if d := vn.Impl.Data[0]; d != 1 {
 		t.Fatalf("vander[0][0] = %v want 1", d)
 	}
 	// adjoint（实转置 + 复共轭；torch adjoint_in 钉值）。
@@ -452,7 +452,7 @@ func TestLinalgWrappersPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ca.impl.data[0] != complex(1, -2) || ca.impl.data[1] != complex(0, 0) || ca.impl.data[2] != complex(0, 0) || ca.impl.data[3] != complex(3, 1) {
+	if ca.Impl.Data[0] != complex(1, -2) || ca.Impl.Data[1] != complex(0, 0) || ca.Impl.Data[2] != complex(0, 0) || ca.Impl.Data[3] != complex(3, 1) {
 		t.Fatalf("complex adjoint %v", ca.Data())
 	}
 }

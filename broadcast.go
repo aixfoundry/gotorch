@@ -30,17 +30,17 @@ func broadcastShapes(a, b []int) ([]int, error) {
 
 // broadcastImpls builds a broadcast-expanded impl (stride=0 view) of t
 // over the output shape, sharing t's data.
-func broadcastImpls[T DType](shape []int, t *Tensor[T]) *tensorImpl[T] {
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
+func broadcastImpls[T DType](shape []int, t *Tensor[T]) *TensorImpl[T] {
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
 	// setSizesAndStrides 不会失败：shape 来自 broadcastShapes。
-	_ = res.setSizesAndStrides(shape, mapStrides(shape, t.impl.sizes, t.impl.strides))
+	_ = res.SetSizesAndStrides(shape, mapStrides(shape, t.Impl.Sizes, t.Impl.Strides))
 	return res
 }
 
 // broadcastIndex maps a flat output index to a storage offset under the
 // impl's strides (stride=0 dims collapse; TensorIterator 反算).
-func broadcastIndex[T DType](impl *tensorImpl[T], shape []int, flat int) int {
-	return revMapOffset(shape, impl.strides, flat) + impl.offset
+func broadcastIndex[T DType](impl *TensorImpl[T], shape []int, flat int) int {
+	return revMapOffset(shape, impl.Strides, flat) + impl.Offset
 }
 
 // BroadcastTensors / BroadcastShapes (aten::broadcast_tensors / _shapes).
@@ -97,9 +97,9 @@ func BroadcastTensors[T DType](tensors ...*Tensor[T]) ([]*Tensor[T], error) {
 	if len(tensors) == 0 {
 		return nil, nil
 	}
-	shape := tensors[0].impl.sizes
+	shape := tensors[0].Impl.Sizes
 	for _, t := range tensors[1:] {
-		s, err := broadcastShapes(shape, t.impl.sizes)
+		s, err := broadcastShapes(shape, t.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +108,12 @@ func BroadcastTensors[T DType](tensors ...*Tensor[T]) ([]*Tensor[T], error) {
 	out := make([]*Tensor[T], len(tensors))
 	for i, t := range tensors {
 		res := broadcastImpls(shape, t)
-		out[i] = &Tensor[T]{impl: res}
+		out[i] = &Tensor[T]{Impl: res}
 	}
 	return out, nil
 }
+
+// BroadcastShapesInt is the exported []int form of broadcastShapes for
+// extension packages (the []int64 variant above is the public
+// aten::broadcast_shapes API).
+func BroadcastShapesInt(a, b []int) ([]int, error) { return broadcastShapes(a, b) }

@@ -832,8 +832,8 @@ func TestDiffErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("diff len1: %v", err)
 	}
-	if len(d.impl.sizes) != 1 || d.impl.sizes[0] != 0 {
-		t.Errorf("diff len1 shape %v, want [0]", d.impl.sizes)
+	if len(d.Impl.Sizes) != 1 || d.Impl.Sizes[0] != 0 {
+		t.Errorf("diff len1 shape %v, want [0]", d.Impl.Sizes)
 	}
 	bad, _ := New([]float64{9}, 1, 1)
 	if _, err := Diff(x, 1, 0, bad, nil); !errors.Is(err, ErrShapeMismatch) {

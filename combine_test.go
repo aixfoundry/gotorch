@@ -9,7 +9,7 @@ import (
 // logical reads a tensor's elements in row-major order, view-safe.
 func logical[T DType](x *Tensor[T]) []T {
 	out := make([]T, 0, x.Numel())
-	for v := range x.iterSeq() {
+	for v := range x.IterSeq() {
 		out = append(out, v)
 	}
 	return out

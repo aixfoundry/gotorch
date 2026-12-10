@@ -25,12 +25,12 @@ func Seed(seed int64) {
 }
 
 // tensorFrom builds a tensor over data with the given sizes.
-func tensorFrom[T DType](data []T, sizes []int) (*Tensor[T], error) {
+func TensorFrom[T DType](data []T, sizes []int) (*Tensor[T], error) {
 	impl, err := newImpl(data, sizes)
 	if err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: impl}, nil
+	return &Tensor[T]{Impl: impl}, nil
 }
 
 // oneTyped returns the numeric (or bool) one of T.
@@ -214,7 +214,7 @@ func Empty[T DType](sizes ...int) (*Tensor[T], error) {
 
 // EmptyLike returns an uninitialized tensor with t's sizes（aten::empty_like）.
 func EmptyLike[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	return Zeros[T](t.impl.sizes...)
+	return Zeros[T](t.Impl.Sizes...)
 }
 
 // EmptyLike is the method form of EmptyLike.
@@ -223,7 +223,7 @@ func (t *Tensor[T]) EmptyLike() (*Tensor[T], error) { return EmptyLike(t) }
 // FullLike returns a tensor with t's sizes filled with value（aten::full_like；
 // torch 探针 full_like(t, 7) 值钉）.
 func FullLike[T DType](t *Tensor[T], value T) (*Tensor[T], error) {
-	return Full(value, t.impl.sizes...)
+	return Full(value, t.Impl.Sizes...)
 }
 
 // FullLike is the method form of FullLike.
@@ -256,11 +256,11 @@ func EmptyPermuted[T DType](sizes []int, permutation []int) (*Tensor[T], error) 
 	for k := range n {
 		strides[permutation[k]] = cs[k]
 	}
-	impl := &tensorImpl[T]{data: make([]T, product(sizes))}
-	if err := impl.setSizesAndStrides(sizes, strides); err != nil {
+	impl := &TensorImpl[T]{Data: make([]T, product(sizes))}
+	if err := impl.SetSizesAndStrides(sizes, strides); err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: impl}, nil
+	return &Tensor[T]{Impl: impl}, nil
 }
 
 // EmptyStrided returns an uninitialized tensor with explicit strides
@@ -282,11 +282,11 @@ func EmptyStrided[T DType](sizes, strides []int) (*Tensor[T], error) {
 		}
 	}
 	need++
-	impl := &tensorImpl[T]{data: make([]T, need)}
-	if err := impl.setSizesAndStrides(sizes, strides); err != nil {
+	impl := &TensorImpl[T]{Data: make([]T, need)}
+	if err := impl.SetSizesAndStrides(sizes, strides); err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: impl}, nil
+	return &Tensor[T]{Impl: impl}, nil
 }
 
 // Binomial draws one Bernoulli trial per (count, prob) element pair with
@@ -296,7 +296,7 @@ func EmptyStrided[T DType](sizes, strides []int) (*Tensor[T], error) {
 // binomial to floating dtypes and returns the input dtype; this impl reads
 // values as float64 and returns T.
 func Binomial[T DType](counts, probs *Tensor[T]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(counts.impl.sizes, probs.impl.sizes)
+	shape, err := broadcastShapes(counts.Impl.Sizes, probs.Impl.Sizes)
 	if err != nil {
 		return nil, fmt.Errorf("binomial: %w", err)
 	}
@@ -304,11 +304,11 @@ func Binomial[T DType](counts, probs *Tensor[T]) (*Tensor[T], error) {
 	ip := broadcastImpls(shape, probs)
 	data := make([]T, product(shape))
 	for i := range data {
-		c := asFloat64(ic.data[broadcastIndex(ic, shape, i)])
+		c := asFloat64(ic.Data[broadcastIndex(ic, shape, i)])
 		if c < 0 || math.IsNaN(c) {
 			return nil, fmt.Errorf("%w: binomial count %v must be >= 0", ErrShapeMismatch, c)
 		}
-		p := asFloat64(ip.data[broadcastIndex(ip, shape, i)])
+		p := asFloat64(ip.Data[broadcastIndex(ip, shape, i)])
 		if p < 0 || p > 1 || math.IsNaN(p) {
 			return nil, fmt.Errorf("%w: binomial probability %v outside [0,1]", ErrShapeMismatch, p)
 		}
@@ -341,18 +341,18 @@ func binomialSample(n, p float64) float64 {
 
 // contig builds a tensor from data with shape (dst kept for out= forms).
 func contig[T DType](dst *Tensor[T], data []T, shape []int) (*Tensor[T], error) {
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	if err := res.impl.setSizesAndStrides(shape, nil); err != nil {
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	if err := res.Impl.SetSizesAndStrides(shape, nil); err != nil {
 		return nil, err
 	}
 	if dst == nil {
 		return res, nil
 	}
-	if len(dst.impl.data) < len(data) {
-		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.impl.data), len(data))
+	if len(dst.Impl.Data) < len(data) {
+		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.Impl.Data), len(data))
 	}
-	copy(dst.impl.data, data)
-	if err := dst.impl.setSizesAndStrides(shape, nil); err != nil {
+	copy(dst.Impl.Data, data)
+	if err := dst.Impl.SetSizesAndStrides(shape, nil); err != nil {
 		return nil, err
 	}
 	return dst, nil
@@ -382,7 +382,7 @@ func Normal[T DType](mean, std *Tensor[T], sizes ...int) (*Tensor[T], error) {
 		}
 		mt, _ := tensorFrom(md, append([]int(nil), sizesOf(mean)...))
 		st, _ := tensorFrom(sd, append([]int(nil), sizesOf(std)...))
-		shape, err = broadcastShapes(mt.impl.sizes, st.impl.sizes)
+		shape, err = broadcastShapes(mt.Impl.Sizes, st.Impl.Sizes)
 		if err != nil {
 			return nil, fmt.Errorf("normal: %w", err)
 		}
@@ -428,10 +428,10 @@ func (t *Tensor[T]) Normal(std *Tensor[T], sizes ...int) (*Tensor[T], error) {
 // normalParam validates one Normal parameter: nil (absent scalar) or a
 // non-empty numeric tensor; returns its logical values.
 func normalParam[T DType](t *Tensor[T], name string) ([]float64, error) {
-	if t == nil || len(t.impl.sizes) == 0 {
+	if t == nil || len(t.Impl.Sizes) == 0 {
 		return nil, nil
 	}
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: normal %s tensor is empty", ErrShapeMismatch, name)
 	}
 	return logicalFloats(t), nil
@@ -442,7 +442,7 @@ func sizesOf[T DType](t *Tensor[T]) []int {
 	if t == nil {
 		return nil
 	}
-	return t.impl.sizes
+	return t.Impl.Sizes
 }
 
 // normalExpand broadcasts a parameter (values + source sizes) to shape;
@@ -462,7 +462,7 @@ func normalExpand(vals []float64, srcSizes, shape []int) ([]float64, error) {
 	}
 	view := broadcastImpls(shape, src)
 	for i := range out {
-		out[i] = view.data[broadcastIndex(view, shape, i)]
+		out[i] = view.Data[broadcastIndex(view, shape, i)]
 	}
 	return out, nil
 }
@@ -493,11 +493,11 @@ func copyInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 	if dst == nil {
 		return src, nil
 	}
-	if len(dst.impl.data) < src.impl.numel {
-		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.impl.data), src.impl.numel)
+	if len(dst.Impl.Data) < src.Impl.Numel {
+		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.Impl.Data), src.Impl.Numel)
 	}
-	copy(dst.impl.data[:src.impl.numel], src.impl.data)
-	if err := dst.impl.setSizesAndStrides(src.impl.sizes, nil); err != nil {
+	copy(dst.Impl.Data[:src.Impl.Numel], src.Impl.Data)
+	if err := dst.Impl.SetSizesAndStrides(src.Impl.Sizes, nil); err != nil {
 		return nil, err
 	}
 	return dst, nil
@@ -528,8 +528,8 @@ func LogspaceBase[T Float](dst *Tensor[T], start, stop float64, steps int, base 
 // numel==1) start/end/low/high — a rank-1 tensor errors ("linspace only
 // supports 0-dimensional start and end tensors", torch 2.12.1 探针钉).
 func scalar1Of[T DType](t *Tensor[T], name string) (float64, error) {
-	if t.impl.numel != 1 {
-		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)/numel %d", ErrShapeMismatch, name, name, name, len(t.impl.sizes), t.impl.numel)
+	if t.Impl.Numel != 1 {
+		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)/numel %d", ErrShapeMismatch, name, name, name, len(t.Impl.Sizes), t.Impl.Numel)
 	}
 	return asFloat64(flatValue(t, 0)), nil
 }
@@ -679,8 +679,8 @@ func (t *Tensor[T]) Cauchy_(median, sigma float64) (*Tensor[T], error) {
 	if sigma <= 0 {
 		return nil, fmt.Errorf("%w: cauchy_ expects sigma > 0.0, but found sigma=%v", ErrShapeMismatch, sigma)
 	}
-	for i := range t.impl.numel {
-		t.writeFlat(i, fromFloat64[T](median+sigma*cauchySample()))
+	for i := range t.Impl.Numel {
+		t.WriteFlat(i, fromFloat64[T](median+sigma*cauchySample()))
 	}
 	return t, nil
 }
@@ -709,7 +709,7 @@ func (t *Tensor[T]) Geometric_(p float64) (*Tensor[T], error) {
 	if p <= 0 || p >= 1 {
 		return nil, fmt.Errorf("%w: geometric_ expects p to be in (0, 1), but got p=%v", ErrShapeMismatch, p)
 	}
-	for i := range t.impl.numel {
+	for i := range t.Impl.Numel {
 		v := geometricSample(p)
 		var w T
 		if _, isInt := any(w).(int64); isInt {
@@ -717,7 +717,7 @@ func (t *Tensor[T]) Geometric_(p float64) (*Tensor[T], error) {
 		} else {
 			w = fromFloat64[T](float64(v))
 		}
-		t.writeFlat(i, w)
+		t.WriteFlat(i, w)
 	}
 	return t, nil
 }
@@ -735,8 +735,8 @@ func (t *Tensor[T]) LogNormal_(mean, std float64) (*Tensor[T], error) {
 	if std <= 0 {
 		return nil, fmt.Errorf("%w: log_normal_ expects std > 0.0, but found std=%v", ErrShapeMismatch, std)
 	}
-	for i := range t.impl.numel {
-		t.writeFlat(i, fromFloat64[T](math.Exp(mean+std*rootRand.NormFloat64())))
+	for i := range t.Impl.Numel {
+		t.WriteFlat(i, fromFloat64[T](math.Exp(mean+std*rootRand.NormFloat64())))
 	}
 	return t, nil
 }
@@ -764,7 +764,7 @@ func RandintLikeLow[T DType](like *Tensor[T], high int64) (*Tensor[int64], error
 func BlockDiag[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
 	rows, cols := 0, 0
 	for i, t := range tensors {
-		n := len(t.impl.sizes)
+		n := len(t.Impl.Sizes)
 		if n > 2 {
 			return nil, fmt.Errorf("%w: block_diag: input tensors must have 2 or fewer dimensions. input %d has %d dimensions", ErrShapeMismatch, i, n)
 		}
@@ -772,9 +772,9 @@ func BlockDiag[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
 		case 0:
 			rows, cols = rows+1, cols+1
 		case 1:
-			rows, cols = rows+t.impl.sizes[0], cols+t.impl.sizes[0]
+			rows, cols = rows+t.Impl.Sizes[0], cols+t.Impl.Sizes[0]
 		default:
-			rows, cols = rows+t.impl.sizes[0], cols+t.impl.sizes[1]
+			rows, cols = rows+t.Impl.Sizes[0], cols+t.Impl.Sizes[1]
 		}
 	}
 	out, err := Zeros[T](rows, cols)
@@ -784,22 +784,22 @@ func BlockDiag[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
 	r, c := 0, 0
 	for _, t := range tensors {
 		rs, cs := 1, 1
-		switch len(t.impl.sizes) {
+		switch len(t.Impl.Sizes) {
 		case 1:
-			rs, cs = t.impl.sizes[0], t.impl.sizes[0]
+			rs, cs = t.Impl.Sizes[0], t.Impl.Sizes[0]
 		case 2:
-			rs, cs = t.impl.sizes[0], t.impl.sizes[1]
+			rs, cs = t.Impl.Sizes[0], t.Impl.Sizes[1]
 		}
-		for i := range t.impl.numel {
+		for i := range t.Impl.Numel {
 			// rank<=2：i 展开为 [row, col]，rank<2 时退化。
 			dr, dc := 0, 0
 			switch {
-			case len(t.impl.sizes) == 1:
+			case len(t.Impl.Sizes) == 1:
 				dr, dc = i, i
 			default:
 				dr, dc = i/cs, i%cs
 			}
-			out.impl.data[(r+dr)*cols+(c+dc)] = flatValue(t, i)
+			out.Impl.Data[(r+dr)*cols+(c+dc)] = flatValue(t, i)
 		}
 		r += rs
 		c += cs
@@ -826,10 +826,10 @@ func CartesianProd[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
 	n := len(tensors)
 	rows := 1
 	for i, t := range tensors {
-		if len(t.impl.sizes) != 1 {
-			return nil, fmt.Errorf("%w: cartesian_prod: expect a 1D vector, but got shape %v at input %d", ErrShapeMismatch, t.impl.sizes, i)
+		if len(t.Impl.Sizes) != 1 {
+			return nil, fmt.Errorf("%w: cartesian_prod: expect a 1D vector, but got shape %v at input %d", ErrShapeMismatch, t.Impl.Sizes, i)
 		}
-		rows *= t.impl.sizes[0]
+		rows *= t.Impl.Sizes[0]
 	}
 	outSizes := []int{rows}
 	if n > 1 {
@@ -842,11 +842,11 @@ func CartesianProd[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
 	idx := make([]int, n)
 	for r := range rows {
 		for c := range n {
-			out.impl.data[r*n+c] = tensors[c].impl.data[tensors[c].impl.offset+idx[c]*tensors[c].impl.strides[0]]
+			out.Impl.Data[r*n+c] = tensors[c].Impl.Data[tensors[c].Impl.Offset+idx[c]*tensors[c].Impl.Strides[0]]
 		}
 		for c := n - 1; c >= 0; c-- {
 			idx[c]++
-			if idx[c] < tensors[c].impl.sizes[0] {
+			if idx[c] < tensors[c].Impl.Sizes[0] {
 				break
 			}
 			idx[c] = 0
@@ -863,14 +863,14 @@ func CartesianProd[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
 // lexicographic order as a [C(n,r), r] tensor (aten::combinations). r==0 or
 // r>n returns an empty tensor (torch pin).
 func (t *Tensor[T]) Combinations(r int) (*Tensor[T], error) {
-	if len(t.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: combinations: expect a 1D vector, but got shape %v", ErrShapeMismatch, t.impl.sizes)
+	if len(t.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: combinations: expect a 1D vector, but got shape %v", ErrShapeMismatch, t.Impl.Sizes)
 	}
 	if r < 1 {
 		// torch pin: r==0 -> 空张量 [0]，不报错。
 		return Zeros[T](0)
 	}
-	n := t.impl.sizes[0]
+	n := t.Impl.Sizes[0]
 	if r > n {
 		// torch pin: 空张量 [0, r]（r>1 时），不报错；r==0 同为空。
 		sz := []int{0, r}
@@ -907,7 +907,7 @@ func (t *Tensor[T]) Combinations(r int) (*Tensor[T], error) {
 			}
 		}
 		for c := range r {
-			out.impl.data[i*r+c] = t.impl.data[t.impl.offset+idx[c]]
+			out.Impl.Data[i*r+c] = t.Impl.Data[t.Impl.Offset+idx[c]]
 		}
 	}
 	return out, nil
@@ -933,8 +933,8 @@ func binom(n, k int) int {
 // scalar0Of pins a bound tensor to 0-D（比既有 scalar1Of 严：rank-1 numel-1
 // 亦拒绝，torch 2.12.1 探针钉）.
 func scalar0Of[T DType](t *Tensor[T], name, which string) (float64, error) {
-	if len(t.impl.sizes) != 0 {
-		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)", ErrShapeMismatch, name, which, which, len(t.impl.sizes))
+	if len(t.Impl.Sizes) != 0 {
+		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)", ErrShapeMismatch, name, which, which, len(t.Impl.Sizes))
 	}
 	return asFloat64(flatValue(t, 0)), nil
 }
@@ -1009,7 +1009,7 @@ func (t *Tensor[T]) RandnLike() (*Tensor[T], error) { return randnLike(t) }
 // randLike/randnLike draw into T via the any() switch (Rand/Randn bodies,
 // callable from DType-generic methods).
 func randLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
-	data := make([]T, like.impl.numel)
+	data := make([]T, like.Impl.Numel)
 	switch d := any(data).(type) {
 	case []float32:
 		for i := range d {
@@ -1020,11 +1020,11 @@ func randLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
 			d[i] = rootRand.Float64()
 		}
 	}
-	return tensorFrom(data, like.impl.sizes)
+	return tensorFrom(data, like.Impl.Sizes)
 }
 
 func randnLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
-	data := make([]T, like.impl.numel)
+	data := make([]T, like.Impl.Numel)
 	switch d := any(data).(type) {
 	case []float32:
 		for i := range d {
@@ -1035,7 +1035,7 @@ func randnLike[T DType](like *Tensor[T]) (*Tensor[T], error) {
 			d[i] = rootRand.NormFloat64()
 		}
 	}
-	return tensorFrom(data, like.impl.sizes)
+	return tensorFrom(data, like.Impl.Sizes)
 }
 
 // Meshgrid broadcasts 1-D inputs into coordinate grids (torch.meshgrid;
@@ -1053,10 +1053,10 @@ func Meshgrid[T DType](tensors []*Tensor[T], indexing ...string) ([]*Tensor[T], 
 	}
 	sizes := make([]int, len(tensors))
 	for k, tk := range tensors {
-		if len(tk.impl.sizes) != 1 {
-			return nil, fmt.Errorf("%w: meshgrid expects 1-D tensors, input %d has rank %d", ErrShapeMismatch, k, len(tk.impl.sizes))
+		if len(tk.Impl.Sizes) != 1 {
+			return nil, fmt.Errorf("%w: meshgrid expects 1-D tensors, input %d has rank %d", ErrShapeMismatch, k, len(tk.Impl.Sizes))
 		}
-		sizes[k] = tk.impl.sizes[0]
+		sizes[k] = tk.Impl.Sizes[0]
 	}
 	outSizes := append([]int(nil), sizes...)
 	if mode == "xy" && len(sizes) >= 2 {
@@ -1079,9 +1079,9 @@ func Meshgrid[T DType](tensors []*Tensor[T], indexing ...string) ([]*Tensor[T], 
 	for k, tk := range tensors {
 		data := make([]T, numel)
 		idx := make([]int, len(outSizes))
-		sd := tk.impl.strides[0]
+		sd := tk.Impl.Strides[0]
 		for flat := range numel {
-			data[flat] = tk.impl.data[tk.impl.offset+idx[varyDim(k)]*sd]
+			data[flat] = tk.Impl.Data[tk.Impl.Offset+idx[varyDim(k)]*sd]
 			increment(idx, outSizes)
 		}
 		out, err := tensorFrom(data, outSizes)
@@ -1092,3 +1092,8 @@ func Meshgrid[T DType](tensors []*Tensor[T], indexing ...string) ([]*Tensor[T], 
 	}
 	return outs, nil
 }
+
+// tensorFrom is the package-internal spelling of TensorFrom (extension
+// packages call the exported form); thin shell keeps in-package call sites
+// unchanged.
+func tensorFrom[T DType](data []T, sizes []int) (*Tensor[T], error) { return TensorFrom(data, sizes) }

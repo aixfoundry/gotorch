@@ -17,29 +17,29 @@ import (
 // logical coordinates (mask 广播展开后逐位映射；size-1 广播维折 0，
 // 多个输出命中同一源位时 scatter-add 累加)，backward 按映射散射。
 func (t *Tensor[T]) MaskedSelect(mask *Tensor[bool]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(mask.impl.sizes, t.impl.sizes)
+	shape, err := broadcastShapes(mask.Impl.Sizes, t.Impl.Sizes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: masked_select mask %v for %v", ErrShapeMismatch, mask.impl.sizes, t.impl.sizes)
+		return nil, fmt.Errorf("%w: masked_select mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
 	}
 	mc := broadcastImpls(shape, mask)
 	tc := broadcastImpls(shape, t)
 	// t 的 row-major 逻辑步幅（t 自身可能是 strided 视图）。
-	ts := make([]int, len(t.impl.sizes))
+	ts := make([]int, len(t.Impl.Sizes))
 	mul := 1
 	for j := len(ts) - 1; j >= 0; j-- {
 		ts[j] = mul
-		mul *= t.impl.sizes[j]
+		mul *= t.Impl.Sizes[j]
 	}
-	rankT := len(t.impl.sizes)
+	rankT := len(t.Impl.Sizes)
 	var data []T
 	var srcIdx []int // 输出第 k 个元素在 t 逻辑坐标下的扁平位（backward 散射用）
 	idx := make([]int, len(shape))
 	for i := range product(shape) {
-		if mc.data[broadcastIndex(mc, shape, i)] {
-			data = append(data, tc.data[broadcastIndex(tc, shape, i)])
+		if mc.Data[broadcastIndex(mc, shape, i)] {
+			data = append(data, tc.Data[broadcastIndex(tc, shape, i)])
 			f := 0
 			for j, d := range idx {
-				if jw := j - (len(shape) - rankT); jw >= 0 && t.impl.sizes[jw] != 1 {
+				if jw := j - (len(shape) - rankT); jw >= 0 && t.Impl.Sizes[jw] != 1 {
 					f += d * ts[jw]
 				}
 			}
@@ -49,17 +49,17 @@ func (t *Tensor[T]) MaskedSelect(mask *Tensor[bool]) (*Tensor[T], error) {
 	}
 	return record("MaskedSelect", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 			// setSizesAndStrides 不会失败：shape 合法。
-			_ = out.impl.setSizesAndStrides([]int{len(data)}, nil)
+			_ = out.Impl.SetSizesAndStrides([]int{len(data)}, nil)
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gt := &Tensor[T]{impl: contigImpl(make([]T, t.impl.numel), t.impl.sizes)}
-			gc := g.contiguousInto()
+			gt := &Tensor[T]{Impl: contigImpl(make([]T, t.Impl.Numel), t.Impl.Sizes)}
+			gc := g.ContiguousInto()
 			add := arith[T]().add
 			for k, f := range srcIdx {
-				gt.impl.data[f] = add(gt.impl.data[f], gc.impl.data[k])
+				gt.Impl.Data[f] = add(gt.Impl.Data[f], gc.Impl.Data[k])
 			}
 			return []*Tensor[T]{gt}, nil
 		})
@@ -78,16 +78,16 @@ func MaskedSelect[T DType](t *Tensor[T], mask *Tensor[bool]) (*Tensor[T], error)
 // input yields shape [0, 2]. No gradient (aten marks nonzero
 // non-differentiable; indices are discrete).
 func NonZero[T DType](x *Tensor[T]) (*Tensor[int64], error) {
-	if len(x.impl.sizes) > 2 {
-		return nil, fmt.Errorf("%w: nonzero expects rank ≤ 2, got %v", ErrDimInvalid, x.impl.sizes)
+	if len(x.Impl.Sizes) > 2 {
+		return nil, fmt.Errorf("%w: nonzero expects rank ≤ 2, got %v", ErrDimInvalid, x.Impl.Sizes)
 	}
 	cols := 1
-	if len(x.impl.sizes) == 2 {
-		cols = x.impl.sizes[1]
+	if len(x.Impl.Sizes) == 2 {
+		cols = x.Impl.Sizes[1]
 	}
-	idx := make([]int64, 0, 2*x.impl.numel)
+	idx := make([]int64, 0, 2*x.Impl.Numel)
 	i := 0
-	for v := range x.iterSeq() {
+	for v := range x.IterSeq() {
 		if v != zeroTyped[T]() {
 			idx = append(idx, int64(i/cols), int64(i%cols))
 		}
@@ -106,8 +106,8 @@ func NonZero[T DType](x *Tensor[T]) (*Tensor[int64], error) {
 // maskedFillValueOf pins a masked_fill value tensor to 0-D and returns its
 // scalar（torch 拒绝 rank-1 单元素 value）.
 func maskedFillValueOf[T DType](value *Tensor[T]) (T, error) {
-	if len(value.impl.sizes) != 0 {
-		return zeroTyped[T](), fmt.Errorf("%w: masked_fill_ only supports a 0-dimensional value tensor, but got tensor with %d dimension(s)", ErrShapeMismatch, len(value.impl.sizes))
+	if len(value.Impl.Sizes) != 0 {
+		return zeroTyped[T](), fmt.Errorf("%w: masked_fill_ only supports a 0-dimensional value tensor, but got tensor with %d dimension(s)", ErrShapeMismatch, len(value.Impl.Sizes))
 	}
 	return flatValue(value, 0), nil
 }
@@ -185,21 +185,21 @@ func nonzeroStatic[T DType](t *Tensor[T], size int, fill int64) (*Tensor[int64],
 	if size < 0 {
 		return nil, fmt.Errorf("%w: nonzero_static: 'size' must be an non-negative integer", ErrDimInvalid)
 	}
-	rank := len(t.impl.sizes)
+	rank := len(t.Impl.Sizes)
 	out := make([]int64, size*rank)
 	for i := range out {
 		out[i] = fill
 	}
 	idx := make([]int, rank)
 	k := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if v != zeroTyped[T]() && k < size {
 			for j := range rank {
 				out[k*rank+j] = int64(idx[j])
 			}
 			k++
 		}
-		increment(idx, t.impl.sizes)
+		increment(idx, t.Impl.Sizes)
 	}
 	return tensorFrom(out, []int{size, rank})
 }

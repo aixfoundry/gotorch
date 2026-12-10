@@ -109,8 +109,8 @@ func (grad *Tensor[T]) TanhBackward(output *Tensor[T]) (*Tensor[T], error) {
 // 结果全错、正确 z 时与 σ(−x)·grad 逐位一致）；公式用 self 重推 z，buffer
 // 只参与形状校验，函数态调用传 Zeros 即可（torch 外部组合也这样用）。
 func LogSigmoidBackward[T DType](grad, self, buffer *Tensor[T]) (*Tensor[T], error) {
-	if buffer != nil && !slices.Equal(buffer.impl.sizes, self.impl.sizes) {
-		return nil, fmt.Errorf("%w: log_sigmoid_backward buffer %v vs self %v", ErrShapeMismatch, buffer.impl.sizes, self.impl.sizes)
+	if buffer != nil && !slices.Equal(buffer.Impl.Sizes, self.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: log_sigmoid_backward buffer %v vs self %v", ErrShapeMismatch, buffer.Impl.Sizes, self.Impl.Sizes)
 	}
 	return binaryOp(nil, grad, self, func(gv, x T) T {
 		return floatKernel2(gv, x, func(gf, xf float64) float64 {
@@ -192,37 +192,37 @@ func (grad *Tensor[T]) ThresholdBackward(self *Tensor[T], threshold T) (*Tensor[
 // 公式与 GLU 的 autograd 闭包同核（GLU backward 分支），这里以独立函数形态
 // 提供。dim 归一化与奇数半分错误信息沿用 GLU。
 func GluBackward[T DType](grad, self *Tensor[T], dim int) (*Tensor[T], error) {
-	n := len(self.impl.sizes)
+	n := len(self.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: glu dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	size := self.impl.sizes[d]
+	size := self.Impl.Sizes[d]
 	if size%2 != 0 {
 		return nil, fmt.Errorf("%w: glu dim %d has odd size %d (halving needs even)", ErrShapeMismatch, dim, size)
 	}
 	half := size / 2
-	outSizes := append([]int(nil), self.impl.sizes...)
+	outSizes := append([]int(nil), self.Impl.Sizes...)
 	outSizes[d] = half
-	strides := self.impl.strides
-	off := self.impl.offset
-	gg := grad.contiguousInto()
-	ga, err := Zeros[T](self.impl.sizes...)
+	strides := self.Impl.Strides
+	off := self.Impl.Offset
+	gg := grad.ContiguousInto()
+	ga, err := Zeros[T](self.Impl.Sizes...)
 	if err != nil {
 		return nil, err
 	}
 	idx := make([]int, n)
-	for p := range gg.impl.numel {
+	for p := range gg.Impl.Numel {
 		base := off
 		for i := range n {
 			base += idx[i] * strides[i]
 		}
 		bOff := base + half*strides[d]
-		gf := asFloat64(gg.impl.data[p])
-		a := asFloat64(self.impl.data[base])
-		s := sigmoidStable(asFloat64(self.impl.data[bOff]))
-		ga.impl.data[base] = fromFloat64[T](gf * s)
-		ga.impl.data[bOff] = fromFloat64[T](gf * a * s * (1 - s))
+		gf := asFloat64(gg.Impl.Data[p])
+		a := asFloat64(self.Impl.Data[base])
+		s := sigmoidStable(asFloat64(self.Impl.Data[bOff]))
+		ga.Impl.Data[base] = fromFloat64[T](gf * s)
+		ga.Impl.Data[bOff] = fromFloat64[T](gf * a * s * (1 - s))
 		increment(idx, outSizes)
 	}
 	return ga, nil
@@ -243,13 +243,13 @@ func RReluWithNoiseBackward[T DType](grad, self, noise *Tensor[T], lower, upper 
 	if lower < 0 || upper > 1 || lower > upper {
 		return nil, fmt.Errorf("%w: rrelu expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
 	}
-	if noise == nil || !slices.Equal(noise.impl.sizes, self.impl.sizes) {
-		return nil, fmt.Errorf("%w: rrelu_with_noise noise %v vs self %v", ErrShapeMismatch, noiseImplSizes(noise), self.impl.sizes)
+	if noise == nil || !slices.Equal(noise.Impl.Sizes, self.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: rrelu_with_noise noise %v vs self %v", ErrShapeMismatch, noiseImplSizes(noise), self.Impl.Sizes)
 	}
-	if grad.impl.numel != self.impl.numel {
-		return nil, fmt.Errorf("%w: rrelu backward grad %v vs self %v", ErrShapeMismatch, grad.impl.sizes, self.impl.sizes)
+	if grad.Impl.Numel != self.Impl.Numel {
+		return nil, fmt.Errorf("%w: rrelu backward grad %v vs self %v", ErrShapeMismatch, grad.Impl.Sizes, self.Impl.Sizes)
 	}
-	out := make([]T, self.impl.numel)
+	out := make([]T, self.Impl.Numel)
 	for i := range out {
 		gf := asFloat64(flatValue(grad, i))
 		v := asFloat64(flatValue(self, i))
@@ -263,7 +263,7 @@ func RReluWithNoiseBackward[T DType](grad, self, noise *Tensor[T], lower, upper 
 			out[i] = flatValue(grad, i)
 		}
 	}
-	return tensorFrom(out, self.impl.sizes)
+	return tensorFrom(out, self.Impl.Sizes)
 }
 
 // RReluWithNoiseBackward is the method form of RReluWithNoiseBackward
@@ -289,17 +289,17 @@ func padBackwardFromPad[T DType](grad, self *Tensor[T], pad []int, reflect bool)
 		mode = padReflect
 	}
 	// 复用 _PadEnum 的形状/合法性检查路径：构造 forward 的 before/after。
-	rank := len(self.impl.sizes)
+	rank := len(self.Impl.Sizes)
 	if rank == 0 || len(pad) == 0 || len(pad) > 2*rank || len(pad)%2 != 0 {
 		return nil, fmt.Errorf("%w: pad %v for rank %d", ErrShapeMismatch, pad, rank)
 	}
 	before := make([]int, rank)
 	after := make([]int, rank)
-	outSizes := append([]int(nil), self.impl.sizes...)
+	outSizes := append([]int(nil), self.Impl.Sizes...)
 	for k := range len(pad) / 2 {
 		d := rank - 1 - k
 		b, a := pad[2*k], pad[2*k+1]
-		size := self.impl.sizes[d]
+		size := self.Impl.Sizes[d]
 		if reflect && (b >= size || a >= size) {
 			return nil, fmt.Errorf("pad %v: reflection pad size must be less than the corresponding input dimension %d (dim %d)", pad, size, d)
 		}
@@ -309,10 +309,10 @@ func padBackwardFromPad[T DType](grad, self *Tensor[T], pad []int, reflect bool)
 		before[d], after[d] = b, a
 		outSizes[d] = size + b + a
 	}
-	if !slices.Equal(grad.impl.sizes, outSizes) {
-		return nil, fmt.Errorf("%w: pad backward grad %v vs padded %v", ErrShapeMismatch, grad.impl.sizes, outSizes)
+	if !slices.Equal(grad.Impl.Sizes, outSizes) {
+		return nil, fmt.Errorf("%w: pad backward grad %v vs padded %v", ErrShapeMismatch, grad.Impl.Sizes, outSizes)
 	}
-	src := append([]int(nil), self.impl.sizes...)
+	src := append([]int(nil), self.Impl.Sizes...)
 	return enumPadBackward(grad, src, before, after, outSizes, mode), nil
 }
 
@@ -404,14 +404,14 @@ func AffineGridGeneratorBackward[T DType](grad *Tensor[T], size []int, alignCorn
 	switch {
 	case len(size) == 4:
 		n, h, w := size[0], size[2], size[3]
-		if grad.impl.numel != n*h*w*2 {
-			return nil, fmt.Errorf("%w: affine_grid backward grad %v vs grid %v", ErrShapeMismatch, grad.impl.sizes, []int{n, h, w, 2})
+		if grad.Impl.Numel != n*h*w*2 {
+			return nil, fmt.Errorf("%w: affine_grid backward grad %v vs grid %v", ErrShapeMismatch, grad.Impl.Sizes, []int{n, h, w, 2})
 		}
 		return affineGridBackward4d(grad, n, h, w, alignCorners)
 	case len(size) == 5:
 		n, d, h, w := size[0], size[1], size[2], size[3]
-		if grad.impl.numel != n*d*h*w*3 {
-			return nil, fmt.Errorf("%w: affine_grid backward grad %v vs grid %v", ErrShapeMismatch, grad.impl.sizes, []int{n, d, h, w, 3})
+		if grad.Impl.Numel != n*d*h*w*3 {
+			return nil, fmt.Errorf("%w: affine_grid backward grad %v vs grid %v", ErrShapeMismatch, grad.Impl.Sizes, []int{n, d, h, w, 3})
 		}
 		return affineGridBackward5d(grad, n, d, h, w, alignCorners)
 	default:
@@ -423,7 +423,7 @@ func AffineGridGeneratorBackward[T DType](grad *Tensor[T], size []int, alignCorn
 // affineGridBackward4d sums gx·x, gx·y, gx and gy·x, gy·y, gy over the grid
 // (the AffineGrid autograd closure's θ accumulation, standalone).
 func affineGridBackward4d[T DType](grad *Tensor[T], n, h, w int, alignCorners bool) (*Tensor[T], error) {
-	gd := grad.contiguousInto().impl.data
+	gd := grad.ContiguousInto().Impl.Data
 	xn, yn := affineGridAxes[T](w, h, alignCorners)
 	gt := make([]T, n*6)
 	for ni := range n {
@@ -447,7 +447,7 @@ func affineGridBackward4d[T DType](grad *Tensor[T], n, h, w int, alignCorners bo
 // affineGridBackward5d is the 5D (volumetric) θ gradient: grid (x,y,z) rows
 // against the [x_n,y_n,z_n,1] coordinate vector.
 func affineGridBackward5d[T DType](grad *Tensor[T], n, d, h, w int, alignCorners bool) (*Tensor[T], error) {
-	gd := grad.contiguousInto().impl.data
+	gd := grad.ContiguousInto().Impl.Data
 	zt := make([]T, d)
 	for k := range d {
 		zt[k] = fromFloat64[T](gridNormCoord(k, d, alignCorners))
@@ -650,18 +650,18 @@ func (grad *Tensor[T]) SoftplusBackward(self *Tensor[T], beta, threshold float64
 func SoftshrinkBackward[T DType](grad, self *Tensor[T], lambd T) (*Tensor[T], error) {
 	return record("SoftshrinkBackward", []*Tensor[T]{grad},
 		func() (*Tensor[T], error) {
-			out := make([]T, self.impl.numel)
-			for i := range self.impl.numel {
-				v := asFloat64(self.impl.data[self.impl.offset+i])
+			out := make([]T, self.Impl.Numel)
+			for i := range self.Impl.Numel {
+				v := asFloat64(self.Impl.Data[self.Impl.Offset+i])
 				if math.Abs(v) > asFloat64(lambd) {
-					out[i] = grad.impl.data[grad.impl.offset+i]
+					out[i] = grad.Impl.Data[grad.Impl.Offset+i]
 				}
 			}
-			return tensorFrom(out, self.impl.sizes)
+			return tensorFrom(out, self.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			z := make([]T, self.impl.numel)
-			z2, err := tensorFrom(z, self.impl.sizes)
+			z := make([]T, self.Impl.Numel)
+			z2, err := tensorFrom(z, self.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -679,21 +679,21 @@ func (g *Tensor[T]) SoftshrinkBackward(self *Tensor[T], lambd T) (*Tensor[T], er
 // (dim, half, inner, outer): inner/outer are the flattened strides around
 // the split axis (row-major): outer·inner·2·half = numel.
 func gluJvpCheck[T DType](primal, tangent *Tensor[T], dim int) (int, int, int, int, error) {
-	n := len(primal.impl.sizes)
+	n := len(primal.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return 0, 0, 0, 0, fmt.Errorf("%w: glu dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	size := primal.impl.sizes[d]
+	size := primal.Impl.Sizes[d]
 	if size%2 != 0 {
 		return 0, 0, 0, 0, fmt.Errorf("%w: glu dim %d has odd size %d (halving needs even)", ErrShapeMismatch, dim, size)
 	}
-	if !equalInts(tangent.impl.sizes, primal.impl.sizes) {
-		return 0, 0, 0, 0, fmt.Errorf("%w: tangent %v must match primal %v", ErrShapeMismatch, tangent.impl.sizes, primal.impl.sizes)
+	if !equalInts(tangent.Impl.Sizes, primal.Impl.Sizes) {
+		return 0, 0, 0, 0, fmt.Errorf("%w: tangent %v must match primal %v", ErrShapeMismatch, tangent.Impl.Sizes, primal.Impl.Sizes)
 	}
 	half := size / 2
-	inner := product(primal.impl.sizes[d:]) / size
-	outer := product(primal.impl.sizes) / (inner * size)
+	inner := product(primal.Impl.Sizes[d:]) / size
+	outer := product(primal.Impl.Sizes) / (inner * size)
 	return d, half, inner, outer, nil
 }
 
@@ -706,14 +706,14 @@ func GluJvp[T DType](gradPrimal, primal, tangent *Tensor[T], dim int) (*Tensor[T
 	if err != nil {
 		return nil, err
 	}
-	outSizes := append([]int(nil), primal.impl.sizes...)
+	outSizes := append([]int(nil), primal.Impl.Sizes...)
 	outSizes[d] = half
-	glu := gradPrimal.contiguousInto().impl.data
-	if !equalInts(gradPrimal.impl.sizes, outSizes) {
-		return nil, fmt.Errorf("%w: glu_jvp gradPrimal %v must be glu-output shaped %v", ErrShapeMismatch, gradPrimal.impl.sizes, outSizes)
+	glu := gradPrimal.ContiguousInto().Impl.Data
+	if !equalInts(gradPrimal.Impl.Sizes, outSizes) {
+		return nil, fmt.Errorf("%w: glu_jvp gradPrimal %v must be glu-output shaped %v", ErrShapeMismatch, gradPrimal.Impl.Sizes, outSizes)
 	}
-	p := primal.contiguousInto().impl.data
-	dx := tangent.contiguousInto().impl.data
+	p := primal.ContiguousInto().Impl.Data
+	dx := tangent.ContiguousInto().Impl.Data
 	add, mul, sub := arith[T]().add, arith[T]().mul, arith[T]().sub
 	one := oneTyped[T]()
 	data := make([]T, product(outSizes))
@@ -734,8 +734,8 @@ func GluJvp[T DType](gradPrimal, primal, tangent *Tensor[T], dim int) (*Tensor[T
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	if err := out.impl.setSizesAndStrides(outSizes, nil); err != nil {
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	if err := out.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -750,19 +750,19 @@ func GluJvp[T DType](gradPrimal, primal, tangent *Tensor[T], dim int) (*Tensor[T
 // grad_x[:half], ignores grad_glu — it encodes derivatives.yaml's glu_jvp
 // backward, not a general tangent rule).
 func GluBackwardJvp[T DType](gradPrimal, gradTangent, primal, tangent *Tensor[T], dim int) (*Tensor[T], error) {
-	if !equalInts(gradPrimal.impl.sizes, gradTangent.impl.sizes) {
-		return nil, fmt.Errorf("%w: glu_backward_jvp gradTangent %v must match gradPrimal %v", ErrShapeMismatch, gradTangent.impl.sizes, gradPrimal.impl.sizes)
+	if !equalInts(gradPrimal.Impl.Sizes, gradTangent.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: glu_backward_jvp gradTangent %v must match gradPrimal %v", ErrShapeMismatch, gradTangent.Impl.Sizes, gradPrimal.Impl.Sizes)
 	}
 	_, half, inner, outer, err := gluJvpCheck(primal, tangent, dim)
 	if err != nil {
 		return nil, err
 	}
-	g := gradPrimal.contiguousInto().impl.data
-	dg := gradTangent.contiguousInto().impl.data
-	p := primal.contiguousInto().impl.data
-	dx := tangent.contiguousInto().impl.data
+	g := gradPrimal.ContiguousInto().Impl.Data
+	dg := gradTangent.ContiguousInto().Impl.Data
+	p := primal.ContiguousInto().Impl.Data
+	dx := tangent.ContiguousInto().Impl.Data
 	add, mul := arith[T]().add, arith[T]().mul
-	data := make([]T, product(primal.impl.sizes))
+	data := make([]T, product(primal.Impl.Sizes))
 	on := 0
 	for o := range outer {
 		obase := o * inner * 2 * half
@@ -784,8 +784,8 @@ func GluBackwardJvp[T DType](gradPrimal, gradTangent, primal, tangent *Tensor[T]
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	if err := out.impl.setSizesAndStrides(primal.impl.sizes, nil); err != nil {
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	if err := out.Impl.SetSizesAndStrides(primal.Impl.Sizes, nil); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -50,7 +50,7 @@ func TestNoGradRestoresMode(t *testing.T) {
 		}
 		return y
 	})
-	if out.impl.gradFn != nil {
+	if out.Impl.GradFn != nil {
 		t.Fatal("NoGrad must not build a graph: gradFn != nil")
 	}
 	if !IsGradEnabled() {
@@ -127,10 +127,10 @@ func TestDiamondAggregatesTwoPaths(t *testing.T) {
 	requireNoErr(t, err)
 	requireNoErr(t, loss.Backward(nil))
 	// d/da = b + 1 = 4; d/db = a = 2
-	if g := a.Grad().impl.data[0]; g != 4 {
+	if g := a.Grad().Impl.Data[0]; g != 4 {
 		t.Fatalf("diamond d/da = %v, want 4", g)
 	}
-	if g := b.Grad().impl.data[0]; g != 2 {
+	if g := b.Grad().Impl.Data[0]; g != 2 {
 		t.Fatalf("diamond d/db = %v, want 2", g)
 	}
 }
@@ -145,7 +145,7 @@ func TestBackwardAccumulates(t *testing.T) {
 	requireNoErr(t, err)
 	requireNoErr(t, loss.Backward(nil)) // d/da = 2a = 4
 	requireNoErr(t, loss.Backward(nil)) // accumulates → 8
-	if g := a.Grad().impl.data[0]; g != 8 {
+	if g := a.Grad().Impl.Data[0]; g != 8 {
 		t.Fatalf("accumulated grad = %v, want 8", g)
 	}
 }
@@ -159,7 +159,7 @@ func TestScalarSeedOnes(t *testing.T) {
 	requireNoErr(t, err)
 	requireNoErr(t, loss.Backward(nil))
 	want := math.Exp(5)
-	if g := a.Grad().impl.data[0]; math.Abs(g-want) > 1e-12 {
+	if g := a.Grad().Impl.Data[0]; math.Abs(g-want) > 1e-12 {
 		t.Fatalf("d(exp)/da = %v, want %v", g, want)
 	}
 }
@@ -174,7 +174,7 @@ func TestConstantInputDropsGradient(t *testing.T) {
 	loss, err := out.Sum()
 	requireNoErr(t, err)
 	requireNoErr(t, loss.Backward(nil))
-	if got := a.Grad().impl.data; !slices.Equal(got, []float64{1, 2}) {
+	if got := a.Grad().Impl.Data; !slices.Equal(got, []float64{1, 2}) {
 		t.Fatalf("const-mul d/da = %v, want [1 2]", got)
 	}
 	if b.Grad() != nil {
@@ -202,11 +202,11 @@ func TestSumToShapeTable(t *testing.T) {
 			requireNoErr(t, err)
 			out, err := sumToShape(g, tt.wSize)
 			requireNoErr(t, err)
-			if !slices.Equal(out.impl.sizes, tt.wSize) {
-				t.Fatalf("shape %v, want %v", out.impl.sizes, tt.wSize)
+			if !slices.Equal(out.Impl.Sizes, tt.wSize) {
+				t.Fatalf("shape %v, want %v", out.Impl.Sizes, tt.wSize)
 			}
-			if !slices.Equal(out.impl.data, tt.want) {
-				t.Fatalf("values %v, want %v", out.impl.data, tt.want)
+			if !slices.Equal(out.Impl.Data, tt.want) {
+				t.Fatalf("values %v, want %v", out.Impl.Data, tt.want)
 			}
 		})
 	}
@@ -262,7 +262,7 @@ func TestGradFlagFamily(t *testing.T) {
 		t.Fatalf("set_data %v %v", sd.Shape(), sd.Data())
 	}
 	// src 修改不影响 sd（内容拷贝语义）。
-	src.writeFlat(0, 99)
+	src.WriteFlat(0, 99)
 	if sd.Data()[0] != 1 {
 		t.Fatal("set_data must copy")
 	}

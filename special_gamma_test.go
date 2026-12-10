@@ -534,8 +534,8 @@ func TestPolygammaNTensor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices2Equal(got.impl.sizes, []int{2, 2}) {
-		t.Fatalf("polygamma broadcast shape = %v, want [2 2]", got.impl.sizes)
+	if !slices2Equal(got.Impl.Sizes, []int{2, 2}) {
+		t.Fatalf("polygamma broadcast shape = %v, want [2 2]", got.Impl.Sizes)
 	}
 	// torch: polygamma(2,0.5)=-16.828796644234316, polygamma(2,1)=-2.4041138063191888,
 	//        polygamma(3,0.5)=97.40909103400242,  polygamma(3,1)=8.41439832211716。

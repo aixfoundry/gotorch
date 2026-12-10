@@ -37,13 +37,13 @@ func lossSeed[T DType](g *Tensor[T], count int, reduction Reduction) (func(i int
 // (aten::binary_cross_entropy_backward): per element seed·w_i·(x−y)/
 // max(x(1−x), eps)；mean 种子 = grad/numel（探针：÷N 不含 Σw）。weight 可空。
 func BinaryCrossEntropyBackward[T DType](grad, self, target, weight *Tensor[T], reduction Reduction) (*Tensor[T], error) {
-	if !shapeEq(self.impl.sizes, target.impl.sizes) {
-		return nil, fmt.Errorf("%w: bce backward %v vs target %v", ErrShapeMismatch, self.impl.sizes, target.impl.sizes)
+	if !shapeEq(self.Impl.Sizes, target.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: bce backward %v vs target %v", ErrShapeMismatch, self.Impl.Sizes, target.Impl.Sizes)
 	}
-	if weight != nil && !shapeEq(weight.impl.sizes, self.impl.sizes) {
-		return nil, fmt.Errorf("%w: bce backward weight %v vs %v", ErrShapeMismatch, weight.impl.sizes, self.impl.sizes)
+	if weight != nil && !shapeEq(weight.Impl.Sizes, self.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: bce backward weight %v vs %v", ErrShapeMismatch, weight.Impl.Sizes, self.Impl.Sizes)
 	}
-	n := self.impl.numel
+	n := self.Impl.Numel
 	seedOf, err := lossSeed(grad, n, reduction)
 	if err != nil {
 		return nil, err
@@ -63,16 +63,16 @@ func BinaryCrossEntropyBackward[T DType](grad, self, target, weight *Tensor[T], 
 		}
 		gx[i] = v
 	}
-	return tensorFrom(floatsAsT[T](gx), self.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), self.Impl.Sizes)
 }
 
 // MseLossBackward computes d/dx of (x−y)² (aten::mse_loss_backward):
 // per element 2·seed·(x−y)；mean 种子 = grad/numel.
 func MseLossBackward[T DType](grad, self, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
-	if !shapeEq(self.impl.sizes, target.impl.sizes) {
-		return nil, fmt.Errorf("%w: mse backward %v vs target %v", ErrShapeMismatch, self.impl.sizes, target.impl.sizes)
+	if !shapeEq(self.Impl.Sizes, target.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: mse backward %v vs target %v", ErrShapeMismatch, self.Impl.Sizes, target.Impl.Sizes)
 	}
-	n := self.impl.numel
+	n := self.Impl.Numel
 	seedOf, err := lossSeed(grad, n, reduction)
 	if err != nil {
 		return nil, err
@@ -83,7 +83,7 @@ func MseLossBackward[T DType](grad, self, target *Tensor[T], reduction Reduction
 	for i := range n {
 		gx[i] = 2 * seedOf(i) * (xf[i] - tf[i])
 	}
-	return tensorFrom(floatsAsT[T](gx), self.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), self.Impl.Sizes)
 }
 
 // HuberLossBackward computes d/dx of huber(input, target, delta)
@@ -103,10 +103,10 @@ func SmoothL1LossBackward[T DType](grad, self, target *Tensor[T], beta float64, 
 // （含等号），SmoothL1 严格 < beta；边界处 Huber 取二次支、SmoothL1 取符号
 // 支（torch 探针 |d| = beta 值钉位一致）。
 func huberSmoothL1Backward[T DType](name string, grad, self, target *Tensor[T], delta float64, reduction Reduction, smoothL1 bool) (*Tensor[T], error) {
-	if !shapeEq(self.impl.sizes, target.impl.sizes) {
-		return nil, fmt.Errorf("%w: %s %v vs target %v", ErrShapeMismatch, name, self.impl.sizes, target.impl.sizes)
+	if !shapeEq(self.Impl.Sizes, target.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: %s %v vs target %v", ErrShapeMismatch, name, self.Impl.Sizes, target.Impl.Sizes)
 	}
-	n := self.impl.numel
+	n := self.Impl.Numel
 	seedOf, err := lossSeed(grad, n, reduction)
 	if err != nil {
 		return nil, err
@@ -130,7 +130,7 @@ func huberSmoothL1Backward[T DType](name string, grad, self, target *Tensor[T], 
 		}
 		gx[i] = seedOf(i) * v
 	}
-	return tensorFrom(floatsAsT[T](gx), self.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), self.Impl.Sizes)
 }
 
 // signOfF returns ±1 for nonzero magnitude (0 at 0, torch 探针 d=0 → 0).
@@ -147,10 +147,10 @@ func signOfF(ad, d float64) float64 {
 // SoftMarginLossBackward computes d/dx of log(1 + exp(−t·x))
 // (aten::soft_margin_loss_backward): seed·(−t·σ(−t·x)).
 func SoftMarginLossBackward[T DType](grad, self, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
-	if !shapeEq(self.impl.sizes, target.impl.sizes) {
-		return nil, fmt.Errorf("%w: soft margin backward %v vs target %v", ErrShapeMismatch, self.impl.sizes, target.impl.sizes)
+	if !shapeEq(self.Impl.Sizes, target.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: soft margin backward %v vs target %v", ErrShapeMismatch, self.Impl.Sizes, target.Impl.Sizes)
 	}
-	n := self.impl.numel
+	n := self.Impl.Numel
 	seedOf, err := lossSeed(grad, n, reduction)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func SoftMarginLossBackward[T DType](grad, self, target *Tensor[T], reduction Re
 		}
 		gx[i] = -seedOf(i) * tf[i] * s
 	}
-	return tensorFrom(floatsAsT[T](gx), self.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), self.Impl.Sizes)
 }
 
 // MultiMarginLossBackward computes d/dx of Σ_{j≠y} max(0, margin − x[y]^p +
@@ -177,13 +177,13 @@ func SoftMarginLossBackward[T DType](grad, self, target *Tensor[T], reduction Re
 // d/dx[y] = −seed·w[y]·dz/C、d/dx[j] = +seed·w[y]·dz/C。target 是 [N] 类号
 // （torch 后向原语的 int 形；非 [N,C] 目标矩阵）。
 func MultiMarginLossBackward[T DType](grad, self, target *Tensor[T], p int, margin float64, weight *Tensor[T], reduction Reduction) (*Tensor[T], error) {
-	is := self.impl.sizes
+	is := self.Impl.Sizes
 	if len(is) != 2 {
 		return nil, fmt.Errorf("%w: multi margin backward expects [N,C], got %v", ErrShapeMismatch, is)
 	}
 	n, c := is[0], is[1]
-	if target.impl.numel != n {
-		return nil, fmt.Errorf("%w: multi margin backward %d targets for batch %d", ErrShapeMismatch, target.impl.numel, n)
+	if target.Impl.Numel != n {
+		return nil, fmt.Errorf("%w: multi margin backward %d targets for batch %d", ErrShapeMismatch, target.Impl.Numel, n)
 	}
 	if p != 1 && p != 2 {
 		return nil, fmt.Errorf("%w: multi margin backward p=%d (only 1 and 2)", ErrDimInvalid, p)
@@ -196,8 +196,8 @@ func MultiMarginLossBackward[T DType](grad, self, target *Tensor[T], p int, marg
 	tf := logicalFloats(target)
 	var wf []float64
 	if weight != nil {
-		if weight.impl.numel != c {
-			return nil, fmt.Errorf("%w: multi margin backward weight %d vs classes %d", ErrShapeMismatch, weight.impl.numel, c)
+		if weight.Impl.Numel != c {
+			return nil, fmt.Errorf("%w: multi margin backward weight %d vs classes %d", ErrShapeMismatch, weight.Impl.Numel, c)
 		}
 		wf = logicalFloats(weight)
 	}
@@ -236,12 +236,12 @@ func MultiMarginLossBackward[T DType](grad, self, target *Tensor[T], p int, marg
 // (1 − x[y] + x[j] > 0) 处 d/dx[y] = −seed/C、d/dx[j] = +seed/C。isTarget 是
 // multilabel_margin_loss_forward 的第二返回值（torch 后向原语必需）。
 func MultilabelMarginLossBackward[T DType](grad, self, target *Tensor[T], reduction Reduction, isTarget *Tensor[T]) (*Tensor[T], error) {
-	is := self.impl.sizes
-	if len(is) != 2 || !shapeEq(target.impl.sizes, is) {
-		return nil, fmt.Errorf("%w: multilabel margin backward expects [N,C] self/target, got %v / %v", ErrShapeMismatch, self.impl.sizes, target.impl.sizes)
+	is := self.Impl.Sizes
+	if len(is) != 2 || !shapeEq(target.Impl.Sizes, is) {
+		return nil, fmt.Errorf("%w: multilabel margin backward expects [N,C] self/target, got %v / %v", ErrShapeMismatch, self.Impl.Sizes, target.Impl.Sizes)
 	}
-	if isTarget != nil && !shapeEq(isTarget.impl.sizes, is) {
-		return nil, fmt.Errorf("%w: multilabel margin backward is_target %v vs %v", ErrShapeMismatch, isTarget.impl.sizes, is)
+	if isTarget != nil && !shapeEq(isTarget.Impl.Sizes, is) {
+		return nil, fmt.Errorf("%w: multilabel margin backward is_target %v vs %v", ErrShapeMismatch, isTarget.Impl.Sizes, is)
 	}
 	n, c := is[0], is[1]
 	seedOf, err := lossSeed(grad, n, reduction)
@@ -327,7 +327,7 @@ func nllBackwardCore[T DType](name string, grad, self, target, weight *Tensor[T]
 	}
 	tf := logicalFloats(target)
 	if len(tf) == 0 {
-		return tensorFrom(make([]T, self.impl.numel), self.impl.sizes)
+		return tensorFrom(make([]T, self.Impl.Numel), self.Impl.Sizes)
 	}
 	gf := logicalFloats(grad)
 	if reduction == ReduceNone && len(gf) != len(tf) {
@@ -337,8 +337,8 @@ func nllBackwardCore[T DType](name string, grad, self, target, weight *Tensor[T]
 	if totalWeight != nil {
 		tw = logicalFloats(totalWeight)[0]
 	}
-	gx := make([]float64, self.impl.numel)
-	spatial := product(target.impl.sizes[1:])
+	gx := make([]float64, self.Impl.Numel)
+	spatial := product(target.Impl.Sizes[1:])
 	for i, cls := range tf {
 		if int64(cls) == ignoreIndex {
 			continue
@@ -359,7 +359,7 @@ func nllBackwardCore[T DType](name string, grad, self, target, weight *Tensor[T]
 			gx[nllInputFlat(i, c, spatial, int(cls))] -= gf[i] * wv
 		}
 	}
-	return tensorFrom(floatsAsT[T](gx), self.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), self.Impl.Sizes)
 }
 
 // SoftmaxBackwardData computes the softmax input gradient from the saved
@@ -377,14 +377,14 @@ func LogSoftmaxBackwardData[T DType](gradOut, output *Tensor[T], dim int) (*Tens
 
 // softmaxLogBackward is the shared per-slice kernel over dim.
 func softmaxLogBackward[T DType](name string, gradOut, output *Tensor[T], dim int, logForm bool) (*Tensor[T], error) {
-	sizes := output.impl.sizes
+	sizes := output.Impl.Sizes
 	n := len(sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: %s: dim %d of rank %d", ErrDimInvalid, name, dim, n)
 	}
-	if !shapeEq(gradOut.impl.sizes, sizes) {
-		return nil, fmt.Errorf("%w: %s: grad %v vs output %v", ErrShapeMismatch, name, gradOut.impl.sizes, sizes)
+	if !shapeEq(gradOut.Impl.Sizes, sizes) {
+		return nil, fmt.Errorf("%w: %s: grad %v vs output %v", ErrShapeMismatch, name, gradOut.Impl.Sizes, sizes)
 	}
 	dn := sizes[d]
 	inner := product(sizes[d+1:])
@@ -424,14 +424,14 @@ func softmaxLogBackward[T DType](name string, gradOut, output *Tensor[T], dim in
 // (aten::_masked_softmax_backward, mask=true 为有效位): dx = out·(g −
 // Σ_valid(out·g)) per slice；mask=false 槽位 dx = 0（torch 探针钉）。
 func MaskedSoftmaxBackward[T DType](gradOut, result *Tensor[T], mask *Tensor[bool], dim int) (*Tensor[T], error) {
-	sizes := result.impl.sizes
+	sizes := result.Impl.Sizes
 	n := len(sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: masked softmax backward dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if !shapeEq(gradOut.impl.sizes, sizes) || !shapeEq(mask.impl.sizes, sizes) {
-		return nil, fmt.Errorf("%w: masked softmax backward grad %v / mask %v vs output %v", ErrShapeMismatch, gradOut.impl.sizes, mask.impl.sizes, sizes)
+	if !shapeEq(gradOut.Impl.Sizes, sizes) || !shapeEq(mask.Impl.Sizes, sizes) {
+		return nil, fmt.Errorf("%w: masked softmax backward grad %v / mask %v vs output %v", ErrShapeMismatch, gradOut.Impl.Sizes, mask.Impl.Sizes, sizes)
 	}
 	dn := sizes[d]
 	inner := product(sizes[d+1:])
@@ -466,20 +466,20 @@ func MaskedSoftmaxBackward[T DType](gradOut, result *Tensor[T], mask *Tensor[boo
 // form；eval 用 runningMean/runningVar（saveInvstd = 1/sqrt(rv+eps)），gx =
 // g·w·invstd、gw = Σ g·x̂。outputMask false 的槽返回 nil（探针钉）。
 func NativeBatchNormBackward[T DType](gradOut, input, weight, runningMean, runningVar, saveMean, saveInvstd *Tensor[T], train bool, eps float64, outputMask [3]bool) ([]*Tensor[T], error) {
-	is := input.impl.sizes
+	is := input.Impl.Sizes
 	if len(is) < 2 {
 		return nil, fmt.Errorf("%w: batch_norm backward expects rank ≥ 2, got %v", ErrShapeMismatch, is)
 	}
 	c := is[1]
-	mPerC := input.impl.numel / c // N·spatial
+	mPerC := input.Impl.Numel / c // N·spatial
 	xf := logicalFloats(input)
 	gf := logicalFloats(gradOut)
 	smf := logicalFloats(saveMean)
 	siv := logicalFloats(saveInvstd)
 	var wf []float64
 	if weight != nil {
-		if weight.impl.numel != c {
-			return nil, fmt.Errorf("%w: batch_norm backward weight %d vs channels %d", ErrShapeMismatch, weight.impl.numel, c)
+		if weight.Impl.Numel != c {
+			return nil, fmt.Errorf("%w: batch_norm backward weight %d vs channels %d", ErrShapeMismatch, weight.Impl.Numel, c)
 		}
 		wf = logicalFloats(weight)
 	}
@@ -583,7 +583,7 @@ func NativeBatchNormBackward[T DType](gradOut, input, weight, runningMean, runni
 // gx = rstd/gs·(gs·ĝ − Σĝ − x̂·Σ(ĝ·x̂)) per (n,group)（ĝ = g·γ），
 // gw = Σ g·x̂ per channel、gb = Σ g per channel（探针钉三向）。
 func NativeGroupNormBackward[T DType](gradOut, input, mean, rstd, weight *Tensor[T], nC, cC, hxW int, outputMask [3]bool) ([]*Tensor[T], error) {
-	is := input.impl.sizes
+	is := input.Impl.Sizes
 	if len(is) < 2 || is[0] != nC || is[1] != cC {
 		return nil, fmt.Errorf("%w: group_norm backward input %v vs N=%d C=%d", ErrShapeMismatch, is, nC, cC)
 	}
@@ -591,10 +591,10 @@ func NativeGroupNormBackward[T DType](gradOut, input, mean, rstd, weight *Tensor
 		return nil, fmt.Errorf("%w: group_norm backward HxW %d vs %v", ErrShapeMismatch, hxW, is[2:])
 	}
 	// mean/rstd 形状 [N, groups]：groups = mean.numel()/N。
-	if mean == nil || rstd == nil || mean.impl.numel != rstd.impl.numel || mean.impl.numel%nC != 0 {
+	if mean == nil || rstd == nil || mean.Impl.Numel != rstd.Impl.Numel || mean.Impl.Numel%nC != 0 {
 		return nil, fmt.Errorf("%w: group_norm backward mean/rstd need [N,groups]", ErrShapeMismatch)
 	}
-	groups := mean.impl.numel / nC
+	groups := mean.Impl.Numel / nC
 	gs := cC / groups * hxW
 	if gs == 0 || cC%groups != 0 {
 		return nil, fmt.Errorf("%w: group_norm backward groups %d vs C %d", ErrShapeMismatch, groups, cC)
@@ -603,8 +603,8 @@ func NativeGroupNormBackward[T DType](gradOut, input, mean, rstd, weight *Tensor
 	gf := gf0
 	var wf []float64
 	if weight != nil {
-		if weight.impl.numel != cC {
-			return nil, fmt.Errorf("%w: group_norm backward weight %d vs channels %d", ErrShapeMismatch, weight.impl.numel, cC)
+		if weight.Impl.Numel != cC {
+			return nil, fmt.Errorf("%w: group_norm backward weight %d vs channels %d", ErrShapeMismatch, weight.Impl.Numel, cC)
 		}
 		wf = logicalFloats(weight)
 		gf = make([]float64, len(gf0))
@@ -673,7 +673,7 @@ func NativeGroupNormBackward[T DType](gradOut, input, mean, rstd, weight *Tensor
 // dx = (ĝ − mean(ĝ) − x̂·mean(ĝ·x̂))·rstd per row（ĝ = g·γ），
 // gw = Σ g·x̂ over batch rows per feature、gb = Σ g per feature（探针钉）。
 func NativeLayerNormBackward[T DType](gradOut, input *Tensor[T], normalizedShape []int, mean, rstd *Tensor[T], weight, bias *Tensor[T], outputMask [3]bool) ([]*Tensor[T], error) {
-	is := input.impl.sizes
+	is := input.Impl.Sizes
 	r := len(is)
 	k := len(normalizedShape)
 	if k == 0 || k > r || !shapeEq(is[r-k:], normalizedShape) {
@@ -681,11 +681,11 @@ func NativeLayerNormBackward[T DType](gradOut, input *Tensor[T], normalizedShape
 	}
 	M := product(is[:r-k])
 	N := product(normalizedShape)
-	if mean.impl.numel != M || rstd.impl.numel != M {
-		return nil, fmt.Errorf("%w: layer_norm backward mean/rstd %d/%d vs rows %d", ErrShapeMismatch, mean.impl.numel, rstd.impl.numel, M)
+	if mean.Impl.Numel != M || rstd.Impl.Numel != M {
+		return nil, fmt.Errorf("%w: layer_norm backward mean/rstd %d/%d vs rows %d", ErrShapeMismatch, mean.Impl.Numel, rstd.Impl.Numel, M)
 	}
-	if weight != nil && weight.impl.numel != N {
-		return nil, fmt.Errorf("%w: layer_norm backward weight %d vs %d", ErrShapeMismatch, weight.impl.numel, N)
+	if weight != nil && weight.Impl.Numel != N {
+		return nil, fmt.Errorf("%w: layer_norm backward weight %d vs %d", ErrShapeMismatch, weight.Impl.Numel, N)
 	}
 	gf := logicalFloats(gradOut)
 	xf := logicalFloats(input)
@@ -758,8 +758,8 @@ func NativeLayerNormBackward[T DType](gradOut, input *Tensor[T], normalizedShape
 // mask (aten::native_dropout_backward)：幸存位 grad·scale（scale = 1/(1−p)），
 // 丢弃位置 0。
 func NativeDropoutBackward[T DType](gradOut *Tensor[T], mask *Tensor[bool], scale float64) (*Tensor[T], error) {
-	if !shapeEq(gradOut.impl.sizes, mask.impl.sizes) {
-		return nil, fmt.Errorf("%w: dropout backward grad %v vs mask %v", ErrShapeMismatch, gradOut.impl.sizes, mask.impl.sizes)
+	if !shapeEq(gradOut.Impl.Sizes, mask.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: dropout backward grad %v vs mask %v", ErrShapeMismatch, gradOut.Impl.Sizes, mask.Impl.Sizes)
 	}
 	gf := logicalFloats(gradOut)
 	mf := mask.Data()
@@ -769,26 +769,26 @@ func NativeDropoutBackward[T DType](gradOut *Tensor[T], mask *Tensor[bool], scal
 			gx[i] = gf[i] * scale
 		}
 	}
-	return tensorFrom(floatsAsT[T](gx), gradOut.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), gradOut.Impl.Sizes)
 }
 
 // PreluKernelBackward computes PReLU gradients for both leaves
 // (aten::prelu_backward)：x < 0 → gx = g·w_c、gw_c = Σ g·x；x > 0 → gx = g；
 // kink x = 0 → gx = g·w_c（torch 2.12.1 探针钉 kink 处乘 w_c）。
 func PreluKernelBackward[T DType](gradOut, self, weight *Tensor[T]) ([]*Tensor[T], error) {
-	if weight == nil || weight.impl.numel == 0 {
+	if weight == nil || weight.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: prelu backward weight must be non-empty", ErrShapeMismatch)
 	}
-	ws := weight.impl.sizes
-	chForm := weight.impl.numel > 1
-	is := self.impl.sizes
+	ws := weight.Impl.Sizes
+	chForm := weight.Impl.Numel > 1
+	is := self.Impl.Sizes
 	if chForm {
-		if len(is) < 2 || is[1] != weight.impl.numel {
-			return nil, fmt.Errorf("%w: prelu backward input %v mismatches %d channels", ErrShapeMismatch, is, weight.impl.numel)
+		if len(is) < 2 || is[1] != weight.Impl.Numel {
+			return nil, fmt.Errorf("%w: prelu backward input %v mismatches %d channels", ErrShapeMismatch, is, weight.Impl.Numel)
 		}
 	}
-	gc := gradOut.contiguousInto()
-	tc := self.contiguousInto()
+	gc := gradOut.ContiguousInto()
+	tc := self.ContiguousInto()
 	wd := logicalFloats(weight)
 	chanOf := func(i int) int {
 		if !chForm {
@@ -797,20 +797,20 @@ func PreluKernelBackward[T DType](gradOut, self, weight *Tensor[T]) ([]*Tensor[T
 		// dim1 坐标：row-major，通道维在 rank-2+ 的第 1 位。
 		return (i / product(is[2:])) % is[1]
 	}
-	gx := make([]T, self.impl.numel)
-	gw := make([]float64, weight.impl.numel)
+	gx := make([]T, self.Impl.Numel)
+	gw := make([]float64, weight.Impl.Numel)
 	for i := range gx {
-		gv := asFloat64(gc.impl.data[i])
-		xv := asFloat64(tc.impl.data[i])
+		gv := asFloat64(gc.Impl.Data[i])
+		xv := asFloat64(tc.Impl.Data[i])
 		ci := chanOf(i)
 		wf := wd[ci]
 		if xv < 0 {
-			gx[i] = scaleFloat(gc.impl.data[i], wf)
+			gx[i] = scaleFloat(gc.Impl.Data[i], wf)
 			gw[ci] += gv * xv
 		} else if xv == 0 {
-			gx[i] = scaleFloat(gc.impl.data[i], wf)
+			gx[i] = scaleFloat(gc.Impl.Data[i], wf)
 		} else {
-			gx[i] = gc.impl.data[i]
+			gx[i] = gc.Impl.Data[i]
 		}
 	}
 	gxt, err := tensorFrom(gx, is)
@@ -835,13 +835,13 @@ func EmbeddingBagBackward[T DType](grad, weight, perSampleWeights *Tensor[T], in
 	}
 	var offs []int64
 	bags := 0
-	switch len(input.impl.sizes) {
+	switch len(input.Impl.Sizes) {
 	case 2:
 		if offsets != nil {
 			return nil, nil, fmt.Errorf("embedding_bag backward: 2-D input takes no offsets")
 		}
-		bags = input.impl.sizes[0]
-		nn := int64(input.impl.sizes[1])
+		bags = input.Impl.Sizes[0]
+		nn := int64(input.Impl.Sizes[1])
 		offs = make([]int64, bags)
 		for b := range int64(bags) {
 			offs[b] = b * nn
@@ -853,12 +853,12 @@ func EmbeddingBagBackward[T DType](grad, weight, perSampleWeights *Tensor[T], in
 		offs = offsets.Data()
 		bags = len(offs)
 	default:
-		return nil, nil, fmt.Errorf("%w: embedding_bag backward input rank %d", ErrShapeMismatch, len(input.impl.sizes))
+		return nil, nil, fmt.Errorf("%w: embedding_bag backward input rank %d", ErrShapeMismatch, len(input.Impl.Sizes))
 	}
-	if grad.impl.numel != bags*weight.impl.sizes[1] {
-		return nil, nil, fmt.Errorf("%w: embedding_bag backward grad %d vs bags %d × dim %d", ErrShapeMismatch, grad.impl.numel, bags, weight.impl.sizes[1])
+	if grad.Impl.Numel != bags*weight.Impl.Sizes[1] {
+		return nil, nil, fmt.Errorf("%w: embedding_bag backward grad %d vs bags %d × dim %d", ErrShapeMismatch, grad.Impl.Numel, bags, weight.Impl.Sizes[1])
 	}
-	ws := weight.impl.sizes
+	ws := weight.Impl.Sizes
 	gs, err := embeddingBagBackward(weight, ws, input, offs, bags, mode, perSampleWeights, paddingIdx, grad)
 	if err != nil {
 		return nil, nil, err
@@ -873,26 +873,26 @@ func EmbeddingBagBackward[T DType](grad, weight, perSampleWeights *Tensor[T], in
 // weight row (aten::embedding_dense_backward；内核复用 embeddingBackward)，
 // paddingIdx 行不收梯度（torch 探针钉）。
 func EmbeddingDenseBackward[T DType](gradOut *Tensor[T], indices *Tensor[int64], numWeights, paddingIdx int) (*Tensor[T], error) {
-	if len(indices.impl.sizes) == 0 {
+	if len(indices.Impl.Sizes) == 0 {
 		return nil, fmt.Errorf("%w: embedding_dense_backward needs non-scalar indices", ErrShapeMismatch)
 	}
-	rows := indices.impl.numel
-	dim := gradOut.impl.numel / max(rows, 1)
-	gc := gradOut.contiguousInto()
+	rows := indices.Impl.Numel
+	dim := gradOut.Impl.Numel / max(rows, 1)
+	gc := gradOut.ContiguousInto()
 	data := make([]T, numWeights*dim)
 	add := arith[T]().add
 	ri := 0
-	for v := range indices.iterSeq() {
+	for v := range indices.IterSeq() {
 		if v < 0 || int(v) >= numWeights || int(v) == paddingIdx {
 			ri++
 			continue
 		}
 		for j := range dim {
-			data[int(v)*dim+j] = add(data[int(v)*dim+j], gc.impl.data[ri*dim+j])
+			data[int(v)*dim+j] = add(data[int(v)*dim+j], gc.Impl.Data[ri*dim+j])
 		}
 		ri++
 	}
-	out := &Tensor[T]{impl: contigImpl(data, []int{numWeights, dim})}
+	out := &Tensor[T]{Impl: contigImpl(data, []int{numWeights, dim})}
 	return out, nil
 }
 
@@ -906,30 +906,30 @@ func CdistBackward[T DType](grad, x1, x2 *Tensor[T], p float64) ([]*Tensor[T], e
 	if p < 1 && !math.IsInf(p, 1) || math.IsNaN(p) {
 		return nil, fmt.Errorf("%w: cdist backward p %v: only p >= 1 or +Inf", ErrShapeMismatch, p)
 	}
-	if len(x1.impl.sizes) < 2 || len(x2.impl.sizes) < 2 {
+	if len(x1.Impl.Sizes) < 2 || len(x2.Impl.Sizes) < 2 {
 		return nil, fmt.Errorf("%w: cdist backward expects ≥ 2-D inputs", ErrShapeMismatch)
 	}
-	M, P := x1.impl.sizes[len(x1.impl.sizes)-2], x1.impl.sizes[len(x1.impl.sizes)-1]
-	N, P2 := x2.impl.sizes[len(x2.impl.sizes)-2], x2.impl.sizes[len(x2.impl.sizes)-1]
+	M, P := x1.Impl.Sizes[len(x1.Impl.Sizes)-2], x1.Impl.Sizes[len(x1.Impl.Sizes)-1]
+	N, P2 := x2.Impl.Sizes[len(x2.Impl.Sizes)-2], x2.Impl.Sizes[len(x2.Impl.Sizes)-1]
 	if P != P2 {
 		return nil, fmt.Errorf("%w: cdist backward x1 P %d != x2 P %d", ErrShapeMismatch, P, P2)
 	}
-	bShape, err := broadcastShapes(x1.impl.sizes[:len(x1.impl.sizes)-2], x2.impl.sizes[:len(x2.impl.sizes)-2])
+	bShape, err := broadcastShapes(x1.Impl.Sizes[:len(x1.Impl.Sizes)-2], x2.Impl.Sizes[:len(x2.Impl.Sizes)-2])
 	if err != nil {
 		return nil, fmt.Errorf("cdist backward: %w", err)
 	}
 	full := append(append([]int{}, bShape...), M, N)
-	if !shapeEq(grad.impl.sizes, full) {
-		return nil, fmt.Errorf("%w: cdist backward grad %v vs %v", ErrShapeMismatch, grad.impl.sizes, full)
+	if !shapeEq(grad.Impl.Sizes, full) {
+		return nil, fmt.Errorf("%w: cdist backward grad %v vs %v", ErrShapeMismatch, grad.Impl.Sizes, full)
 	}
 	pInf := math.IsInf(p, 1)
-	g1 := make([]T, x1.impl.numel)
-	g2 := make([]T, x2.impl.numel)
-	r1, r2 := x1.impl, x2.impl
-	m1s, m2s := r1.sizes[len(r1.sizes)-2], r2.sizes[len(r2.sizes)-2]
-	k1s, k2s := r1.strides[len(r1.strides)-2], r2.strides[len(r2.strides)-2]
-	p1s, p2s := r1.strides[len(r1.strides)-1], r2.strides[len(r2.strides)-1]
-	b1, b2 := x1.impl.sizes[:len(x1.impl.sizes)-2], x2.impl.sizes[:len(x2.impl.sizes)-2]
+	g1 := make([]T, x1.Impl.Numel)
+	g2 := make([]T, x2.Impl.Numel)
+	r1, r2 := x1.Impl, x2.Impl
+	m1s, m2s := r1.Sizes[len(r1.Sizes)-2], r2.Sizes[len(r2.Sizes)-2]
+	k1s, k2s := r1.Strides[len(r1.Strides)-2], r2.Strides[len(r2.Strides)-2]
+	p1s, p2s := r1.Strides[len(r1.Strides)-1], r2.Strides[len(r2.Strides)-1]
+	b1, b2 := x1.Impl.Sizes[:len(x1.Impl.Sizes)-2], x2.Impl.Sizes[:len(x2.Impl.Sizes)-2]
 	idx := make([]int, len(bShape))
 	og := 0
 	for range product(bShape) {
@@ -937,13 +937,13 @@ func CdistBackward[T DType](grad, x1, x2 *Tensor[T], p float64) ([]*Tensor[T], e
 		batch2 := cdistBatchFlat(b2, bShape, idx)
 		for m := range M {
 			for n := range N {
-				gOf := asFloat64(grad.impl.data[grad.impl.offset+og])
+				gOf := asFloat64(grad.Impl.Data[grad.Impl.Offset+og])
 				og++
 				diffs := make([]float64, P)
 				var dnorm float64
 				for k := range P {
-					diffs[k] = asFloat64(r1.data[r1.offset+batch1*m1s*k1s+m*k1s+k*p1s]) -
-						asFloat64(r2.data[r2.offset+batch2*m2s*k2s+n*k2s+k*p2s])
+					diffs[k] = asFloat64(r1.Data[r1.Offset+batch1*m1s*k1s+m*k1s+k*p1s]) -
+						asFloat64(r2.Data[r2.Offset+batch2*m2s*k2s+n*k2s+k*p2s])
 					ad := math.Abs(diffs[k])
 					if pInf {
 						dnorm = max(dnorm, ad)
@@ -985,23 +985,23 @@ func CdistBackward[T DType](grad, x1, x2 *Tensor[T], p float64) ([]*Tensor[T], e
 // (aten::pdist_backward 闭包，复用 Pdist backward 公式)：p ≥ 1 链式，
 // Inf 范数散射到并列最大差（对称累加 ±di）。
 func PdistBackward[T DType](grad, self *Tensor[T], p float64) (*Tensor[T], error) {
-	if len(self.impl.sizes) != 2 {
+	if len(self.Impl.Sizes) != 2 {
 		return nil, fmt.Errorf("%w: pdist backward expects 2-D input", ErrShapeMismatch)
 	}
-	rows, cols := self.impl.sizes[0], self.impl.sizes[1]
+	rows, cols := self.Impl.Sizes[0], self.Impl.Sizes[1]
 	pairs := rows * (rows - 1) / 2
-	if grad.impl.numel != pairs {
-		return nil, fmt.Errorf("%w: pdist backward grad %d vs pairs %d", ErrShapeMismatch, grad.impl.numel, pairs)
+	if grad.Impl.Numel != pairs {
+		return nil, fmt.Errorf("%w: pdist backward grad %d vs pairs %d", ErrShapeMismatch, grad.Impl.Numel, pairs)
 	}
 	pInf := math.IsInf(p, 1)
 	at := func(i, k int) float64 {
-		return asFloat64(self.impl.data[self.impl.offset+i*self.impl.strides[0]+k*self.impl.strides[1]])
+		return asFloat64(self.Impl.Data[self.Impl.Offset+i*self.Impl.Strides[0]+k*self.Impl.Strides[1]])
 	}
-	ga := make([]T, self.impl.numel)
+	ga := make([]T, self.Impl.Numel)
 	pi := 0
 	for i := range rows {
 		for j := i + 1; j < rows; j++ {
-			gOf := asFloat64(grad.impl.data[grad.impl.offset+pi])
+			gOf := asFloat64(grad.Impl.Data[grad.Impl.Offset+pi])
 			var sum float64
 			var norm float64
 			if pInf {
@@ -1046,12 +1046,12 @@ func MatmulBackward[T DType](grad, self, other *Tensor[T]) ([]*Tensor[T], error)
 // TraceBackward scatters the scalar seed onto the diagonal
 // (aten::trace_backward 的对角散射；内核复用 diagScatter)。
 func TraceBackward[T DType](grad, self *Tensor[T]) (*Tensor[T], error) {
-	if len(self.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: trace backward expects 2-D, got rank %d", ErrDimInvalid, len(self.impl.sizes))
+	if len(self.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: trace backward expects 2-D, got rank %d", ErrDimInvalid, len(self.Impl.Sizes))
 	}
-	rows, cols := self.impl.sizes[0], self.impl.sizes[1]
+	rows, cols := self.Impl.Sizes[0], self.Impl.Sizes[1]
 	n := min(rows, cols)
-	gv := asFloat64(grad.impl.data[grad.impl.offset])
+	gv := asFloat64(grad.Impl.Data[grad.Impl.Offset])
 	gd := make([]T, n)
 	for i := range gd {
 		gd[i] = fromFloat64[T](gv)
@@ -1075,18 +1075,18 @@ func MatrixExpBackward[T DType](self, gradOut *Tensor[T]) (*Tensor[T], error) {
 	}
 	gf := logicalFloats(gradOut)
 	gx := make([]float64, len(gf))
-	sr := self.impl.strides[len(self.impl.sizes)-2]
-	sc := self.impl.strides[len(self.impl.sizes)-1]
-	gr := gradOut.impl.strides[len(gradOut.impl.sizes)-2]
-	gc := gradOut.impl.strides[len(gradOut.impl.sizes)-1]
+	sr := self.Impl.Strides[len(self.Impl.Sizes)-2]
+	sc := self.Impl.Strides[len(self.Impl.Sizes)-1]
+	gr := gradOut.Impl.Strides[len(gradOut.Impl.Sizes)-2]
+	gc := gradOut.Impl.Strides[len(gradOut.Impl.Sizes)-1]
 	for bi := range batch {
 		off := bi * n * n
 		at := make([]float64, n*n)
 		g := make([]float64, n*n)
 		for i := range n {
 			for j := range n {
-				at[i*n+j] = asFloat64(self.impl.data[self.impl.offset+off+j*sr+i*sc])
-				g[i*n+j] = gf[gradOut.impl.offset+off+i*gr+j*gc]
+				at[i*n+j] = asFloat64(self.Impl.Data[self.Impl.Offset+off+j*sr+i*sc])
+				g[i*n+j] = gf[gradOut.Impl.Offset+off+i*gr+j*gc]
 			}
 		}
 		// 2n 块 [[Aᵀ, G], [0, Aᵀ]]。
@@ -1102,7 +1102,7 @@ func MatrixExpBackward[T DType](self, gradOut *Tensor[T]) (*Tensor[T], error) {
 			copy(gx[off+i*n:off+(i+1)*n], eb[i*m2+n:i*m2+m2])
 		}
 	}
-	return tensorFrom(floatsAsT[T](gx), self.impl.sizes)
+	return tensorFrom(floatsAsT[T](gx), self.Impl.Sizes)
 }
 
 // padeExpmF64 evaluates exp(M) by Padé [13/13] + scaling-squaring on raw

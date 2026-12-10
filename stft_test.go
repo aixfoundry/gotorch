@@ -468,8 +468,8 @@ func TestKaiserWindowPins(t *testing.T) {
 			t.Fatalf("%s: numel %d, want %d", p.name, w.Numel(), len(p.want))
 		}
 		for i, v := range p.want {
-			if math.Abs(w.impl.data[i]-v) > 1e-9 {
-				t.Fatalf("%s[%d] = %v, want %v", p.name, i, w.impl.data[i], v)
+			if math.Abs(w.Impl.Data[i]-v) > 1e-9 {
+				t.Fatalf("%s[%d] = %v, want %v", p.name, i, w.Impl.Data[i], v)
 			}
 		}
 	}
@@ -478,17 +478,17 @@ func TestKaiserWindowPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range w0.impl.numel {
-		if w0.impl.data[i] != 1 {
-			t.Fatalf("beta=0 window[%d] = %v, want 1", i, w0.impl.data[i])
+	for i := range w0.Impl.Numel {
+		if w0.Impl.Data[i] != 1 {
+			t.Fatalf("beta=0 window[%d] = %v, want 1", i, w0.Impl.Data[i])
 		}
 	}
 	// periodic 语义：8 点 periodic 窗 = 9 点对称窗截尾。
 	wp, _ := KaiserWindow[float64](8, 5, true)
 	ws, _ := KaiserWindow[float64](9, 5, false)
-	for i := range wp.impl.numel {
-		if wp.impl.data[i] != ws.impl.data[i] {
-			t.Fatalf("periodic[%d] = %v, want symmetric[%d] = %v", i, wp.impl.data[i], i, ws.impl.data[i])
+	for i := range wp.Impl.Numel {
+		if wp.Impl.Data[i] != ws.Impl.Data[i] {
+			t.Fatalf("periodic[%d] = %v, want symmetric[%d] = %v", i, wp.Impl.Data[i], i, ws.Impl.Data[i])
 		}
 	}
 	// f32 dtype selector：对照 β=5 f64 钉值（kaiserPins[5]，容差 f32 舍入 1e-6）。
@@ -496,9 +496,9 @@ func TestKaiserWindowPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range w32.impl.numel {
-		if math.Abs(float64(w32.impl.data[i])-kaiserPins[5].want[i]) > 1e-6 {
-			t.Fatalf("f32 window[%d] = %v, want %v", i, w32.impl.data[i], kaiserPins[5].want[i])
+	for i := range w32.Impl.Numel {
+		if math.Abs(float64(w32.Impl.Data[i])-kaiserPins[5].want[i]) > 1e-6 {
+			t.Fatalf("f32 window[%d] = %v, want %v", i, w32.Impl.Data[i], kaiserPins[5].want[i])
 		}
 	}
 }
@@ -550,9 +550,9 @@ func TestStftPins(t *testing.T) {
 	if err != nil {
 		t.Fatal("s32:", err)
 	}
-	for i := range s32.impl.numel {
-		if math.Abs(float64(real(s32.impl.data[i]))-s1Pin[i][0]) > 1e-4 {
-			t.Fatalf("s32[%d] real = %v, want %v", i, real(s32.impl.data[i]), s1Pin[i][0])
+	for i := range s32.Impl.Numel {
+		if math.Abs(float64(real(s32.Impl.Data[i]))-s1Pin[i][0]) > 1e-4 {
+			t.Fatalf("s32[%d] real = %v, want %v", i, real(s32.Impl.Data[i]), s1Pin[i][0])
 		}
 	}
 }
@@ -612,8 +612,8 @@ func TestIstftPins(t *testing.T) {
 	if err != nil {
 		t.Fatal("iBig:", err)
 	}
-	if iBig.Numel() != 100 || iBig.impl.data[99] != 0 {
-		t.Fatalf("iBig numel %d, tail %v", iBig.Numel(), iBig.impl.data[99])
+	if iBig.Numel() != 100 || iBig.Impl.Data[99] != 0 {
+		t.Fatalf("iBig numel %d, tail %v", iBig.Numel(), iBig.Impl.Data[99])
 	}
 	checkReal(t, "iBig", iBig, iLenBigPin, 1e-9)
 
@@ -623,8 +623,8 @@ func TestIstftPins(t *testing.T) {
 		t.Fatal("iRc:", err)
 	}
 	for i, v := range iRCPin {
-		if math.Abs(real(iRc.impl.data[i])-v) > 1e-9 || math.Abs(imag(iRc.impl.data[i])) > 0 {
-			t.Fatalf("iRc[%d] = %v, want %v", i, iRc.impl.data[i], v)
+		if math.Abs(real(iRc.Impl.Data[i])-v) > 1e-9 || math.Abs(imag(iRc.Impl.Data[i])) > 0 {
+			t.Fatalf("iRc[%d] = %v, want %v", i, iRc.Impl.Data[i], v)
 		}
 	}
 
@@ -650,8 +650,8 @@ func TestStftIstftRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range x16Pin {
-		if math.Abs(rt.impl.data[i]-want) > 1e-9 {
-			t.Fatalf("roundtrip[%d] = %v, want %v", i, rt.impl.data[i], want)
+		if math.Abs(rt.Impl.Data[i]-want) > 1e-9 {
+			t.Fatalf("roundtrip[%d] = %v, want %v", i, rt.Impl.Data[i], want)
 		}
 	}
 	// 批量往返（矩形窗非中心）。
@@ -663,8 +663,8 @@ func TestStftIstftRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range append(append([]float64{}, x16Pin...), negX16()...) {
-		if math.Abs(rb.impl.data[i]-want) > 1e-9 {
-			t.Fatalf("batch roundtrip[%d] = %v, want %v", i, rb.impl.data[i], want)
+		if math.Abs(rb.Impl.Data[i]-want) > 1e-9 {
+			t.Fatalf("batch roundtrip[%d] = %v, want %v", i, rb.Impl.Data[i], want)
 		}
 	}
 }
@@ -683,7 +683,7 @@ func TestStftParseval(t *testing.T) {
 		}
 		var eFreq float64
 		for k := range 8 {
-			v := s.impl.data[k*2+f] // [F, T] 布局：帧是末维
+			v := s.Impl.Data[k*2+f] // [F, T] 布局：帧是末维
 			eFreq += real(v)*real(v) + imag(v)*imag(v)
 		}
 		eFreq /= 8 // DFT 未归一 Parseval：Σ|X|² = n·Σ|x|²
@@ -765,8 +765,8 @@ func TestStftDualForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range a.impl.numel {
-		if a.impl.data[i] != b.impl.data[i] {
+	for i := range a.Impl.Numel {
+		if a.Impl.Data[i] != b.Impl.Data[i] {
 			t.Fatalf("stft not deterministic at %d", i)
 		}
 	}

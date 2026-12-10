@@ -52,13 +52,13 @@ func checkOutErrors(t *testing.T, name string, f func(dst *Tensor[float64]) erro
 	}
 	// 2) non-contiguous dst
 	nc, _ := Zeros[float64](2, 2)
-	nc.impl.strides = []int{1, 2}
-	nc.impl.contig = false
+	nc.Impl.Strides = []int{1, 2}
+	nc.Impl.Contig = false
 	if err := f(nc); err == nil || !isShapeMismatch(err) {
 		t.Fatalf("%s: non-contiguous dst must ErrShapeMismatch, got %v", name, err)
 	}
 	// 3) storage too small (shape declares enough, storage short)
-	short := &Tensor[float64]{impl: &tensorImpl[float64]{data: make([]float64, 1)}}
+	short := &Tensor[float64]{Impl: &TensorImpl[float64]{Data: make([]float64, 1)}}
 	if err := f(short); err == nil || !isShapeMismatch(err) {
 		t.Fatalf("%s: short dst storage must ErrShapeMismatch, got %v", name, err)
 	}
@@ -707,15 +707,15 @@ func TestOutErrorsUniform(t *testing.T) {
 		}
 		// 非连续
 		nc, _ := Zeros[float64](2, 2)
-		nc.impl.strides = []int{2, 1}
-		nc.impl.contig = false
+		nc.Impl.Strides = []int{2, 1}
+		nc.Impl.Contig = false
 		if err := tc.f(nc); err == nil || !isShapeMismatch(err) {
 			t.Fatalf("%s: non-contiguous got %v", tc.name, err)
 		}
 		// 存储不足：声明足够形状但存储短缺
 		shortShape := append([]int(nil), tc.shape...)
-		short := &Tensor[float64]{impl: &tensorImpl[float64]{data: make([]float64, 1)}}
-		if err := short.impl.setSizesAndStrides(shortShape, nil); err != nil {
+		short := &Tensor[float64]{Impl: &TensorImpl[float64]{Data: make([]float64, 1)}}
+		if err := short.Impl.SetSizesAndStrides(shortShape, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := tc.f(short); err == nil || !isShapeMismatch(err) {
@@ -735,7 +735,7 @@ func TestOutReuse(t *testing.T) {
 		}
 	}
 	outRWant(t, dst.Data(), []float64{math.Log(2), math.Log(5), math.Log(10)}, "log1p.out reuse")
-	if !dst.impl.contig {
+	if !dst.Impl.Contig {
 		t.Fatal("out dst must remain contiguous")
 	}
 }
@@ -758,8 +758,8 @@ func TestOutFinalReduce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !shapeEq(pk.impl.sizes, []int{2, 1}) {
-		t.Fatalf("prod keepDim shape %v", pk.impl.sizes)
+	if !shapeEq(pk.Impl.Sizes, []int{2, 1}) {
+		t.Fatalf("prod keepDim shape %v", pk.Impl.Sizes)
 	}
 	// ProdIntOut
 	dp := outZeros(t, 2)

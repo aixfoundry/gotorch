@@ -23,8 +23,8 @@ func (a *Tensor[T]) MatMul(b *Tensor[T]) (*Tensor[T], error) { return MatMul(a, 
 
 // MM is the 2D×2D shortcut of MatMul.
 func MM[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) != 2 || len(b.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: mm expects 2D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if len(a.Impl.Sizes) != 2 || len(b.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: mm expects 2D operands, got %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
 	return record("MM", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) { return matmulInto(a, b) },
@@ -37,7 +37,7 @@ func (a *Tensor[T]) MM(b *Tensor[T]) (*Tensor[T], error) { return MM(a, b) }
 // matmulGrad computes (gradA, gradB) per matmul semantics, mirroring the
 // virtual 1D handling of matmulInto.
 func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	switch {
 	case len(as) == 1 && len(bs) == 1:
 		// dot: d/da = grad * b, d/db = grad * a
@@ -147,18 +147,18 @@ func mulByScalar[T DType](x, g *Tensor[T]) (*Tensor[T], error) {
 
 // transposed swaps the last two dims of a rank≥2 tensor (a view).
 func transposed[T DType](t *Tensor[T]) *Tensor[T] {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	return t.withDimsSwapped(n-2, n-1)
 }
 
 // matmulInto normalizes 1D operands per aten::matmul then runs the ND kernel.
 func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	if len(as) == 1 && len(bs) == 1 {
 		if as[0] != bs[0] {
 			return nil, fmt.Errorf("%w: dot %v · %v", ErrShapeMismatch, as, bs)
 		}
-		v, err := dotFull(a.impl, b.impl)
+		v, err := dotFull(a.Impl, b.Impl)
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +195,7 @@ func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 // out[b,i,j] = Σ_k a[b,i,k]·b[b,k,j]; broadcast batch dims stride 0.
 // Transposed inputs use their swapped strides directly.
 func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	am, ak := as[len(as)-2], as[len(as)-1]
 	bk, bn := bs[len(bs)-2], bs[len(bs)-1]
 	if ak != bk {
@@ -206,33 +206,33 @@ func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		return nil, err
 	}
 	outShape := append(append([]int{}, batch...), am, bn)
-	aB := mapStrides(batch, as[:len(as)-2], a.impl.strides[:len(as)-2])
-	bB := mapStrides(batch, bs[:len(bs)-2], b.impl.strides[:len(bs)-2])
+	aB := mapStrides(batch, as[:len(as)-2], a.Impl.Strides[:len(as)-2])
+	bB := mapStrides(batch, bs[:len(bs)-2], b.Impl.Strides[:len(bs)-2])
 
 	data := make([]T, product(outShape))
 	d := mmDims{m: am, n: bn, k: ak, batch: batch, aBatch: aB, bBatch: bB,
-		ao: a.impl.offset, bo: b.impl.offset,
-		aM: a.impl.strides[len(as)-2], aK: a.impl.strides[len(as)-1],
-		bN: b.impl.strides[len(bs)-1], bK: b.impl.strides[len(bs)-2]}
-	switch ad := any(a.impl.data).(type) {
+		ao: a.Impl.Offset, bo: b.Impl.Offset,
+		aM: a.Impl.Strides[len(as)-2], aK: a.Impl.Strides[len(as)-1],
+		bN: b.Impl.Strides[len(bs)-1], bK: b.Impl.Strides[len(bs)-2]}
+	switch ad := any(a.Impl.Data).(type) {
 	case []float32:
-		out, bd := any(data).([]float32), any(b.impl.data).([]float32)
+		out, bd := any(data).([]float32), any(b.Impl.Data).([]float32)
 		if !mmFast(out, ad, bd, d) {
 			mmLoop(out, ad, bd, d)
 		}
 	case []float64:
-		out, bd := any(data).([]float64), any(b.impl.data).([]float64)
+		out, bd := any(data).([]float64), any(b.Impl.Data).([]float64)
 		if !mmFast(out, ad, bd, d) {
 			mmLoop(out, ad, bd, d)
 		}
 	case []int64:
-		mmLoop(any(data).([]int64), ad, any(b.impl.data).([]int64), d)
+		mmLoop(any(data).([]int64), ad, any(b.Impl.Data).([]int64), d)
 	default:
 		return nil, fmt.Errorf("%w: matmul not supported for bool", ErrShapeMismatch)
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 	// setSizesAndStrides 不会失败：outShape 由合法 shape 拼接。
-	_ = out.impl.setSizesAndStrides(outShape, nil)
+	_ = out.Impl.SetSizesAndStrides(outShape, nil)
 	return out, nil
 }
 
@@ -266,14 +266,14 @@ func mmLoop[F float32 | float64 | int64](out, ad, bd []F, d mmDims) {
 }
 
 // dotFull computes the 1D·1D dot product.
-func dotFull[T DType](a, b *tensorImpl[T]) (T, error) {
-	switch ad := any(a.data).(type) {
+func dotFull[T DType](a, b *TensorImpl[T]) (T, error) {
+	switch ad := any(a.Data).(type) {
 	case []float32:
-		return any(dotLoop(any(b.data).([]float32), ad, a.offset, b.offset, a.sizes[0], a.strides[0], b.strides[0])).(T), nil
+		return any(dotLoop(any(b.Data).([]float32), ad, a.Offset, b.Offset, a.Sizes[0], a.Strides[0], b.Strides[0])).(T), nil
 	case []float64:
-		return any(dotLoop(any(b.data).([]float64), ad, a.offset, b.offset, a.sizes[0], a.strides[0], b.strides[0])).(T), nil
+		return any(dotLoop(any(b.Data).([]float64), ad, a.Offset, b.Offset, a.Sizes[0], a.Strides[0], b.Strides[0])).(T), nil
 	case []int64:
-		return any(dotLoop(any(b.data).([]int64), ad, a.offset, b.offset, a.sizes[0], a.strides[0], b.strides[0])).(T), nil
+		return any(dotLoop(any(b.Data).([]int64), ad, a.Offset, b.Offset, a.Sizes[0], a.Strides[0], b.Strides[0])).(T), nil
 	default:
 		var zero T
 		return zero, fmt.Errorf("%w: dot not supported for bool", ErrShapeMismatch)
@@ -292,15 +292,15 @@ func dotLoop[F float32 | float64 | int64](xs, ys []F, xo, yo, k, sx, sy int) F {
 // Dot is the 1-D inner product of a and b, returning a 0-dim tensor
 // (aten::dot). Backward: d/da = g*b, d/db = g*a.
 func Dot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) != 1 || len(b.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: dot expects 1-D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if len(a.Impl.Sizes) != 1 || len(b.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: dot expects 1-D operands, got %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	if a.impl.sizes[0] != b.impl.sizes[0] {
-		return nil, fmt.Errorf("%w: dot %v · %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if a.Impl.Sizes[0] != b.Impl.Sizes[0] {
+		return nil, fmt.Errorf("%w: dot %v · %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
 	return record("Dot", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
-			v, err := dotFull(a.impl, b.impl)
+			v, err := dotFull(a.Impl, b.Impl)
 			if err != nil {
 				return nil, err
 			}
@@ -322,7 +322,7 @@ func AddMM[T DType](beta, alpha T, m1, m2, input *Tensor[T]) (*Tensor[T], error)
 			if err != nil {
 				return nil, err
 			}
-			mmSizes = mm.impl.sizes
+			mmSizes = mm.Impl.Sizes
 			scaled := scalarScaleCopy(mm, alpha)
 			in := scalarScaleCopy(input, beta)
 			return binaryOp(nil, scaled, in, arith[T]().add)
@@ -345,7 +345,7 @@ func AddMM[T DType](beta, alpha T, m1, m2, input *Tensor[T]) (*Tensor[T], error)
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.impl.sizes)
+			gi, err = sumToShape(gi, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -360,9 +360,9 @@ func (input *Tensor[T]) AddMM(m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], err
 
 // scalarScaleCopy returns a contiguous copy of t with every element times s.
 func scalarScaleCopy[T DType](t *Tensor[T], s T) *Tensor[T] {
-	res := &Tensor[T]{impl: t.cloneImpl()}
-	for i := range res.impl.data {
-		res.impl.data[i] = arith[T]().mul(res.impl.data[i], s)
+	res := &Tensor[T]{Impl: t.CloneImpl()}
+	for i := range res.Impl.Data {
+		res.Impl.Data[i] = arith[T]().mul(res.Impl.Data[i], s)
 	}
 	return res
 }
@@ -372,11 +372,11 @@ func scalarScaleCopy[T DType](t *Tensor[T], s T) *Tensor[T] {
 // [n] tensor works). Backward: input: beta*grad, mat: alpha*grad⊗vec,
 // vec: alpha*matᵀ@grad.
 func AddMV[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], error) {
-	if len(mat.impl.sizes) != 2 || len(vec.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: addmv expects 2-D mat and 1-D vec, got %v and %v", ErrShapeMismatch, mat.impl.sizes, vec.impl.sizes)
+	if len(mat.Impl.Sizes) != 2 || len(vec.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: addmv expects 2-D mat and 1-D vec, got %v and %v", ErrShapeMismatch, mat.Impl.Sizes, vec.Impl.Sizes)
 	}
-	if mat.impl.sizes[1] != vec.impl.sizes[0] {
-		return nil, fmt.Errorf("%w: addmv mat %v @ vec %v", ErrShapeMismatch, mat.impl.sizes, vec.impl.sizes)
+	if mat.Impl.Sizes[1] != vec.Impl.Sizes[0] {
+		return nil, fmt.Errorf("%w: addmv mat %v @ vec %v", ErrShapeMismatch, mat.Impl.Sizes, vec.Impl.Sizes)
 	}
 	var mmSizes []int
 	return record("AddMV", []*Tensor[T]{input, mat, vec},
@@ -385,7 +385,7 @@ func AddMV[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], erro
 			if err != nil {
 				return nil, err
 			}
-			mmSizes = mm.impl.sizes
+			mmSizes = mm.Impl.Sizes
 			scaled, err := binaryOp(nil, scalarScaleCopy(mm, alpha), scalarScaleCopy(input, beta), arith[T]().add)
 			return scaled, err
 		},
@@ -406,7 +406,7 @@ func AddMV[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], erro
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.impl.sizes)
+			gi, err = sumToShape(gi, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -422,21 +422,21 @@ func (input *Tensor[T]) AddMV(mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], e
 // Outer returns the 1-D×1-D outer product as a 2-D [n,m] tensor
 // (aten::outer). Backward: d/da = grad @ b, d/db = gradᵀ @ a.
 func Outer[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) != 1 || len(b.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: outer expects 1-D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if len(a.Impl.Sizes) != 1 || len(b.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: outer expects 1-D operands, got %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	n, m := a.impl.sizes[0], b.impl.sizes[0]
+	n, m := a.Impl.Sizes[0], b.Impl.Sizes[0]
 	return record("Outer", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) {
 			av := make([]T, n)
 			bv := make([]T, m)
 			i := 0
-			for v := range a.iterSeq() {
+			for v := range a.IterSeq() {
 				av[i] = v
 				i++
 			}
 			i = 0
-			for v := range b.iterSeq() {
+			for v := range b.IterSeq() {
 				bv[i] = v
 				i++
 			}
@@ -453,12 +453,12 @@ func Outer[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 			av := make([]T, n)
 			bv := make([]T, m)
 			i := 0
-			for v := range a.iterSeq() {
+			for v := range a.IterSeq() {
 				av[i] = v
 				i++
 			}
 			i = 0
-			for v := range b.iterSeq() {
+			for v := range b.IterSeq() {
 				bv[i] = v
 				i++
 			}
@@ -489,11 +489,11 @@ func (a *Tensor[T]) Outer(b *Tensor[T]) (*Tensor[T], error) { return Outer(a, b)
 // 的 2D×1D 特化，可微性沿 Matmul：mat: g⊗vec, vec: matᵀ@g）。非 2D/1D
 // 形状直接报错（torch: "size mismatch, got input (n), mat (n×m), vec (k)"）。
 func Mv[T DType](mat, vec *Tensor[T]) (*Tensor[T], error) {
-	if len(mat.impl.sizes) != 2 || len(vec.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: mv expects 2-D mat and 1-D vec, got %v and %v", ErrShapeMismatch, mat.impl.sizes, vec.impl.sizes)
+	if len(mat.Impl.Sizes) != 2 || len(vec.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: mv expects 2-D mat and 1-D vec, got %v and %v", ErrShapeMismatch, mat.Impl.Sizes, vec.Impl.Sizes)
 	}
-	if mat.impl.sizes[1] != vec.impl.sizes[0] {
-		return nil, fmt.Errorf("%w: size mismatch, got input (%d), mat %v, vec (%d)", ErrShapeMismatch, vec.impl.sizes[0], mat.impl.sizes, mat.impl.sizes[1])
+	if mat.Impl.Sizes[1] != vec.Impl.Sizes[0] {
+		return nil, fmt.Errorf("%w: size mismatch, got input (%d), mat %v, vec (%d)", ErrShapeMismatch, vec.Impl.Sizes[0], mat.Impl.Sizes, mat.Impl.Sizes[1])
 	}
 	return record("Mv", []*Tensor[T]{mat, vec},
 		func() (*Tensor[T], error) { return matmulInto(mat, vec) },
@@ -546,11 +546,11 @@ func (z *Tensor[T]) ConjPhysicalInplace() error { return ConjPhysicalInplace(z) 
 // (aten::bmm). Batch dims must match exactly（torch bmm 无广播）。Backward
 // 沿 matmulGrad ND 路径（grad[i] = g@bᵀ / aᵀ@g，批广播 sumToShape 退化为直通）。
 func Bmm[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) != 3 || len(b.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: batch1 must be a 3D tensor, batch2 must be a 3D tensor, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if len(a.Impl.Sizes) != 3 || len(b.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: batch1 must be a 3D tensor, batch2 must be a 3D tensor, got %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	if a.impl.sizes[0] != b.impl.sizes[0] || a.impl.sizes[2] != b.impl.sizes[1] {
-		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, a.impl.sizes[0], a.impl.sizes[2], b.impl.sizes[0], b.impl.sizes[1])
+	if a.Impl.Sizes[0] != b.Impl.Sizes[0] || a.Impl.Sizes[2] != b.Impl.Sizes[1] {
+		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, a.Impl.Sizes[0], a.Impl.Sizes[2], b.Impl.Sizes[0], b.Impl.Sizes[1])
 	}
 	return record("Bmm", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) { return matmulND(a, b) },
@@ -595,7 +595,7 @@ func Addmm[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error)
 			if err != nil {
 				return nil, err
 			}
-			mmSizes = mm.impl.sizes
+			mmSizes = mm.Impl.Sizes
 			return addmmScaled(input, m1, m2, beta, alpha)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -615,7 +615,7 @@ func Addmm[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error)
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.impl.sizes)
+			gi, err = sumToShape(gi, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -657,15 +657,15 @@ func batchedMatmulStack[T DType](b1, b2 *Tensor[T]) (*Tensor[T], error) {
 // beta=0 不读 input。Backward：b1[b] += α·g@b2ᵀ[b]、b2[b] += α·b1ᵀ[b]@g
 // （沿批展开的 matmul 梯度再求和），input 拿 beta·grad。
 func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
-	if len(b1.impl.sizes) != 3 || len(b2.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: batch1 must be a 3D tensor, batch2 must be a 3D tensor, got %v and %v", ErrShapeMismatch, b1.impl.sizes, b2.impl.sizes)
+	if len(b1.Impl.Sizes) != 3 || len(b2.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: batch1 must be a 3D tensor, batch2 must be a 3D tensor, got %v and %v", ErrShapeMismatch, b1.Impl.Sizes, b2.Impl.Sizes)
 	}
-	if b1.impl.sizes[0] != b2.impl.sizes[0] || b1.impl.sizes[2] != b2.impl.sizes[1] {
-		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, b1.impl.sizes[0], b1.impl.sizes[2], b2.impl.sizes[0], b2.impl.sizes[1])
+	if b1.Impl.Sizes[0] != b2.Impl.Sizes[0] || b1.Impl.Sizes[2] != b2.Impl.Sizes[1] {
+		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, b1.Impl.Sizes[0], b1.Impl.Sizes[2], b2.Impl.Sizes[0], b2.Impl.Sizes[1])
 	}
 	// torch addbmm 要求 input expand 到 [n,m]：rank > 2 直接报 expand 错误（探针钉）。
-	if len(input.impl.sizes) > 2 {
-		return nil, fmt.Errorf("%w: expand %v with size [%d, %d]: the number of sizes provided (%d) must be greater or equal to the number of dimensions in the tensor (%d)", ErrShapeMismatch, input.impl.sizes, b1.impl.sizes[1], b2.impl.sizes[2], 2, len(input.impl.sizes))
+	if len(input.Impl.Sizes) > 2 {
+		return nil, fmt.Errorf("%w: expand %v with size [%d, %d]: the number of sizes provided (%d) must be greater or equal to the number of dimensions in the tensor (%d)", ErrShapeMismatch, input.Impl.Sizes, b1.Impl.Sizes[1], b2.Impl.Sizes[2], 2, len(input.Impl.Sizes))
 	}
 	return record("Addbmm", []*Tensor[T]{b1, b2, input},
 		func() (*Tensor[T], error) {
@@ -692,12 +692,12 @@ func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error
 				return nil, err
 			}
 			// g [n,m] 对每批展开为 gᵀ 批视图，matmulGrad 逐批算完再 sum 回。
-			batch := b1.impl.sizes[0]
+			batch := b1.Impl.Sizes[0]
 			ge, err := gAlpha.Unsqueeze(0)
 			if err != nil {
 				return nil, err
 			}
-			ge, err = ge.Expand(batch, ge.impl.sizes[len(ge.impl.sizes)-2], ge.impl.sizes[len(ge.impl.sizes)-1])
+			ge, err = ge.Expand(batch, ge.Impl.Sizes[len(ge.Impl.Sizes)-2], ge.Impl.Sizes[len(ge.Impl.Sizes)-1])
 			if err != nil {
 				return nil, err
 			}
@@ -705,11 +705,11 @@ func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error
 			if err != nil {
 				return nil, err
 			}
-			gb1, err := sumToShape(g1[0], b1.impl.sizes)
+			gb1, err := sumToShape(g1[0], b1.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
-			gb2, err := sumToShape(g1[1], b2.impl.sizes)
+			gb2, err := sumToShape(g1[1], b2.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -717,7 +717,7 @@ func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.impl.sizes)
+			gi, err = sumToShape(gi, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -767,11 +767,11 @@ func baddbmmScaled[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T]
 // input [b,n,p]（或可广播 [1,n,p]/[n,p]）对批结果广播。beta=0 不读 input。
 // Backward 三向沿批 matmul 梯度（b1: α·g@b2ᵀ、b2: α·b1ᵀ@g、input: β·grad）。
 func Baddbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
-	if len(b1.impl.sizes) != 3 || len(b2.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: batch1 must be a 3D tensor, batch2 must be a 3D tensor, got %v and %v", ErrShapeMismatch, b1.impl.sizes, b2.impl.sizes)
+	if len(b1.Impl.Sizes) != 3 || len(b2.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: batch1 must be a 3D tensor, batch2 must be a 3D tensor, got %v and %v", ErrShapeMismatch, b1.Impl.Sizes, b2.Impl.Sizes)
 	}
-	if b1.impl.sizes[0] != b2.impl.sizes[0] || b1.impl.sizes[2] != b2.impl.sizes[1] {
-		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, b1.impl.sizes[0], b1.impl.sizes[2], b2.impl.sizes[0], b2.impl.sizes[1])
+	if b1.Impl.Sizes[0] != b2.Impl.Sizes[0] || b1.Impl.Sizes[2] != b2.Impl.Sizes[1] {
+		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, b1.Impl.Sizes[0], b1.Impl.Sizes[2], b2.Impl.Sizes[0], b2.Impl.Sizes[1])
 	}
 	return record("Baddbmm", []*Tensor[T]{b1, b2, input},
 		func() (*Tensor[T], error) { return baddbmmScaled(input, b1, b2, beta, alpha) },
@@ -788,7 +788,7 @@ func Baddbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], erro
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.impl.sizes)
+			gi, err = sumToShape(gi, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -818,11 +818,11 @@ func (input *Tensor[T]) BaddbmmInplace(b1, b2 *Tensor[T], beta, alpha T) (*Tenso
 // functional order: input first). beta=0 不读 input。Backward：mat:
 // α·g⊗vec、vec: α·matᵀ@g、input: β·grad。
 func Addmv[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], error) {
-	if len(mat.impl.sizes) != 2 || len(vec.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: addmv expects 2-D mat and 1-D vec, got %v and %v", ErrShapeMismatch, mat.impl.sizes, vec.impl.sizes)
+	if len(mat.Impl.Sizes) != 2 || len(vec.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: addmv expects 2-D mat and 1-D vec, got %v and %v", ErrShapeMismatch, mat.Impl.Sizes, vec.Impl.Sizes)
 	}
-	if mat.impl.sizes[1] != vec.impl.sizes[0] {
-		return nil, fmt.Errorf("%w: size mismatch, got input (%d), mat %v, vec (%d)", ErrShapeMismatch, vec.impl.sizes[0], mat.impl.sizes, mat.impl.sizes[1])
+	if mat.Impl.Sizes[1] != vec.Impl.Sizes[0] {
+		return nil, fmt.Errorf("%w: size mismatch, got input (%d), mat %v, vec (%d)", ErrShapeMismatch, vec.Impl.Sizes[0], mat.Impl.Sizes, mat.Impl.Sizes[1])
 	}
 	return record("Addmv", []*Tensor[T]{mat, vec, input},
 		func() (*Tensor[T], error) {
@@ -856,7 +856,7 @@ func Addmv[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], erro
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.impl.sizes)
+			gi, err = sumToShape(gi, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -907,11 +907,11 @@ func ChainMatmul[T DType](mats []*Tensor[T]) (*Tensor[T], error) {
 		return nil, fmt.Errorf("%w: expected at least 2 matrices, got %d", ErrShapeMismatch, len(mats))
 	}
 	for i, m := range mats {
-		if len(m.impl.sizes) != 2 {
-			return nil, fmt.Errorf("%w: Tensor dimension is %d, expected 2 instead (matrix %d)", ErrShapeMismatch, len(m.impl.sizes), i)
+		if len(m.Impl.Sizes) != 2 {
+			return nil, fmt.Errorf("%w: Tensor dimension is %d, expected 2 instead (matrix %d)", ErrShapeMismatch, len(m.Impl.Sizes), i)
 		}
-		if i > 0 && mats[i-1].impl.sizes[1] != m.impl.sizes[0] {
-			return nil, fmt.Errorf("%w: multi_dot(): tensors %d and %d with shapes [%d, %d] and [%d, %d] cannot be multiplied", ErrShapeMismatch, i-1, i, mats[i-1].impl.sizes[0], mats[i-1].impl.sizes[1], m.impl.sizes[0], m.impl.sizes[1])
+		if i > 0 && mats[i-1].Impl.Sizes[1] != m.Impl.Sizes[0] {
+			return nil, fmt.Errorf("%w: multi_dot(): tensors %d and %d with shapes [%d, %d] and [%d, %d] cannot be multiplied", ErrShapeMismatch, i-1, i, mats[i-1].Impl.Sizes[0], mats[i-1].Impl.Sizes[1], m.Impl.Sizes[0], m.Impl.Sizes[1])
 		}
 	}
 	return MultiDot(mats)
@@ -928,7 +928,7 @@ func (first *Tensor[T]) ChainMatmul(rest ...*Tensor[T]) (*Tensor[T], error) {
 // size-1 → expand(逐维积 shape)；b 同理错位 → mul → reshape（torch 探针
 // kron grad = 梯度按块配对折回，等于 sumToShape 链语义）。
 func Kron[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	if len(as) == 0 && len(bs) == 0 {
 		// 0-dim ⊗ 0-dim = 标量乘积（探针 shape []，值 a₀·b₀）。
 		return Mul(a, b)
@@ -1001,15 +1001,15 @@ func flattenPairs(pairs []int) []int {
 // b 侧先虚化成 bT（1D → [n,1] 视图、ND → 末两维转置视图），走 matmulInto
 // 与 matmulGrad（可微链同 MatMul），b 是 1D 时输出挤掉末维 1。
 func Inner[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) == 0 || len(b.impl.sizes) == 0 {
+	if len(a.Impl.Sizes) == 0 || len(b.Impl.Sizes) == 0 {
 		// 0-dim 侧 = 值缩放（探针 inner(0d,[2,3]) shape [2,3]）。
 		return Mul(a, b)
 	}
-	na, nb := a.impl.sizes[len(a.impl.sizes)-1], b.impl.sizes[len(b.impl.sizes)-1]
+	na, nb := a.Impl.Sizes[len(a.Impl.Sizes)-1], b.Impl.Sizes[len(b.Impl.Sizes)-1]
 	if na != nb {
-		return nil, fmt.Errorf("%w: inner() the last dimension must match on both input tensors but got shapes %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+		return nil, fmt.Errorf("%w: inner() the last dimension must match on both input tensors but got shapes %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	oneD := len(b.impl.sizes) == 1
+	oneD := len(b.Impl.Sizes) == 1
 	bt := b
 	if oneD {
 		// 1D b → [1,n] 视图 → 转置 [n,1]。
@@ -1054,7 +1054,7 @@ func Inner[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 					return nil, err
 				}
 			}
-			gb, err := sumToShape(gbT, b.impl.sizes)
+			gb, err := sumToShape(gbT, b.Impl.Sizes)
 			return []*Tensor[T]{grads[0], gb}, err
 		})
 }
@@ -1175,7 +1175,7 @@ func (input *Tensor[T]) BaddbmmDtype[C DType](b1, b2 *Tensor[T], beta, alpha T) 
 // free. torch pin (2.12.1): F.bilinear matches einsum("bi,oij,bj->bo")
 // bit-for-bit on the reshaped batch.
 func Bilinear[T DType](x1, x2, w, b *Tensor[T]) (*Tensor[T], error) {
-	s1, s2 := x1.impl.sizes, x2.impl.sizes
+	s1, s2 := x1.Impl.Sizes, x2.Impl.Sizes
 	if len(s1) < 2 || len(s2) < 2 {
 		return nil, fmt.Errorf("%w: bilinear needs rank ≥2 inputs, got %v and %v", ErrShapeMismatch, s1, s2)
 	}
@@ -1184,12 +1184,12 @@ func Bilinear[T DType](x1, x2, w, b *Tensor[T]) (*Tensor[T], error) {
 		return nil, fmt.Errorf("%w: bilinear batch dims %v vs %v", ErrShapeMismatch, b1, b2)
 	}
 	p1, p2 := s1[len(s1)-1], s2[len(s2)-1]
-	ws := w.impl.sizes
+	ws := w.Impl.Sizes
 	if len(ws) != 3 || ws[1] != p1 || ws[2] != p2 {
 		return nil, fmt.Errorf("%w: bilinear weight %v, want [out,%d,%d] (input1 size does not match weight size)", ErrShapeMismatch, ws, p1, p2)
 	}
-	if b != nil && (len(b.impl.sizes) != 1 || b.impl.sizes[0] != ws[0]) {
-		return nil, fmt.Errorf("%w: bilinear bias %v, want [%d]", ErrShapeMismatch, b.impl.sizes, ws[0])
+	if b != nil && (len(b.Impl.Sizes) != 1 || b.Impl.Sizes[0] != ws[0]) {
+		return nil, fmt.Errorf("%w: bilinear bias %v, want [%d]", ErrShapeMismatch, b.Impl.Sizes, ws[0])
 	}
 	B := product(b1)
 	r1, err := x1.Reshape(B, p1)
@@ -1224,8 +1224,8 @@ func (x1 *Tensor[T]) Bilinear(x2, w, b *Tensor[T]) (*Tensor[T], error) {
 // input read entirely (torch pin: NaN input does not propagate; its grad
 // is absent too — input never joins the graph).
 func Addr[T DType](input, x1, x2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
-	if len(x1.impl.sizes) != 1 || len(x2.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: addr expects 1-D vec1/vec2, got %v and %v", ErrShapeMismatch, x1.impl.sizes, x2.impl.sizes)
+	if len(x1.Impl.Sizes) != 1 || len(x2.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: addr expects 1-D vec1/vec2, got %v and %v", ErrShapeMismatch, x1.Impl.Sizes, x2.Impl.Sizes)
 	}
 	outer, err := Outer(x1, x2)
 	if err != nil {
@@ -1288,7 +1288,7 @@ func (t *Tensor[T]) AddRelu(b *Tensor[T]) (*Tensor[T], error) {
 // → [i,j]) mirror torch. Built on Einsum so both gradients arrive
 // (torch 2.12.1 ships no derivative for this op).
 func LinearCombination[T DType](tensors, coeffs *Tensor[T]) (*Tensor[T], error) {
-	ts, cs := tensors.impl.sizes, coeffs.impl.sizes
+	ts, cs := tensors.Impl.Sizes, coeffs.Impl.Sizes
 	switch {
 	case len(ts) == 3 && len(cs) == 3:
 		if ts[0] != cs[0] || ts[1] != cs[2] {
@@ -1317,7 +1317,7 @@ func (t *Tensor[T]) LinearCombination(coeffs *Tensor[T]) (*Tensor[T], error) {
 // 实现：收缩维 permute 到末尾 → reshape → MatMul → reshape 回剩余维拼接。
 // 可微走 MatMul 链（FD 验证）。
 func Tensordot[T DType](a, b *Tensor[T], dimsA, dimsB []int) (*Tensor[T], error) {
-	as, bs := a.impl.sizes, b.impl.sizes
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	if len(dimsA) != len(dimsB) {
 		return nil, fmt.Errorf("%w: tensordot %d vs %d contraction dims", ErrShapeMismatch, len(dimsA), len(dimsB))
 	}

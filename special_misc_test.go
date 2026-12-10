@@ -85,7 +85,7 @@ func TestForwardOnlyNoGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.impl.gradFn == nil {
+	if out.Impl.GradFn == nil {
 		t.Fatal("grad-on I1 should build a (zero-grad) node")
 	}
 	sum, err := out.Sum()

@@ -12,7 +12,7 @@ type numOps[T DType] struct {
 }
 
 // arith returns the arithmetic kernel for T; bool errors.
-func arith[T DType]() numOps[T] {
+func Arith[T DType]() numOps[T] {
 	switch any([]T(nil)).(type) {
 	case []float32:
 		return wrapOps[T](binary(func(a, b float32) float32 { return a + b }),
@@ -78,7 +78,7 @@ func divScalar[T DType](den int) func(T) T {
 }
 
 // zeroTyped returns the zero value of T.
-func zeroTyped[T DType]() T { var zero T; return zero }
+func ZeroTyped[T DType]() T { var zero T; return zero }
 
 // gtAny compares two boxed numerics.
 func gtAny(a, b any) bool {
@@ -179,27 +179,27 @@ func absF(v float64, conv func(float64) float32) float32 {
 func FloatPowerS[T DType](t *Tensor[T], exponent float64) (*Tensor[T], error) {
 	return record("FloatPowerS", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				data[i] = fromFloat64[T](math.Pow(asFloat64(v), exponent))
 				i++
 			}
 			return contigLike(t, data), nil
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
-			ga := make([]T, t.impl.numel)
+			ga := make([]T, t.Impl.Numel)
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				// d/dt t^e = e * t^(e-1) = e * out / t (t≠0)
 				tf := asFloat64(v)
 				var d float64
 				if tf != 0 {
-					d = exponent * asFloat64(out.impl.data[i]) / tf
+					d = exponent * asFloat64(out.Impl.Data[i]) / tf
 				} else if exponent == 1 {
 					d = 1
 				}
-				ga[i] = fromFloat64[T](asFloat64(g.impl.data[g.impl.offset+i]) * d)
+				ga[i] = fromFloat64[T](asFloat64(g.Impl.Data[g.Impl.Offset+i]) * d)
 				i++
 			}
 			return []*Tensor[T]{contigLike(t, ga)}, nil
@@ -219,7 +219,7 @@ func (t *Tensor[T]) FloatPowerS(exponent float64) (*Tensor[T], error) {
 func FloatPower[T DType](t, e *Tensor[T]) (*Tensor[T], error) {
 	return record("FloatPower", []*Tensor[T]{t, e},
 		func() (*Tensor[T], error) {
-			shape, err := broadcastShapes(t.impl.sizes, e.impl.sizes)
+			shape, err := broadcastShapes(t.Impl.Sizes, e.Impl.Sizes)
 			if err != nil {
 				return nil, fmt.Errorf("float_power: %w", err)
 			}
@@ -228,30 +228,30 @@ func FloatPower[T DType](t, e *Tensor[T]) (*Tensor[T], error) {
 			data := make([]T, product(shape))
 			for i := range data {
 				data[i] = fromFloat64[T](math.Pow(
-					asFloat64(it.data[broadcastIndex(it, shape, i)]),
-					asFloat64(ie.data[broadcastIndex(ie, shape, i)])))
+					asFloat64(it.Data[broadcastIndex(it, shape, i)]),
+					asFloat64(ie.Data[broadcastIndex(ie, shape, i)])))
 			}
-			res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			if err := res.impl.setSizesAndStrides(shape, nil); err != nil {
+			res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			if err := res.Impl.SetSizesAndStrides(shape, nil); err != nil {
 				return nil, err
 			}
 			return res, nil
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
-			shape, _ := broadcastShapes(t.impl.sizes, e.impl.sizes)
-			gt := make([]T, t.impl.numel)
-			ge := make([]T, e.impl.numel)
+			shape, _ := broadcastShapes(t.Impl.Sizes, e.Impl.Sizes)
+			gt := make([]T, t.Impl.Numel)
+			ge := make([]T, e.Impl.Numel)
 			it := broadcastImpls(shape, t)
 			ie := broadcastImpls(shape, e)
 			for i := range product(shape) {
 				f := broadcastIndex(it, shape, i)
 				fi := broadcastIndex(ie, shape, i)
-				gOf := asFloat64(g.impl.data[g.impl.offset+i])
-				tf := asFloat64(it.data[f])
-				ef := asFloat64(ie.data[fi])
+				gOf := asFloat64(g.Impl.Data[g.Impl.Offset+i])
+				tf := asFloat64(it.Data[f])
+				ef := asFloat64(ie.Data[fi])
 				// sum-to-shape: accumulate by flat position of each input.
 				gt[f%len(gt)] = fromFloat64[T](asFloat64(gt[f%len(gt)]) + gOf*ef*math.Pow(tf, ef-1))
-				ge[fi%len(ge)] = fromFloat64[T](asFloat64(ge[fi%len(ge)]) + gOf*asFloat64(out.impl.data[out.impl.offset+i])*math.Log(tf))
+				ge[fi%len(ge)] = fromFloat64[T](asFloat64(ge[fi%len(ge)]) + gOf*asFloat64(out.Impl.Data[out.Impl.Offset+i])*math.Log(tf))
 			}
 			return []*Tensor[T]{contigLike(t, gt), contigLike(e, ge)}, nil
 		})
@@ -378,7 +378,7 @@ func Fmin[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Fmin(b) }
 //	a NaN、b 非 NaN → 值取 b；
 //	均非 NaN：fmax tie→a、a>b→a、b>a→b；fmin tie→a、a<b→a、a>b→b。
 func fmaxFmin[T DType](t, b *Tensor[T], max bool) (*Tensor[T], error) {
-	as, bs := t.impl.sizes, b.impl.sizes
+	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	kernel := fnFmax[T]
 	if !max {
 		kernel = fnFmin[T]
@@ -846,3 +846,17 @@ func AddrInplace[T DType](input, x1, x2 *Tensor[T], beta, alpha T) (*Tensor[T], 
 func (input *Tensor[T]) AddrInplace(x1, x2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
 	return AddrInplace(input, x1, x2, beta, alpha)
 }
+
+// arith is the package-internal spelling of Arith (extension packages call
+// the exported form); thin shell keeps in-package call sites unchanged.
+func arith[T DType]() numOps[T] { return Arith[T]() }
+
+// zeroTyped is the package-internal spelling of ZeroTyped.
+func zeroTyped[T DType]() T { return ZeroTyped[T]() }
+
+// Accessor methods expose numOps kernels to extension packages (the fields
+// stay package-internal; in-package call sites keep using them directly).
+func (n numOps[T]) Add() func(T, T) T { return n.add }
+func (n numOps[T]) Sub() func(T, T) T { return n.sub }
+func (n numOps[T]) Mul() func(T, T) T { return n.mul }
+func (n numOps[T]) Div() func(T, T) T { return n.div }

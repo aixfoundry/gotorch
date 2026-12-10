@@ -43,8 +43,8 @@ func checkCpx(t *testing.T, name string, got *Tensor[complex128], want cpxPin, t
 	if got.Numel() != len(want) {
 		t.Fatalf("%s: numel %d, want %d", name, got.Numel(), len(want))
 	}
-	for i := range got.impl.numel {
-		g := got.impl.data[i]
+	for i := range got.Impl.Numel {
+		g := got.Impl.Data[i]
 		if math.Abs(real(g)-want[i][0]) > tol || math.Abs(imag(g)-want[i][1]) > tol {
 			t.Fatalf("%s[%d] = (%v,%v), want (%v,%v)", name, i, real(g), imag(g), want[i][0], want[i][1])
 		}
@@ -58,8 +58,8 @@ func checkReal(t *testing.T, name string, got *Tensor[float64], want []float64, 
 		t.Fatalf("%s: numel %d, want %d", name, got.Numel(), len(want))
 	}
 	for i, w := range want {
-		if math.Abs(got.impl.data[i]-w) > tol {
-			t.Fatalf("%s[%d] = %v, want %v", name, i, got.impl.data[i], w)
+		if math.Abs(got.Impl.Data[i]-w) > tol {
+			t.Fatalf("%s[%d] = %v, want %v", name, i, got.Impl.Data[i], w)
 		}
 	}
 }
@@ -349,9 +349,9 @@ func TestFftNDPins(t *testing.T) {
 	}
 	// ifftn 还原（dims=[0,2]）。
 	back, _ := IfftN[complex128, complex128](fn, []int{0, 2}, "")
-	for i, w := range x234.impl.data {
-		if math.Abs(real(back.impl.data[i])-w) > 1e-9 {
-			t.Fatalf("ifftn roundtrip[%d] = %v want %v", i, real(back.impl.data[i]), w)
+	for i, w := range x234.Impl.Data {
+		if math.Abs(real(back.Impl.Data[i])-w) > 1e-9 {
+			t.Fatalf("ifftn roundtrip[%d] = %v want %v", i, real(back.Impl.Data[i]), w)
 		}
 	}
 	// rfftn 全维（one-sided last = dim2: 4→3）。
@@ -374,7 +374,7 @@ func TestFftNDPins(t *testing.T) {
 	if !eqShapeFFT(irn.Shape(), 2, 3, 4) {
 		t.Fatalf("irfftn shape %v", irn.Shape())
 	}
-	checkReal(t, "irfftn roundtrip", irn, x234.impl.data, 1e-9)
+	checkReal(t, "irfftn roundtrip", irn, x234.Impl.Data, 1e-9)
 }
 
 // TestParsevalFft: Parseval 定理（能量守恒）——ortho 归一化下
@@ -384,11 +384,11 @@ func TestParsevalFft(t *testing.T) {
 	// ortho: 严格守恒（非 2 幂慢路径也必须满足）。
 	fo, _ := Fft[float64, complex128](x, -1, "ortho")
 	energyIn := 0.0
-	for _, v := range x.impl.data {
+	for _, v := range x.Impl.Data {
 		energyIn += v * v
 	}
 	energyOut := 0.0
-	for _, v := range fo.impl.data {
+	for _, v := range fo.Impl.Data {
 		energyOut += real(v)*real(v) + imag(v)*imag(v)
 	}
 	if math.Abs(energyIn-energyOut) > 1e-9 {
@@ -397,7 +397,7 @@ func TestParsevalFft(t *testing.T) {
 	// backward: Σ|X|² = n·Σ|x|²。
 	fb, _ := Fft[float64, complex128](x, -1, "")
 	eb := 0.0
-	for _, v := range fb.impl.data {
+	for _, v := range fb.Impl.Data {
 		eb += real(v)*real(v) + imag(v)*imag(v)
 	}
 	if math.Abs(eb-7*energyIn) > 1e-9 {
@@ -406,7 +406,7 @@ func TestParsevalFft(t *testing.T) {
 	// forward: Σ|X|² = Σ|x|²/n。
 	ff, _ := Fft[float64, complex128](x, -1, "forward")
 	ef := 0.0
-	for _, v := range ff.impl.data {
+	for _, v := range ff.Impl.Data {
 		ef += real(v)*real(v) + imag(v)*imag(v)
 	}
 	if math.Abs(ef-energyIn/7) > 1e-9 {
@@ -416,16 +416,16 @@ func TestParsevalFft(t *testing.T) {
 	x8 := realT(t, []float64{0.2326659952131284, -0.08295309591708765, -1.4620311306071747, 1.0793735325429616, -0.3241620983324427, 0.6235282261239139, -0.41200985298098064, 1.1348698399762884}, 8)
 	ro, _ := Rfft[float64, complex128](x8, -1, "ortho")
 	eo := 0.0
-	for i := range ro.impl.numel {
+	for i := range ro.Impl.Numel {
 		v := flatValue(ro, i)
 		w := 1.0
-		if i > 0 && i < ro.impl.numel-1 {
+		if i > 0 && i < ro.Impl.Numel-1 {
 			w = 2 // 共轭对两端各计一次
 		}
 		eo += w * (real(v)*real(v) + imag(v)*imag(v))
 	}
 	in8 := 0.0
-	for _, v := range x8.impl.data {
+	for _, v := range x8.Impl.Data {
 		in8 += v * v
 	}
 	if math.Abs(eo-in8) > 1e-9 {
@@ -646,7 +646,7 @@ func TestFftFreqShiftPins(t *testing.T) {
 	}, 1e-15)
 	// shift↔unshift 互逆。
 	back, _ := IfftShift[float64](sh, nil)
-	checkReal(t, "shift inverse", back, xs.impl.data, 0)
+	checkReal(t, "shift inverse", back, xs.Impl.Data, 0)
 	// 2-D dim 指定。
 	x34 := realT(t, []float64{
 		-2.8834102513799644, -1.209238335877607, -0.805694778191409, 0.0745336875772685,
@@ -672,7 +672,7 @@ func TestFftFreqShiftPins(t *testing.T) {
 	if err := sh2.Backward(ones); err != nil {
 		t.Fatal(err)
 	}
-	for i, v := range x34.Grad().impl.data {
+	for i, v := range x34.Grad().Impl.Data {
 		if v != 1 {
 			t.Fatalf("shift grad[%d] = %v want 1", i, v)
 		}
@@ -691,7 +691,7 @@ func TestFftDualForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 4 {
-		if a.impl.data[i] != b.impl.data[i] {
+		if a.Impl.Data[i] != b.Impl.Data[i] {
 			t.Fatalf("fft vs fftn mismatch at %d", i)
 		}
 	}
@@ -699,7 +699,7 @@ func TestFftDualForm(t *testing.T) {
 	sh, _ := FftShift[float64](x, nil)
 	ro, _ := x.Roll([]int{2}, []int{0})
 	for i := range 4 {
-		if sh.impl.data[i] != ro.impl.data[i] {
+		if sh.Impl.Data[i] != ro.Impl.Data[i] {
 			t.Fatalf("fftshift vs roll mismatch at %d", i)
 		}
 	}

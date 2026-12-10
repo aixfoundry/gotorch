@@ -17,12 +17,12 @@ func assertSameF64(t *testing.T, name string, a, b *Tensor[float64], errA, errB 
 	if errA != nil {
 		return
 	}
-	if !slices.Equal(a.impl.sizes, b.impl.sizes) {
-		t.Fatalf("%s: shape %v vs %v", name, a.impl.sizes, b.impl.sizes)
+	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
+		t.Fatalf("%s: shape %v vs %v", name, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	for i := range a.impl.data {
-		if a.impl.data[i] != b.impl.data[i] {
-			t.Fatalf("%s: data[%d] %v vs %v", name, i, a.impl.data[i], b.impl.data[i])
+	for i := range a.Impl.Data {
+		if a.Impl.Data[i] != b.Impl.Data[i] {
+			t.Fatalf("%s: data[%d] %v vs %v", name, i, a.Impl.Data[i], b.Impl.Data[i])
 		}
 	}
 }
@@ -119,12 +119,12 @@ func TestDualFormSortSelect(t *testing.T) {
 	d, _ := New([]float64{3, 1, 2}, 3)
 	sv, si, errS := d.Sort(0, false)
 	fv, fi, errF := Sort(d, 0, false)
-	if errS != nil || errF != nil || sv.impl.data[0] != fv.impl.data[0] || si.impl.data[0] != fi.impl.data[0] {
+	if errS != nil || errF != nil || sv.Impl.Data[0] != fv.Impl.Data[0] || si.Impl.Data[0] != fi.Impl.Data[0] {
 		t.Fatal("Sort dual form mismatch")
 	}
 	tv, ti, errT := d.TopK(2, 0)
 	ftv, fti, errF := TopK(d, 2, 0)
-	if errT != nil || errF != nil || tv.impl.data[0] != ftv.impl.data[0] || ti.impl.data[0] != fti.impl.data[0] {
+	if errT != nil || errF != nil || tv.Impl.Data[0] != ftv.Impl.Data[0] || ti.Impl.Data[0] != fti.Impl.Data[0] {
 		t.Fatal("TopK dual form mismatch")
 	}
 	dualCheck(t, "Softmax", func() (*Tensor[float64], error) { return Softmax(d, 0) })
@@ -184,11 +184,11 @@ func TestDualFormShapeMiscBool(t *testing.T) {
 	b, _ := New([]float64{0, 4, 5}, 3)
 	eq, errEQ := a.Eq(b)
 	feq, errFEQ := Eq(a, b)
-	if errEQ != nil || errFEQ != nil || eq.impl.data[0] != feq.impl.data[0] {
+	if errEQ != nil || errFEQ != nil || eq.Impl.Data[0] != feq.Impl.Data[0] {
 		t.Fatal("Eq dual form mismatch")
 	}
 	tt, errTT := a.Trace()
-	if len(a.impl.sizes) != 1 {
+	if len(a.Impl.Sizes) != 1 {
 		// Trace 需要 2-D：换 2-D 输入
 		m, _ := New([]float64{1, 2, 3, 4}, 2, 2)
 		t2, errT2 := m.Trace()
@@ -199,19 +199,19 @@ func TestDualFormShapeMiscBool(t *testing.T) {
 	_ = errTT
 	mg, errMG := Meshgrid([]*Tensor[float64]{a, b})
 	fmg, errFMG := Meshgrid([]*Tensor[float64]{a, b})
-	if errMG != nil || errFMG != nil || !slices.Equal(mg[0].impl.data, fmg[0].impl.data) {
+	if errMG != nil || errFMG != nil || !slices.Equal(mg[0].Impl.Data, fmg[0].Impl.Data) {
 		t.Fatal("Meshgrid mismatch")
 	}
 	ba, errBA := BitwiseAnd(x64toi(a), x64toi(b))
 	fba, errFBA := BitwiseAnd(x64toi(a), x64toi(b))
-	if errBA != nil || errFBA != nil || ba.impl.data[0] != fba.impl.data[0] {
+	if errBA != nil || errFBA != nil || ba.Impl.Data[0] != fba.Impl.Data[0] {
 		t.Fatal("BitwiseAnd mismatch")
 	}
 	i := x64toi(a)
 	ib, _ := New([]int64{7, 8}, 2) // source：dim 上的长度 = len(index)
 	ia, errIA := i.IndexAdd(0, mustIdx(t, []int64{0, 2}), ib)
 	fia, errFIA := IndexAdd(i, 0, mustIdx(t, []int64{0, 2}), ib)
-	if errIA != nil || errFIA != nil || ia.impl.data[0] != fia.impl.data[0] {
+	if errIA != nil || errFIA != nil || ia.Impl.Data[0] != fia.Impl.Data[0] {
 		t.Fatal("IndexAdd mismatch")
 	}
 }
@@ -228,7 +228,7 @@ func TestDualFormEmbeddingNorm(t *testing.T) {
 	assertSameF64(t, "LayerNorm", ln, fln, errLN, errFLN)
 	nt, errNT := d.CountNonzero()
 	fnt, errFNT := CountNonzero(d)
-	if errNT != nil || errFNT != nil || nt.impl.data[0] != fnt.impl.data[0] {
+	if errNT != nil || errFNT != nil || nt.Impl.Data[0] != fnt.Impl.Data[0] {
 		t.Fatal("CountNonzero mismatch")
 	}
 	cn, errCN := d.CumSum(1)
@@ -238,11 +238,11 @@ func TestDualFormEmbeddingNorm(t *testing.T) {
 }
 
 func x64toi(x *Tensor[float64]) *Tensor[int64] {
-	d := make([]int64, x.impl.numel)
-	for i, v := range x.impl.data {
+	d := make([]int64, x.Impl.Numel)
+	for i, v := range x.Impl.Data {
 		d[i] = int64(v)
 	}
-	t, _ := tensorFrom(d, x.impl.sizes)
+	t, _ := tensorFrom(d, x.Impl.Sizes)
 	return t
 }
 

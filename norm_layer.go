@@ -18,7 +18,7 @@ import (
 // with dxhat = g*weight; weight and bias gradients are summed over the batch
 // dims.
 func LayerNorm[T DType](x *Tensor[T], normalizedShape []int, weight, bias *Tensor[T], eps float64) (*Tensor[T], error) {
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	r := len(sizes)
 	k := len(normalizedShape)
 	if k == 0 || k > r {
@@ -27,11 +27,11 @@ func LayerNorm[T DType](x *Tensor[T], normalizedShape []int, weight, bias *Tenso
 	if !slices.Equal(sizes[r-k:], normalizedShape) {
 		return nil, fmt.Errorf("%w: layer_norm normalizedShape %v vs %v", ErrShapeMismatch, normalizedShape, sizes[r-k:])
 	}
-	if weight != nil && !slices.Equal(weight.impl.sizes, normalizedShape) {
-		return nil, fmt.Errorf("%w: layer_norm weight %v vs %v", ErrShapeMismatch, weight.impl.sizes, normalizedShape)
+	if weight != nil && !slices.Equal(weight.Impl.Sizes, normalizedShape) {
+		return nil, fmt.Errorf("%w: layer_norm weight %v vs %v", ErrShapeMismatch, weight.Impl.Sizes, normalizedShape)
 	}
-	if bias != nil && !slices.Equal(bias.impl.sizes, normalizedShape) {
-		return nil, fmt.Errorf("%w: layer_norm bias %v vs %v", ErrShapeMismatch, bias.impl.sizes, normalizedShape)
+	if bias != nil && !slices.Equal(bias.Impl.Sizes, normalizedShape) {
+		return nil, fmt.Errorf("%w: layer_norm bias %v vs %v", ErrShapeMismatch, bias.Impl.Sizes, normalizedShape)
 	}
 	M := product(sizes[:r-k])
 	N := product(normalizedShape)
@@ -100,7 +100,7 @@ func layerNormForward[T DType](x *Tensor[T], M, N int, weight, bias *Tensor[T], 
 			data[base+n] = fromFloat64[T](v)
 		}
 	}
-	out, err := tensorFrom(data, x.impl.sizes)
+	out, err := tensorFrom(data, x.Impl.Sizes)
 	return out, xhat, stdv, err
 }
 
@@ -162,7 +162,7 @@ func layerNormBackward[T DType](g *Tensor[T], xhat, stdv []float64, M, N int, xS
 // variance, then the optional per-channel affine is applied. Returns the
 // saved per-(n,group) mean and rstd used by backward.
 func groupNormForward[T DType](x *Tensor[T], groups int, weight, bias *Tensor[T], eps float64) (*Tensor[T], []float64, []float64, error) {
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	n, c := sizes[0], sizes[1]
 	rest := product(sizes[2:])
 	ng := n * groups
@@ -217,7 +217,7 @@ func gIdx(i, gs int) int { return i / gs }
 //	dx = rstd/gs · (gs·g − Σg − x̂·Σ(g·x̂)) per (n,group)
 //	dweight/ dbias sum g·x̂ / g over (N, *spatial) per channel.
 func groupNormBackward[T DType](g, x *Tensor[T], mean, rstd []float64, groups int, weight, bias *Tensor[T]) ([]*Tensor[T], error) {
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	n, c := sizes[0], sizes[1]
 	rest := product(sizes[2:])
 	gs := c / groups * rest
@@ -313,18 +313,18 @@ func GroupNorm[T DType](x *Tensor[T], groups int, weight, bias *Tensor[T], eps f
 
 // groupNormCheck validates GroupNorm/InstanceNorm inputs.
 func groupNormCheck[T DType](x *Tensor[T], groups int, weight, bias *Tensor[T]) error {
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	if len(sizes) < 2 {
 		return fmt.Errorf("%w: group_norm needs rank ≥ 2, got %v", ErrShapeMismatch, sizes)
 	}
 	if groups <= 0 || sizes[1]%groups != 0 {
 		return fmt.Errorf("%w: group_norm groups=%d does not divide C=%d", ErrShapeMismatch, groups, sizes[1])
 	}
-	if weight != nil && !slices.Equal(weight.impl.sizes, []int{sizes[1]}) {
-		return fmt.Errorf("%w: group_norm weight %v vs [C=%d]", ErrShapeMismatch, weight.impl.sizes, sizes[1])
+	if weight != nil && !slices.Equal(weight.Impl.Sizes, []int{sizes[1]}) {
+		return fmt.Errorf("%w: group_norm weight %v vs [C=%d]", ErrShapeMismatch, weight.Impl.Sizes, sizes[1])
 	}
-	if bias != nil && !slices.Equal(bias.impl.sizes, []int{sizes[1]}) {
-		return fmt.Errorf("%w: group_norm bias %v vs [C=%d]", ErrShapeMismatch, bias.impl.sizes, sizes[1])
+	if bias != nil && !slices.Equal(bias.Impl.Sizes, []int{sizes[1]}) {
+		return fmt.Errorf("%w: group_norm bias %v vs [C=%d]", ErrShapeMismatch, bias.Impl.Sizes, sizes[1])
 	}
 	return nil
 }
@@ -341,18 +341,18 @@ func (x *Tensor[T]) GroupNorm(groups int, weight, bias *Tensor[T], eps float64) 
 // averaged over the batch; the returned output still uses batch statistics
 // (train semantics, matching torch's default).
 func InstanceNorm[T DType](x *Tensor[T], weight, bias, runningMean, runningVar *Tensor[T], momentum, eps float64) (*Tensor[T], error) {
-	if err := groupNormCheck(x, x.impl.sizes[1], weight, bias); err != nil {
+	if err := groupNormCheck(x, x.Impl.Sizes[1], weight, bias); err != nil {
 		return nil, err
 	}
 	if (weight == nil) != (bias == nil) {
 		return nil, fmt.Errorf("%w: instance_norm weight/bias must be both nil or both set", ErrShapeMismatch)
 	}
-	c := x.impl.sizes[1]
-	if runningMean != nil && !slices.Equal(runningMean.impl.sizes, []int{c}) {
-		return nil, fmt.Errorf("%w: instance_norm running_mean %v vs [C=%d]", ErrShapeMismatch, runningMean.impl.sizes, c)
+	c := x.Impl.Sizes[1]
+	if runningMean != nil && !slices.Equal(runningMean.Impl.Sizes, []int{c}) {
+		return nil, fmt.Errorf("%w: instance_norm running_mean %v vs [C=%d]", ErrShapeMismatch, runningMean.Impl.Sizes, c)
 	}
-	if runningVar != nil && !slices.Equal(runningVar.impl.sizes, []int{c}) {
-		return nil, fmt.Errorf("%w: instance_norm running_var %v vs [C=%d]", ErrShapeMismatch, runningVar.impl.sizes, c)
+	if runningVar != nil && !slices.Equal(runningVar.Impl.Sizes, []int{c}) {
+		return nil, fmt.Errorf("%w: instance_norm running_var %v vs [C=%d]", ErrShapeMismatch, runningVar.Impl.Sizes, c)
 	}
 	// instance_norm = group_norm with one group per channel.
 	out, err := GroupNorm(x, c, weight, bias, eps)
@@ -370,7 +370,7 @@ func InstanceNorm[T DType](x *Tensor[T], weight, bias, runningMean, runningVar *
 // per-sample mean and per-sample UNBIASED variance (divide by rest−1) are
 // averaged over N, then mixed with momentum.
 func updateRunningStats[T DType](x *Tensor[T], runningMean, runningVar *Tensor[T], momentum float64) {
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	n, c := sizes[0], sizes[1]
 	rest := product(sizes[2:])
 	xf := logicalFloats(x)
@@ -392,15 +392,15 @@ func updateRunningStats[T DType](x *Tensor[T], runningMean, runningVar *Tensor[T
 		d := v - sMean[nc]
 		m2[nc%c] += d * d
 	}
-	rm, rv := runningMean.impl.data, runningVar.impl.data
+	rm, rv := runningMean.Impl.Data, runningVar.Impl.Data
 	den := float64(n * (rest - 1)) // unbiased per-sample var averaged over N
 	if rest == 1 {
 		den = 1 // torch: single spatial element leaves var update degenerate
 	}
 	for ch := range c {
 		bVar := m2[ch] / den
-		rm[runningMean.impl.offset+ch] = fromFloat64[T]((1-momentum)*asFloat64(rm[runningMean.impl.offset+ch]) + momentum*mean[ch])
-		rv[runningVar.impl.offset+ch] = fromFloat64[T]((1-momentum)*asFloat64(rv[runningVar.impl.offset+ch]) + momentum*bVar)
+		rm[runningMean.Impl.Offset+ch] = fromFloat64[T]((1-momentum)*asFloat64(rm[runningMean.Impl.Offset+ch]) + momentum*mean[ch])
+		rv[runningVar.Impl.Offset+ch] = fromFloat64[T]((1-momentum)*asFloat64(rv[runningVar.Impl.Offset+ch]) + momentum*bVar)
 	}
 }
 
@@ -416,7 +416,7 @@ func Normalize[T DType](x *Tensor[T], p float64, dim int, eps float64) (*Tensor[
 	if p <= 0 || math.IsInf(p, 0) || math.IsNaN(p) {
 		return nil, fmt.Errorf("%w: normalize p=%v must be positive and finite", ErrShapeMismatch, p)
 	}
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	r := len(sizes)
 	if dim < 0 {
 		dim += r
@@ -475,7 +475,7 @@ func dtypeEps[T DType]() float64 {
 //
 // 可微 FD 双叶钉值（misc_final_test.go）。
 func RmsNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], eps *float64) (*Tensor[T], error) {
-	sizes := x.impl.sizes
+	sizes := x.Impl.Sizes
 	r := len(sizes)
 	k := len(normalizedShape)
 	if k == 0 || k > r {
@@ -484,8 +484,8 @@ func RmsNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], ep
 	if !slices.Equal(sizes[r-k:], normalizedShape) {
 		return nil, fmt.Errorf("%w: Given normalized_shape=%v, expected input with shape [*%v], but got input of size%v", ErrShapeMismatch, normalizedShape, normalizedShape, sizes)
 	}
-	if weight != nil && !slices.Equal(weight.impl.sizes, normalizedShape) {
-		return nil, fmt.Errorf("%w: Expected weight to be of same shape as normalized_shape, but got weight of shape %v and normalized_shape=%v", ErrShapeMismatch, weight.impl.sizes, normalizedShape)
+	if weight != nil && !slices.Equal(weight.Impl.Sizes, normalizedShape) {
+		return nil, fmt.Errorf("%w: Expected weight to be of same shape as normalized_shape, but got weight of shape %v and normalized_shape=%v", ErrShapeMismatch, weight.Impl.Sizes, normalizedShape)
 	}
 	e := dtypeEps[T]()
 	if eps != nil {

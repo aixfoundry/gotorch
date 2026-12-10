@@ -161,11 +161,11 @@ func ModeOut[T DType](dstV *Tensor[T], dstI *Tensor[int64], t *Tensor[T], dim in
 	if err != nil {
 		return err
 	}
-	vs, err := v.Squeeze(normDim(dim, len(t.impl.sizes)))
+	vs, err := v.Squeeze(normDim(dim, len(t.Impl.Sizes)))
 	if err != nil {
 		return err
 	}
-	is, err := i.Squeeze(normDim(dim, len(t.impl.sizes)))
+	is, err := i.Squeeze(normDim(dim, len(t.Impl.Sizes)))
 	if err != nil {
 		return err
 	}

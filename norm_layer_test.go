@@ -381,12 +381,12 @@ func TestFDNormalize(t *testing.T) {
 		t.Fatal(err)
 	}
 	for j := range data {
-		saved := base.impl.data[j]
-		base.impl.data[j] = saved + h
+		saved := base.Impl.Data[j]
+		base.Impl.Data[j] = saved + h
 		yp, _ := Normalize(base, 3, 1, epsFD)
-		base.impl.data[j] = saved - h
+		base.Impl.Data[j] = saved - h
 		ym, _ := Normalize(base, 3, 1, epsFD)
-		base.impl.data[j] = saved
+		base.Impl.Data[j] = saved
 		num := (yp.Data()[j] - ym.Data()[j]) / (2 * h)
 		if math.IsNaN(num) || math.Abs(num) > 1 {
 			t.Fatalf("normalize FD seed[%d] derivative out of range: %v", j, num)

@@ -215,7 +215,7 @@ func TestInplaceGradSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MulS: %v", err)
 	}
-	if nonLeaf.impl.gradFn == nil {
+	if nonLeaf.Impl.GradFn == nil {
 		t.Fatal("nonLeaf must have grad_fn")
 	}
 	if _, err := nonLeaf.AddSInplace(1); !errors.Is(err, ErrInplaceGrad) {

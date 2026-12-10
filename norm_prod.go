@@ -12,7 +12,7 @@ func (t *Tensor[T]) Norm(p float64, dims []int, keepdims bool) (*Tensor[T], erro
 	if p != 1 && p != 2 && !math.IsInf(p, 1) {
 		return nil, fmt.Errorf("%w: norm p=%v (supported 1, 2, +Inf)", ErrShapeMismatch, p)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -47,13 +47,13 @@ func Norm[T DType](t *Tensor[T], p float64, dims []int, keepdims bool) (*Tensor[
 // normForward computes the norm values (flat over the output slots) and, for
 // p=+Inf, the per-slot max absolute value.
 func normForward[T DType](t *Tensor[T], drop []bool, keepShape, outShape []int, p float64, keepdims bool) (*Tensor[T], []float64, []float64, error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	outNum := product(keepShape)
 	sums := make([]float64, outNum)
 	maxAbs := make([]float64, outNum)
 	seen := make([]bool, outNum)
 	idx := make([]int, len(sizes))
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		of := outIndex(idx, sizes, drop)
 		a := math.Abs(asFloat64(v))
 		switch {
@@ -88,18 +88,18 @@ func normForward[T DType](t *Tensor[T], drop []bool, keepShape, outShape []int, 
 	if keepdims {
 		return outKeep, vals, maxAbs, nil
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(outShape, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(outShape, nil)
 	return out, vals, maxAbs, nil
 }
 
 // normBackward computes the analytic norm gradient.
 func normBackward[T DType](g *Tensor[T], t *Tensor[T], drop []bool, vals, maxAbs []float64, p float64) ([]*Tensor[T], error) {
-	sizes := t.impl.sizes
-	data := make([]T, t.impl.numel)
+	sizes := t.Impl.Sizes
+	data := make([]T, t.Impl.Numel)
 	idx := make([]int, len(sizes))
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		of := outIndex(idx, sizes, drop)
 		gv := asFloat64(flatValue(g, of))
 		x := asFloat64(v)
@@ -143,8 +143,8 @@ func signFloat(x float64) float64 {
 // shortcut: backward is O(n²), recomputing each cofactor directly; replace
 // with prefix/suffix products if Prod is used on large tensors.
 func (t *Tensor[T]) Prod() (*Tensor[T], error) {
-	vals := make([]T, 0, t.impl.numel)
-	for v := range t.iterSeq() {
+	vals := make([]T, 0, t.Impl.Numel)
+	for v := range t.IterSeq() {
 		vals = append(vals, v)
 	}
 	return record("Prod", []*Tensor[T]{t},
@@ -172,7 +172,7 @@ func (t *Tensor[T]) Prod() (*Tensor[T], error) {
 				}
 				data[i] = mul(gv, p)
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -201,7 +201,7 @@ func nuclearNormImpl[T DType](t *Tensor[T], dims []int, keepdims bool) (*Tensor[
 	}
 	// dims 归一：nil 或空 → 最后两维；否则恰两个不同维。
 	var drop []bool
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	if len(dims) == 0 {
 		drop = make([]bool, len(sizes))
 		drop[len(sizes)-2], drop[len(sizes)-1] = true, true
@@ -274,14 +274,14 @@ func nuclearNormImpl[T DType](t *Tensor[T], dims []int, keepdims bool) (*Tensor[
 			return tensorFrom(data, outShape)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			// dA = Σⱼ g·uⱼ·vⱼᵀ（svdvals 闭式，无 1/s 权重；torch autograd
 			// 探针钉 2x2 与 U@Vh 一致）。m<n 分支经 svdThin 的转置路径拿不到
 			// 完整 V（u 是 m x m、vh 只有 p x p），直接对 Aᵀ 跑 svdJacobi
 			// （m>=n 分支 u/v 全量可用）再转置回来。输出按 t 的逻辑连续布局
 			// （b*m*n + i*n + k；dims 变体的 t 是 Permute 视图，其存储偏移
 			// 与逻辑序不同——Permute backward 期望连续梯度）。
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			for b := range batch {
 				am := matToF64(t, aBases[b], m, n)
 				gb := asFloat64(flatValue(gc, b))
@@ -327,7 +327,7 @@ func nuclearNormImpl[T DType](t *Tensor[T], dims []int, keepdims bool) (*Tensor[
 					}
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -348,11 +348,11 @@ func NuclearNorm[T DType](t *Tensor[T], dims []int, keepdims bool) (*Tensor[T], 
 // 其余 keepdim=true 输出除 dim 外全 1（rank3 dim1 → (1,3,1)）；rank1 dim0
 // 无维可归约 → 逐元 |x|。keepdim=false 压掉被归约维。Backward: g·x/vals.
 func NormExceptDim[T DType](t *Tensor[T], dim int, keepdim bool) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if dim == -1 {
 		// 全维归约 → 标量（探针 r3 dim-1 → ()）。
 		ss := 0.0
-		for v := range t.iterSeq() {
+		for v := range t.IterSeq() {
 			f := asFloat64(v)
 			ss += f * f
 		}
@@ -361,9 +361,9 @@ func NormExceptDim[T DType](t *Tensor[T], dim int, keepdim bool) (*Tensor[T], er
 			func() (*Tensor[T], error) { return Full(fromFloat64[T](val)) },
 			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 				gf := asFloat64(flatValue(g, 0))
-				data := make([]T, t.impl.numel)
+				data := make([]T, t.Impl.Numel)
 				i := 0
-				for v := range t.iterSeq() {
+				for v := range t.IterSeq() {
 					x := asFloat64(v)
 					if val != 0 {
 						data[i] = fromFloat64[T](gf * x / val)
@@ -381,7 +381,7 @@ func NormExceptDim[T DType](t *Tensor[T], dim int, keepdim bool) (*Tensor[T], er
 	for i := range n {
 		drop[i] = i != d
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	keepShape := make([]int, n)
 	outShape := []int{sizes[d]}
 	for i := range n {
@@ -400,13 +400,13 @@ func NormExceptDim[T DType](t *Tensor[T], dim int, keepdim bool) (*Tensor[T], er
 			if noReduce || keepdim {
 				return out, err
 			}
-			return (&Tensor[T]{impl: out.impl}).Reshape(outShape...)
+			return (&Tensor[T]{Impl: out.Impl}).Reshape(outShape...)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, n)
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				x := asFloat64(v)
 				of := outIndex(idx, sizes, drop)
 				if !noReduce && vals[of] != 0 {
@@ -442,7 +442,7 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 	if maxnorm <= 0 {
 		return nil, fmt.Errorf("%w: renorm maxnorm %v (want > 0)", ErrShapeMismatch, maxnorm)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: renorm dim %d of rank %d", ErrDimInvalid, dim, n)
@@ -453,7 +453,7 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 			reduceDims = append(reduceDims, i)
 		}
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, reduceDims)
 	if err != nil {
 		return nil, err
@@ -474,10 +474,10 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 				return nil, err
 			}
 			vals, maxAbs = ns, ma
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, n)
 			i := 0
-			for x := range t.iterSeq() {
+			for x := range t.IterSeq() {
 				nv := vals[outIndex(idx, sizes, drop)]
 				if nv > maxnorm {
 					data[i] = scaleFloat(x, maxnorm/nv)
@@ -503,10 +503,10 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 				return nil, err
 			}
 			nb := nbs[0]
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, n)
 			i := 0
-			for gv := range g.iterSeq() {
+			for gv := range g.IterSeq() {
 				of := outIndex(idx, sizes, drop)
 				if nv := vals[of]; nv > maxnorm {
 					inv := 1 / (nv + 1e-7)

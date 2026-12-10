@@ -64,15 +64,15 @@ func stftWindow(winLen, nFft int, window *Tensor[float64]) ([]float64, int, erro
 		}
 		return w, winLen, nil
 	}
-	if len(window.impl.sizes) != 1 {
-		return nil, 0, fmt.Errorf("%w: stft window must be 1-D, got %v", ErrShapeMismatch, window.impl.sizes)
+	if len(window.Impl.Sizes) != 1 {
+		return nil, 0, fmt.Errorf("%w: stft window must be 1-D, got %v", ErrShapeMismatch, window.Impl.Sizes)
 	}
-	if window.impl.sizes[0] != winLen {
-		return nil, 0, fmt.Errorf("%w: stft window len %d does not match win_length %d", ErrShapeMismatch, window.impl.sizes[0], winLen)
+	if window.Impl.Sizes[0] != winLen {
+		return nil, 0, fmt.Errorf("%w: stft window len %d does not match win_length %d", ErrShapeMismatch, window.Impl.Sizes[0], winLen)
 	}
-	w := make([]float64, window.impl.sizes[0])
-	for i := range window.impl.numel {
-		w[i] = window.impl.data[window.impl.offset+i]
+	w := make([]float64, window.Impl.Sizes[0])
+	for i := range window.Impl.Numel {
+		w[i] = window.Impl.Data[window.Impl.Offset+i]
 	}
 	return w, winLen, nil
 }
@@ -110,12 +110,12 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 		return nil, err
 	}
 	// batch shape: last dim is time; leading dims (0 or 1 extra) are batch.
-	nd := len(x.impl.sizes)
+	nd := len(x.Impl.Sizes)
 	if nd < 1 {
 		return nil, fmt.Errorf("%w: stft expects at least 1-D input", ErrShapeMismatch)
 	}
-	batch := x.impl.sizes[:nd-1]
-	L := x.impl.sizes[nd-1]
+	batch := x.Impl.Sizes[:nd-1]
+	L := x.Impl.Sizes[nd-1]
 
 	// torch.functional.stft: center=true pads nFft//2 on both sides of the
 	// LAST dim (reflect/constant), then views as [B, 1, L+2p] for _VF.
@@ -144,7 +144,7 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 			return nil, fmt.Errorf("%w: stft unknown pad_mode %q", ErrDimInvalid, opts.PadMode)
 		}
 	}
-	Lp := padded.impl.sizes[nd-1]
+	Lp := padded.Impl.Sizes[nd-1]
 	if Lp < nFft {
 		return nil, fmt.Errorf("%w: stft input length %d < n_fft %d", ErrShapeMismatch, Lp, nFft)
 	}
@@ -192,8 +192,8 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 	}
 
 	// Assemble output in torch layout [B, F, T] row-major.
-	outC := &Tensor[complex128]{impl: &tensorImpl[complex128]{data: kout}}
-	if err := outC.impl.setSizesAndStrides(outSizes, nil); err != nil {
+	outC := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: kout}}
+	if err := outC.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 		return nil, err
 	}
 	return convertOut[complex128, C](outC)
@@ -231,12 +231,12 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 	if err != nil {
 		return nil, err
 	}
-	nd := len(spec.impl.sizes)
+	nd := len(spec.Impl.Sizes)
 	if nd < 2 {
-		return nil, fmt.Errorf("%w: istft expects [F, T] or [B, F, T], got %v", ErrShapeMismatch, spec.impl.sizes)
+		return nil, fmt.Errorf("%w: istft expects [F, T] or [B, F, T], got %v", ErrShapeMismatch, spec.Impl.Sizes)
 	}
-	freq := spec.impl.sizes[nd-2]
-	frames := spec.impl.sizes[nd-1]
+	freq := spec.Impl.Sizes[nd-2]
+	frames := spec.Impl.Sizes[nd-1]
 	wantFreq := nFft
 	if opts.Onesided {
 		wantFreq = nFft/2 + 1
@@ -247,7 +247,7 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 	if opts.ReturnComplex && opts.Onesided {
 		return nil, fmt.Errorf("istft: cannot have onesided output when input is onesided (torch: Cannot have onesided output if window or input is complex)")
 	}
-	batch := spec.impl.sizes[:nd-2]
+	batch := spec.Impl.Sizes[:nd-2]
 	batchNumel := product(batch)
 
 	sc := spec.Contiguous()
@@ -341,18 +341,18 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 		dst := flat[b*length : (b+1)*length]
 		copy(dst, src) // longer → crop, shorter → zero-pad
 	}
-	r := &Tensor[float64]{impl: &tensorImpl[float64]{data: flat}}
-	if err := r.impl.setSizesAndStrides(outSizes, nil); err != nil {
+	r := &Tensor[float64]{Impl: &TensorImpl[float64]{Data: flat}}
+	if err := r.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 		return nil, err
 	}
 	if !opts.ReturnComplex {
 		return convertOut[float64, C](r)
 	}
 	// complex output: lift real signal into complex dtype C.
-	cc := &Tensor[complex128]{impl: &tensorImpl[complex128]{data: make([]complex128, len(flat))}}
-	_ = cc.impl.setSizesAndStrides(outSizes, nil)
+	cc := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: make([]complex128, len(flat))}}
+	_ = cc.Impl.SetSizesAndStrides(outSizes, nil)
 	for i, v := range flat {
-		cc.impl.data[i] = complex(v, 0)
+		cc.Impl.Data[i] = complex(v, 0)
 	}
 	return convertOut[complex128, C](cc)
 }

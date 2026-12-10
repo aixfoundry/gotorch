@@ -236,29 +236,29 @@ func TestBinomialStats(t *testing.T) {
 	}
 	want := []float64{2, 10, 18}
 	for i := range 3 {
-		if math.Abs(asFloat64(s1.impl.data[i])-want[i]) > 5 {
-			t.Fatalf("binomial mean[%d] %v far from %v", i, s1.impl.data[i], want[i])
+		if math.Abs(asFloat64(s1.Impl.Data[i])-want[i]) > 5 {
+			t.Fatalf("binomial mean[%d] %v far from %v", i, s1.Impl.Data[i], want[i])
 		}
 	}
 	Seed(7)
 	s2, _ := counts.Binomial(probs)
-	if !slices.Equal(s1.impl.data, s2.impl.data) {
-		t.Fatalf("binomial not reproducible under Seed: %v vs %v", s1.impl.data, s2.impl.data)
+	if !slices.Equal(s1.Impl.Data, s2.Impl.Data) {
+		t.Fatalf("binomial not reproducible under Seed: %v vs %v", s1.Impl.Data, s2.Impl.Data)
 	}
 	// support bound
-	for _, v := range s1.impl.data {
+	for _, v := range s1.Impl.Data {
 		if v < 0 || v > 20 {
 			t.Fatalf("binomial sample %v outside [0,20]", v)
 		}
 	}
 	// p=0/1 corners (torch: n draws with p=0 give 0, p=1 give n)
 	z, _ := f64X(t, []float64{5}, 1).Binomial(f64X(t, []float64{0}, 1))
-	if z.impl.data[0] != 0 {
-		t.Fatalf("p=0 gave %v", z.impl.data[0])
+	if z.Impl.Data[0] != 0 {
+		t.Fatalf("p=0 gave %v", z.Impl.Data[0])
 	}
 	o, _ := f64X(t, []float64{5}, 1).Binomial(f64X(t, []float64{1}, 1))
-	if o.impl.data[0] != 5 {
-		t.Fatalf("p=1 gave %v", o.impl.data[0])
+	if o.Impl.Data[0] != 5 {
+		t.Fatalf("p=1 gave %v", o.Impl.Data[0])
 	}
 	// broadcasting (torch: (5,) vs (2,) -> (2,))
 	bc, err := f64X(t, []float64{5}, 1).Binomial(f64X(t, []float64{0.5, 0.5}, 2))
@@ -286,7 +286,7 @@ func TestNormalForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sum float64
-	for _, v := range n.impl.data {
+	for _, v := range n.Impl.Data {
 		sum += v
 	}
 	mean := sum / 4000
@@ -310,7 +310,7 @@ func TestNormalForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	var m2 float64
-	for _, v := range nz.impl.data {
+	for _, v := range nz.Impl.Data {
 		m2 += v
 	}
 	if math.Abs(m2/100) > 0.3 {
@@ -321,7 +321,7 @@ func TestNormalForms(t *testing.T) {
 	r1, _ := Normal[float64](nil, nil, 10)
 	Seed(3)
 	r2, _ := Normal[float64](nil, nil, 10)
-	if !slices.Equal(r1.impl.data, r2.impl.data) {
+	if !slices.Equal(r1.Impl.Data, r2.Impl.Data) {
 		t.Fatal("normal not reproducible under Seed")
 	}
 	// error: negative std (tensor form, torch: "normal expects std >= 0.0")
@@ -340,7 +340,7 @@ func TestRandintLikeAndErrors(t *testing.T) {
 	if !slices.Equal(r.Shape(), []int{3, 4}) {
 		t.Fatalf("randint_like shape %v", r.Shape())
 	}
-	for _, v := range r.impl.data {
+	for _, v := range r.Impl.Data {
 		if v < 2 || v >= 7 {
 			t.Fatalf("randint value %d outside [2,7)", v)
 		}
@@ -348,7 +348,7 @@ func TestRandintLikeAndErrors(t *testing.T) {
 	// reproducibility through the shared RNG
 	Seed(11)
 	r2, _ := RandintLike(like, 2, 7)
-	if !slices.Equal(r.impl.data, r2.impl.data) {
+	if !slices.Equal(r.Impl.Data, r2.Impl.Data) {
 		t.Fatal("randint_like not reproducible")
 	}
 	// empty interval errors (torch: "random_ expects 'from' to be less than 'to'")
@@ -495,7 +495,7 @@ func TestRandintTStats(t *testing.T) {
 		t.Fatalf("randintT shape %v", r.Shape())
 	}
 	var sum float64
-	for _, v := range r.impl.data {
+	for _, v := range r.Impl.Data {
 		if v < 2 || v >= 7 {
 			t.Fatalf("randint value %d outside [2,7)", v)
 		}
@@ -508,7 +508,7 @@ func TestRandintTStats(t *testing.T) {
 	// reproducible via rootRand
 	Seed(21)
 	r2, _ := RandintT(i64X(t, []int64{2}, 1), i64X(t, []int64{7}, 1), 3, 4)
-	if !slices.Equal(r.impl.data, r2.impl.data) {
+	if !slices.Equal(r.Impl.Data, r2.Impl.Data) {
 		t.Fatal("randintT not reproducible")
 	}
 	// method form
@@ -516,7 +516,7 @@ func TestRandintTStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range rm.impl.data {
+	for _, v := range rm.Impl.Data {
 		if v < 2 || v >= 7 {
 			t.Fatalf("randintT method value %d", v)
 		}
@@ -542,7 +542,7 @@ func TestRandintTStats(t *testing.T) {
 	if !slices.Equal(rl.Shape(), []int{2, 3}) {
 		t.Fatalf("randint_likeT shape %v", rl.Shape())
 	}
-	for _, v := range rl.impl.data {
+	for _, v := range rl.Impl.Data {
 		if v < 0 || v >= 5 {
 			t.Fatalf("randint_like value %d outside [0,5)", v)
 		}
@@ -690,14 +690,14 @@ func TestRandintLowVariants(t *testing.T) {
 	if !slices.Equal(r.Shape(), []int{3, 4}) {
 		t.Fatalf("randint_low shape %v", r.Shape())
 	}
-	for _, v := range r.impl.data {
+	for _, v := range r.Impl.Data {
 		if v < 0 || v >= 10 {
 			t.Fatalf("randint_low value %d outside [0,10)", v)
 		}
 	}
 	Seed(42)
 	r2, _ := RandintLow(10, 3, 4)
-	if !slices.Equal(r.impl.data, r2.impl.data) {
+	if !slices.Equal(r.Impl.Data, r2.Impl.Data) {
 		t.Fatal("randint_low not reproducible")
 	}
 	like := f64X(t, make([]float64, 6), 2, 3)
@@ -708,7 +708,7 @@ func TestRandintLowVariants(t *testing.T) {
 	if !slices.Equal(rl.Shape(), []int{2, 3}) {
 		t.Fatalf("randint_like_low shape %v", rl.Shape())
 	}
-	for _, v := range rl.impl.data {
+	for _, v := range rl.Impl.Data {
 		if v < 0 || v >= 5 {
 			t.Fatalf("randint_like_low value %d outside [0,5)", v)
 		}

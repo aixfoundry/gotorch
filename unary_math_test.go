@@ -119,8 +119,8 @@ func TestUnaryRefTable(t *testing.T) {
 			continue // signbit: bool 输出，TestUnarySpecialValues 覆盖
 		}
 		for i := range tc.out {
-			if !refClose(tc.name, i, out.impl.data[i], tc.out[i]) {
-				t.Fatalf("%s: out[%d] = %v, want %v", tc.name, i, out.impl.data[i], tc.out[i])
+			if !refClose(tc.name, i, out.Impl.Data[i], tc.out[i]) {
+				t.Fatalf("%s: out[%d] = %v, want %v", tc.name, i, out.Impl.Data[i], tc.out[i])
 			}
 		}
 		if tc.grad == nil {
@@ -135,8 +135,8 @@ func TestUnaryRefTable(t *testing.T) {
 		}
 		g := x.Grad()
 		for i := range tc.grad {
-			if !refClose(tc.name, i, g.impl.data[i], tc.grad[i]) {
-				t.Fatalf("%s: grad[%d] = %v, want %v", tc.name, i, g.impl.data[i], tc.grad[i])
+			if !refClose(tc.name, i, g.Impl.Data[i], tc.grad[i]) {
+				t.Fatalf("%s: grad[%d] = %v, want %v", tc.name, i, g.Impl.Data[i], tc.grad[i])
 			}
 		}
 	}
@@ -190,27 +190,27 @@ func TestUnarySpecialValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !math.IsInf(tr.impl.data[0], 1) || !math.IsInf(tr.impl.data[1], -1) || !math.IsNaN(tr.impl.data[2]) {
-		t.Fatal("trunc special:", tr.impl.data)
+	if !math.IsInf(tr.Impl.Data[0], 1) || !math.IsInf(tr.Impl.Data[1], -1) || !math.IsNaN(tr.Impl.Data[2]) {
+		t.Fatal("trunc special:", tr.Impl.Data)
 	}
 	fr, err := NoGradErr(func() (*Tensor[float64], error) { return sp.Frac() })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !math.IsNaN(fr.impl.data[0]) || !math.IsNaN(fr.impl.data[1]) || !math.IsNaN(fr.impl.data[2]) {
-		t.Fatal("frac special:", fr.impl.data)
+	if !math.IsNaN(fr.Impl.Data[0]) || !math.IsNaN(fr.Impl.Data[1]) || !math.IsNaN(fr.Impl.Data[2]) {
+		t.Fatal("frac special:", fr.Impl.Data)
 	}
 	sh, _ := New([]float64{1000, -1000}, 2)
-	if got, _ := NoGradErr(sh.Sinh); !math.IsInf(got.impl.data[0], 1) || !math.IsInf(got.impl.data[1], -1) {
-		t.Fatal("sinh overflow:", got.impl.data)
+	if got, _ := NoGradErr(sh.Sinh); !math.IsInf(got.Impl.Data[0], 1) || !math.IsInf(got.Impl.Data[1], -1) {
+		t.Fatal("sinh overflow:", got.Impl.Data)
 	}
-	if got, _ := NoGradErr(sh.Cosh); !math.IsInf(got.impl.data[0], 1) || !math.IsInf(got.impl.data[1], 1) {
-		t.Fatal("cosh overflow:", got.impl.data)
+	if got, _ := NoGradErr(sh.Cosh); !math.IsInf(got.Impl.Data[0], 1) || !math.IsInf(got.Impl.Data[1], 1) {
+		t.Fatal("cosh overflow:", got.Impl.Data)
 	}
 	// tan near pole: π/2 → 1.633e16, π/2−1e−8 → 1e8（torch 实测）。
 	tp, _ := New([]float64{1.5707963267948966, math.Pi/2 - 1e-8}, 2)
-	if got, _ := NoGradErr(tp.Tan); math.Abs(got.impl.data[0]-1.633123935319537e+16) > 1e6 || math.Abs(got.impl.data[1]-99999999.99542369) > 1 {
-		t.Fatal("tan near pole:", got.impl.data)
+	if got, _ := NoGradErr(tp.Tan); math.Abs(got.Impl.Data[0]-1.633123935319537e+16) > 1e6 || math.Abs(got.Impl.Data[1]-99999999.99542369) > 1 {
+		t.Fatal("tan near pole:", got.Impl.Data)
 	}
 	// nan_to_num：默认（f64/f32 dtype 各自的 max）与自定义替换。
 	n, _ := New([]float64{math.NaN(), math.Inf(1), math.Inf(-1), 0, 1.5, -2.5}, 6)
@@ -219,8 +219,8 @@ func TestUnarySpecialValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantD := []float64{0, math.MaxFloat64, -math.MaxFloat64, 0, 1.5, -2.5}
-	if !slices.Equal(nn.impl.data, wantD) {
-		t.Fatal("nan_to_num f64 default:", nn.impl.data)
+	if !slices.Equal(nn.Impl.Data, wantD) {
+		t.Fatal("nan_to_num f64 default:", nn.Impl.Data)
 	}
 	p9, i1, n1 := 9.0, 1.0, -1.0
 	nc, err := NoGradErr(func() (*Tensor[float64], error) { return n.NanToNum(&p9, &i1, &n1) })
@@ -228,8 +228,8 @@ func TestUnarySpecialValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantC := []float64{9, 1, -1, 0, 1.5, -2.5}
-	if !slices.Equal(nc.impl.data, wantC) {
-		t.Fatal("nan_to_num custom:", nc.impl.data)
+	if !slices.Equal(nc.Impl.Data, wantC) {
+		t.Fatal("nan_to_num custom:", nc.Impl.Data)
 	}
 	n32, err := New([]float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))}, 3)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestUnarySpecialValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := float64(n32out.impl.data[1]); math.Abs(got-3.4028234663852886e+38) > 1e30 {
+	if got := float64(n32out.Impl.Data[1]); math.Abs(got-3.4028234663852886e+38) > 1e30 {
 		t.Fatal("nan_to_num f32 default +inf:", got)
 	}
 	// nan_to_num 梯度仅在有限处通过（torch 实测 [1,0,0,0]）。
@@ -255,8 +255,8 @@ func TestUnarySpecialValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantG := []float64{1, 0, 0, 0}
-	if !slices.Equal(ng.Grad().impl.data, wantG) {
-		t.Fatal("nan_to_num grad:", ng.Grad().impl.data)
+	if !slices.Equal(ng.Grad().Impl.Data, wantG) {
+		t.Fatal("nan_to_num grad:", ng.Grad().Impl.Data)
 	}
 	// logical_not：数值 0/±0 → true；NaN → false；bool 取反；int 同。
 	ln, _ := New([]float64{math.NaN(), math.Inf(1), math.Inf(-1), 0.0, 1.5, -2.5}, 6)
@@ -265,45 +265,45 @@ func TestUnarySpecialValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantL := []bool{false, false, false, true, false, false}
-	if !slices.Equal(lng.impl.data, wantL) {
-		t.Fatal("logical_not f64:", lng.impl.data)
+	if !slices.Equal(lng.Impl.Data, wantL) {
+		t.Fatal("logical_not f64:", lng.Impl.Data)
 	}
 	lb, _ := New([]bool{true, false}, 2)
-	if got, _ := lb.LogicalNot(); !slices.Equal(got.impl.data, []bool{false, true}) {
-		t.Fatal("logical_not bool:", got.impl.data)
+	if got, _ := lb.LogicalNot(); !slices.Equal(got.Impl.Data, []bool{false, true}) {
+		t.Fatal("logical_not bool:", got.Impl.Data)
 	}
 	li, _ := New([]int64{0, 1, -2}, 3)
-	if got, _ := li.LogicalNot(); !slices.Equal(got.impl.data, []bool{true, false, false}) {
-		t.Fatal("logical_not int:", got.impl.data)
+	if got, _ := li.LogicalNot(); !slices.Equal(got.Impl.Data, []bool{true, false, false}) {
+		t.Fatal("logical_not int:", got.Impl.Data)
 	}
 	// bitwise_not：int64 补码取反；bool 取反；float 报错。
 	bi, _ := New([]int64{0, 1, -2, 5}, 4)
-	if got, _ := bi.BitwiseNot(); !slices.Equal(got.impl.data, []int64{-1, -2, 1, -6}) {
-		t.Fatal("bitwise_not int:", got.impl.data)
+	if got, _ := bi.BitwiseNot(); !slices.Equal(got.Impl.Data, []int64{-1, -2, 1, -6}) {
+		t.Fatal("bitwise_not int:", got.Impl.Data)
 	}
-	if got, _ := lb.BitwiseNot(); !slices.Equal(got.impl.data, []bool{false, true}) {
-		t.Fatal("bitwise_not bool:", got.impl.data)
+	if got, _ := lb.BitwiseNot(); !slices.Equal(got.Impl.Data, []bool{false, true}) {
+		t.Fatal("bitwise_not bool:", got.Impl.Data)
 	}
 	if _, err := n.BitwiseNot(); !errors.Is(err, ErrShapeMismatch) {
 		t.Fatal("bitwise_not float should error, got", err)
 	}
 	// isneginf/isposinf：int64 恒 false；float64 按符号。
-	if got, _ := n.IsNeginf(); !slices.Equal(got.impl.data, []bool{false, false, true, false, false, false}) {
-		t.Fatal("isneginf:", got.impl.data)
+	if got, _ := n.IsNeginf(); !slices.Equal(got.Impl.Data, []bool{false, false, true, false, false, false}) {
+		t.Fatal("isneginf:", got.Impl.Data)
 	}
-	if got, _ := n.IsPosinf(); !slices.Equal(got.impl.data, []bool{false, true, false, false, false, false}) {
-		t.Fatal("isposinf:", got.impl.data)
+	if got, _ := n.IsPosinf(); !slices.Equal(got.Impl.Data, []bool{false, true, false, false, false, false}) {
+		t.Fatal("isposinf:", got.Impl.Data)
 	}
-	if got, _ := li.IsNeginf(); !slices.Equal(got.impl.data, []bool{false, false, false}) {
-		t.Fatal("isneginf int:", got.impl.data)
+	if got, _ := li.IsNeginf(); !slices.Equal(got.Impl.Data, []bool{false, false, false}) {
+		t.Fatal("isneginf int:", got.Impl.Data)
 	}
 	// signbit：区分 ±0；int64 按符号；bool 恒 false。
 	sb, _ := New([]float64{0.0, math.Copysign(0, -1), 1.0, -1.0, -1e-9}, 5)
-	if got, _ := sb.Signbit(); !slices.Equal(got.impl.data, []bool{false, true, false, true, true}) {
-		t.Fatal("signbit:", got.impl.data)
+	if got, _ := sb.Signbit(); !slices.Equal(got.Impl.Data, []bool{false, true, false, true, true}) {
+		t.Fatal("signbit:", got.Impl.Data)
 	}
-	if got, _ := lb.Signbit(); !slices.Equal(got.impl.data, []bool{false, false}) {
-		t.Fatal("signbit bool:", got.impl.data)
+	if got, _ := lb.Signbit(); !slices.Equal(got.Impl.Data, []bool{false, false}) {
+		t.Fatal("signbit bool:", got.Impl.Data)
 	}
 }
 
@@ -323,21 +323,21 @@ func TestUnaryDomainErrors(t *testing.T) {
 // floatKernel convention, bitwise_not identity-domain, nan_to_num identity.
 func TestUnaryInt64Semantics(t *testing.T) {
 	x, _ := New([]int64{3, -4, 0}, 3)
-	if got, _ := x.Trunc(); !slices.Equal(got.impl.data, []int64{3, -4, 0}) {
-		t.Fatal("trunc int:", got.impl.data)
+	if got, _ := x.Trunc(); !slices.Equal(got.Impl.Data, []int64{3, -4, 0}) {
+		t.Fatal("trunc int:", got.Impl.Data)
 	}
-	if got, _ := x.Square(); !slices.Equal(got.impl.data, []int64{9, 16, 0}) {
-		t.Fatal("square int:", got.impl.data)
+	if got, _ := x.Square(); !slices.Equal(got.Impl.Data, []int64{9, 16, 0}) {
+		t.Fatal("square int:", got.Impl.Data)
 	}
-	if got, _ := x.BitwiseNot(); !slices.Equal(got.impl.data, []int64{-4, 3, -1}) {
-		t.Fatal("bitwise_not int:", got.impl.data)
+	if got, _ := x.BitwiseNot(); !slices.Equal(got.Impl.Data, []int64{-4, 3, -1}) {
+		t.Fatal("bitwise_not int:", got.Impl.Data)
 	}
-	if got, _ := x.NanToNum(nil, nil, nil); !slices.Equal(got.impl.data, []int64{3, -4, 0}) {
-		t.Fatal("nan_to_num int identity:", got.impl.data)
+	if got, _ := x.NanToNum(nil, nil, nil); !slices.Equal(got.Impl.Data, []int64{3, -4, 0}) {
+		t.Fatal("nan_to_num int identity:", got.Impl.Data)
 	}
 	// float-kernel-only ops on int64 → zeros (floatKernel convention)。
-	if got, _ := x.Sin(); !slices.Equal(got.impl.data, []int64{0, 0, 0}) {
-		t.Fatal("sin int zeros:", got.impl.data)
+	if got, _ := x.Sin(); !slices.Equal(got.Impl.Data, []int64{0, 0, 0}) {
+		t.Fatal("sin int zeros:", got.Impl.Data)
 	}
 }
 
@@ -366,32 +366,32 @@ func TestUnaryDualForm(t *testing.T) {
 	for _, p := range pairs {
 		m, errM := p.mk()
 		f, errF := p.mk()
-		if errM != nil || errF != nil || !slices.Equal(m.impl.data, f.impl.data) {
+		if errM != nil || errF != nil || !slices.Equal(m.Impl.Data, f.Impl.Data) {
 			t.Fatalf("%s dual form mismatch", p.name)
 		}
 	}
 	n32, _ := New([]float32{0.5, -1.5}, 2)
 	m32, _ := n32.Sin()
 	f32, _ := Sin[float32](n32)
-	if !slices.Equal(m32.impl.data, f32.impl.data) {
+	if !slices.Equal(m32.Impl.Data, f32.Impl.Data) {
 		t.Fatal("Sin f32 dual form mismatch")
 	}
 	// bool 返回型算子。
 	mb, _ := da.IsNeginf()
 	fb, _ := IsNeginf(da)
-	if !slices.Equal(mb.impl.data, fb.impl.data) {
+	if !slices.Equal(mb.Impl.Data, fb.Impl.Data) {
 		t.Fatal("IsNeginf dual form mismatch")
 	}
 	mb2, _ := da.Signbit()
 	fb2, _ := Signbit(da)
-	if !slices.Equal(mb2.impl.data, fb2.impl.data) {
+	if !slices.Equal(mb2.Impl.Data, fb2.Impl.Data) {
 		t.Fatal("Signbit dual form mismatch")
 	}
 	// bool/int dtype。
 	lb, _ := New([]bool{true, false}, 2)
 	mbn, _ := lb.BitwiseNot()
 	fbn, _ := BitwiseNot(lb)
-	if !slices.Equal(mbn.impl.data, fbn.impl.data) {
+	if !slices.Equal(mbn.Impl.Data, fbn.Impl.Data) {
 		t.Fatal("BitwiseNot bool dual form mismatch")
 	}
 }
@@ -442,7 +442,7 @@ func TestFrexp(t *testing.T) {
 	}
 	// 方法形态一致。
 	m3, e3, err := x2.Frexp()
-	if err != nil || !slices.Equal(m3.impl.data, m2.impl.data) || !slices.Equal(e3.impl.data, e2.impl.data) {
+	if err != nil || !slices.Equal(m3.Impl.Data, m2.Impl.Data) || !slices.Equal(e3.Impl.Data, e2.Impl.Data) {
 		t.Errorf("Frexp method form mismatch: %v", err)
 	}
 }
@@ -471,8 +471,8 @@ func TestLdexp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ldexp bc: %v", err)
 	}
-	if !slices.Equal(yb.impl.sizes, []int{2, 3}) {
-		t.Errorf("ldexp bc shape %v, want [2,3]", yb.impl.sizes)
+	if !slices.Equal(yb.Impl.Sizes, []int{2, 3}) {
+		t.Errorf("ldexp bc shape %v, want [2,3]", yb.Impl.Sizes)
 	}
 	// FD 梯度（∂/∂m = 2^exp）。
 	xg, _ := New([]float64{0.5, 1}, 2)

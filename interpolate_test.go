@@ -508,7 +508,7 @@ func TestUpsampleBicubic2dPins(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, w := range pin.want {
-			if got := asFloat64(y.impl.data[i]); math.Abs(got-w) > pin.tol {
+			if got := asFloat64(y.Impl.Data[i]); math.Abs(got-w) > pin.tol {
 				t.Fatalf("ac=%v out[%d] = %v want %v", ac, i, got, w)
 			}
 		}
@@ -527,17 +527,17 @@ func TestUpsampleBicubic2dPins(t *testing.T) {
 		if err := y.Backward(seed); err != nil {
 			t.Fatal(err)
 		}
-		g := xc.impl.grad.impl.data[i]
+		g := xc.Impl.Grad.Impl.Data[i]
 		h := 1e-5
 		xp, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{1, 1, 3, 3})
-		xp.impl.data[i] += h
+		xp.Impl.Data[i] += h
 		xm, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{1, 1, 3, 3})
-		xm.impl.data[i] -= h
+		xm.Impl.Data[i] -= h
 		yp, _ := xp.UpsampleBicubic2d(4, 4, false)
 		ym, _ := xm.UpsampleBicubic2d(4, 4, false)
 		fd := 0.0
 		for k := range 16 {
-			fd += (yp.impl.data[k] - ym.impl.data[k]) / (2 * h)
+			fd += (yp.Impl.Data[k] - ym.Impl.Data[k]) / (2 * h)
 		}
 		if math.Abs(g-fd) > 1e-4 {
 			t.Fatalf("FD grad[%d] = %v want ~%v", i, g, fd)

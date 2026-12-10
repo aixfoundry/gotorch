@@ -363,8 +363,8 @@ func TestForEachMisc(t *testing.T) {
 	if maxed[0].Data()[0] != 1.6907901257942333 || maxed[1].Data()[0] != 1.2323857451651945 {
 		t.Fatalf("max values: %v %v", maxed[0].Data()[0], maxed[1].Data()[0])
 	}
-	if len(maxed[0].impl.sizes) != 2 || maxed[0].impl.sizes[0] != 1 || maxed[0].impl.sizes[1] != 1 {
-		t.Fatalf("max shape: %v", maxed[0].impl.sizes)
+	if len(maxed[0].Impl.Sizes) != 2 || maxed[0].Impl.Sizes[0] != 1 || maxed[0].Impl.Sizes[1] != 1 {
+		t.Fatalf("max shape: %v", maxed[0].Impl.Sizes)
 	}
 
 	// mm：2D×2D 批（torch.mm 循环参考 pin，seed 11）。
@@ -376,8 +376,8 @@ func TestForEachMisc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mm: %v", err)
 	}
-	if mm[0].impl.sizes[0] != 2 || mm[0].impl.sizes[1] != 4 || mm[1].impl.sizes[0] != 3 || mm[1].impl.sizes[1] != 3 {
-		t.Fatalf("mm shapes: %v %v", mm[0].impl.sizes, mm[1].impl.sizes)
+	if mm[0].Impl.Sizes[0] != 2 || mm[0].Impl.Sizes[1] != 4 || mm[1].Impl.Sizes[0] != 3 || mm[1].Impl.Sizes[1] != 3 {
+		t.Fatalf("mm shapes: %v %v", mm[0].Impl.Sizes, mm[1].Impl.Sizes)
 	}
 	want0, _ := New([]float64{1.585518007784224, -1.8656890452918993, 1.476926102648632, 0.5852013747285502, 0.4984649991332354, 1.1365633879734487, -0.8201761419050353, 0.6598621922361281}, 2, 4)
 	want1, _ := New([]float64{-1.064807031138451, 0.14674050145631834, -0.17316772940317549, 1.1971365432581202, -2.2914291971652974, -0.6351754570094814, -0.9194433051685793, -3.6414184072383753, -1.6200665302573627}, 3, 3)

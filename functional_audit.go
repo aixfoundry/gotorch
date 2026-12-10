@@ -59,7 +59,7 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 	if tau <= 0 {
 		return nil, fmt.Errorf("%w: gumbel_softmax tau %v must be > 0", ErrShapeMismatch, tau)
 	}
-	n := len(logits.impl.sizes)
+	n := len(logits.Impl.Sizes)
 	if n == 0 {
 		return nil, fmt.Errorf("%w: gumbel_softmax of 0-dim tensor", ErrShapeMismatch)
 	}
@@ -70,8 +70,8 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 	tauT := fromFloat64[T](tau)
 	noisy, err := record("GumbelSoftmaxNoisy", []*Tensor[T]{logits},
 		func() (*Tensor[T], error) {
-			gn := gumbelNoise[T](logits.impl.numel)
-			g, ferr := tensorFrom(gn, logits.impl.sizes)
+			gn := gumbelNoise[T](logits.Impl.Numel)
+			g, ferr := tensorFrom(gn, logits.Impl.Sizes)
 			if ferr != nil {
 				return nil, ferr
 			}
@@ -97,8 +97,8 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 	hot, err := record("GumbelSoftmaxHard", []*Tensor[T]{soft},
 		func() (*Tensor[T], error) {
 			arg := argmaxAlong(soft, d)
-			data := make([]T, soft.impl.numel)
-			strides := contigStrides(soft.impl.sizes)
+			data := make([]T, soft.Impl.Numel)
+			strides := contigStrides(soft.Impl.Sizes)
 			lane := make([]int, n)
 			for _, a := range arg {
 				// decode the non-d lane coords of a (row-major over non-d axes)
@@ -107,8 +107,8 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 					if j == d {
 						continue
 					}
-					lane[j] = rest % soft.impl.sizes[j]
-					rest /= soft.impl.sizes[j]
+					lane[j] = rest % soft.Impl.Sizes[j]
+					rest /= soft.Impl.Sizes[j]
 				}
 				off := 0
 				for j := range n {
@@ -118,7 +118,7 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 				}
 				data[off] = oneTyped[T]()
 			}
-			return tensorFrom(data, soft.impl.sizes)
+			return tensorFrom(data, soft.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// straight-through: pass g to the soft sample untouched
@@ -133,12 +133,12 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 // argmaxAlong returns, per softmax slice, the argmax position along d
 // (row-major output order matching Softmax's layout).
 func argmaxAlong[T DType](t *Tensor[T], d int) []int {
-	n := len(t.impl.sizes)
-	sizes := t.impl.sizes
+	n := len(t.Impl.Sizes)
+	sizes := t.Impl.Sizes
 	sd := contigStrides(sizes)[d]
-	out := make([]int, 0, t.impl.numel/sizes[d])
+	out := make([]int, 0, t.Impl.Numel/sizes[d])
 	// iterate slices in row-major over non-d axes, inner loop along d
-	outer := t.impl.numel / sizes[d]
+	outer := t.Impl.Numel / sizes[d]
 	idx := make([]int, n)
 	strides := contigStrides(sizes)
 	for range outer {
@@ -148,10 +148,10 @@ func argmaxAlong[T DType](t *Tensor[T], d int) []int {
 				off += idx[j] * strides[j]
 			}
 		}
-		best := t.impl.data[off]
+		best := t.Impl.Data[off]
 		bestK := 0
 		for k := 1; k < sizes[d]; k++ {
-			v := t.impl.data[off+k*sd]
+			v := t.Impl.Data[off+k*sd]
 			if gtAny(any(v), any(best)) {
 				best, bestK = v, k
 			}
@@ -188,8 +188,8 @@ func (t *Tensor[T]) GumbelSoftmax(tau float64, hard bool, dim int) (*Tensor[T], 
 // return_indices). Indices are int64 per-[n,c]-plane flat positions
 // ([0,H·W), torch pin), plain data without gradient.
 func FractionalMaxPool2dWithIndices[T DType](x *Tensor[T], kernel, outputSize []int, randomSamples *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
-	if len(x.impl.sizes) != 4 {
-		return nil, nil, fmt.Errorf("%w: fractional_max_pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 4 {
+		return nil, nil, fmt.Errorf("%w: fractional_max_pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if len(kernel) != 2 || kernel[0] <= 0 || kernel[1] <= 0 {
 		return nil, nil, fmt.Errorf("%w: fractional_max_pool2d kernel %v", ErrShapeMismatch, kernel)
@@ -198,19 +198,19 @@ func FractionalMaxPool2dWithIndices[T DType](x *Tensor[T], kernel, outputSize []
 		return nil, nil, fmt.Errorf("%w: fractional_max_pool2d outputSize %v", ErrShapeMismatch, outputSize)
 	}
 	kH, kW := kernel[0], kernel[1]
-	n, c, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3]
+	n, c, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3]
 	oH, oW := outputSize[0], outputSize[1]
 	if oH+kH-1 > h || oW+kW-1 > w {
 		return nil, nil, fmt.Errorf("%w: fractional_max_pool2d output %dx%d kernel %dx%d too large for %dx%d",
 			ErrShapeMismatch, oH, oW, kH, kW, h, w)
 	}
 	if randomSamples != nil {
-		if !slices3D(randomSamples.impl.sizes, n, c) {
+		if !slices3D(randomSamples.Impl.Sizes, n, c) {
 			return nil, nil, fmt.Errorf("%w: fractional_max_pool2d _random_samples %v want [≥%d,%d,2]",
-				ErrShapeMismatch, randomSamples.impl.sizes, n, c)
+				ErrShapeMismatch, randomSamples.Impl.Sizes, n, c)
 		}
 	}
-	src := x.impl.sizes
+	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
 	out, err := record("FractionalMaxPool2d", []*Tensor[T]{x},
@@ -257,14 +257,14 @@ func (x *Tensor[T]) FractionalMaxPool2dWithIndices(kernel, outputSize []int, ran
 // the per-output argmax (aten::adaptive_max_pool2d with return_indices);
 // indices are per-[n,c]-plane flat, first-seen on ties, plain data.
 func AdaptiveMaxPool2dWithIndices[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], *Tensor[int64], error) {
-	if len(x.impl.sizes) != 4 {
-		return nil, nil, fmt.Errorf("%w: adaptive_max_pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 4 {
+		return nil, nil, fmt.Errorf("%w: adaptive_max_pool2d expects [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if oH <= 0 || oW <= 0 {
 		return nil, nil, fmt.Errorf("%w: adaptive_max_pool2d output %dx%d", ErrShapeMismatch, oH, oW)
 	}
-	n, c := x.impl.sizes[0], x.impl.sizes[1]
-	src := x.impl.sizes
+	n, c := x.Impl.Sizes[0], x.Impl.Sizes[1]
+	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
 	out, err := record("AdaptiveMaxPool2d", []*Tensor[T]{x},
@@ -299,14 +299,14 @@ func (x *Tensor[T]) AdaptiveMaxPool2dWithIndices(oH, oW int) (*Tensor[T], *Tenso
 // the per-output argmax (aten::adaptive_max_pool3d with return_indices);
 // indices are per-[n,c]-plane flat, first-seen on ties, plain data.
 func AdaptiveMaxPool3dWithIndices[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], *Tensor[int64], error) {
-	if err := adaptiveRank3d(x.impl.sizes, "adaptive_max_pool3d"); err != nil {
+	if err := adaptiveRank3d(x.Impl.Sizes, "adaptive_max_pool3d"); err != nil {
 		return nil, nil, err
 	}
 	if oD <= 0 || oH <= 0 || oW <= 0 {
 		return nil, nil, fmt.Errorf("%w: adaptive_max_pool3d output %dx%dx%d", ErrShapeMismatch, oD, oH, oW)
 	}
-	n, c := x.impl.sizes[0], x.impl.sizes[1]
-	src := x.impl.sizes
+	n, c := x.Impl.Sizes[0], x.Impl.Sizes[1]
+	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
 	out, err := record("AdaptiveMaxPool3d", []*Tensor[T]{x},

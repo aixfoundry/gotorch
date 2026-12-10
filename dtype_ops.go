@@ -23,8 +23,8 @@ func sinkAny[F, T DType](t *Tensor[T], gt *Tensor[F]) error {
 
 // c128Data materializes x's values as contiguous complex128 (值提升，仅读).
 func c128Data[T DType](x *Tensor[T]) []complex128 {
-	data := make([]complex128, x.impl.numel)
-	for i := range x.impl.numel {
+	data := make([]complex128, x.Impl.Numel)
+	for i := range x.Impl.Numel {
 		data[i] = cmplxVal(flatValue(x, i))
 	}
 	return data
@@ -37,21 +37,21 @@ func c128Data[T DType](x *Tensor[T]) []complex128 {
 // Backward: d/dre = real(g)，d/dim = i·imag(g) 的值语义（torch 钉值：
 // re.grad=g.real、im.grad=g.imag）.
 func Complex[T, C DType](re, im *Tensor[T]) (*Tensor[C], error) {
-	shape, err := broadcastShapes(re.impl.sizes, im.impl.sizes)
+	shape, err := broadcastShapes(re.Impl.Sizes, im.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
 	rg, ig := requiresGradOf(re), requiresGradOf(im)
-	outImpl := &tensorImpl[C]{data: make([]C, product(shape))}
-	if err := outImpl.setSizesAndStrides(shape, nil); err != nil {
+	outImpl := &TensorImpl[C]{Data: make([]C, product(shape))}
+	if err := outImpl.SetSizesAndStrides(shape, nil); err != nil {
 		return nil, err
 	}
-	out := &Tensor[C]{impl: outImpl}
-	for i := range outImpl.numel {
-		a := re.impl.offset + revMapOffset(re.impl.sizes, re.impl.strides, broadcastFlat(re.impl.sizes, shape, i))
-		b := im.impl.offset + revMapOffset(im.impl.sizes, im.impl.strides, broadcastFlat(im.impl.sizes, shape, i))
-		ra, rb := cmplxVal(re.impl.data[a]), cmplxVal(im.impl.data[b])
-		outImpl.data[i] = fromCmplx[C](complex(real(ra), real(rb)))
+	out := &Tensor[C]{Impl: outImpl}
+	for i := range outImpl.Numel {
+		a := re.Impl.Offset + revMapOffset(re.Impl.Sizes, re.Impl.Strides, broadcastFlat(re.Impl.Sizes, shape, i))
+		b := im.Impl.Offset + revMapOffset(im.Impl.Sizes, im.Impl.Strides, broadcastFlat(im.Impl.Sizes, shape, i))
+		ra, rb := cmplxVal(re.Impl.Data[a]), cmplxVal(im.Impl.Data[b])
+		outImpl.Data[i] = fromCmplx[C](complex(real(ra), real(rb)))
 	}
 	if !gradMode || (!rg && !ig) {
 		return out, nil
@@ -67,9 +67,9 @@ func Complex[T, C DType](re, im *Tensor[T]) (*Tensor[C], error) {
 	node.Apply = func(g *Tensor[complex128]) ([]*Tensor[complex128], error) {
 		gc := g.Contiguous()
 		// Complex backward（torch 钉值）：re.grad = real(g)，im.grad = imag(g)。
-		reD := make([]T, gc.impl.numel)
-		imD := make([]T, gc.impl.numel)
-		for i, v := range gc.impl.data {
+		reD := make([]T, gc.Impl.Numel)
+		imD := make([]T, gc.Impl.Numel)
+		for i, v := range gc.Impl.Data {
 			c := cmplxVal(v)
 			reD[i] = fromCmplx[T](complex(real(c), 0))
 			imD[i] = fromCmplx[T](complex(imag(c), 0))
@@ -94,8 +94,8 @@ func Complex[T, C DType](re, im *Tensor[T]) (*Tensor[C], error) {
 		}
 		return nil, nil
 	}
-	outC.impl.gradFn = node
-	outC.impl.requiresGrad = true
+	outC.Impl.GradFn = node
+	outC.Impl.RequiresGrad = true
 	return out, nil
 }
 
@@ -150,11 +150,11 @@ func Real[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		// torch 探针：实输入 real 返回自身；跨 dtype 走转换族语义。
 		return convertOut[T, F](z)
 	}
-	data := make([]F, z.impl.numel)
-	for i := range z.impl.numel {
+	data := make([]F, z.Impl.Numel)
+	for i := range z.Impl.Numel {
 		data[i] = fromCmplx[F](complex(real(cmplxVal(flatValue(z, i))), 0))
 	}
-	out, _ := tensorFrom(data, z.impl.sizes)
+	out, _ := tensorFrom(data, z.Impl.Sizes)
 	if !gradMode || !requiresGradOf(z) {
 		return out, nil
 	}
@@ -166,8 +166,8 @@ func Real[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		}
 		return nil, nil
 	}
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 
@@ -176,15 +176,15 @@ func Real[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 func Imag[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 	if isRealType[T]() {
 		// torch: 实输入 imag 返回全零张量（非视图）。
-		zeros := make([]F, z.impl.numel)
-		out, _ := tensorFrom(zeros, z.impl.sizes)
+		zeros := make([]F, z.Impl.Numel)
+		out, _ := tensorFrom(zeros, z.Impl.Sizes)
 		return out, nil
 	}
-	data := make([]F, z.impl.numel)
-	for i := range z.impl.numel {
+	data := make([]F, z.Impl.Numel)
+	for i := range z.Impl.Numel {
 		data[i] = fromCmplx[F](complex(imag(cmplxVal(flatValue(z, i))), 0))
 	}
-	out, _ := tensorFrom(data, z.impl.sizes)
+	out, _ := tensorFrom(data, z.Impl.Sizes)
 	if !gradMode || !requiresGradOf(z) {
 		return out, nil
 	}
@@ -195,19 +195,19 @@ func Imag[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		}
 		return nil, nil
 	}
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 
 // realSinkC accumulates g（real dtype）into complex leaf z's .grad as g+0i.
 func realSinkC[F, C DType](z *Tensor[C], g *Tensor[F]) error {
 	gc := g.Contiguous()
-	data := make([]C, gc.impl.numel)
-	for i, v := range gc.impl.data {
+	data := make([]C, gc.Impl.Numel)
+	for i, v := range gc.Impl.Data {
 		data[i] = fromCmplx[C](complex(real(cmplxVal(v)), 0))
 	}
-	gt, err := tensorFrom(data, gc.impl.sizes)
+	gt, err := tensorFrom(data, gc.Impl.Sizes)
 	if err != nil {
 		return err
 	}
@@ -217,11 +217,11 @@ func realSinkC[F, C DType](z *Tensor[C], g *Tensor[F]) error {
 // imagSinkC accumulates g into complex leaf z's .grad as i·g（imag 钉值）.
 func imagSinkC[F, C DType](z *Tensor[C], g *Tensor[F]) error {
 	gc := g.Contiguous()
-	data := make([]C, gc.impl.numel)
-	for i, v := range gc.impl.data {
+	data := make([]C, gc.Impl.Numel)
+	for i, v := range gc.Impl.Data {
 		data[i] = fromCmplx[C](complex(0, real(cmplxVal(v))))
 	}
-	gt, err := tensorFrom(data, gc.impl.sizes)
+	gt, err := tensorFrom(data, gc.Impl.Sizes)
 	if err != nil {
 		return err
 	}
@@ -230,15 +230,15 @@ func imagSinkC[F, C DType](z *Tensor[C], g *Tensor[F]) error {
 
 // accumInto accumulates gt into t's .grad (AccumulateGrad body).
 func accumInto[T DType](t *Tensor[T], gt *Tensor[T]) error {
-	if t.impl.grad == nil {
-		t.impl.grad = gt
+	if t.Impl.Grad == nil {
+		t.Impl.Grad = gt
 		return nil
 	}
-	sum, err := binaryOp(nil, t.impl.grad, gt, arith[T]().add)
+	sum, err := binaryOp(nil, t.Impl.Grad, gt, arith[T]().add)
 	if err != nil {
 		return err
 	}
-	t.impl.grad = sum
+	t.Impl.Grad = sum
 	return nil
 }
 
@@ -252,8 +252,8 @@ func ViewAsReal[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 	if isRealType[T]() {
 		return nil, fmt.Errorf("%w: view_as_real on real tensor", ErrDTypeMismatch)
 	}
-	n := z.impl.numel
-	outSizes := append(append([]int{}, z.impl.sizes...), 2)
+	n := z.Impl.Numel
+	outSizes := append(append([]int{}, z.Impl.Sizes...), 2)
 	data := make([]F, 2*n)
 	for i := range n {
 		c := cmplxVal(flatValue(z, i))
@@ -271,13 +271,13 @@ func ViewAsReal[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 	node := &Node[F]{Name: "ViewAsReal", NextEdges: []Edge[F]{}}
 	node.Apply = func(g *Tensor[F]) ([]*Tensor[F], error) {
 		gc := g.Contiguous()
-		data := make([]T, z.impl.numel)
-		for i := range z.impl.numel {
-			re := real(cmplxVal(gc.impl.data[2*i]))
-			im := real(cmplxVal(gc.impl.data[2*i+1]))
+		data := make([]T, z.Impl.Numel)
+		for i := range z.Impl.Numel {
+			re := real(cmplxVal(gc.Impl.Data[2*i]))
+			im := real(cmplxVal(gc.Impl.Data[2*i+1]))
 			data[i] = fromCmplx[T](complex(re, im))
 		}
-		gt, err := tensorFrom(data, z.impl.sizes)
+		gt, err := tensorFrom(data, z.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -286,8 +286,8 @@ func ViewAsReal[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		}
 		return nil, nil
 	}
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 
@@ -298,20 +298,20 @@ func ViewAsComplex[T, C DType](r *Tensor[T]) (*Tensor[C], error) {
 	if !isRealType[T]() {
 		return nil, fmt.Errorf("%w: view_as_complex on complex tensor", ErrDTypeMismatch)
 	}
-	n := len(r.impl.sizes)
-	if n == 0 || r.impl.sizes[n-1] != 2 {
+	n := len(r.Impl.Sizes)
+	if n == 0 || r.Impl.Sizes[n-1] != 2 {
 		return nil, fmt.Errorf("%w: view_as_complex: last dim size %v, want 2", ErrShapeMismatch, lastDim(r))
 	}
-	if r.impl.strides[n-1] != 1 {
-		return nil, fmt.Errorf("%w: view_as_complex: last dim stride %d, want 1", ErrViewIncompatible, r.impl.strides[n-1])
+	if r.Impl.Strides[n-1] != 1 {
+		return nil, fmt.Errorf("%w: view_as_complex: last dim stride %d, want 1", ErrViewIncompatible, r.Impl.Strides[n-1])
 	}
 	for i := range n - 1 {
-		if r.impl.strides[i]%2 != 0 {
-			return nil, fmt.Errorf("%w: view_as_complex: stride[%d]=%d not divisible by 2", ErrViewIncompatible, i, r.impl.strides[i])
+		if r.Impl.Strides[i]%2 != 0 {
+			return nil, fmt.Errorf("%w: view_as_complex: stride[%d]=%d not divisible by 2", ErrViewIncompatible, i, r.Impl.Strides[i])
 		}
 	}
-	pairs := product(r.impl.sizes) / 2
-	outSizes := append([]int{}, r.impl.sizes[:n-1]...)
+	pairs := product(r.Impl.Sizes) / 2
+	outSizes := append([]int{}, r.Impl.Sizes[:n-1]...)
 	data := make([]C, pairs)
 	for i := range pairs {
 		re := real(cmplxVal(flatValue(r, 2*i)))
@@ -329,13 +329,13 @@ func ViewAsComplex[T, C DType](r *Tensor[T]) (*Tensor[C], error) {
 	node := &Node[C]{Name: "ViewAsComplex", NextEdges: []Edge[C]{}}
 	node.Apply = func(g *Tensor[C]) ([]*Tensor[C], error) {
 		gc := g.Contiguous()
-		data := make([]T, 2*gc.impl.numel)
-		for i, v := range gc.impl.data {
+		data := make([]T, 2*gc.Impl.Numel)
+		for i, v := range gc.Impl.Data {
 			c := cmplxVal(v)
 			data[2*i] = fromCmplx[T](complex(real(c), 0))
 			data[2*i+1] = fromCmplx[T](complex(imag(c), 0))
 		}
-		gt, err := tensorFrom(data, expandLast2(r.impl.sizes))
+		gt, err := tensorFrom(data, expandLast2(r.Impl.Sizes))
 		if err != nil {
 			return nil, err
 		}
@@ -344,8 +344,8 @@ func ViewAsComplex[T, C DType](r *Tensor[T]) (*Tensor[C], error) {
 		}
 		return nil, nil
 	}
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 
@@ -354,10 +354,10 @@ func expandLast2(sizes []int) []int { return sizes[:len(sizes)-1] }
 
 // lastDim reports the size of the last dimension (0 for rank-0).
 func lastDim[T DType](t *Tensor[T]) int {
-	if len(t.impl.sizes) == 0 {
+	if len(t.Impl.Sizes) == 0 {
 		return 0
 	}
-	return t.impl.sizes[len(t.impl.sizes)-1]
+	return t.Impl.Sizes[len(t.Impl.Sizes)-1]
 }
 
 // ---- 4. Angle / Conj（复→幅角、共轭）----
@@ -367,8 +367,8 @@ func lastDim[T DType](t *Tensor[T]) int {
 // Backward（torch 钉值）: z.grad = g · i/z（d atan2 = (-im, re)/|z|²）.
 func Angle[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 	realIn := isRealType[T]()
-	data := make([]F, z.impl.numel)
-	for i := range z.impl.numel {
+	data := make([]F, z.Impl.Numel)
+	for i := range z.Impl.Numel {
 		c := cmplxVal(flatValue(z, i))
 		var ang float64
 		if realIn {
@@ -385,7 +385,7 @@ func Angle[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		}
 		data[i] = fromCmplx[F](complex(ang, 0))
 	}
-	out, err := tensorFrom(data, z.impl.sizes)
+	out, err := tensorFrom(data, z.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
@@ -396,8 +396,8 @@ func Angle[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		// 实输入 angle 的导数处处为 0（探针钉值：grad 全零）。
 		node := &Node[F]{Name: "AngleReal", NextEdges: []Edge[F]{}}
 		node.Apply = func(g *Tensor[F]) ([]*Tensor[F], error) {
-			zeros := make([]F, g.impl.numel)
-			gt, err := tensorFrom(zeros, g.impl.sizes)
+			zeros := make([]F, g.Impl.Numel)
+			gt, err := tensorFrom(zeros, g.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -406,16 +406,16 @@ func Angle[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 			}
 			return nil, nil
 		}
-		out.impl.gradFn = node
-		out.impl.requiresGrad = true
+		out.Impl.GradFn = node
+		out.Impl.RequiresGrad = true
 		return out, nil
 	}
 	saved := c128Data(z)
 	node := &Node[F]{Name: "Angle", NextEdges: []Edge[F]{}}
 	node.Apply = func(g *Tensor[F]) ([]*Tensor[F], error) {
 		gc := g.Contiguous()
-		data := make([]T, gc.impl.numel)
-		for i, gv := range gc.impl.data {
+		data := make([]T, gc.Impl.Numel)
+		for i, gv := range gc.Impl.Data {
 			gf := cmplxVal(gv)
 			zz := saved[i]
 			// z.grad = g·i·z/|z|²（i·z = -im + i·re，即 ∂θ/∂x=-im/d、
@@ -427,7 +427,7 @@ func Angle[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 			}
 			data[i] = fromCmplx[T](grad)
 		}
-		gt, err := tensorFrom(data, gc.impl.sizes)
+		gt, err := tensorFrom(data, gc.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -436,8 +436,8 @@ func Angle[T, F DType](z *Tensor[T]) (*Tensor[F], error) {
 		}
 		return nil, nil
 	}
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 
@@ -477,12 +477,12 @@ func Conj[T DType](z *Tensor[T]) (*Tensor[T], error) {
 func CastTo[In, C DType](t *Tensor[In]) (*Tensor[C], error) {
 	// 本地转换而非 convertOut：fromCmplx 无 int64/bool case（fft.go 只覆盖
 	// float/complex 内核需求），int64 目的地会落 default 返回 0。
-	outImpl := &tensorImpl[C]{data: make([]C, t.impl.numel)}
-	_ = outImpl.setSizesAndStrides(t.impl.sizes, nil)
-	for i := range t.impl.numel {
-		outImpl.data[i] = castVal[In, C](flatValue(t, i))
+	outImpl := &TensorImpl[C]{Data: make([]C, t.Impl.Numel)}
+	_ = outImpl.SetSizesAndStrides(t.Impl.Sizes, nil)
+	for i := range t.Impl.Numel {
+		outImpl.Data[i] = castVal[In, C](flatValue(t, i))
 	}
-	out := &Tensor[C]{impl: outImpl}
+	out := &Tensor[C]{Impl: outImpl}
 	if !gradMode || !requiresGradOf(t) || !isGradDtype[C]() {
 		return out, nil
 	}
@@ -490,11 +490,11 @@ func CastTo[In, C DType](t *Tensor[In]) (*Tensor[C], error) {
 	node := &Node[C]{Name: "CastTo", NextEdges: []Edge[C]{}}
 	node.Apply = func(g *Tensor[C]) ([]*Tensor[C], error) {
 		gc := g.Contiguous()
-		data := make([]In, gc.impl.numel)
-		for i, v := range gc.impl.data {
+		data := make([]In, gc.Impl.Numel)
+		for i, v := range gc.Impl.Data {
 			data[i] = fromCmplx[In](cmplxVal(v))
 		}
-		gt, err := tensorFrom(data, gc.impl.sizes)
+		gt, err := tensorFrom(data, gc.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
@@ -503,8 +503,8 @@ func CastTo[In, C DType](t *Tensor[In]) (*Tensor[C], error) {
 		}
 		return nil, nil
 	}
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 

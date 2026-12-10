@@ -79,8 +79,8 @@ func foreachCheck[T DType](t *testing.T, name string, got, want []*Tensor[T], to
 		t.Fatalf("%s: list length %d vs %d", name, len(got), len(want))
 	}
 	for i := range got {
-		if !shapeEq(got[i].impl.sizes, want[i].impl.sizes) {
-			t.Fatalf("%s[%d]: shape %v vs %v", name, i, got[i].impl.sizes, want[i].impl.sizes)
+		if !shapeEq(got[i].Impl.Sizes, want[i].Impl.Sizes) {
+			t.Fatalf("%s[%d]: shape %v vs %v", name, i, got[i].Impl.Sizes, want[i].Impl.Sizes)
 		}
 		gd := got[i].Data()
 		for j := range gd {

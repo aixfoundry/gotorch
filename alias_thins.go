@@ -137,12 +137,12 @@ func SizeInt[T DType](t *Tensor[T], dim int) (int, error) { return t.SizeInt(dim
 // StrideInt returns the stride along dim with negative indexing
 // (torch.Tensor.stride(int); probe: t[1:,:] of [2,3] → stride(0)=3).
 func (t *Tensor[T]) StrideInt(dim int) (int, error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	j := normDim(dim, n)
 	if j < 0 {
 		return 0, fmt.Errorf("%w: stride %d of %d-dim tensor", ErrDimInvalid, dim, n)
 	}
-	return t.impl.strides[j], nil
+	return t.Impl.Strides[j], nil
 }
 
 // StrideInt is the function form of (*Tensor[T]).StrideInt.
@@ -150,14 +150,14 @@ func StrideInt[T DType](t *Tensor[T], dim int) (int, error) { return t.StrideInt
 
 // StorageOffset returns the element offset of t into its storage
 // (torch.Tensor.storage_offset; probe: t[1:,:] of [2,3] → 2).
-func (t *Tensor[T]) StorageOffset() int { return t.impl.offset }
+func (t *Tensor[T]) StorageOffset() int { return t.Impl.Offset }
 
 // StorageOffset is the function form of (*Tensor[T]).StorageOffset.
 func StorageOffset[T DType](t *Tensor[T]) int { return t.StorageOffset() }
 
 // IsLeaf reports the autograd leaf criterion (torch.Tensor.is_leaf; probes:
 // fresh tensor true, requires_grad_() leaf still true, op output false).
-func (t *Tensor[T]) IsLeaf() bool { return t.impl.gradFn == nil }
+func (t *Tensor[T]) IsLeaf() bool { return t.Impl.GradFn == nil }
 
 // IsLeaf is the function form of (*Tensor[T]).IsLeaf.
 func IsLeaf[T DType](t *Tensor[T]) bool { return t.IsLeaf() }
@@ -193,26 +193,26 @@ func Positive[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Positive() }
 // ga = conj(g·b), gb = g·a). Real dtypes degenerate to Dot (probe: vdot real
 // == dot). Only complex dtypes conjugate — real passthrough by conjVal.
 func Vdot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) != 1 || len(b.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: vdot expects 1-D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if len(a.Impl.Sizes) != 1 || len(b.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: vdot expects 1-D operands, got %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	if a.impl.sizes[0] != b.impl.sizes[0] {
-		return nil, fmt.Errorf("%w: vdot %v · %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if a.Impl.Sizes[0] != b.Impl.Sizes[0] {
+		return nil, fmt.Errorf("%w: vdot %v · %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
-	ac := a.impl
+	ac := a.Impl
 	if !isRealType[T]() {
 		acj, err := unary(a, conjVal[T])
 		if err != nil {
 			return nil, err
 		}
-		ac = acj.impl
+		ac = acj.Impl
 		// dotFull 仅覆盖 float/int 内核：复数路径手写点积。
 		var sum T
 		mul := arith[T]().mul
 		add := arith[T]().add
-		for i := range a.impl.sizes[0] {
-			x := ac.data[ac.offset+i*ac.strides[0]]
-			y := b.impl.data[b.impl.offset+i*b.impl.strides[0]]
+		for i := range a.Impl.Sizes[0] {
+			x := ac.Data[ac.Offset+i*ac.Strides[0]]
+			y := b.Impl.Data[b.Impl.Offset+i*b.Impl.Strides[0]]
 			sum = add(sum, mul(x, y))
 		}
 		return record("Vdot", []*Tensor[T]{a, b},
@@ -237,7 +237,7 @@ func Vdot[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 				return []*Tensor[T]{ga, gb}, nil
 			})
 	}
-	v, err := dotFull(ac, b.impl)
+	v, err := dotFull(ac, b.Impl)
 	if err != nil {
 		return nil, err
 	}
@@ -287,8 +287,8 @@ func (a *Tensor[T]) Vdot(b *Tensor[T]) (*Tensor[T], error) { return Vdot(a, b) }
 // tensors"), so this equals MM for dense 2-D inputs — documented divergence:
 // torch's dense-CPU path errors, the Go form maps to MatMul 2-D semantics.
 func Smm[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	if len(a.impl.sizes) != 2 || len(b.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: smm expects 2D operands, got %v and %v", ErrShapeMismatch, a.impl.sizes, b.impl.sizes)
+	if len(a.Impl.Sizes) != 2 || len(b.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: smm expects 2D operands, got %v and %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
 	}
 	return MM(a, b)
 }
@@ -331,10 +331,10 @@ func (t *Tensor[In]) TypeAs[C DType](_ *Tensor[C]) (*Tensor[C], error) {
 // unchanged size passthrough, target must be expandable from t (1,2) errors).
 // Backward expands the gradient back to t's shape (probe: ones).
 func SumToSize[T DType](t *Tensor[T], size ...int) (*Tensor[T], error) {
-	if len(size) != len(t.impl.sizes) {
-		return nil, fmt.Errorf("%w: sum_to_size %d target dims for %v", ErrShapeMismatch, len(size), t.impl.sizes)
+	if len(size) != len(t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: sum_to_size %d target dims for %v", ErrShapeMismatch, len(size), t.Impl.Sizes)
 	}
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	var dims []int
 	for i := range size {
 		switch {
@@ -360,7 +360,7 @@ func SumToSize[T DType](t *Tensor[T], size ...int) (*Tensor[T], error) {
 			// unsqueeze(drop 的 dims) 恢复 rank 再 expand_as(src)。drop 的
 			// 维位置在 forward 已知，闭包捕获 dims 后按位插 1。
 			gg := g
-			if len(g.impl.sizes) < len(src) {
+			if len(g.Impl.Sizes) < len(src) {
 				var err error
 				gg, err = expandRankDims(g, src, dims)
 				if err != nil {
@@ -375,8 +375,8 @@ func SumToSize[T DType](t *Tensor[T], size ...int) (*Tensor[T], error) {
 // expandRankDims re-inserts exactly the dims dropped by forward's reduce
 // (kept as size 1, matching torch's unsqueeze(drop_dims)) and expands to src.
 func expandRankDims[T DType](g *Tensor[T], src, dropped []int) (*Tensor[T], error) {
-	if len(g.impl.sizes)+len(dropped) != len(src) {
-		return nil, fmt.Errorf("%w: expandRankDims %v + %v dropped vs %v", ErrShapeMismatch, g.impl.sizes, dropped, src)
+	if len(g.Impl.Sizes)+len(dropped) != len(src) {
+		return nil, fmt.Errorf("%w: expandRankDims %v + %v dropped vs %v", ErrShapeMismatch, g.Impl.Sizes, dropped, src)
 	}
 	drop := map[int]bool{}
 	for _, d := range dropped {
@@ -393,14 +393,14 @@ func expandRankDims[T DType](g *Tensor[T], src, dropped []int) (*Tensor[T], erro
 			gSizes[i], gStrides[i] = 1, 0
 			continue
 		}
-		gSizes[i], gStrides[i] = g.impl.sizes[j], g.impl.strides[j]
+		gSizes[i], gStrides[i] = g.Impl.Sizes[j], g.Impl.Strides[j]
 		j++
 	}
-	gg := &tensorImpl[T]{data: g.impl.data, offset: g.impl.offset}
-	if err := gg.setSizesAndStrides(gSizes, gStrides); err != nil {
+	gg := &TensorImpl[T]{Data: g.Impl.Data, Offset: g.Impl.Offset}
+	if err := gg.SetSizesAndStrides(gSizes, gStrides); err != nil {
 		return nil, err
 	}
-	return (&Tensor[T]{impl: gg}).expandInto(src)
+	return (&Tensor[T]{Impl: gg}).expandInto(src)
 }
 
 // joinInts renders sizes like torch's brace notation for error parity.
@@ -437,8 +437,8 @@ func LuUnpack[T DType](lu, piv *Tensor[T]) (*Tensor[T], *Tensor[T], *Tensor[T], 
 		return nil, nil, nil, err
 	}
 	wantPiv := append(append([]int(nil), batchShapeOf(lu)...), n)
-	if !shapeEq(piv.impl.sizes, wantPiv) {
-		return nil, nil, nil, fmt.Errorf("%w: lu_unpack pivots %v, want %v", ErrShapeMismatch, piv.impl.sizes, wantPiv)
+	if !shapeEq(piv.Impl.Sizes, wantPiv) {
+		return nil, nil, nil, fmt.Errorf("%w: lu_unpack pivots %v, want %v", ErrShapeMismatch, piv.Impl.Sizes, wantPiv)
 	}
 	bases := matBases(lu, batch)
 	shape := batchShapeOf(lu)
@@ -554,7 +554,7 @@ func (t *Tensor[T]) AddReluSInplace(s T) (*Tensor[T], error) { return AddReluSIn
 // recognizes the zero-memory wrapper subclass, so value semantics is a Go
 // divergence documented here: we test all-zero values).
 func IsZeroTensor[T DType](t *Tensor[T]) bool {
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !eqAny(any(v), any(zeroTyped[T]())) {
 			return false
 		}
@@ -582,15 +582,15 @@ func IsAnyTrue(t *Tensor[bool]) *Tensor[bool] { return Any(t) }
 // (aten::_safe_softmax; probes: full(-Inf) → [0,0,0], partial -Inf lane
 // normalizes over finite entries, g=ones backward zero like softmax).
 func SafeSoftmax[T DType](t *Tensor[T], dim int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: safe_softmax dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: safe_softmax of empty tensor", ErrShapeMismatch)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	dn := sizes[d]
 	outer := product(sizes[:d])
 	inner := product(sizes[d+1:])
@@ -655,8 +655,8 @@ func (t *Tensor[T]) SafeSoftmax(dim int) (*Tensor[T], error) { return SafeSoftma
 // ShapeAsTensor returns t's sizes as an int64 1-D tensor
 // (aten::_shape_as_tensor; probe: ones(2,3) → tensor([2, 3])).
 func (t *Tensor[T]) ShapeAsTensor() (*Tensor[int64], error) {
-	data := make([]int64, len(t.impl.sizes))
-	for i, s := range t.impl.sizes {
+	data := make([]int64, len(t.Impl.Sizes))
+	for i, s := range t.Impl.Sizes {
 		data[i] = int64(s)
 	}
 	return tensorFrom(data, []int{len(data)})

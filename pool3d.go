@@ -108,7 +108,7 @@ func (x *Tensor[T]) MaxPool3d(kernel, stride []int, padding, dilation int) (*Ten
 // within each [n,c] plane (in [0,D*H*W)), first-seen on ties, and are plain
 // data — torch's indices output carries no gradient.
 func MaxPool3dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int) (*Tensor[T], *Tensor[int64], error) {
-	pm, err := newPool3dParams(x.impl.sizes, kernel, stride, padding, dilation)
+	pm, err := newPool3dParams(x.Impl.Sizes, kernel, stride, padding, dilation)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,7 +117,7 @@ func MaxPool3dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 	if 2*pm.pD > pm.dD*(pm.kD-1)+1 || 2*pm.pH > pm.dH*(pm.kH-1)+1 || 2*pm.pW > pm.dW*(pm.kW-1)+1 {
 		return nil, nil, fmt.Errorf("%w: max_pool3d padding %d too large for kernel %v dilation %d", ErrShapeMismatch, padding, kernel, dilation)
 	}
-	src := x.impl.sizes
+	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
 	out, err := record("MaxPool3dWithIndices", []*Tensor[T]{x},
@@ -154,12 +154,12 @@ func maxPool3dForward[T DType](x *Tensor[T], pm pool3dParams) (*Tensor[T], []int
 	outNum := pm.n * pm.c * pm.outD * pm.outH * pm.outW
 	data := make([]T, outNum)
 	arg := make([]int, outNum)
-	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
 	perPlane := pm.d * pm.h * pm.w
 	on := 0
 	for ni := range pm.n {
 		for ci := range pm.c {
-			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 			for od := range pm.outD {
 				for oh := range pm.outH {
 					for ow := range pm.outW {
@@ -167,7 +167,7 @@ func maxPool3dForward[T DType](x *Tensor[T], pm pool3dParams) (*Tensor[T], []int
 						bestFlat := -1
 						seen := false
 						forEachPool3dPos(pm, od, oh, ow, func(id, ih, iw int) {
-							v := x.impl.data[base+id*sd+ih*sh+iw*sw]
+							v := x.Impl.Data[base+id*sd+ih*sh+iw*sw]
 							if !seen || gtAny(any(v), any(best)) {
 								best, bestFlat, seen = v, ((ni*pm.c+ci)*perPlane+id*pm.h+ih)*pm.w+iw, true
 							}
@@ -190,11 +190,11 @@ func maxPool3dForward[T DType](x *Tensor[T], pm pool3dParams) (*Tensor[T], []int
 // countIncludePad divides by the full kernel volume (padding counted as zero);
 // otherwise it divides by the number of in-bounds positions.
 func AvgPool3d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int, countIncludePad bool) (*Tensor[T], error) {
-	pm, err := newPool3dParams(x.impl.sizes, kernel, stride, padding, dilation)
+	pm, err := newPool3dParams(x.Impl.Sizes, kernel, stride, padding, dilation)
 	if err != nil {
 		return nil, err
 	}
-	src := x.impl.sizes
+	src := x.Impl.Sizes
 	var divs []int
 	return record("AvgPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
@@ -217,17 +217,17 @@ func avgPool3dForward[T DType](x *Tensor[T], pm pool3dParams, countIncludePad bo
 	outNum := pm.n * pm.c * pm.outD * pm.outH * pm.outW
 	data := make([]T, outNum)
 	divs := make([]int, outNum)
-	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
 	on := 0
 	for ni := range pm.n {
 		for ci := range pm.c {
-			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 			for od := range pm.outD {
 				for oh := range pm.outH {
 					for ow := range pm.outW {
 						sum, count := 0.0, 0
 						forEachPool3dPos(pm, od, oh, ow, func(id, ih, iw int) {
-							sum += asFloat64(x.impl.data[base+id*sd+ih*sh+iw*sw])
+							sum += asFloat64(x.Impl.Data[base+id*sd+ih*sh+iw*sw])
 							count++
 						})
 						div := count
@@ -251,21 +251,21 @@ func avgPool3dForward[T DType](x *Tensor[T], pm pool3dParams, countIncludePad bo
 
 // avgPool3dBackward spreads each output gradient evenly over its window.
 func avgPool3dBackward[T DType](g *Tensor[T], pm pool3dParams, divs, src []int) *Tensor[T] {
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	add := arith[T]().add
-	sd, sh, sw := out.impl.strides[2], out.impl.strides[3], out.impl.strides[4]
+	sd, sh, sw := out.Impl.Strides[2], out.Impl.Strides[3], out.Impl.Strides[4]
 	on := 0
 	for ni := range pm.n {
 		for ci := range pm.c {
-			base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+			base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
 			for od := range pm.outD {
 				for oh := range pm.outH {
 					for ow := range pm.outW {
 						gv := scaleFloat(flatValue(g, on), 1/float64(divs[on]))
 						forEachPool3dPos(pm, od, oh, ow, func(id, ih, iw int) {
 							off := base + id*sd + ih*sh + iw*sw
-							out.impl.data[off] = add(out.impl.data[off], gv)
+							out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 						})
 						on++
 					}
@@ -280,13 +280,13 @@ func avgPool3dBackward[T DType](g *Tensor[T], pm pool3dParams, divs, src []int) 
 // adaptive region (aten::adaptive_max_pool3d). Backward scatters to the
 // first-seen argmax.
 func AdaptiveMaxPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error) {
-	if err := adaptiveRank3d(x.impl.sizes, "adaptive_max_pool3d"); err != nil {
+	if err := adaptiveRank3d(x.Impl.Sizes, "adaptive_max_pool3d"); err != nil {
 		return nil, err
 	}
 	if oD <= 0 || oH <= 0 || oW <= 0 {
 		return nil, fmt.Errorf("%w: adaptive_max_pool3d output %dx%dx%d", ErrShapeMismatch, oD, oH, oW)
 	}
-	src := x.impl.sizes
+	src := x.Impl.Sizes
 	var arg []int
 	return record("AdaptiveMaxPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
@@ -314,15 +314,15 @@ func adaptiveRank3d(sizes []int, name string) error {
 
 // adaptiveMaxPool3dForward returns the max pooled output and argmax indices.
 func adaptiveMaxPool3dForward[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], []int, error) {
-	n, c, d, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3], x.impl.sizes[4]
+	n, c, d, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3], x.Impl.Sizes[4]
 	data := make([]T, n*c*oD*oH*oW)
 	arg := make([]int, len(data))
-	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
 	perPlane := d * h * w
 	on := 0
 	for ni := range n {
 		for ci := range c {
-			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 			for od := range oD {
 				ds, de := adaptiveBounds(od, d, oD)
 				for oh := range oH {
@@ -335,7 +335,7 @@ func adaptiveMaxPool3dForward[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T]
 						for id := ds; id < de; id++ {
 							for ih := hs; ih < he; ih++ {
 								for iw := ws; iw < we; iw++ {
-									v := x.impl.data[base+id*sd+ih*sh+iw*sw]
+									v := x.Impl.Data[base+id*sd+ih*sh+iw*sw]
 									if !seen || gtAny(any(v), any(best)) {
 										best, bestFlat, seen = v, ((ni*c+ci)*perPlane+id*h+ih)*w+iw, true
 									}
@@ -360,13 +360,13 @@ func adaptiveMaxPool3dForward[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T]
 // adaptive region (aten::adaptive_avg_pool3d). Backward spreads the gradient
 // evenly.
 func AdaptiveAvgPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error) {
-	if err := adaptiveRank3d(x.impl.sizes, "adaptive_avg_pool3d"); err != nil {
+	if err := adaptiveRank3d(x.Impl.Sizes, "adaptive_avg_pool3d"); err != nil {
 		return nil, err
 	}
 	if oD <= 0 || oH <= 0 || oW <= 0 {
 		return nil, fmt.Errorf("%w: adaptive_avg_pool3d output %dx%dx%d", ErrShapeMismatch, oD, oH, oW)
 	}
-	src := x.impl.sizes
+	src := x.Impl.Sizes
 	return record("AdaptiveAvgPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPool3dForward(x, oD, oH, oW) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -381,13 +381,13 @@ func (x *Tensor[T]) AdaptiveAvgPool3d(oD, oH, oW int) (*Tensor[T], error) {
 
 // adaptiveAvgPool3dForward averages each adaptive region.
 func adaptiveAvgPool3dForward[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error) {
-	n, c, d, h, w := x.impl.sizes[0], x.impl.sizes[1], x.impl.sizes[2], x.impl.sizes[3], x.impl.sizes[4]
+	n, c, d, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3], x.Impl.Sizes[4]
 	data := make([]T, n*c*oD*oH*oW)
-	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
 	on := 0
 	for ni := range n {
 		for ci := range c {
-			base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 			for od := range oD {
 				ds, de := adaptiveBounds(od, d, oD)
 				for oh := range oH {
@@ -398,7 +398,7 @@ func adaptiveAvgPool3dForward[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T]
 						for id := ds; id < de; id++ {
 							for ih := hs; ih < he; ih++ {
 								for iw := ws; iw < we; iw++ {
-									sum += asFloat64(x.impl.data[base+id*sd+ih*sh+iw*sw])
+									sum += asFloat64(x.Impl.Data[base+id*sd+ih*sh+iw*sw])
 									count++
 								}
 							}
@@ -419,14 +419,14 @@ func adaptiveAvgPool3dForward[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T]
 // adaptiveAvgPool3dBackward spreads the gradient over each adaptive region.
 func adaptiveAvgPool3dBackward[T DType](g *Tensor[T], src []int, oD, oH, oW int) *Tensor[T] {
 	n, c, d, h, w := src[0], src[1], src[2], src[3], src[4]
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(src))}}
-	_ = out.impl.setSizesAndStrides(src, nil)
-	sd, sh, sw := out.impl.strides[2], out.impl.strides[3], out.impl.strides[4]
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
+	sd, sh, sw := out.Impl.Strides[2], out.Impl.Strides[3], out.Impl.Strides[4]
 	add := arith[T]().add
 	on := 0
 	for ni := range n {
 		for ci := range c {
-			base := ni*out.impl.strides[0] + ci*out.impl.strides[1]
+			base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
 			for od := range oD {
 				ds, de := adaptiveBounds(od, d, oD)
 				for oh := range oH {
@@ -439,7 +439,7 @@ func adaptiveAvgPool3dBackward[T DType](g *Tensor[T], src []int, oD, oH, oW int)
 							for ih := hs; ih < he; ih++ {
 								for iw := ws; iw < we; iw++ {
 									off := base + id*sd + ih*sh + iw*sw
-									out.impl.data[off] = add(out.impl.data[off], gv)
+									out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 								}
 							}
 						}
@@ -457,10 +457,10 @@ func adaptiveAvgPool3dBackward[T DType](g *Tensor[T], src []int, oD, oH, oW int)
 // the [D,H,W] of the reconstruction; uncovered positions are zero; indices
 // are plain data (no gradient) so backward gathers at the scattered spots.
 func MaxUnpool3d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize []int) (*Tensor[T], error) {
-	if len(input.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: max_unpool3d expects [N,C,D,H,W], got %v", ErrShapeMismatch, input.impl.sizes)
+	if len(input.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: max_unpool3d expects [N,C,D,H,W], got %v", ErrShapeMismatch, input.Impl.Sizes)
 	}
-	sizes, planeLen, err := unpoolPlan(input.impl.sizes, indices.impl.sizes, outputSize, 3, "max_unpool3d")
+	sizes, planeLen, err := unpoolPlan(input.Impl.Sizes, indices.Impl.Sizes, outputSize, 3, "max_unpool3d")
 	if err != nil {
 		return nil, err
 	}
@@ -473,7 +473,7 @@ func MaxUnpool3d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize [
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{unpoolBackward(g, arg, input.impl.sizes)}, nil
+			return []*Tensor[T]{unpoolBackward(g, arg, input.Impl.Sizes)}, nil
 		})
 	return out, err
 }

@@ -330,31 +330,31 @@ func TestOutDualConvTranspose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !shapeEq(y.impl.sizes, []int{1, 2, 2, 5}) {
-		t.Fatalf("cvt2d shape %v", y.impl.sizes)
+	if !shapeEq(y.Impl.Sizes, []int{1, 2, 2, 5}) {
+		t.Fatalf("cvt2d shape %v", y.Impl.Sizes)
 	}
-	if math.Abs(float64(y.impl.data[0])-1.5285714864730835) > 1e-5 {
-		t.Fatalf("cvt2d out[0]=%v want 1.5285714", y.impl.data[0])
+	if math.Abs(float64(y.Impl.Data[0])-1.5285714864730835) > 1e-5 {
+		t.Fatalf("cvt2d out[0]=%v want 1.5285714", y.Impl.Data[0])
 	}
 	// torch: conv_transpose3d(x[1,2,2,2,2]/16, w[2,1,2,2,2]/16, groups=2) →
 	// out[0,0,2,2,2]=0.03515625、shape=[1,2,3,3,3]
 	x3d, _ := New(make([]float64, 16), 1, 2, 2, 2, 2)
 	for i := range 16 {
-		x3d.impl.data[i] = float64(i) / 16
+		x3d.Impl.Data[i] = float64(i) / 16
 	}
 	w3d, _ := New(make([]float64, 16), 2, 1, 2, 2, 2)
 	for i := range 16 {
-		w3d.impl.data[i] = float64(i) / 16
+		w3d.Impl.Data[i] = float64(i) / 16
 	}
 	y3, err := ConvTranspose3d(x3d, w3d, nil, []int{1, 1, 1}, []int{0, 0, 0}, []int{0, 0, 0}, []int{1, 1, 1}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !shapeEq(y3.impl.sizes, []int{1, 2, 3, 3, 3}) {
-		t.Fatalf("cvt3d shape %v", y3.impl.sizes)
+	if !shapeEq(y3.Impl.Sizes, []int{1, 2, 3, 3, 3}) {
+		t.Fatalf("cvt3d shape %v", y3.Impl.Sizes)
 	}
-	if math.Abs(float64(y3.impl.data[26])-0.19140625) > 1e-9 {
-		t.Fatalf("cvt3d out[26]=%v want 0.19140625", y3.impl.data[26])
+	if math.Abs(float64(y3.Impl.Data[26])-0.19140625) > 1e-9 {
+		t.Fatalf("cvt3d out[26]=%v want 0.19140625", y3.Impl.Data[26])
 	}
 	// 梯度烟测：sum backward 三向齐
 	if err := xd2.SetRequiresGrad(true); err != nil {

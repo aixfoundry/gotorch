@@ -30,7 +30,7 @@ func copyView[T DType](v *Tensor[T], err error) (*Tensor[T], error) {
 // storage/offset 不动，只换 sizes/strides；setSizesAndStrides 不会失败——
 // 输入来自同一 impl 的合法视图）。
 func retargetInplace[T DType](t, v *Tensor[T]) {
-	_ = t.impl.setSizesAndStrides(v.impl.sizes, v.impl.strides)
+	_ = t.Impl.SetSizesAndStrides(v.Impl.Sizes, v.Impl.Strides)
 }
 
 // transposeInplaceMeta is the shared transpose_/swapaxes_/swapdims_ body.
@@ -38,7 +38,7 @@ func transposeInplaceMeta[T DType](name string, t *Tensor[T], dim0, dim1 int) (*
 	if err := inplaceGuard(name, t); err != nil {
 		return nil, err
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	i, j := normDim(dim0, n), normDim(dim1, n)
 	if i < 0 || j < 0 {
 		return nil, fmt.Errorf("%w: %s: Dimension out of range (expected to be in range of [%d, %d], but got %d)", ErrDimInvalid, name, -n, n-1, dim0)
@@ -61,8 +61,8 @@ func (t *Tensor[T]) TransposeInplace(dim0, dim1 int) (*Tensor[T], error) {
 // TInplace transposes the 2-D t in place (aten::t_)。torch 探针：0-D/1-D
 // 原样返回、≥3-D 报错（文案钉）。
 func TInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	if len(t.impl.sizes) > 2 {
-		return nil, fmt.Errorf("%w: t_() expects a tensor with <= 2 dimensions, but self is %dD", ErrDimInvalid, len(t.impl.sizes))
+	if len(t.Impl.Sizes) > 2 {
+		return nil, fmt.Errorf("%w: t_() expects a tensor with <= 2 dimensions, but self is %dD", ErrDimInvalid, len(t.Impl.Sizes))
 	}
 	return transposeInplaceMeta("t_", t, 0, 1)
 }
@@ -98,7 +98,7 @@ func SqueezeInplace[T DType](t *Tensor[T], dim ...int) (*Tensor[T], error) {
 	if err := inplaceGuard("squeeze_", t); err != nil {
 		return nil, err
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if len(dim) > 0 {
 		if d := normDim(dim[0], n); d < 0 {
 			return nil, fmt.Errorf("%w: squeeze_: Dimension out of range (expected to be in range of [%d, %d], but got %d)", ErrDimInvalid, -n, n-1, dim[0])
@@ -166,7 +166,7 @@ func (t *Tensor[T]) ViewCopy(sizes ...int) (*Tensor[T], error) { return ViewCopy
 // (aten::squeeze_copy.dims 变体；零参 = 全部 size-1 维。dim 对齐原 rank——
 // torch squeeze_copy.dims 按 self 的原始维度解析）。
 func SqueezeCopyDims[T DType](t *Tensor[T], dim ...int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	drop := make([]int, 0, len(dim))
 	for _, d := range dim {
 		dd := normDim(d, n)
@@ -226,12 +226,12 @@ func sliceStartEnd(dimSize, start, end int) (int, int) {
 // slice_copy.Tensor；step 固定 1——torch step>1 的 slice 走 Unfold 族，探针钉
 // slice_copy 不暴露 step)。start/end 支持负值折叠（torch 语义）。
 func SliceCopyTensor[T DType](t *Tensor[T], dim, start, end int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: slice_copy dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	st, e := sliceStartEnd(t.impl.sizes[d], start, end)
+	st, e := sliceStartEnd(t.Impl.Sizes[d], start, end)
 	return copyView(t.Narrow(d, st, e-st))
 }
 
@@ -243,17 +243,17 @@ func (t *Tensor[T]) SliceCopyTensor(dim, start, end int) (*Tensor[T], error) {
 // SelectCopyInt selects t[..., index, ...] along dim and materializes
 // (aten::select_copy.int)。负 index 折叠、越界报错（torch 文案钉）。
 func SelectCopyInt[T DType](t *Tensor[T], dim, index int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: select dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
 	idx := index
 	if idx < 0 {
-		idx += t.impl.sizes[d]
+		idx += t.Impl.Sizes[d]
 	}
-	if idx < 0 || idx >= t.impl.sizes[d] {
-		return nil, fmt.Errorf("%w: selecting index %d out of range for tensor of size %v at dimension %d", ErrDimInvalid, index, t.impl.sizes, d)
+	if idx < 0 || idx >= t.Impl.Sizes[d] {
+		return nil, fmt.Errorf("%w: selecting index %d out of range for tensor of size %v at dimension %d", ErrDimInvalid, index, t.Impl.Sizes, d)
 	}
 	v, err := t.Narrow(d, idx, 1)
 	if err != nil {
@@ -294,13 +294,13 @@ func (t *Tensor[T]) PermuteCopy(dims ...int) (*Tensor[T], error) { return Permut
 // NarrowCopy narrows t along dim and materializes (aten::narrow_copy)。
 // start 支持负值折叠（torch 探针：start=-1 → size-1），越界报错。
 func NarrowCopy[T DType](t *Tensor[T], dim, start, length int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: narrow dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
 	if start < 0 {
-		start += t.impl.sizes[d]
+		start += t.Impl.Sizes[d]
 	}
 	return copyView(t.Narrow(d, start, length))
 }
@@ -359,46 +359,46 @@ func (z *Tensor[T]) ViewAsRealCopy[F DType]() (*Tensor[F], error) {
 // a copy of t (aten::select_scatter)。torch 探针钉：src 须等于 select(t,dim)
 // 的形状；backward——g 写位清零直传 self、src 梯度为该 select 收集。
 func (t *Tensor[T]) SelectScatter(src *Tensor[T], dim, index int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: select_scatter dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
 	idx := index
 	if idx < 0 {
-		idx += t.impl.sizes[d]
+		idx += t.Impl.Sizes[d]
 	}
-	if idx < 0 || idx >= t.impl.sizes[d] {
-		return nil, fmt.Errorf("%w: select(): index %d out of range for tensor of size %v at dimension %d", ErrDimInvalid, index, t.impl.sizes, d)
+	if idx < 0 || idx >= t.Impl.Sizes[d] {
+		return nil, fmt.Errorf("%w: select(): index %d out of range for tensor of size %v at dimension %d", ErrDimInvalid, index, t.Impl.Sizes, d)
 	}
-	want := append(append([]int(nil), t.impl.sizes[:d]...), t.impl.sizes[d+1:]...)
-	if !shapeEq(src.impl.sizes, want) {
-		return nil, fmt.Errorf("%w: select_scatter: expected src to have a size equal to the slice of self; src size = %v, slice size = %v", ErrShapeMismatch, src.impl.sizes, want)
+	want := append(append([]int(nil), t.Impl.Sizes[:d]...), t.Impl.Sizes[d+1:]...)
+	if !shapeEq(src.Impl.Sizes, want) {
+		return nil, fmt.Errorf("%w: select_scatter: expected src to have a size equal to the slice of self; src size = %v, slice size = %v", ErrShapeMismatch, src.Impl.Sizes, want)
 	}
-	seg := product(t.impl.sizes[d+1:])
+	seg := product(t.Impl.Sizes[d+1:])
 	base := idx * seg
 	return record("SelectScatter", []*Tensor[T]{t, src},
 		func() (*Tensor[T], error) {
 			out := t.Clone()
-			for o := range product(t.impl.sizes[:d]) {
+			for o := range product(t.Impl.Sizes[:d]) {
 				inBase := o * product(want[d:])
 				for j := range seg {
-					out.impl.data[out.impl.offset+base+o*t.impl.sizes[d]*seg+j] = flatValue(src, inBase+j)
+					out.Impl.Data[out.Impl.Offset+base+o*t.Impl.Sizes[d]*seg+j] = flatValue(src, inBase+j)
 				}
 			}
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gt := make([]T, t.impl.numel)
-			copy(gt, gc.impl.data)
-			gs := make([]T, src.impl.numel)
+			gc := g.ContiguousInto()
+			gt := make([]T, t.Impl.Numel)
+			copy(gt, gc.Impl.Data)
+			gs := make([]T, src.Impl.Numel)
 			var zero T
-			seg := product(t.impl.sizes[d+1:])
-			for o := range product(t.impl.sizes[:d]) {
+			seg := product(t.Impl.Sizes[d+1:])
+			for o := range product(t.Impl.Sizes[:d]) {
 				inBase := o * product(want[d:])
 				for j := range seg {
-					p := base + o*t.impl.sizes[d]*seg + j
+					p := base + o*t.Impl.Sizes[d]*seg + j
 					gs[inBase+j] = gt[p]
 					gt[p] = zero
 				}
@@ -421,7 +421,7 @@ func SelectScatter[T DType](t *Tensor[T], src *Tensor[T], dim, index int) (*Tens
 // （dim 缩为窗口数）；负 start/end 折叠；backward 同 SelectScatter（区间清零
 // 直传、src 收集）。
 func (t *Tensor[T]) SliceScatter(src *Tensor[T], dim, start, end, step int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: slice_scatter dim %d of rank %d", ErrDimInvalid, dim, n)
@@ -429,37 +429,37 @@ func (t *Tensor[T]) SliceScatter(src *Tensor[T], dim, start, end, step int) (*Te
 	if step != 1 {
 		return nil, fmt.Errorf("%w: slice_scatter step %d not supported (kernel covers step 1)", ErrDimInvalid, step)
 	}
-	size := t.impl.sizes[d]
+	size := t.Impl.Sizes[d]
 	st, e := sliceStartEnd(size, start, end)
 	win := e - st
-	want := append([]int(nil), t.impl.sizes...)
+	want := append([]int(nil), t.Impl.Sizes...)
 	want[d] = win
-	if !shapeEq(src.impl.sizes, want) {
-		return nil, fmt.Errorf("%w: slice_scatter: expected src to have a size equal to the slice of self. src size = %v, slice size = %v", ErrShapeMismatch, src.impl.sizes, want)
+	if !shapeEq(src.Impl.Sizes, want) {
+		return nil, fmt.Errorf("%w: slice_scatter: expected src to have a size equal to the slice of self. src size = %v, slice size = %v", ErrShapeMismatch, src.Impl.Sizes, want)
 	}
 	return record("SliceScatter", []*Tensor[T]{t, src},
 		func() (*Tensor[T], error) {
 			out := t.Clone()
-			seg := product(t.impl.sizes[d+1:])
-			for o := range product(t.impl.sizes[:d]) {
+			seg := product(t.Impl.Sizes[d+1:])
+			for o := range product(t.Impl.Sizes[:d]) {
 				inBase := o * win * seg
-				base := out.impl.offset + (o*size+st)*seg
+				base := out.Impl.Offset + (o*size+st)*seg
 				for i := range win {
 					for j := range seg {
-						out.impl.data[base+(i*seg)+j] = flatValue(src, inBase+i*seg+j)
+						out.Impl.Data[base+(i*seg)+j] = flatValue(src, inBase+i*seg+j)
 					}
 				}
 			}
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
-			gt := make([]T, t.impl.numel)
-			copy(gt, gc.impl.data)
-			gs := make([]T, src.impl.numel)
+			gc := g.ContiguousInto()
+			gt := make([]T, t.Impl.Numel)
+			copy(gt, gc.Impl.Data)
+			gs := make([]T, src.Impl.Numel)
 			var zero T
-			seg := product(t.impl.sizes[d+1:])
-			for o := range product(t.impl.sizes[:d]) {
+			seg := product(t.Impl.Sizes[d+1:])
+			for o := range product(t.Impl.Sizes[:d]) {
 				inBase := o * win * seg
 				for i := range win {
 					for j := range seg {
@@ -492,13 +492,13 @@ func SliceScatter[T DType](t *Tensor[T], src *Tensor[T], dim, start, end, step i
 func SliceInverse[T DType](self *Tensor[T], src *Tensor[T]) (*Tensor[T], error) {
 	// torch 探针：输出 = self 的 storage 按 src 形状从绝对 offset 0 重读
 	// （元数据操作）；存储不足时报 setStorage 同语义错误。
-	res := &tensorImpl[T]{data: self.impl.data, offset: 0}
-	wrap := &Tensor[T]{impl: res}
-	if err := asStridedCheck(wrap, src.impl.sizes, src.impl.strides, 0); err != nil {
+	res := &TensorImpl[T]{Data: self.Impl.Data, Offset: 0}
+	wrap := &Tensor[T]{Impl: res}
+	if err := asStridedCheck(wrap, src.Impl.Sizes, src.Impl.Strides, 0); err != nil {
 		return nil, err
 	}
-	_ = res.setSizesAndStrides(src.impl.sizes, src.impl.strides)
-	return &Tensor[T]{impl: res}, nil
+	_ = res.SetSizesAndStrides(src.Impl.Sizes, src.Impl.Strides)
+	return &Tensor[T]{Impl: res}, nil
 }
 
 // SliceInverseSrc is the function form of SliceInverse.
@@ -516,26 +516,26 @@ func IndexTensor[T DType](x *Tensor[T], indices []*Tensor[int64]) (*Tensor[T], e
 	if len(indices) == 0 {
 		return nil, fmt.Errorf("%w: at least one index must be provided", ErrShapeMismatch)
 	}
-	if len(indices) > len(x.impl.sizes) {
-		return nil, fmt.Errorf("%w: index.Tensor %d indices for rank %d", ErrShapeMismatch, len(indices), len(x.impl.sizes))
+	if len(indices) > len(x.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: index.Tensor %d indices for rank %d", ErrShapeMismatch, len(indices), len(x.Impl.Sizes))
 	}
 	// 输出形状：索引张量广播形 + 未索引尾维。
-	shape := append([]int(nil), indices[0].impl.sizes...)
+	shape := append([]int(nil), indices[0].Impl.Sizes...)
 	for _, ind := range indices[1:] {
-		s, err := broadcastShapes(shape, ind.impl.sizes)
+		s, err := broadcastShapes(shape, ind.Impl.Sizes)
 		if err != nil {
-			return nil, fmt.Errorf("%w: index.Tensor indices %v vs %v", ErrShapeMismatch, indices[0].impl.sizes, ind.impl.sizes)
+			return nil, fmt.Errorf("%w: index.Tensor indices %v vs %v", ErrShapeMismatch, indices[0].Impl.Sizes, ind.Impl.Sizes)
 		}
 		shape = s
 	}
-	shape = append(shape, x.impl.sizes[len(indices):]...)
+	shape = append(shape, x.Impl.Sizes[len(indices):]...)
 	outSizes := shape
 	inds := make([][]int64, len(indices))
 	for d, ind := range indices {
-		if len(ind.impl.sizes) != 1 {
-			return nil, fmt.Errorf("%w: index.Tensor index %d must be 1-D, got %v", ErrShapeMismatch, d, ind.impl.sizes)
+		if len(ind.Impl.Sizes) != 1 {
+			return nil, fmt.Errorf("%w: index.Tensor index %d must be 1-D, got %v", ErrShapeMismatch, d, ind.Impl.Sizes)
 		}
-		size := x.impl.sizes[d]
+		size := x.Impl.Sizes[d]
 		for _, iv := range indexInts(ind) {
 			if iv < 0 || int(iv) >= size {
 				return nil, fmt.Errorf("%w: index.Tensor index %d out of range %d", ErrDimInvalid, iv, size)
@@ -549,7 +549,7 @@ func IndexTensor[T DType](x *Tensor[T], indices []*Tensor[int64]) (*Tensor[T], e
 			idx := make([]int, n)
 			data := make([]T, product(outSizes))
 			for flat := range data {
-				off := x.impl.offset
+				off := x.Impl.Offset
 				// 各索引张量按输出坐标尾对齐广播取位（多索引同取：区域坐
 				// 标 % 各索引长度；索引数 > 输出秩时取位置 0）。
 				for d := range len(indices) {
@@ -557,39 +557,39 @@ func IndexTensor[T DType](x *Tensor[T], indices []*Tensor[int64]) (*Tensor[T], e
 					if d < n {
 						li = idx[d] % len(inds[d])
 					}
-					off += int(inds[d][li]) * x.impl.strides[d]
+					off += int(inds[d][li]) * x.Impl.Strides[d]
 				}
 				for j := len(indices); j < n; j++ {
-					off += idx[j] * x.impl.strides[j]
+					off += idx[j] * x.Impl.Strides[j]
 				}
-				data[flat] = x.impl.data[off]
+				data[flat] = x.Impl.Data[off]
 				increment(idx, outSizes)
 			}
 			return tensorFrom(data, outSizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// scatter-add 回每维选中位置（重复索引累加——IndexSelect 语义链）。
-			out, err := Zeros[T](x.impl.sizes...)
+			out, err := Zeros[T](x.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			add := arith[T]().add
 			n := len(outSizes)
 			idx := make([]int, n)
-			for v := range gc.iterSeq() {
+			for v := range gc.IterSeq() {
 				off := 0
 				for d := range len(indices) {
 					li := 0
 					if d < n {
 						li = idx[d] % len(inds[d])
 					}
-					off += int(inds[d][li]) * x.impl.strides[d]
+					off += int(inds[d][li]) * x.Impl.Strides[d]
 				}
 				for j := len(indices); j < n; j++ {
-					off += idx[j] * x.impl.strides[j]
+					off += idx[j] * x.Impl.Strides[j]
 				}
-				out.impl.data[out.impl.offset+off] = add(out.impl.data[out.impl.offset+off], v)
+				out.Impl.Data[out.Impl.Offset+off] = add(out.Impl.Data[out.Impl.Offset+off], v)
 				increment(idx, outSizes)
 			}
 			return []*Tensor[T]{out}, nil
@@ -611,7 +611,7 @@ func (x *Tensor[T]) IndexTensor(indices []*Tensor[int64]) (*Tensor[T], error) {
 // different" 文案钉）；k=1 = flip(d0) + transpose(d0,d1) 组合；非矩形平面
 // 合法（输出形状交换对应维）；backward 逆旋转。
 func (t *Tensor[T]) Rot90(k int, dims []int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if len(dims) != 2 {
 		return nil, fmt.Errorf("%w: expected total rotation dims == 2, but got dims = %d", ErrDimInvalid, len(dims))
 	}
@@ -640,38 +640,38 @@ func (t *Tensor[T]) Rot90(k int, dims []int) (*Tensor[T], error) {
 // rot90Copy builds the rotated contiguous copy: k=1 flip(d0)+transpose、
 // k=2 flip(d0)+flip(d1)、k=3 transpose+flip(d0)（torch C++ 展开语义）。
 func rot90Copy[T DType](t *Tensor[T], k, d0, d1 int) *Tensor[T] {
-	n := len(t.impl.sizes)
-	outSizes := append([]int(nil), t.impl.sizes...)
+	n := len(t.Impl.Sizes)
+	outSizes := append([]int(nil), t.Impl.Sizes...)
 	if k == 1 || k == 3 {
 		outSizes[d0], outSizes[d1] = outSizes[d1], outSizes[d0]
 	}
-	data := make([]T, t.impl.numel)
+	data := make([]T, t.Impl.Numel)
 	idx := make([]int, n)
 	cs := contigStrides(outSizes)
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		// 输出坐标：k 次逆映射（输入位置 → 输出位置）。
 		oi := make([]int, n)
 		copy(oi, idx)
 		switch k {
 		case 1: // out[d0]=size[d1]-1-in[d1], out[d1]=in[d0]
-			oi[d0] = t.impl.sizes[d1] - 1 - idx[d1]
+			oi[d0] = t.Impl.Sizes[d1] - 1 - idx[d1]
 			oi[d1] = idx[d0]
 		case 2:
-			oi[d0] = t.impl.sizes[d0] - 1 - idx[d0]
-			oi[d1] = t.impl.sizes[d1] - 1 - idx[d1]
+			oi[d0] = t.Impl.Sizes[d0] - 1 - idx[d0]
+			oi[d1] = t.Impl.Sizes[d1] - 1 - idx[d1]
 		case 3:
 			oi[d0] = idx[d1]
-			oi[d1] = t.impl.sizes[d0] - 1 - idx[d0]
+			oi[d1] = t.Impl.Sizes[d0] - 1 - idx[d0]
 		}
 		off := 0
 		for i := range n {
 			off += oi[i] * cs[i]
 		}
 		data[off] = v
-		increment(idx, t.impl.sizes)
+		increment(idx, t.Impl.Sizes)
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides(outSizes, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides(outSizes, nil)
 	return res
 }
 
@@ -682,7 +682,7 @@ func Rot90[T DType](t *Tensor[T], k int, dims []int) (*Tensor[T], error) { retur
 // Reshape 链路，语义对齐 nn/flatten.go 的 Unflatten 模块——sizes 积须等于
 // 该维长度，-1 至多一个由 inferSizes 报错）。
 func UnflattenInt[T DType](t *Tensor[T], dim int, sizes []int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: unflatten dim %d out of range for %d-dim tensor", ErrDimInvalid, dim, n)
@@ -694,13 +694,13 @@ func UnflattenInt[T DType](t *Tensor[T], dim int, sizes []int) (*Tensor[T], erro
 		}
 	}
 	if slices.Contains(sizes, -1) {
-		if prod != 0 && t.impl.sizes[d]%prod != 0 {
+		if prod != 0 && t.Impl.Sizes[d]%prod != 0 {
 			return nil, fmt.Errorf("%w: unflatten sizes %v cannot infer the unflattened dimension size", ErrShapeMismatch, sizes)
 		}
-	} else if prod != t.impl.sizes[d] {
-		return nil, fmt.Errorf("%w: unflatten sizes %v product %d != dim %d size %d", ErrShapeMismatch, sizes, prod, d, t.impl.sizes[d])
+	} else if prod != t.Impl.Sizes[d] {
+		return nil, fmt.Errorf("%w: unflatten sizes %v product %d != dim %d size %d", ErrShapeMismatch, sizes, prod, d, t.Impl.Sizes[d])
 	}
-	out := append(append(append([]int{}, t.impl.sizes[:d]...), sizes...), t.impl.sizes[d+1:]...)
+	out := append(append(append([]int{}, t.Impl.Sizes[:d]...), sizes...), t.Impl.Sizes[d+1:]...)
 	return t.Reshape(out...)
 }
 
@@ -713,8 +713,8 @@ func (t *Tensor[T]) UnflattenInt(dim int, sizes []int) (*Tensor[T], error) {
 // (aten::repeat_interleave.Tensor 薄壳：repeats 张量本身重排——torch 探针钉
 // [2,1] → [0,0,1])。bookkeeping：无梯度（torch 该变体返回 int64 索引张量）。
 func RepeatInterleaveT(repeats *Tensor[int64]) (*Tensor[int64], error) {
-	if len(repeats.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: repeat_interleave expects a 1-D tensor, got %v", ErrShapeMismatch, repeats.impl.sizes)
+	if len(repeats.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: repeat_interleave expects a 1-D tensor, got %v", ErrShapeMismatch, repeats.Impl.Sizes)
 	}
 	var out []int64
 	for i, v := range indexInts(repeats) {
@@ -734,17 +734,17 @@ func RepeatInterleaveT(repeats *Tensor[int64]) (*Tensor[int64], error) {
 // 分段求和同 RepeatInterleave。output_size 参数 torch 用于校验（Go 显式签名
 // 省略——长度校验已覆盖，报告注明）。
 func RepeatInterleaveSelfT[T DType](x *Tensor[T], repeats *Tensor[int64], dim int) (*Tensor[T], error) {
-	rank := len(x.impl.sizes)
+	rank := len(x.Impl.Sizes)
 	d := normDim(dim, rank)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: repeat_interleave dim %d of rank %d", ErrDimInvalid, dim, rank)
 	}
-	if len(repeats.impl.sizes) != 1 || repeats.impl.numel != x.impl.sizes[d] {
-		return nil, fmt.Errorf("%w: repeats must have the same size as input along dim, but got repeats.size(%d) = %d and input.size(%d) = %d", ErrShapeMismatch, len(repeats.impl.sizes)-1, repeats.impl.numel, d, x.impl.sizes[d])
+	if len(repeats.Impl.Sizes) != 1 || repeats.Impl.Numel != x.Impl.Sizes[d] {
+		return nil, fmt.Errorf("%w: repeats must have the same size as input along dim, but got repeats.size(%d) = %d and input.size(%d) = %d", ErrShapeMismatch, len(repeats.Impl.Sizes)-1, repeats.Impl.Numel, d, x.Impl.Sizes[d])
 	}
 	rep := indexInts(repeats)
-	src := append([]int(nil), x.impl.sizes...)
-	outSizes := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
+	outSizes := append([]int(nil), x.Impl.Sizes...)
 	total := 0
 	for _, r := range rep {
 		if r < 0 {
@@ -773,7 +773,7 @@ func RepeatInterleaveSelfT[T DType](x *Tensor[T], repeats *Tensor[int64], dim in
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// 每源元素的分段求和：g 逻辑序按 (o, i, r, seg) 排布，先取段内
 			// 首元素再累加其余（rep=0 段贡献 0——torch 探针钉）。
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			seg := product(src[d+1:])
@@ -806,7 +806,7 @@ func (x *Tensor[T]) RepeatInterleaveSelfT(repeats *Tensor[int64], dim int) (*Ten
 // Resize_ 内核（缩保头、扩零尾、同形 no-op）。torch: "cannot resize variables
 // that require grad"——图守卫同族。
 func (t *Tensor[T]) ResizeAs_(other *Tensor[T]) (*Tensor[T], error) {
-	return t.Resize_(other.impl.sizes...)
+	return t.Resize_(other.Impl.Sizes...)
 }
 
 // ResizeAs_ is the function form of (*Tensor[T]).ResizeAs_.
@@ -817,12 +817,12 @@ func ResizeAs_[T DType](t, other *Tensor[T]) (*Tensor[T], error) { return t.Resi
 // exceeds dimension size (3)"、负 length 报 "length must be non-negative"；
 // start 须 0-D int 张量。backward 沿既有 Narrow 链路免费。
 func NarrowTensor[T DType](t *Tensor[T], dim int, start, length *Tensor[int64]) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: narrow dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if start.impl.numel != 1 || length.impl.numel != 1 {
+	if start.Impl.Numel != 1 || length.Impl.Numel != 1 {
 		return nil, fmt.Errorf("%w: narrow.Tensor start/length must be 0-D tensors", ErrShapeMismatch)
 	}
 	st := int(indexInts(start)[0])
@@ -830,7 +830,7 @@ func NarrowTensor[T DType](t *Tensor[T], dim int, start, length *Tensor[int64]) 
 	if ln < 0 {
 		return nil, fmt.Errorf("%w: narrow(): length must be non-negative", ErrShapeMismatch)
 	}
-	size := t.impl.sizes[d]
+	size := t.Impl.Sizes[d]
 	if st+ln > size {
 		return nil, fmt.Errorf("%w: start (%d) + length (%d) exceeds dimension size (%d).", ErrShapeMismatch, st, ln, size)
 	}
@@ -853,12 +853,12 @@ func SplitTensor[T DType](t *Tensor[T], splitSize, dim int) ([]*Tensor[T], error
 	if splitSize <= 0 {
 		return nil, fmt.Errorf("%w: split size %d must be positive", ErrDimInvalid, splitSize)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: split dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	size := t.impl.sizes[d]
+	size := t.Impl.Sizes[d]
 	var out []*Tensor[T]
 	for start := 0; start < size; start += splitSize {
 		part, err := t.Narrow(d, start, min(splitSize, size-start))
@@ -923,12 +923,12 @@ func (t *Tensor[T]) UnsafeSplitWithSizes(sizes []int, dim int) ([]*Tensor[T], er
 // tensor_split.arr 索引变体；边界负值折叠、末段吸收余量——shape_ops2.go
 // splitAtBounds 探针语义；sections 数恒 = len(indices)+1)。
 func TensorSplitIndices[T DType](t *Tensor[T], indices []int, dim int) ([]*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: tensor_split dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	return splitAtBounds(t, d, t.impl.sizes[d], indices)
+	return splitAtBounds(t, d, t.Impl.Sizes[d], indices)
 }
 
 // TensorSplitIndices is the method form of TensorSplitIndices.
@@ -944,12 +944,12 @@ func TensorSplitSections[T DType](t *Tensor[T], sections, dim int) ([]*Tensor[T]
 	if sections <= 0 {
 		return nil, fmt.Errorf("%w: tensor_split sections %d", ErrDimInvalid, sections)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: tensor_split dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	size := t.impl.sizes[d]
+	size := t.Impl.Sizes[d]
 	out := make([]*Tensor[T], 0, sections)
 	start := 0
 	for s := range sections {
@@ -977,7 +977,7 @@ func (t *Tensor[T]) TensorSplitSections(sections, dim int) ([]*Tensor[T], error)
 // (aten::tile — numpy-style alias of repeat). Longer repeats prepend that
 // many new leading dims, same as Repeat.
 func (t *Tensor[T]) Tile(repeats ...int) (*Tensor[T], error) {
-	rank := len(t.impl.sizes)
+	rank := len(t.Impl.Sizes)
 	if len(repeats) < rank {
 		padded := make([]int, 0, rank)
 		for range rank - len(repeats) {
@@ -1000,7 +1000,7 @@ func VSplitInt[T DType](t *Tensor[T], sections int) ([]*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := splitIntCheck(t.impl.sizes[dim], sections, dim); err != nil {
+	if err := splitIntCheck(t.Impl.Sizes[dim], sections, dim); err != nil {
 		return nil, err
 	}
 	return t.TensorSplit(sections, dim)
@@ -1017,7 +1017,7 @@ func VSplitArray[T DType](t *Tensor[T], sections []int) ([]*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return splitAtBounds(t, dim, t.impl.sizes[dim], sections)
+	return splitAtBounds(t, dim, t.Impl.Sizes[dim], sections)
 }
 
 // VSplitArray is the method form of VSplitArray.

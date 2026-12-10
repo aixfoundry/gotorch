@@ -1555,15 +1555,15 @@ func LogspaceTSOut[T Float](dst *Tensor[T], start *Tensor[T], end float64, steps
 // (elementwise; n<0 → 0 per torch 2.12.1 probe).
 func specialPolyXS[T DType](x T, n *Tensor[int64], k func(int64, float64) float64) (*Tensor[T], error) {
 	xf := asFloat64(x)
-	data := make([]T, n.impl.numel)
-	for i, nv := range n.impl.data {
+	data := make([]T, n.Impl.Numel)
+	for i, nv := range n.Impl.Data {
 		if nv < 0 {
 			data[i] = zeroTyped[T]()
 			continue
 		}
 		data[i] = fromFloat64[T](k(nv, xf))
 	}
-	return tensorFrom(data, n.impl.sizes)
+	return tensorFrom(data, n.Impl.Sizes)
 }
 
 // SpecialChebyshevPolynomialTXSOut writes T_n(x) for scalar x into dst

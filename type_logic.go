@@ -133,13 +133,13 @@ func PromoteTypes[T1, T2 DType]() string {
 // the test (torch's invert=True).
 func Isin[T DType](elements, testElements *Tensor[T], assumeUnique, invert bool) (*Tensor[bool], error) {
 	_ = assumeUnique // hint only: linear scan is duplicate-safe
-	tests := make([]any, 0, testElements.impl.numel)
-	for v := range testElements.iterSeq() {
+	tests := make([]any, 0, testElements.Impl.Numel)
+	for v := range testElements.IterSeq() {
 		tests = append(tests, any(v))
 	}
-	data := make([]bool, elements.impl.numel)
+	data := make([]bool, elements.Impl.Numel)
 	i := 0
-	for ev := range elements.iterSeq() {
+	for ev := range elements.IterSeq() {
 		hit := false
 		for _, tv := range tests {
 			if eqAny(any(ev), tv) {
@@ -150,8 +150,8 @@ func Isin[T DType](elements, testElements *Tensor[T], assumeUnique, invert bool)
 		data[i] = hit != invert
 		i++
 	}
-	out := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-	_ = out.impl.setSizesAndStrides(append([]int(nil), elements.impl.sizes...), nil)
+	out := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(append([]int(nil), elements.Impl.Sizes...), nil)
 	return out, nil
 }
 

@@ -191,8 +191,8 @@ func TestFft2FD(t *testing.T) {
 func cplxContraction(z, seed *Tensor[complex128]) float64 {
 	zc, sc := z.Contiguous(), seed.Contiguous()
 	total := complex(0, 0)
-	for i := range zc.impl.numel {
-		total += cmplx.Conj(sc.impl.data[i]) * zc.impl.data[i]
+	for i := range zc.Impl.Numel {
+		total += cmplx.Conj(sc.Impl.Data[i]) * zc.Impl.Data[i]
 	}
 	return real(total)
 }
@@ -201,8 +201,8 @@ func cplxContraction(z, seed *Tensor[complex128]) float64 {
 func realDot(z, seed *Tensor[float64]) float64 {
 	zc, sc := z.Contiguous(), seed.Contiguous()
 	total := 0.0
-	for i := range zc.impl.numel {
-		total += sc.impl.data[i] * zc.impl.data[i]
+	for i := range zc.Impl.Numel {
+		total += sc.Impl.Data[i] * zc.Impl.Data[i]
 	}
 	return total
 }
@@ -214,15 +214,15 @@ func fdCheckRealLeaf(t *testing.T, name string, x *Tensor[float64], loss func() 
 	if ana == nil {
 		t.Fatalf("%s: no analytic grad", name)
 	}
-	for i := range x.impl.numel {
-		saved := x.impl.data[x.impl.offset+i]
-		x.impl.data[x.impl.offset+i] = saved + fdEps
+	for i := range x.Impl.Numel {
+		saved := x.Impl.Data[x.Impl.Offset+i]
+		x.Impl.Data[x.Impl.Offset+i] = saved + fdEps
 		lp := loss()
-		x.impl.data[x.impl.offset+i] = saved - fdEps
+		x.Impl.Data[x.Impl.Offset+i] = saved - fdEps
 		lm := loss()
-		x.impl.data[x.impl.offset+i] = saved
+		x.Impl.Data[x.Impl.Offset+i] = saved
 		num := (lp - lm) / (2 * fdEps)
-		want := ana.impl.data[ana.impl.offset+i]
+		want := ana.Impl.Data[ana.Impl.Offset+i]
 		if denom := maxAbs(num, want); denom > 1e-8 {
 			if rel := absF64(num-want) / denom; rel > fdTol {
 				t.Fatalf("%s: d/dx[%d] analytic %v vs numeric %v (rel %v)", name, i, want, num, rel)
@@ -238,15 +238,15 @@ func fdCheckCpxLeaf(t *testing.T, name string, z *Tensor[complex128], loss func(
 	if ana == nil {
 		t.Fatalf("%s: no analytic grad", name)
 	}
-	for i := range z.impl.numel {
-		saved := z.impl.data[z.impl.offset+i]
-		z.impl.data[z.impl.offset+i] = saved + complex(fdEps, 0)
+	for i := range z.Impl.Numel {
+		saved := z.Impl.Data[z.Impl.Offset+i]
+		z.Impl.Data[z.Impl.Offset+i] = saved + complex(fdEps, 0)
 		lp := loss()
-		z.impl.data[z.impl.offset+i] = saved - complex(fdEps, 0)
+		z.Impl.Data[z.Impl.Offset+i] = saved - complex(fdEps, 0)
 		lm := loss()
-		z.impl.data[z.impl.offset+i] = saved
+		z.Impl.Data[z.Impl.Offset+i] = saved
 		num := (lp - lm) / (2 * fdEps)
-		want := real(ana.impl.data[ana.impl.offset+i])
+		want := real(ana.Impl.Data[ana.Impl.Offset+i])
 		if denom := maxAbs(num, want); denom > 1e-8 {
 			if rel := absF64(num-want) / denom; rel > fdTol {
 				t.Fatalf("%s: d/dz[%d] analytic %v vs numeric %v (rel %v)", name, i, want, num, rel)

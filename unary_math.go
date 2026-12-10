@@ -324,9 +324,9 @@ func nanToNumF(x float64, nan, pos, neg *float64, max float64) float64 {
 // 数值 0（含 ±0）→ true，其余（含 NaN）→ false；bool 按位取反。
 // Non-differentiable: never recorded.
 func (t *Tensor[T]) LogicalNot() (*Tensor[bool], error) {
-	data := make([]bool, t.impl.numel)
+	data := make([]bool, t.Impl.Numel)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if b, ok := any(v).(bool); ok {
 			data[i] = !b
 		} else {
@@ -334,8 +334,8 @@ func (t *Tensor[T]) LogicalNot() (*Tensor[bool], error) {
 		}
 		i++
 	}
-	out := &Tensor[bool]{impl: &tensorImpl[bool]{data: data}}
-	_ = out.impl.setSizesAndStrides(t.impl.sizes, nil)
+	out := &Tensor[bool]{Impl: &TensorImpl[bool]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(t.Impl.Sizes, nil)
 	return out, nil
 }
 
@@ -401,10 +401,10 @@ func MatrixSqrth[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	n := vals.impl.numel
+	n := vals.Impl.Numel
 	sqrtD := make([]float64, n*n)
 	for i := range n {
-		lam := asFloat64(vals.impl.data[i])
+		lam := asFloat64(vals.Impl.Data[i])
 		v := math.Sqrt(lam)
 		if math.IsNaN(lam) || lam < 0 {
 			v = math.NaN()
@@ -443,25 +443,25 @@ func toT[T DType](v []float64) []T {
 // False），这里不挂图。exp 固定 int64（torch f32 输出 int32，本仓库统一
 // int64 —— int64 是 torch f64 frexp 的 exp dtype，行为超集）。
 func Frexp[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
-	switch any(t.impl.data).(type) {
+	switch any(t.Impl.Data).(type) {
 	case []float32, []float64:
 	default:
 		return nil, nil, fmt.Errorf("%w: frexp() only supports floating-point dtypes", ErrShapeMismatch)
 	}
-	mant := make([]T, t.impl.numel)
-	exp := make([]int64, t.impl.numel)
+	mant := make([]T, t.Impl.Numel)
+	exp := make([]int64, t.Impl.Numel)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		m, e := math.Frexp(asFloat64(v))
 		mant[i] = fromFloat64[T](m)
 		exp[i] = int64(e)
 		i++
 	}
-	mOut, err := tensorFrom(mant, t.impl.sizes)
+	mOut, err := tensorFrom(mant, t.Impl.Sizes)
 	if err != nil {
 		return nil, nil, err
 	}
-	eOut, err := tensorFrom(exp, t.impl.sizes)
+	eOut, err := tensorFrom(exp, t.Impl.Sizes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -476,7 +476,7 @@ func (t *Tensor[T]) Frexp() (*Tensor[T], *Tensor[int64], error) { return Frexp(t
 // 非浮点 mantissa 报错沿 torch（ldexp only float）。可微：∂/∂m = g·2^exp
 // （torch 探针 ldexp grad [2,8] 即 2^exp），∂/∂exp 无（int 不参与图）。
 func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
-	switch any(t.impl.data).(type) {
+	switch any(t.Impl.Data).(type) {
 	case []float32, []float64:
 	default:
 		return nil, fmt.Errorf("%w: ldexp() not implemented for non-float dtype", ErrShapeMismatch)
@@ -484,7 +484,7 @@ func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
 	return record("Ldexp", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return ldexpScale(t, exp) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ones, err := Ones[T](t.impl.sizes...)
+			ones, err := Ones[T](t.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
@@ -496,7 +496,7 @@ func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			gm, err = sumToShape(gm, t.impl.sizes)
+			gm, err = sumToShape(gm, t.Impl.Sizes)
 			return []*Tensor[T]{gm}, err
 		})
 }
@@ -504,7 +504,7 @@ func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
 // ldexpScale computes m·2^exp with broadcasting over the exp tensor
 // （graph-free 内核；梯度侧用它造 2^exp 因子）。
 func ldexpScale[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
-	shape, err := broadcastShapes(t.impl.sizes, exp.impl.sizes)
+	shape, err := broadcastShapes(t.Impl.Sizes, exp.Impl.Sizes)
 	if err != nil {
 		return nil, err
 	}
@@ -512,8 +512,8 @@ func ldexpScale[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
 	ec := broadcastImpls(shape, exp)
 	data := make([]T, product(shape))
 	for i := range data {
-		e := ec.data[broadcastIndex(ec, shape, i)]
-		data[i] = floatKernel(tc.data[broadcastIndex(tc, shape, i)], func(f float64) float64 {
+		e := ec.Data[broadcastIndex(ec, shape, i)]
+		data[i] = floatKernel(tc.Data[broadcastIndex(tc, shape, i)], func(f float64) float64 {
 			return math.Ldexp(f, int(e))
 		})
 	}

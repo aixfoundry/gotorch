@@ -146,7 +146,7 @@ func TestHistogramddIntBinsPinned(t *testing.T) {
 		hf, errF := NoGradV(func() (*Tensor[float64], error) {
 			return Histogramdd(x, []any{3, 3}, nil, w, false)
 		})
-		if errM != nil || errF != nil || !slices.Equal(hm.impl.data, hf.impl.data) {
+		if errM != nil || errF != nil || !slices.Equal(hm.Impl.Data, hf.Impl.Data) {
 			t.Fatal("Histogramdd dual form mismatch")
 		}
 	})
@@ -244,7 +244,7 @@ func TestHistogramddGradFD(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if h.impl.gradFn != nil {
+		if h.Impl.GradFn != nil {
 			t.Fatal("x-only histogramdd should have no grad_fn (torch: non-differentiable)")
 		}
 	})
@@ -281,7 +281,7 @@ func TestHistogramddHelpersPinned(t *testing.T) {
 		h2, err2 := NoGradV(func() (*Tensor[float64], error) {
 			return Histogramdd(x, []any{3, 3}, [][]float64{{0, 4}, {0, 4}}, nil, false)
 		})
-		if err1 != nil || err2 != nil || !slices.Equal(h1.impl.data, h2.impl.data) {
+		if err1 != nil || err2 != nil || !slices.Equal(h1.Impl.Data, h2.Impl.Data) {
 			t.Fatal("from_bin_cts mismatch")
 		}
 	})
@@ -363,8 +363,8 @@ func TestHistogramBinsPinned(t *testing.T) {
 		bins := edgesT(t, []float64{0, 2, 4})
 		hm, em, errM := x.HistogramBinsTensor(bins)
 		hf, ef, errF := HistogramBinsTensor(x, bins)
-		if errM != nil || errF != nil || !slices.Equal(hm.impl.data, hf.impl.data) ||
-			!slices.Equal(em.impl.data, ef.impl.data) {
+		if errM != nil || errF != nil || !slices.Equal(hm.Impl.Data, hf.Impl.Data) ||
+			!slices.Equal(em.Impl.Data, ef.Impl.Data) {
 			t.Fatal("HistogramBinsTensor dual form mismatch")
 		}
 	})
@@ -455,7 +455,7 @@ func TestMedianDimPinned(t *testing.T) {
 		x := statsT(t, []float64{1, 2, 3, 4, 2, 1}, 2, 3)
 		v1, err1 := NoGradV(func() (*Tensor[float64], error) { return x.MedianDimValues(1, false) })
 		v2, _, err2 := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x.MedianDim(1, false) })
-		if err1 != nil || err2 != nil || !slices.Equal(v1.impl.data, v2.impl.data) {
+		if err1 != nil || err2 != nil || !slices.Equal(v1.Impl.Data, v2.Impl.Data) {
 			t.Fatal("MedianDimValues mismatch")
 		}
 	})
@@ -463,8 +463,8 @@ func TestMedianDimPinned(t *testing.T) {
 		x := statsT(t, []float64{1, 2, 3, 4, 2, 1}, 2, 3)
 		vm, im, errM := x.MedianDim(1, false)
 		vf, if_, errF := MedianDim(x, 1, false)
-		if errM != nil || errF != nil || !slices.Equal(vm.impl.data, vf.impl.data) ||
-			!slices.Equal(im.impl.data, if_.impl.data) {
+		if errM != nil || errF != nil || !slices.Equal(vm.Impl.Data, vf.Impl.Data) ||
+			!slices.Equal(im.Impl.Data, if_.Impl.Data) {
 			t.Fatal("MedianDim dual form mismatch")
 		}
 	})
@@ -578,7 +578,7 @@ func TestUniqueDimPinned(t *testing.T) {
 		v1, _, _, _ := UniqueDim(x, 0, true, false, false)
 		v2, _, _, _ := UniqueDim(x, 0, false, false, false)
 		checkF64(t, "sorted", v1.Data(), []float64{1, 1, 5, 5, 9, 9}, 1e-12)
-		if !slices.Equal(v1.impl.data, v2.impl.data) {
+		if !slices.Equal(v1.Impl.Data, v2.Impl.Data) {
 			t.Fatal("sorted flag should be ignored on dim variant (torch pin)")
 		}
 	})
@@ -608,8 +608,8 @@ func TestUniqueDimPinned(t *testing.T) {
 		x := statsT(t, data, 2, 3, 2, 2)
 		// 手工置整片 u[:,1,*,*] = u[:,0,*,*]：上半 flat 4..7、下半 16..19。
 		for k := range 4 {
-			x.impl.data[4+k] = x.impl.data[k]
-			x.impl.data[16+k] = x.impl.data[12+k]
+			x.Impl.Data[4+k] = x.Impl.Data[k]
+			x.Impl.Data[16+k] = x.Impl.Data[12+k]
 		}
 		v, ix, c, err := UniqueDim(x, 1, true, true, true)
 		if err != nil {
@@ -677,8 +677,8 @@ func TestUniqueDimPinned(t *testing.T) {
 		x := statsT(t, []float64{1, 2, 1, 2, 3, 4}, 3, 2)
 		vm, im, cm, errM := x.UniqueDim(0, true, true, true)
 		vf, if_, cf, errF := UniqueDim(x, 0, true, true, true)
-		if errM != nil || errF != nil || !slices.Equal(vm.impl.data, vf.impl.data) ||
-			!slices.Equal(im.impl.data, if_.impl.data) || !slices.Equal(cm.impl.data, cf.impl.data) {
+		if errM != nil || errF != nil || !slices.Equal(vm.Impl.Data, vf.Impl.Data) ||
+			!slices.Equal(im.Impl.Data, if_.Impl.Data) || !slices.Equal(cm.Impl.Data, cf.Impl.Data) {
 			t.Fatal("UniqueDim dual form mismatch")
 		}
 	})
@@ -751,8 +751,8 @@ func TestUniqueDimConsecutivePinned(t *testing.T) {
 		x := statsT(t, []float64{1, 1, 1, 5, 2, 2}, 3, 2)
 		vm, im, cm, errM := x.UniqueDimConsecutive(0, true, true)
 		vf, if_, cf, errF := UniqueDimConsecutive(x, 0, true, true)
-		if errM != nil || errF != nil || !slices.Equal(vm.impl.data, vf.impl.data) ||
-			!slices.Equal(im.impl.data, if_.impl.data) || !slices.Equal(cm.impl.data, cf.impl.data) {
+		if errM != nil || errF != nil || !slices.Equal(vm.Impl.Data, vf.Impl.Data) ||
+			!slices.Equal(im.Impl.Data, if_.Impl.Data) || !slices.Equal(cm.Impl.Data, cf.Impl.Data) {
 			t.Fatal("UniqueDimConsecutive dual form mismatch")
 		}
 	})

@@ -19,7 +19,7 @@ import "fmt"
 
 // outWrite runs the base kernel f and copies its logical elements into dst
 // (shared out= body: nil/shape/contiguity validation then writeFlat copy).
-func outWrite[T DType](name string, dst *Tensor[T], f func() (*Tensor[T], error)) error {
+func OutWrite[T DType](name string, dst *Tensor[T], f func() (*Tensor[T], error)) error {
 	if dst == nil {
 		return fmt.Errorf("%w: %s: dst must not be nil", ErrShapeMismatch, name)
 	}
@@ -27,15 +27,15 @@ func outWrite[T DType](name string, dst *Tensor[T], f func() (*Tensor[T], error)
 	if err != nil {
 		return err
 	}
-	if !shapeEq(res.impl.sizes, dst.impl.sizes) {
-		return fmt.Errorf("%w: %s: result shape %v does not match dst shape %v", ErrShapeMismatch, name, res.impl.sizes, dst.impl.sizes)
+	if !shapeEq(res.Impl.Sizes, dst.Impl.Sizes) {
+		return fmt.Errorf("%w: %s: result shape %v does not match dst shape %v", ErrShapeMismatch, name, res.Impl.Sizes, dst.Impl.Sizes)
 	}
 	if !dst.IsContiguous() {
 		return fmt.Errorf("%w: %s: dst must be contiguous (out= supports contiguous dst only)", ErrShapeMismatch, name)
 	}
 	i := 0
-	for v := range res.iterSeq() {
-		dst.writeFlat(i, v)
+	for v := range res.IterSeq() {
+		dst.WriteFlat(i, v)
 		i++
 	}
 	return nil
@@ -494,14 +494,14 @@ func ConjPhysicalOut[T DType](dst, z *Tensor[T]) error {
 // 语义同 CopyInplace 但无图 guard——out= 缓冲写入约定).
 func CopyOut[T DType](dst, src *Tensor[T]) error {
 	return outWrite("copy.out", dst, func() (*Tensor[T], error) {
-		shape, err := broadcastShapes(dst.impl.sizes, src.impl.sizes)
+		shape, err := broadcastShapes(dst.Impl.Sizes, src.Impl.Sizes)
 		if err != nil {
 			return nil, err
 		}
-		if !shapeEq(shape, dst.impl.sizes) {
-			return nil, fmt.Errorf("%w: copy: result shape %v does not match dst shape %v", ErrShapeMismatch, shape, dst.impl.sizes)
+		if !shapeEq(shape, dst.Impl.Sizes) {
+			return nil, fmt.Errorf("%w: copy: result shape %v does not match dst shape %v", ErrShapeMismatch, shape, dst.Impl.Sizes)
 		}
-		return &Tensor[T]{impl: broadcastImpls(shape, src)}, nil
+		return &Tensor[T]{Impl: broadcastImpls(shape, src)}, nil
 	})
 }
 
@@ -850,4 +850,10 @@ func CopysignOut[T DType](dst, t, b *Tensor[T]) error {
 // broadcast，探针 ldexp([1,2],[2,3]) = [4,16]).
 func LdexpOut[T DType](dst, t *Tensor[T], exp *Tensor[int64]) error {
 	return outWrite("ldexp.out", dst, func() (*Tensor[T], error) { return Ldexp(t, exp) })
+}
+
+// outWrite is the package-internal spelling of OutWrite (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func outWrite[T DType](name string, dst *Tensor[T], f func() (*Tensor[T], error)) error {
+	return OutWrite(name, dst, f)
 }

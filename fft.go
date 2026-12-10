@@ -138,7 +138,7 @@ func dftDirect(out, row []complex128, inverse bool) {
 }
 
 // cmplxVal converts a scalar to complex128 (complex pass-through, real promote).
-func cmplxVal[T DType](v T) complex128 {
+func CmplxVal[T DType](v T) complex128 {
 	switch x := any(v).(type) {
 	case complex128:
 		return x
@@ -154,7 +154,7 @@ func cmplxVal[T DType](v T) complex128 {
 }
 
 // fromCmplx converts complex128 back to T (real types drop the imag part).
-func fromCmplx[T DType](c complex128) T {
+func FromCmplx[T DType](c complex128) T {
 	switch any(zeroTyped[T]()).(type) {
 	case complex128:
 		return any(c).(T)
@@ -186,7 +186,7 @@ func scaleVec(v []complex128, s float64) []complex128 {
 }
 
 // isRealType reports whether T is a real (non-complex) dtype.
-func isRealType[T DType]() bool {
+func IsRealType[T DType]() bool {
 	switch any(zeroTyped[T]()).(type) {
 	case complex128, complex64:
 		return false
@@ -200,8 +200,8 @@ func realOf[T DType](t *Tensor[T]) *Tensor[T] {
 	if !isRealType[T]() {
 		return t
 	}
-	data := make([]T, t.impl.numel)
-	for i, v := range t.impl.data {
+	data := make([]T, t.Impl.Numel)
+	for i, v := range t.Impl.Data {
 		c := cmplxVal(v)
 		data[i] = fromCmplx[T](complex(real(c), 0))
 	}
@@ -254,20 +254,20 @@ func promoteComplex[T DType](x *Tensor[T]) *Tensor[complex128] {
 	leaf := x
 	if !requiresGradOf(leaf) {
 		// 无梯度需求：纯数据重解释，零图开销。
-		out := &Tensor[complex128]{impl: &tensorImpl[complex128]{data: make([]complex128, x.impl.numel)}}
-		_ = out.impl.setSizesAndStrides(x.impl.sizes, nil)
-		for i := range x.impl.numel {
-			out.impl.data[i] = cmplxVal(flatValue(x, i))
+		out := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: make([]complex128, x.Impl.Numel)}}
+		_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
+		for i := range x.Impl.Numel {
+			out.Impl.Data[i] = cmplxVal(flatValue(x, i))
 		}
 		return out
 	}
 	// real 叶子：record 失败不可能（合法 sizes）。
 	out, _ := record("PromoteComplex", []*Tensor[complex128]{promotedLeaf(leaf)},
 		func() (*Tensor[complex128], error) {
-			out := &Tensor[complex128]{impl: &tensorImpl[complex128]{data: make([]complex128, x.impl.numel)}}
-			_ = out.impl.setSizesAndStrides(x.impl.sizes, nil)
-			for i := range x.impl.numel {
-				out.impl.data[i] = cmplxVal(flatValue(x, i))
+			out := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: make([]complex128, x.Impl.Numel)}}
+			_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
+			for i := range x.Impl.Numel {
+				out.Impl.Data[i] = cmplxVal(flatValue(x, i))
 			}
 			return out, nil
 		},
@@ -285,10 +285,10 @@ func promotedLeaf[T DType](x *Tensor[T]) *Tensor[complex128] {
 	if !requiresGradOf(x) {
 		return nil
 	}
-	out := &Tensor[complex128]{impl: &tensorImpl[complex128]{data: nil}}
-	_ = out.impl.setSizesAndStrides(x.impl.sizes, nil)
-	out.impl.requiresGrad = true
-	out.impl.gradFn = newRealSinkNode(x)
+	out := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: nil}}
+	_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
+	out.Impl.RequiresGrad = true
+	out.Impl.GradFn = newRealSinkNode(x)
 	return out
 }
 
@@ -301,19 +301,19 @@ func newRealSinkNode[T DType](leaf *Tensor[T]) *Node[complex128] {
 		Apply: func(g *Tensor[complex128]) ([]*Tensor[complex128], error) {
 			gc := g.Contiguous()
 			// 写入 real 叶子 .grad（等价 AccumulateGrad 的 setToNone/累加）。
-			gt := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, gc.impl.numel)}}
-			_ = gt.impl.setSizesAndStrides(gc.impl.sizes, nil)
-			for i, v := range gc.impl.data {
-				gt.impl.data[i] = fromCmplx[T](complex(real(v), 0))
+			gt := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, gc.Impl.Numel)}}
+			_ = gt.Impl.SetSizesAndStrides(gc.Impl.Sizes, nil)
+			for i, v := range gc.Impl.Data {
+				gt.Impl.Data[i] = fromCmplx[T](complex(real(v), 0))
 			}
-			if leaf.impl.grad == nil {
-				leaf.impl.grad = gt
+			if leaf.Impl.Grad == nil {
+				leaf.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, leaf.impl.grad, gt, arith[T]().add)
+				sum, err := binaryOp(nil, leaf.Impl.Grad, gt, arith[T]().add)
 				if err != nil {
 					return nil, err
 				}
-				leaf.impl.grad = sum
+				leaf.Impl.Grad = sum
 			}
 			return nil, nil
 		},
@@ -324,16 +324,16 @@ func newRealSinkNode[T DType](leaf *Tensor[T]) *Node[complex128] {
 // complex128 kernel value（real→real 直拷、complex→real 落实部，torch 同）.
 // C == complex128（any 相等判定）时返回原张量保图；跨 dtype 是数据变换，
 // 图上梯度由各算子自身的图节点（fftND/promote/内核）回传.
-func convertOut[In, C DType](x *Tensor[In]) (*Tensor[C], error) {
+func ConvertOut[In, C DType](x *Tensor[In]) (*Tensor[C], error) {
 	var zeroIn In
 	var zeroC C
 	if any(zeroIn) == any(zeroC) {
 		return any(x).(*Tensor[C]), nil
 	}
-	out := &Tensor[C]{impl: &tensorImpl[C]{data: make([]C, x.impl.numel)}}
-	_ = out.impl.setSizesAndStrides(x.impl.sizes, nil)
-	for i := range x.impl.numel {
-		out.impl.data[i] = fromCmplx[C](cmplxVal(flatValue(x, i)))
+	out := &Tensor[C]{Impl: &TensorImpl[C]{Data: make([]C, x.Impl.Numel)}}
+	_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
+	for i := range x.Impl.Numel {
+		out.Impl.Data[i] = fromCmplx[C](cmplxVal(flatValue(x, i)))
 	}
 	return out, nil
 }
@@ -389,7 +389,7 @@ func Ifft2[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error
 // defaultDims2 resolves nil dims to the last two.
 func defaultDims2[T DType](t *Tensor[T], dims []int) ([]int, error) {
 	if len(dims) == 0 {
-		n := len(t.impl.sizes)
+		n := len(t.Impl.Sizes)
 		if n < 2 {
 			return nil, fmt.Errorf("%w: fft2 of rank %d", ErrDimInvalid, n)
 		}
@@ -402,7 +402,7 @@ func defaultDims2[T DType](t *Tensor[T], dims []int) ([]int, error) {
 // FFT dims must be unique), then chains 1-D transforms as one record 节点，
 // backward 沿同一 dims 串共轭伴随，norm 因子按长度乘积取逆。
 func fftND[T DType](t *Tensor[T], dims []int, norm, name string, forward bool) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if len(dims) == 0 {
 		for i := range n {
 			dims = append(dims, i)
@@ -421,12 +421,12 @@ func fftND[T DType](t *Tensor[T], dims []int, norm, name string, forward bool) (
 		}
 		seen[j] = true
 		ds = append(ds, j)
-		prod *= t.impl.sizes[j]
+		prod *= t.Impl.Sizes[j]
 	}
 	if err := checkNorm(norm); err != nil {
 		return nil, err
 	}
-	if t.impl.numel == 0 || prod == 0 {
+	if t.Impl.Numel == 0 || prod == 0 {
 		return nil, fmt.Errorf("%w: %s of zero-length dim", ErrShapeMismatch, name)
 	}
 	fwdScale, bwdScale := normFactors(norm, prod)
@@ -468,22 +468,22 @@ func pickScale(forward bool, fwdScale, bwdScale float64) float64 {
 // fftRows transforms every row along dim (contiguous input) in place into a
 // fresh tensor; norm 缩放留给调用方.
 func fftRows[T DType](t *Tensor[T], dim int, forward bool) *Tensor[T] {
-	n := len(t.impl.sizes)
-	size := t.impl.sizes[dim]
+	n := len(t.Impl.Sizes)
+	size := t.Impl.Sizes[dim]
 	outer := 1
 	for i := 0; i < dim; i++ {
-		outer *= t.impl.sizes[i]
+		outer *= t.Impl.Sizes[i]
 	}
 	inner := 1
 	for i := dim + 1; i < n; i++ {
-		inner *= t.impl.sizes[i]
+		inner *= t.Impl.Sizes[i]
 	}
-	out := contigLike(t, make([]T, t.impl.numel))
+	out := contigLike(t, make([]T, t.Impl.Numel))
 	row := make([]complex128, size)
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < size; k++ {
-				row[k] = cmplxVal(t.impl.data[(o*size+k)*inner+c])
+				row[k] = cmplxVal(t.Impl.Data[(o*size+k)*inner+c])
 			}
 			var res []complex128
 			if forward {
@@ -492,7 +492,7 @@ func fftRows[T DType](t *Tensor[T], dim int, forward bool) *Tensor[T] {
 				res = fftKernel(row, true)
 			}
 			for k, v := range res {
-				out.impl.data[(o*size+k)*inner+c] = fromCmplx[T](v)
+				out.Impl.Data[(o*size+k)*inner+c] = fromCmplx[T](v)
 			}
 		}
 	}
@@ -504,8 +504,8 @@ func scaleAll[T DType](t *Tensor[T], s float64) *Tensor[T] {
 	if s == 1 {
 		return t
 	}
-	data := make([]T, t.impl.numel)
-	for i, v := range t.impl.data {
+	data := make([]T, t.Impl.Numel)
+	for i, v := range t.Impl.Data {
 		data[i] = scaleCmplx(v, s)
 	}
 	return contigLike(t, data)
@@ -519,7 +519,7 @@ func Rfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 	if err != nil {
 		return nil, err
 	}
-	n := len(full.impl.sizes)
+	n := len(full.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
 		for i := range n {
@@ -531,7 +531,7 @@ func Rfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 		return nil, fmt.Errorf("%w: Rfftn dim %d of rank %d", ErrDimInvalid, ds[len(ds)-1], n)
 	}
 	// Narrow 保图（backward scatter 免费获得），替代裸 halfSpec 拷贝。
-	half, err := narrowLast(full, last, full.impl.sizes[last]/2+1)
+	half, err := narrowLast(full, last, full.Impl.Sizes[last]/2+1)
 	if err != nil {
 		return nil, err
 	}
@@ -555,22 +555,22 @@ func Rfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 // halfSpec narrows the last-half of dim to size m = n/2+1 as a contiguous
 // copy (后续 kernel 按连续布局读行，视图与存储间隙会错位).
 func halfSpec[T DType](t *Tensor[T], dim int) *Tensor[T] {
-	m := t.impl.sizes[dim]/2 + 1
-	sizes := append([]int(nil), t.impl.sizes...)
+	m := t.Impl.Sizes[dim]/2 + 1
+	sizes := append([]int(nil), t.Impl.Sizes...)
 	sizes[dim] = m
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(sizes))}}
-	_ = out.impl.setSizesAndStrides(sizes, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(sizes))}}
+	_ = out.Impl.SetSizesAndStrides(sizes, nil)
 	inner := 1
 	for i := dim + 1; i < len(sizes); i++ {
 		inner *= sizes[i]
 	}
-	outer := t.impl.numel / (t.impl.sizes[dim] * inner)
-	srcSize := t.impl.sizes[dim]
+	outer := t.Impl.Numel / (t.Impl.Sizes[dim] * inner)
+	srcSize := t.Impl.Sizes[dim]
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < m; k++ {
 				v := flatValue(t, (o*srcSize+k)*inner+c)
-				out.impl.data[(o*m+k)*inner+c] = v
+				out.Impl.Data[(o*m+k)*inner+c] = v
 			}
 		}
 	}
@@ -582,7 +582,7 @@ func halfSpec[T DType](t *Tensor[T], dim int) *Tensor[T] {
 // 重建长度，torch irfftn n 语义）. 复输入→实输出双类型参数显式
 // （Irfftn[complex128, float64](c, dims, norm, nil)）.
 func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[C], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
 		for i := range n {
@@ -601,7 +601,7 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 		ds[i] = j
 	}
 	// s[0] 作用于 one-sided last dim（torch irfftn n 语义）。
-	if len(s) > 0 && s[0] != x.impl.sizes[last] {
+	if len(s) > 0 && s[0] != x.Impl.Sizes[last] {
 		var err error
 		x, err = resizeDim(x, last, s[0])
 		if err != nil {
@@ -611,7 +611,7 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 	// C 域图：forward 内核直接跑，backward 用探针钉定的伴随公式；
 	// 复输入叶子经 complexSink 接入同型图。
 	sink, _ := complexSink[T, C](x)
-	prod := irfftProd(x.impl.sizes, ds, last)
+	prod := irfftProd(x.Impl.Sizes, ds, last)
 	fwdScale, bwdScale := normFactors(norm, prod)
 	forward := func() (*Tensor[C], error) {
 		cur := promoteComplex(x).Contiguous()
@@ -646,14 +646,14 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 			if err != nil {
 				return nil, err
 			}
-			if x.impl.grad == nil {
-				x.impl.grad = gt
+			if x.Impl.Grad == nil {
+				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.impl.grad, gt, arith[T]().add)
+				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[T]().add)
 				if err != nil {
 					return nil, err
 				}
-				x.impl.grad = sum
+				x.Impl.Grad = sum
 			}
 			return []*Tensor[C]{nil}, nil
 		})
@@ -683,16 +683,16 @@ func Irfft2[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 
 // resizeDim truncates or zero-pads dim (contiguous tensor) along d.
 func resizeDim[T DType](t *Tensor[T], d, want int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	outer, inner := 1, 1
 	for i := 0; i < d; i++ {
-		outer *= t.impl.sizes[i]
+		outer *= t.Impl.Sizes[i]
 	}
 	for i := d + 1; i < n; i++ {
-		inner *= t.impl.sizes[i]
+		inner *= t.Impl.Sizes[i]
 	}
-	size := t.impl.sizes[d]
-	out, err := Zeros[T](replacedSize(t.impl.sizes, d, want)...)
+	size := t.Impl.Sizes[d]
+	out, err := Zeros[T](replacedSize(t.Impl.Sizes, d, want)...)
 	if err != nil {
 		return nil, err
 	}
@@ -703,7 +703,7 @@ func resizeDim[T DType](t *Tensor[T], d, want int) (*Tensor[T], error) {
 				if err != nil {
 					return nil, err
 				}
-				out.impl.data[(o*want+k)*inner+c] = v
+				out.Impl.Data[(o*want+k)*inner+c] = v
 			}
 		}
 	}
@@ -722,17 +722,17 @@ func replacedSize(sizes []int, d, want int) []int {
 func oneSidedAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 	// fftRows(forward) 已含 1/n 与全长度求和；伴随需只对 one-sided 部分求和
 	// 并把共轭对计权 ×2。等价实现：取前 m 项 ×2 再扣端点。
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	// narrow 到 m 然后端点减半：proj = 2·full[:m] - 端点·full[:m]。
 	halved := halfSpec(t, dim)
 	out := scaleAll(halved.Contiguous(), 2)
 	// 端点（k=0，偶 n 还有 Nyquist）权重 1 → 从 2x 中扣回 1x。
-	outer := t.impl.numel / t.impl.sizes[dim]
+	outer := t.Impl.Numel / t.Impl.Sizes[dim]
 	inner := 1
 	for i := dim + 1; i < n; i++ {
-		inner *= t.impl.sizes[i]
+		inner *= t.Impl.Sizes[i]
 	}
-	size := t.impl.sizes[dim]
+	size := t.Impl.Sizes[dim]
 	subtract := []int{0}
 	if size%2 == 0 {
 		subtract = append(subtract, size/2)
@@ -741,8 +741,8 @@ func oneSidedAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 		for o := 0; o < outer; o++ {
 			for c := 0; c < inner; c++ {
 				idx := (o*size+k)*inner + c
-				v := cmplxVal(t.impl.data[idx])
-				out.impl.data[idx] = fromCmplx[T](cmplxVal(out.impl.data[idx]) - v)
+				v := cmplxVal(t.Impl.Data[idx])
+				out.Impl.Data[idx] = fromCmplx[T](cmplxVal(out.Impl.Data[idx]) - v)
 			}
 		}
 	}
@@ -752,22 +752,22 @@ func oneSidedAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 // hermExtendDim extends the one-sided dim of a contiguous tensor in place to
 // full length n = 2*(m-1)（偶 n Nyquist 原值保留）.
 func hermExtendDim[T DType](t *Tensor[T], dim int) *Tensor[T] {
-	n := len(t.impl.sizes)
-	size := t.impl.sizes[dim]
+	n := len(t.Impl.Sizes)
+	size := t.Impl.Sizes[dim]
 	full := 2 * (size - 1)
 	if full == size {
 		return t
 	}
-	outer := t.impl.numel / size
+	outer := t.Impl.Numel / size
 	inner := 1
 	for i := dim + 1; i < n; i++ {
-		inner *= t.impl.sizes[i]
+		inner *= t.Impl.Sizes[i]
 	}
 	data := make([]T, outer*full*inner)
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < size; k++ {
-				v := cmplxVal(t.impl.data[(o*size+k)*inner+c])
+				v := cmplxVal(t.Impl.Data[(o*size+k)*inner+c])
 				if k == size-1 {
 					// Nyquist 项取实部（torch irfft 假定 herm 谱 Nyquist 为实）。
 					v = complex(real(v), 0)
@@ -776,13 +776,13 @@ func hermExtendDim[T DType](t *Tensor[T], dim int) *Tensor[T] {
 			}
 			for k := size; k < full; k++ {
 				src := full - k // 1..m-1
-				v := cmplxVal(t.impl.data[(o*size+src)*inner+c])
+				v := cmplxVal(t.Impl.Data[(o*size+src)*inner+c])
 				data[(o*full+k)*inner+c] = fromCmplx[T](cmplx.Conj(v))
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(replacedSize(t.impl.sizes, dim, full), nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(replacedSize(t.Impl.Sizes, dim, full), nil)
 	return out
 }
 
@@ -791,7 +791,7 @@ func hermExtendDim[T DType](t *Tensor[T], dim int) *Tensor[T] {
 // dims, real output. 复输入→实输出，双类型参数显式
 // （Hfftn[complex128, float64](c, dims, norm, nil)）.
 func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[C], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
 		for i := range n {
@@ -807,7 +807,7 @@ func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[
 	}
 	last := ds[len(ds)-1]
 	in := promoteComplex(x)
-	if len(s) > 0 && s[0] != in.impl.sizes[last] {
+	if len(s) > 0 && s[0] != in.Impl.Sizes[last] {
 		var err error
 		in, err = resizeDim(in, last, s[0])
 		if err != nil {
@@ -817,13 +817,13 @@ func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[
 	prod := 1
 	for i, d := range ds {
 		if i == len(ds)-1 {
-			sz := in.impl.sizes[d]
+			sz := in.Impl.Sizes[d]
 			if 2*(sz-1) != sz {
 				sz = 2 * (sz - 1)
 			}
 			prod *= sz
 		} else {
-			prod *= in.impl.sizes[d]
+			prod *= in.Impl.Sizes[d]
 		}
 	}
 	if err := checkNorm(norm); err != nil {
@@ -862,14 +862,14 @@ func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[
 			if err != nil {
 				return nil, err
 			}
-			if x.impl.grad == nil {
-				x.impl.grad = gt
+			if x.Impl.Grad == nil {
+				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.impl.grad, gt, arith[T]().add)
+				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[T]().add)
 				if err != nil {
 					return nil, err
 				}
-				x.impl.grad = sum
+				x.Impl.Grad = sum
 			}
 			return []*Tensor[C]{nil}, nil
 		})
@@ -888,7 +888,7 @@ func Hfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 // conj + halve the last dim（输出 one-sided）. 实输入→复输出，双类型参数显式
 // （IHfftn[float64, complex128](x, dims, norm)）.
 func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
 		for i := range n {
@@ -907,7 +907,7 @@ func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], erro
 			return nil, fmt.Errorf("%w: IHfftn dim %d of rank %d", ErrDimInvalid, d, n)
 		}
 		ds[i] = j
-		prod *= x.impl.sizes[j]
+		prod *= x.Impl.Sizes[j]
 	}
 	if err := checkNorm(norm); err != nil {
 		return nil, err
@@ -946,14 +946,14 @@ func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], erro
 			if err != nil {
 				return nil, err
 			}
-			if x.impl.grad == nil {
-				x.impl.grad = gt
+			if x.Impl.Grad == nil {
+				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.impl.grad, gt, arith[T]().add)
+				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[T]().add)
 				if err != nil {
 					return nil, err
 				}
-				x.impl.grad = sum
+				x.Impl.Grad = sum
 			}
 			return []*Tensor[C]{nil}, nil
 		})
@@ -973,8 +973,8 @@ func conjAll[T DType](t *Tensor[T]) *Tensor[T] {
 	if isRealType[T]() {
 		return t
 	}
-	data := make([]T, t.impl.numel)
-	for i, v := range t.impl.data {
+	data := make([]T, t.Impl.Numel)
+	for i, v := range t.Impl.Data {
 		data[i] = fromCmplx[T](cmplx.Conj(cmplxVal(v)))
 	}
 	return contigLike(t, data)
@@ -1051,7 +1051,7 @@ func IfftShift[T DType](t *Tensor[T], dims []int) (*Tensor[T], error) {
 // fftShiftLike shifts each dim by +n/2 (or -n/2 when dir<0), 组合 Roll 的
 // backward（shift 取反）免费获得梯度.
 func fftShiftLike[T DType](t *Tensor[T], dims []int, dir int, name string) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if len(dims) == 0 {
 		for i := range n {
 			dims = append(dims, i)
@@ -1063,7 +1063,7 @@ func fftShiftLike[T DType](t *Tensor[T], dims []int, dir int, name string) (*Ten
 		if j < 0 {
 			return nil, fmt.Errorf("%w: %s dim %d of rank %d", ErrDimInvalid, name, d, n)
 		}
-		shifts[i] = dir * (t.impl.sizes[j] / 2)
+		shifts[i] = dir * (t.Impl.Sizes[j] / 2)
 	}
 	return t.Roll(shifts, dims)
 }
@@ -1075,10 +1075,10 @@ func complexSink[In, C DType](x *Tensor[In]) (*Tensor[C], bool) {
 	if !requiresGradOf(x) {
 		return nil, false
 	}
-	out := &Tensor[C]{impl: &tensorImpl[C]{data: make([]C, x.impl.numel)}}
-	_ = out.impl.setSizesAndStrides(x.impl.sizes, nil)
-	out.impl.requiresGrad = true
-	out.impl.gradFn = newComplexSinkNode[In, C](x)
+	out := &Tensor[C]{Impl: &TensorImpl[C]{Data: make([]C, x.Impl.Numel)}}
+	_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
+	out.Impl.RequiresGrad = true
+	out.Impl.GradFn = newComplexSinkNode[In, C](x)
 	return out, true
 }
 
@@ -1091,19 +1091,19 @@ func newComplexSinkNode[In, C DType](x *Tensor[In]) *Node[C] {
 		Leaf: nil,
 		Apply: func(g *Tensor[C]) ([]*Tensor[C], error) {
 			gc := g.Contiguous()
-			gt := &Tensor[In]{impl: &tensorImpl[In]{data: make([]In, gc.impl.numel)}}
-			_ = gt.impl.setSizesAndStrides(gc.impl.sizes, nil)
-			for i := range gc.impl.numel {
-				gt.impl.data[i] = fromCmplx[In](cmplxVal(flatValue(gc, i)))
+			gt := &Tensor[In]{Impl: &TensorImpl[In]{Data: make([]In, gc.Impl.Numel)}}
+			_ = gt.Impl.SetSizesAndStrides(gc.Impl.Sizes, nil)
+			for i := range gc.Impl.Numel {
+				gt.Impl.Data[i] = fromCmplx[In](cmplxVal(flatValue(gc, i)))
 			}
-			if x.impl.grad == nil {
-				x.impl.grad = gt
+			if x.Impl.Grad == nil {
+				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.impl.grad, gt, arith[In]().add)
+				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[In]().add)
 				if err != nil {
 					return nil, err
 				}
-				x.impl.grad = sum
+				x.Impl.Grad = sum
 			}
 			return nil, nil
 		},
@@ -1114,20 +1114,20 @@ func newComplexSinkNode[In, C DType](x *Tensor[In]) *Node[C] {
 // out[j] = Σₖ gₖ·e^{+2πijk/n}（j=0..n-1, k=0..m-1），即 ihfft backward 核
 // （conj 与 realOf 由调用方组合；这里给 e^{-} 核伴随 = e^{+} 和）.
 func fftTruncAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
-	n := len(t.impl.sizes)
-	m := t.impl.sizes[dim]
+	n := len(t.Impl.Sizes)
+	m := t.Impl.Sizes[dim]
 	full := 2 * (m - 1)
-	outer := t.impl.numel / m
+	outer := t.Impl.Numel / m
 	inner := 1
 	for i := dim + 1; i < n; i++ {
-		inner *= t.impl.sizes[i]
+		inner *= t.Impl.Sizes[i]
 	}
 	data := make([]T, outer*full*inner)
 	row := make([]complex128, m)
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < m; k++ {
-				row[k] = cmplxVal(t.impl.data[(o*m+k)*inner+c])
+				row[k] = cmplxVal(t.Impl.Data[(o*m+k)*inner+c])
 			}
 			for j := 0; j < full; j++ {
 				var s complex128
@@ -1138,7 +1138,31 @@ func fftTruncAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(replacedSize(t.impl.sizes, dim, full), nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(replacedSize(t.Impl.Sizes, dim, full), nil)
 	return out
+}
+
+// cmplxVal is the package-internal spelling of CmplxVal (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func cmplxVal[T DType](v T) complex128 {
+	return CmplxVal[T](v)
+}
+
+// fromCmplx is the package-internal spelling of FromCmplx (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func fromCmplx[T DType](c complex128) T {
+	return FromCmplx[T](c)
+}
+
+// isRealType is the package-internal spelling of IsRealType (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func isRealType[T DType]() bool {
+	return IsRealType[T]()
+}
+
+// convertOut is the package-internal spelling of ConvertOut (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func convertOut[In, C DType](x *Tensor[In]) (*Tensor[C], error) {
+	return ConvertOut[In, C](x)
 }

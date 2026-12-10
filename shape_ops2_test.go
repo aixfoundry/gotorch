@@ -187,8 +187,8 @@ func TestUnbind(t *testing.T) {
 func TestStackFamily(t *testing.T) {
 	a := arangeT(t, 4, 2, 2)
 	b := arangeT(t, 4, 2, 2)
-	for i := range b.impl.data {
-		b.impl.data[i] += 4
+	for i := range b.Impl.Data {
+		b.Impl.Data[i] += 4
 	}
 	ds, err := DStack([]*Tensor[float64]{a, b})
 	if err != nil {
@@ -232,8 +232,8 @@ func TestStackFamily(t *testing.T) {
 	// 1-D 提升（torch 钉值 hstack1d [0,1,2,3]、vstack1d [[0,1],[2,3]]）。
 	u := arangeT(t, 2)
 	v := arangeT(t, 2)
-	for i := range v.impl.data {
-		v.impl.data[i] += 2
+	for i := range v.Impl.Data {
+		v.Impl.Data[i] += 2
 	}
 	h1, err := HStack([]*Tensor[float64]{u, v})
 	if err != nil {
@@ -578,7 +578,7 @@ func TestShapeOps2DualForm(t *testing.T) {
 	o := arangeT(t, 6, 3, 2)
 	vm, _ := x.ViewAs(o)
 	vf, _ := ViewAs(x, o)
-	if !slices.Equal(vm.impl.data, vf.impl.data) || !slices.Equal(vm.Shape(), vf.Shape()) {
+	if !slices.Equal(vm.Impl.Data, vf.Impl.Data) || !slices.Equal(vm.Shape(), vf.Shape()) {
 		t.Fatal("ViewAs dual form mismatch")
 	}
 	bm, errM := x.BroadcastTo(4, 2, 3)
@@ -594,14 +594,14 @@ func TestShapeOps2DualForm(t *testing.T) {
 	idx, _ := New([]int64{0, 5}, 2)
 	tm, _ := x.Take(idx)
 	tf, _ := Take(x, idx)
-	if !slices.Equal(tm.impl.data, tf.impl.data) {
+	if !slices.Equal(tm.Impl.Data, tf.Impl.Data) {
 		t.Fatal("Take dual form mismatch")
 	}
 	m, _ := New([]bool{true, false, true, false, false, false}, 2, 3)
 	src := f64T(t, []float64{7, 8}, 2)
 	sm, errM := x.MaskedScatter(m, src)
 	sf, errF := MaskedScatter(x, m, src)
-	if errM != nil || errF != nil || !slices.Equal(sm.impl.data, sf.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(sm.Impl.Data, sf.Impl.Data) {
 		t.Fatal("MaskedScatter dual form mismatch")
 	}
 }
@@ -853,10 +853,10 @@ func TestTensorSplitNegativeBounds(t *testing.T) {
 		t.Fatalf("got %d parts want %d", len(parts), len(want))
 	}
 	for i, p := range parts {
-		if p.impl.numel != len(want[i]) {
-			t.Fatalf("part[%d] len = %d want %d", i, p.impl.numel, len(want[i]))
+		if p.Impl.Numel != len(want[i]) {
+			t.Fatalf("part[%d] len = %d want %d", i, p.Impl.Numel, len(want[i]))
 		}
-		for j := 0; j < p.impl.numel; j++ {
+		for j := 0; j < p.Impl.Numel; j++ {
 			if got := float64(logical(p)[j]); got != want[i][j] {
 				t.Fatalf("part[%d][%d] = %v want %v", i, j, got, want[i][j])
 			}

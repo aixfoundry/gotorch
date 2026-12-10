@@ -48,8 +48,8 @@ func gradPair(t *testing.T, z *Tensor[complex128]) []complex128 {
 	if g == nil {
 		t.Fatalf("nil grad")
 	}
-	out := make([]complex128, g.impl.numel)
-	copy(out, g.impl.data)
+	out := make([]complex128, g.Impl.Numel)
+	copy(out, g.Impl.Data)
 	return out
 }
 
@@ -67,14 +67,14 @@ func TestComplexOpPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPairs(t, "fwd", z.impl.data, cpxPin{{1, 3}, {-2, 4}, {0.5, -1.5}}, 1e-12)
+	checkPairs(t, "fwd", z.Impl.Data, cpxPin{{1, 3}, {-2, 4}, {0.5, -1.5}}, 1e-12)
 	// seed [1+1j, -2j, 3+0.5j] → re.grad [1,0,3]、im.grad [1,-2,0.5]（钉值）。
 	seed, _ := New([]complex128{1 + 1i, -2i, 3 + 0.5i}, 3)
 	if err := z.Backward(seed); err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "grad_re", re.Grad().impl.data, []float64{1, 0, 3}, 1e-12)
-	w47CheckF64(t, "grad_im", im.Grad().impl.data, []float64{1, -2, 0.5}, 1e-12)
+	w47CheckF64(t, "grad_re", re.Grad().Impl.Data, []float64{1, 0, 3}, 1e-12)
+	w47CheckF64(t, "grad_im", im.Grad().Impl.Data, []float64{1, -2, 0.5}, 1e-12)
 
 	// broadcast（torch 钉值：im [3.0] 广播到 [3]）。
 	re2, _ := New([]float64{1, -2, 0.5}, 3)
@@ -83,14 +83,14 @@ func TestComplexOpPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPairs(t, "bcast", zb.impl.data, cpxPin{{1, 3}, {-2, 3}, {0.5, 3}}, 1e-12)
+	checkPairs(t, "bcast", zb.Impl.Data, cpxPin{{1, 3}, {-2, 3}, {0.5, 3}}, 1e-12)
 
 	// 方法形态。
 	zm, err := re2.Complex(im2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(zm.impl.data, zb.impl.data) {
+	if !slices.Equal(zm.Impl.Data, zb.Impl.Data) {
 		t.Fatal("Complex dual form mismatch")
 	}
 }
@@ -105,7 +105,7 @@ func TestRealImagPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "real_fwd", r.impl.data, []float64{1, -3, 0}, 1e-12)
+	w47CheckF64(t, "real_fwd", r.Impl.Data, []float64{1, -3, 0}, 1e-12)
 	g, _ := New([]float64{1, -2, 3}, 3)
 	if err := r.Backward(g); err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestRealImagPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "imag_fwd", im.impl.data, []float64{2, 0.5, -1}, 1e-12)
+	w47CheckF64(t, "imag_fwd", im.Impl.Data, []float64{2, 0.5, -1}, 1e-12)
 	if err := im.Backward(g); err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +131,11 @@ func TestRealImagPinned(t *testing.T) {
 	// 实输入：torch real 返回自身值；imag 返回全零。
 	x, _ := New([]float64{1, 2}, 2)
 	xr, _ := Real[float64, float64](x)
-	if !slices.Equal(xr.impl.data, x.impl.data) {
+	if !slices.Equal(xr.Impl.Data, x.Impl.Data) {
 		t.Fatal("real of real passthrough")
 	}
 	xi, _ := Imag[float64, float64](x)
-	for _, v := range xi.impl.data {
+	for _, v := range xi.Impl.Data {
 		if v != 0 {
 			t.Fatal("imag of real must be zeros")
 		}
@@ -143,11 +143,11 @@ func TestRealImagPinned(t *testing.T) {
 
 	// 方法形态一致性。
 	rm, _ := z.Real[float64]()
-	if !slices.Equal(rm.impl.data, r.impl.data) {
+	if !slices.Equal(rm.Impl.Data, r.Impl.Data) {
 		t.Fatal("Real dual form mismatch")
 	}
 	im2, _ := z2.Imag[float64]()
-	if !slices.Equal(im2.impl.data, im.impl.data) {
+	if !slices.Equal(im2.Impl.Data, im.Impl.Data) {
 		t.Fatal("Imag dual form mismatch")
 	}
 }
@@ -162,7 +162,7 @@ func TestAnglePinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "fwd", a.impl.data,
+	w47CheckF64(t, "fwd", a.Impl.Data,
 		[]float64{0.7853981633974483, 2.896613990462929, 0, -2.356194490192345}, 1e-12)
 	// torch: seed [1,-2,3,0.5] → grad [(-0.5+0.5j),(0.23529+0.94118j),0j,(0.25-0.25j)]。
 	g, _ := New([]float64{1, -2, 3, 0.5}, 4)
@@ -184,12 +184,12 @@ func TestAnglePinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "real_fwd", ar.impl.data, []float64{0, math.Pi, 0, 0}, 1e-12)
+	w47CheckF64(t, "real_fwd", ar.Impl.Data, []float64{0, math.Pi, 0, 0}, 1e-12)
 	gr, _ := New([]float64{1, 2, 3, 4}, 4)
 	if err := ar.Backward(gr); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range x.Grad().impl.data {
+	for _, v := range x.Grad().Impl.Data {
 		if v != 0 {
 			t.Fatalf("real angle grad must be zero, got %v", v)
 		}
@@ -197,12 +197,12 @@ func TestAnglePinned(t *testing.T) {
 	// -0 实部符号位（torch atan2(+0,-0)=π；探针 angle_negzero_re_complex=π）。
 	z0, _ := New([]complex128{complex(math.Copysign(0, -1), 0)}, 1)
 	a0, _ := Angle[complex128, float64](z0)
-	if math.Abs(a0.impl.data[0]-math.Pi) > 1e-9 {
-		t.Fatalf("angle(+0,-0) = %v, want pi", a0.impl.data[0])
+	if math.Abs(a0.Impl.Data[0]-math.Pi) > 1e-9 {
+		t.Fatalf("angle(+0,-0) = %v, want pi", a0.Impl.Data[0])
 	}
 	// 方法形态。
 	am, _ := z.Angle[float64]()
-	if !slices.Equal(am.impl.data, a.impl.data) {
+	if !slices.Equal(am.Impl.Data, a.Impl.Data) {
 		t.Fatal("Angle dual form mismatch")
 	}
 }
@@ -217,7 +217,7 @@ func TestConjPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPairs(t, "fwd", c.impl.data, cpxPin{{1, -2}, {-3, -0.5}}, 1e-12)
+	checkPairs(t, "fwd", c.Impl.Data, cpxPin{{1, -2}, {-3, -0.5}}, 1e-12)
 	seed, _ := New([]complex128{1 + 1i, -2i}, 2)
 	if err := c.Backward(seed); err != nil {
 		t.Fatal(err)
@@ -251,11 +251,11 @@ func TestConjPinned(t *testing.T) {
 	if err := sum.Backward(nil); err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "real_chain_grad", xr.Grad().impl.data, []float64{2, -4}, 1e-12)
+	w47CheckF64(t, "real_chain_grad", xr.Grad().Impl.Data, []float64{2, -4}, 1e-12)
 
 	// 方法形态。
 	cm, _ := z.Conj()
-	if !slices.Equal(cm.impl.data, c.impl.data) {
+	if !slices.Equal(cm.Impl.Data, c.Impl.Data) {
 		t.Fatal("Conj dual form mismatch")
 	}
 }
@@ -271,7 +271,7 @@ func TestViewAsRealViewAsComplexPinned(t *testing.T) {
 		t.Fatalf("var shape %v", vr.Shape())
 	}
 	want := []float64{1, 2, -3, 0.5, 0, -1}
-	w47CheckF64(t, "var", vr.impl.data, want, 1e-12)
+	w47CheckF64(t, "var", vr.Impl.Data, want, 1e-12)
 
 	// 梯度（torch 钉值 var_grad）：seed [[1,2],[3,4],[5,6]] → z.grad = 1+2i, 3+4i, 5+6i。
 	if err := z.SetRequiresGrad(true); err != nil {
@@ -293,7 +293,7 @@ func TestViewAsRealViewAsComplexPinned(t *testing.T) {
 	if !slices.Equal(vc.Shape(), []int{2}) {
 		t.Fatalf("vac shape %v", vc.Shape())
 	}
-	checkPairs(t, "vac", vc.impl.data, cpxPin{{1, 2}, {3, -4}}, 1e-12)
+	checkPairs(t, "vac", vc.Impl.Data, cpxPin{{1, 2}, {3, -4}}, 1e-12)
 
 	// 梯度（torch 钉值 vac_grad）：seed [1+1j,2+2j] → [[1,1],[2,2]]。
 	if err := r.SetRequiresGrad(true); err != nil {
@@ -304,7 +304,7 @@ func TestViewAsRealViewAsComplexPinned(t *testing.T) {
 	if err := vc2.Backward(gc); err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "vac_grad", r.Grad().impl.data, []float64{1, 1, 2, 2}, 1e-12)
+	w47CheckF64(t, "vac_grad", r.Grad().Impl.Data, []float64{1, 1, 2, 2}, 1e-12)
 
 	// 错误路径（torch 探针钉定语义）。
 	// 尾维非 2："Tensor must have a last dimension of size 2"。
@@ -325,9 +325,9 @@ func TestViewAsRealViewAsComplexPinned(t *testing.T) {
 	if v, err := sliced.View(2, 3); err == nil {
 		s2, _ := v.View(6)
 		// 以手工 impl 构造非连续视图（尾维 stride 1、外维 stride 3）。
-		impl := &tensorImpl[float64]{data: s2.impl.data, offset: 0}
-		_ = impl.setSizesAndStrides([]int{2, 2}, []int{3, 1})
-		odd := &Tensor[float64]{impl: impl}
+		impl := &TensorImpl[float64]{Data: s2.Impl.Data, Offset: 0}
+		_ = impl.SetSizesAndStrides([]int{2, 2}, []int{3, 1})
+		odd := &Tensor[float64]{Impl: impl}
 		if _, err := ViewAsComplex[float64, complex128](odd); err == nil {
 			t.Fatal("odd outer stride must error")
 		}
@@ -342,11 +342,11 @@ func TestViewAsRealViewAsComplexPinned(t *testing.T) {
 
 	// 方法形态。
 	vm, _ := z.ViewAsReal[float64]()
-	if !slices.Equal(vm.impl.data, vr.impl.data) {
+	if !slices.Equal(vm.Impl.Data, vr.Impl.Data) {
 		t.Fatal("ViewAsReal dual form mismatch")
 	}
 	vcm, _ := r.ViewAsComplex[complex128]()
-	if !slices.Equal(vcm.impl.data, vc.impl.data) {
+	if !slices.Equal(vcm.Impl.Data, vc.Impl.Data) {
 		t.Fatal("ViewAsComplex dual form mismatch")
 	}
 }
@@ -358,15 +358,15 @@ func TestCastToPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "cast_long", toF64(l.impl.data), []float64{2, -2}, 0) // 截断向零
+	w47CheckF64(t, "cast_long", toF64(l.Impl.Data), []float64{2, -2}, 0) // 截断向零
 
 	b, err := CastTo[float64, bool](w47F64(t, []float64{0, 2.5, -1}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []bool{false, true, true} {
-		if b.impl.data[i] != want {
-			t.Fatalf("cast_bool[%d]=%v want %v", i, b.impl.data[i], want)
+		if b.Impl.Data[i] != want {
+			t.Fatalf("cast_bool[%d]=%v want %v", i, b.Impl.Data[i], want)
 		}
 	}
 
@@ -374,13 +374,13 @@ func TestCastToPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPairs(t, "cast_c128", c.impl.data, cpxPin{{1.5, 0}, {-2, 0}}, 1e-12)
+	checkPairs(t, "cast_c128", c.Impl.Data, cpxPin{{1.5, 0}, {-2, 0}}, 1e-12)
 
 	cr, err := CastTo[complex128, float64](w47C128(t, []complex128{1 + 2i, -3 - 4i}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "cast_c_f64", cr.impl.data, []float64{1, -3}, 1e-12) // 落实部（torch 警告）
+	w47CheckF64(t, "cast_c_f64", cr.Impl.Data, []float64{1, -3}, 1e-12) // 落实部（torch 警告）
 
 	// 复→复保精度转换（torch cast_f64_c64）。
 	c64, err := CastTo[complex128, complex64](w47C128(t, []complex128{1.5 + 0i, -2 + 0i}))
@@ -388,8 +388,8 @@ func TestCastToPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range []complex64{complex64(1.5), complex64(-2)} {
-		if c64.impl.data[i] != want {
-			t.Fatalf("c64[%d]=%v want %v", i, c64.impl.data[i], want)
+		if c64.Impl.Data[i] != want {
+			t.Fatalf("c64[%d]=%v want %v", i, c64.Impl.Data[i], want)
 		}
 	}
 
@@ -398,21 +398,21 @@ func TestCastToPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPairs(t, "bool_c128", bc.impl.data, cpxPin{{1, 0}, {0, 0}}, 1e-12)
+	checkPairs(t, "bool_c128", bc.Impl.Data, cpxPin{{1, 0}, {0, 0}}, 1e-12)
 
 	// int→float（torch cast_double [3,-7]）。
 	i2f, err := CastTo[int64, float64](w47I64(t, []int64{3, -7}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "int_f64", i2f.impl.data, []float64{3, -7}, 1e-12)
+	w47CheckF64(t, "int_f64", i2f.Impl.Data, []float64{3, -7}, 1e-12)
 
 	// int→complex（torch cast_int_c128 [(3+0j),(-7+0j)]）。
 	i2c, err := CastTo[int64, complex128](w47I64(t, []int64{3, -7}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPairs(t, "int_c128", i2c.impl.data, cpxPin{{3, 0}, {-7, 0}}, 1e-12)
+	checkPairs(t, "int_c128", i2c.Impl.Data, cpxPin{{3, 0}, {-7, 0}}, 1e-12)
 
 	// _cast_ 八件薄别名一致性（Double/Float/Int/Long/Bool/Complex 映射 CastTo）。
 	d, _ := CastDouble[float64, float64](w47F64(t, []float64{1.5}))
@@ -424,9 +424,9 @@ func TestCastToPinned(t *testing.T) {
 	c64a, _ := CastComplex64[float64, complex64](w47F64(t, []float64{1}))
 	cf, _ := Cfloat[float64, complex64](w47F64(t, []float64{1}))
 	cd, _ := Cdouble[float64, complex128](w47F64(t, []float64{1}))
-	if d.impl.data[0] != 1.5 || ff.impl.data[0] != 1.5 || ln.impl.data[0] != 2 ||
-		it.impl.data[0] != 2 || bl.impl.data[0] != false || cp.impl.data[0] != 1 ||
-		c64a.impl.data[0] != 1 || cf.impl.data[0] != 1 || cd.impl.data[0] != 1 {
+	if d.Impl.Data[0] != 1.5 || ff.Impl.Data[0] != 1.5 || ln.Impl.Data[0] != 2 ||
+		it.Impl.Data[0] != 2 || bl.Impl.Data[0] != false || cp.Impl.Data[0] != 1 ||
+		c64a.Impl.Data[0] != 1 || cf.Impl.Data[0] != 1 || cd.Impl.Data[0] != 1 {
 		t.Fatal("cast family alias mismatch")
 	}
 
@@ -435,7 +435,7 @@ func TestCastToPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(tm.impl.data, l.impl.data) {
+	if !slices.Equal(tm.Impl.Data, l.Impl.Data) {
 		t.Fatal("To dual form mismatch")
 	}
 
@@ -449,7 +449,7 @@ func TestCastToPinned(t *testing.T) {
 	if err := y.Backward(g); err != nil {
 		t.Fatal(err)
 	}
-	w47CheckF64(t, "cast_grad", x.Grad().impl.data, []float64{5, 7}, 1e-12)
+	w47CheckF64(t, "cast_grad", x.Grad().Impl.Data, []float64{5, 7}, 1e-12)
 }
 
 func TestResolveNegConj(t *testing.T) {
@@ -472,7 +472,7 @@ func TestResolveNegConj(t *testing.T) {
 	}
 	x, _ := New([]float64{-1, 2}, 2)
 	xr, _ := ResolveNeg(x)
-	if !slices.Equal(xr.impl.data, x.impl.data) {
+	if !slices.Equal(xr.Impl.Data, x.Impl.Data) {
 		t.Fatal("resolve_neg real values")
 	}
 	// 方法形态。
@@ -529,21 +529,21 @@ func TestDtypeOpsF32Promote(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := cmplx.Phase(complex128(1 + 2i))
-	if math.Abs(float64(a.impl.data[0])-want) > 1e-6 {
-		t.Fatalf("f32 angle %v want %v", a.impl.data[0], want)
+	if math.Abs(float64(a.Impl.Data[0])-want) > 1e-6 {
+		t.Fatalf("f32 angle %v want %v", a.Impl.Data[0], want)
 	}
 	r, err := Real[complex64, float32](z)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.impl.data[0] != 1 || r.impl.data[1] != -3 {
-		t.Fatalf("f32 real %v", r.impl.data)
+	if r.Impl.Data[0] != 1 || r.Impl.Data[1] != -3 {
+		t.Fatalf("f32 real %v", r.Impl.Data)
 	}
 	c64, err := CastTo[complex64, complex64](z)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c64.impl.data[0] != complex64(1+2i) {
-		t.Fatalf("c64 cast %v", c64.impl.data[0])
+	if c64.Impl.Data[0] != complex64(1+2i) {
+		t.Fatalf("c64 cast %v", c64.Impl.Data[0])
 	}
 }

@@ -13,7 +13,7 @@ func planeUniformDropped(out *Tensor[float64], sizes []int) []bool {
 	for pi := range flags {
 		allZero := true
 		for i := pi * plane; i < (pi+1)*plane; i++ {
-			if out.impl.data[i] != 0 {
+			if out.Impl.Data[i] != 0 {
 				allZero = false
 				break
 			}

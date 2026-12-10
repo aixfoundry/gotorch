@@ -857,8 +857,8 @@ func TestOutFinalSpecialXS(t *testing.T) {
 	if err := SpecialChebyshevPolynomialTXSOut(d1, 0.5, n1); err != nil {
 		t.Fatal(err)
 	}
-	if !shapeEq(d1.impl.sizes, []int{1}) {
-		t.Fatalf("x_scalar shape %v", d1.impl.sizes)
+	if !shapeEq(d1.Impl.Sizes, []int{1}) {
+		t.Fatalf("x_scalar shape %v", d1.Impl.Sizes)
 	}
 }
 

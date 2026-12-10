@@ -64,25 +64,25 @@ func NoGrad[V any](fn func() V) V {
 // (PyTorch semantics). Views of a leaf are separate impls and keep their own
 // flag, matching the P2 rule that view+inplace+grad is unsupported.
 func (t *Tensor[T]) SetRequiresGrad(v bool) error {
-	if t.impl.gradFn != nil {
-		return fmt.Errorf("%w: tensor has grad_fn %s", ErrNonLeafSetGrad, t.impl.gradFn.Name)
+	if t.Impl.GradFn != nil {
+		return fmt.Errorf("%w: tensor has grad_fn %s", ErrNonLeafSetGrad, t.Impl.GradFn.Name)
 	}
-	t.impl.requiresGrad = v
+	t.Impl.RequiresGrad = v
 	return nil
 }
 
 // Grad returns the accumulated gradient, nil until Backward runs (lazy, like
 // PyTorch's grad_ before accumulation).
-func (t *Tensor[T]) Grad() *Tensor[T] { return t.impl.grad }
+func (t *Tensor[T]) Grad() *Tensor[T] { return t.Impl.Grad }
 
 // ZeroGrad resets the accumulated gradient to none (setToNone semantics:
 // PyTorch's grad_.set_to_none(True), the P3 default). Setting to zero
 // instead is not exposed yet.
-func (t *Tensor[T]) ZeroGrad() { t.impl.grad = nil }
+func (t *Tensor[T]) ZeroGrad() { t.Impl.Grad = nil }
 
 // requiresGradOf is the PyTorch criterion requires_grad = flag || grad_fn.
-func requiresGradOf[T DType](t *Tensor[T]) bool {
-	return t.impl.requiresGrad || t.impl.gradFn != nil
+func RequiresGradOf[T DType](t *Tensor[T]) bool {
+	return t.Impl.RequiresGrad || t.Impl.GradFn != nil
 }
 
 // record is the per-op autograd skeleton from VariableType.cpp, transcribed:
@@ -90,7 +90,7 @@ func requiresGradOf[T DType](t *Tensor[T]) bool {
 // 2) false → pure forward (zero graph overhead),
 // 3) true → build the Node, save inputs/output in closures (SavedVariable
 // equivalent), attach it as the output's grad_fn (rebase_history).
-func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
+func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
 	out, err := forward()
 	if err != nil {
 		return nil, err
@@ -101,16 +101,16 @@ func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor
 	node := &Node[T]{Name: opName, NextEdges: make([]Edge[T], len(inputs))}
 	for i, in := range inputs {
 		switch {
-		case in.impl.gradFn != nil:
-			node.NextEdges[i] = Edge[T]{Fn: in.impl.gradFn}
-		case in.impl.requiresGrad:
+		case in.Impl.GradFn != nil:
+			node.NextEdges[i] = Edge[T]{Fn: in.Impl.GradFn}
+		case in.Impl.RequiresGrad:
 			node.NextEdges[i] = Edge[T]{Fn: newAccumNode(in)}
 		}
 		// default: constant input, its gradient is dropped
 	}
 	node.Apply = func(g *Tensor[T]) ([]*Tensor[T], error) { return backward(g, out) }
-	out.impl.gradFn = node
-	out.impl.requiresGrad = true
+	out.Impl.GradFn = node
+	out.Impl.RequiresGrad = true
 	return out, nil
 }
 
@@ -120,6 +120,14 @@ func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor
 // semantics are identical: forward runs first, the node is attached only
 // when GradMode is on and some input requires grad, and backward receives
 // (grad, savedOutput) returning one gradient per input slot (nil drops it).
+
+// record is the package-internal spelling of Record (extension packages
+// call Record directly); kept as a thin shell so the ~370 in-package call
+// sites stay untouched.
+func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
+	return Record(opName, inputs, forward, backward)
+}
+
 func Custom[T DType](name string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
 	return record(name, inputs, forward, backward)
 }
@@ -144,15 +152,15 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 			// 梯度以连续布局落地：view 反向可能回传非连续视图，
 			// 而 .grad 的读取（Data/Index）假定可寻址连续存储。
 			g = g.Contiguous()
-			if leaf.impl.grad == nil {
-				leaf.impl.grad = g
+			if leaf.Impl.Grad == nil {
+				leaf.Impl.Grad = g
 				return nil, nil
 			}
-			sum, err := binaryOp(nil, leaf.impl.grad, g, arith[T]().add)
+			sum, err := binaryOp(nil, leaf.Impl.Grad, g, arith[T]().add)
 			if err != nil {
 				return nil, err
 			}
-			leaf.impl.grad = sum
+			leaf.Impl.Grad = sum
 			return nil, nil
 		},
 	}
@@ -165,21 +173,21 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 // reaches zero (PyTorch engine's InputBuffer). Leaf gradients land in
 // AccumulateGrad, accumulating into the leaf's Grad.
 func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
-	root := t.impl.gradFn
+	root := t.Impl.GradFn
 	if root == nil {
 		return fmt.Errorf("%w: no grad_fn", ErrNoGradFn)
 	}
 	if seed == nil {
-		if t.impl.numel != 1 {
-			return fmt.Errorf("%w: output has %d elements", ErrNonScalarSeed, t.impl.numel)
+		if t.Impl.Numel != 1 {
+			return fmt.Errorf("%w: output has %d elements", ErrNonScalarSeed, t.Impl.Numel)
 		}
-		one, err := Ones[T](t.impl.sizes...)
+		one, err := Ones[T](t.Impl.Sizes...)
 		if err != nil {
 			return err
 		}
 		seed = one
-	} else if !slices.Equal(seed.impl.sizes, t.impl.sizes) {
-		return fmt.Errorf("%w: seed %v for output %v", ErrShapeMismatch, seed.impl.sizes, t.impl.sizes)
+	} else if !slices.Equal(seed.Impl.Sizes, t.Impl.Sizes) {
+		return fmt.Errorf("%w: seed %v for output %v", ErrShapeMismatch, seed.Impl.Sizes, t.Impl.Sizes)
 	}
 
 	// 1) dependency counting: every edge into a non-leaf node counts once.
@@ -253,10 +261,10 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 // raised the grad rank above the input's). Handles: extra leading dims
 // summed out, size-1 dims accumulated, missing leading dims broadcast.
 func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
-	if slices.Equal(g.impl.sizes, sizes) {
+	if slices.Equal(g.Impl.Sizes, sizes) {
 		return g, nil
 	}
-	gn, n := len(g.impl.sizes), len(sizes)
+	gn, n := len(g.Impl.Sizes), len(sizes)
 	if gn > n {
 		// 挤掉多出的前导维（批广播来源）：逐维求和压回目标 rank。
 		for range gn - n {
@@ -268,10 +276,10 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 		}
 		return sumToShape(g, sizes)
 	}
-	for j := range g.impl.sizes {
-		gd, td := g.impl.sizes[j], sizes[n-gn+j]
+	for j := range g.Impl.Sizes {
+		gd, td := g.Impl.Sizes[j], sizes[n-gn+j]
 		if gd != 1 && td != 1 && gd != td {
-			return nil, fmt.Errorf("%w: cannot sum grad %v to %v", ErrShapeMismatch, g.impl.sizes, sizes)
+			return nil, fmt.Errorf("%w: cannot sum grad %v to %v", ErrShapeMismatch, g.Impl.Sizes, sizes)
 		}
 	}
 	out, err := Zeros[T](sizes...)
@@ -283,7 +291,7 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 		// g 秩不低于目标：枚举 g 每个逻辑位置，右对齐映射到输出槽位
 		//（目标 size-1 与缺失维折 0），逐位置累加——广播展开的逆。
 		idx := make([]int, gn)
-		for v := range g.iterSeq() {
+		for v := range g.IterSeq() {
 			off := 0
 			mul := 1
 			for i := n - 1; i >= 0; i-- {
@@ -295,10 +303,10 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 				off += d * mul
 				mul *= sizes[i]
 			}
-			out.impl.data[off] = acc(out.impl.data[off], v)
+			out.Impl.Data[off] = acc(out.Impl.Data[off], v)
 			for i := gn - 1; i >= 0; i-- {
 				idx[i]++
-				if idx[i] < g.impl.sizes[i] {
+				if idx[i] < g.Impl.Sizes[i] {
 					break
 				}
 				idx[i] = 0
@@ -309,16 +317,16 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 	// g 秩更低（如标量 loss 展开回去）：枚举输出每个位置，读取折 0 后
 	// 的 grad 槽位——每个目标位置取同一个 grad 元素。
 	idx := make([]int, n)
-	for p := range out.impl.numel {
-		goff := g.impl.offset
+	for p := range out.Impl.Numel {
+		goff := g.Impl.Offset
 		for i := range n {
 			j := i - (n - gn)
-			if j < 0 || g.impl.sizes[j] == 1 {
+			if j < 0 || g.Impl.Sizes[j] == 1 {
 				continue
 			}
-			goff += idx[i] * g.impl.strides[j]
+			goff += idx[i] * g.Impl.Strides[j]
 		}
-		out.impl.data[p] = acc(out.impl.data[p], g.impl.data[goff])
+		out.Impl.Data[p] = acc(out.Impl.Data[p], g.Impl.Data[goff])
 		for i := n - 1; i >= 0; i-- {
 			idx[i]++
 			if idx[i] < sizes[i] {
@@ -332,7 +340,7 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 
 // sumDim0 sums over dim 0 of t (the leading batch dim).
 func sumDim0[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	if len(t.impl.sizes) == 0 {
+	if len(t.Impl.Sizes) == 0 {
 		return nil, fmt.Errorf("%w: cannot reduce 0-dim further", ErrShapeMismatch)
 	}
 	return t.Sum(0)
@@ -342,23 +350,23 @@ func sumDim0[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // min) element of t, zeros elsewhere (PyTorch max backward). Ties go to the
 // first position in row-major order, matching maxRed/minRed folding.
 func scatterExtreme[T DType](t, g *Tensor[T], wantMax bool) (*Tensor[T], error) {
-	if t.impl.numel == 0 || g.impl.numel != 1 {
+	if t.Impl.Numel == 0 || g.Impl.Numel != 1 {
 		return nil, fmt.Errorf("%w: scatter grad needs non-empty input and scalar grad", ErrShapeMismatch)
 	}
-	best := t.impl.data[t.impl.offset]
+	best := t.Impl.Data[t.Impl.Offset]
 	flat := 0
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if (wantMax && gtAny(any(v), any(best))) || (!wantMax && gtAny(any(best), any(v))) {
 			best, flat = v, i
 		}
 		i++
 	}
-	out, err := Zeros[T](t.impl.sizes...)
+	out, err := Zeros[T](t.Impl.Sizes...)
 	if err != nil {
 		return nil, err
 	}
-	out.impl.data[flat] = g.impl.data[g.impl.offset]
+	out.Impl.Data[flat] = g.Impl.Data[g.Impl.Offset]
 	return out, nil
 }
 
@@ -395,3 +403,6 @@ func SetData[T DType](t, src *Tensor[T]) (*Tensor[T], error) { return t.Set_(src
 
 // SetData is the method form of SetData.
 func (t *Tensor[T]) SetData(src *Tensor[T]) (*Tensor[T], error) { return t.Set_(src) }
+
+// requiresGradOf is the package-internal spelling of RequiresGradOf.
+func requiresGradOf[T DType](t *Tensor[T]) bool { return RequiresGradOf(t) }

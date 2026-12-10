@@ -10,24 +10,24 @@ import "fmt"
 // back to the input region (the crop is a gather, so dropped bands
 // contribute nothing).
 func ConstantPadNd[T DType](x *Tensor[T], pad []int, value T) (*Tensor[T], error) {
-	rank := len(x.impl.sizes)
+	rank := len(x.Impl.Sizes)
 	if rank == 0 || len(pad) == 0 || len(pad) > 2*rank || len(pad)%2 != 0 {
 		return nil, fmt.Errorf("%w: constant_pad_nd pad %v for rank %d", ErrShapeMismatch, pad, rank)
 	}
 	before := make([]int, rank)
-	outSizes := append([]int(nil), x.impl.sizes...)
+	outSizes := append([]int(nil), x.Impl.Sizes...)
 	// pad pairs index the last len(pad)/2 dims
 	for k := range len(pad) / 2 {
 		d := rank - 1 - k
 		b, a := pad[2*k], pad[2*k+1]
-		size := x.impl.sizes[d]
+		size := x.Impl.Sizes[d]
 		if size+b+a <= 0 {
 			return nil, fmt.Errorf("%w: constant_pad_nd pad %v empties dim %d (size %d)", ErrShapeMismatch, pad, d, size)
 		}
 		before[d] = b
 		outSizes[d] = size + b + a
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	return record("ConstantPadNd", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return padForward(x, before, outSizes, value) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -59,18 +59,18 @@ func padForward[T DType](x *Tensor[T], before, outSizes []int, value T) (*Tensor
 	data := make([]T, product(outSizes))
 	idx := make([]int, rank)
 	for p := range data {
-		off := x.impl.offset
+		off := x.Impl.Offset
 		inBounds := true
 		for d := range rank {
 			i := idx[d] - before[d]
-			if i < 0 || i >= x.impl.sizes[d] {
+			if i < 0 || i >= x.Impl.Sizes[d] {
 				inBounds = false
 				break
 			}
-			off += i * x.impl.strides[d]
+			off += i * x.Impl.Strides[d]
 		}
 		if inBounds {
-			data[p] = x.impl.data[off]
+			data[p] = x.Impl.Data[off]
 		} else {
 			data[p] = value
 		}
@@ -84,7 +84,7 @@ func padForward[T DType](x *Tensor[T], before, outSizes []int, value T) (*Tensor
 // (aten behavior: those gradients are discarded).
 func padBackward[T DType](g *Tensor[T], src, before, outSizes []int) *Tensor[T] {
 	rank := len(src)
-	gd := g.contiguousInto().impl.data
+	gd := g.ContiguousInto().Impl.Data
 	// contiguous strides of the padded output
 	outStrides := make([]int, rank)
 	acc := 1
@@ -112,9 +112,9 @@ func padBackward[T DType](g *Tensor[T], src, before, outSizes []int) *Tensor[T] 
 		}
 		bumpIndex(idx, src)
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 	// setSizesAndStrides 不会失败：sizes 复制自合法张量。
-	_ = out.impl.setSizesAndStrides(src, nil)
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
 
@@ -146,19 +146,19 @@ func _PadEnum[T DType](x *Tensor[T], pad []int, mode padMode, value T) (*Tensor[
 	default:
 		return nil, fmt.Errorf("gotorch: invalid padding mode %d", int(mode))
 	}
-	rank := len(x.impl.sizes)
+	rank := len(x.Impl.Sizes)
 	if rank == 0 || len(pad) == 0 || len(pad) > 2*rank || len(pad)%2 != 0 {
 		return nil, fmt.Errorf("%w: pad %v for rank %d", ErrShapeMismatch, pad, rank)
 	}
 	nd := len(pad) / 2
 	before := make([]int, rank)
 	after := make([]int, rank)
-	outSizes := append([]int(nil), x.impl.sizes...)
+	outSizes := append([]int(nil), x.Impl.Sizes...)
 	// pairs run right-to-left: the first pair pads the LAST dim
 	for k := range nd {
 		d := rank - 1 - k
 		b, a := pad[2*k], pad[2*k+1]
-		size := x.impl.sizes[d]
+		size := x.Impl.Sizes[d]
 		if b >= size || a >= size {
 			if mode == padReflect {
 				return nil, fmt.Errorf("pad %v: reflection pad size must be less than the corresponding input dimension %d (dim %d)", pad, size, d)
@@ -174,7 +174,7 @@ func _PadEnum[T DType](x *Tensor[T], pad []int, mode padMode, value T) (*Tensor[
 		after[d] = a
 		outSizes[d] = size + b + a
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	return record("_PadEnum", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return enumPadForward(x, before, after, outSizes, mode) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -225,22 +225,22 @@ func enumSource(i, before, after, size int, mode padMode) int {
 func enumPadForward[T DType](x *Tensor[T], before, after []int, outSizes []int, mode padMode) (*Tensor[T], error) {
 	rank := len(outSizes)
 	data := make([]T, product(outSizes))
-	xi := x.impl
+	xi := x.Impl
 	idx := make([]int, rank)
 	srcIdx := make([]int, rank)
 	for p := range data {
 		for d := range rank {
-			srcIdx[d] = enumSource(idx[d], before[d], after[d], xi.sizes[d], mode)
+			srcIdx[d] = enumSource(idx[d], before[d], after[d], xi.Sizes[d], mode)
 		}
-		off := xi.offset
+		off := xi.Offset
 		for d := range rank {
-			off += srcIdx[d] * xi.strides[d]
+			off += srcIdx[d] * xi.Strides[d]
 		}
-		data[p] = xi.data[off]
+		data[p] = xi.Data[off]
 		bumpIndex(idx, outSizes)
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(outSizes, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(outSizes, nil)
 	return out, nil
 }
 
@@ -248,8 +248,8 @@ func enumPadForward[T DType](x *Tensor[T], before, after []int, outSizes []int, 
 // cell it was gathered from (transpose of the forward gather).
 func enumPadBackward[T DType](g *Tensor[T], src, before, after, outSizes []int, mode padMode) *Tensor[T] {
 	rank := len(src)
-	gg := g.contiguousInto()
-	gd := gg.impl.data
+	gg := g.ContiguousInto()
+	gd := gg.Impl.Data
 	data := make([]T, product(src))
 	add := arith[T]().add
 	idx := make([]int, rank)
@@ -267,8 +267,8 @@ func enumPadBackward[T DType](g *Tensor[T], src, before, after, outSizes []int, 
 		data[flat] = add(data[flat], gd[p])
 		bumpIndex(idx, outSizes)
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(src, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
 
@@ -316,21 +316,21 @@ func PadSequence[T DType](tensors []*Tensor[T], batchFirst bool, paddingValue T)
 	if len(tensors) == 0 {
 		return nil, fmt.Errorf("%w: pad_sequence of empty tensor list", ErrShapeMismatch)
 	}
-	rank := len(tensors[0].impl.sizes)
+	rank := len(tensors[0].Impl.Sizes)
 	if rank == 0 {
 		return nil, fmt.Errorf("%w: pad_sequence of rank-0 tensors", ErrShapeMismatch)
 	}
 	maxLen := 0
 	for _, t := range tensors {
-		if len(t.impl.sizes) != rank {
-			return nil, fmt.Errorf("%w: pad_sequence rank %d vs %d", ErrShapeMismatch, len(t.impl.sizes), rank)
+		if len(t.Impl.Sizes) != rank {
+			return nil, fmt.Errorf("%w: pad_sequence rank %d vs %d", ErrShapeMismatch, len(t.Impl.Sizes), rank)
 		}
 		for d := 1; d < rank; d++ {
-			if t.impl.sizes[d] != tensors[0].impl.sizes[d] {
-				return nil, fmt.Errorf("%w: pad_sequence trailing dims must match: %v vs %v", ErrShapeMismatch, t.impl.sizes, tensors[0].impl.sizes)
+			if t.Impl.Sizes[d] != tensors[0].Impl.Sizes[d] {
+				return nil, fmt.Errorf("%w: pad_sequence trailing dims must match: %v vs %v", ErrShapeMismatch, t.Impl.Sizes, tensors[0].Impl.Sizes)
 			}
 		}
-		maxLen = max(maxLen, t.impl.sizes[0])
+		maxLen = max(maxLen, t.Impl.Sizes[0])
 	}
 	b := len(tensors)
 	// pad pairs run right-to-left from the last dim; dim 0 (the sequence
@@ -338,7 +338,7 @@ func PadSequence[T DType](tensors []*Tensor[T], batchFirst bool, paddingValue T)
 	pad := make([]int, 2*rank)
 	padded := make([]*Tensor[T], b)
 	for i, t := range tensors {
-		pad[len(pad)-1] = maxLen - t.impl.sizes[0]
+		pad[len(pad)-1] = maxLen - t.Impl.Sizes[0]
 		p, err := ConstantPadNd(t, pad, paddingValue)
 		if err != nil {
 			return nil, err

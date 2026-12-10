@@ -14,13 +14,13 @@ import (
 // Backward is the standard softmax Jacobian per slice: dx = out·(g − Σ(out·g))
 // (derivatives.yaml softmax.dim_int with the sum folded to one dim).
 func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	n := len(sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: softmax dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: softmax of empty tensor", ErrShapeMismatch)
 	}
 	dn := sizes[d]
@@ -81,13 +81,13 @@ func Softmax[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.Soft
 // (aten::log_softmax, stable form). Backward per derivatives.yaml
 // _log_softmax_backward_data: dx = g − softmax(x)·Σ g per slice.
 func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	n := len(sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: log_softmax dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: log_softmax of empty tensor", ErrShapeMismatch)
 	}
 	dn := sizes[d]

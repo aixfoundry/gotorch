@@ -102,10 +102,10 @@ func dtypeCode[T DType]() (uint8, error) {
 // contiguousData returns the logical elements in row-major order, copying a
 // non-contiguous tensor (view or expand) into fresh contiguous storage.
 func (t *Tensor[T]) contiguousData() []T {
-	if t.impl.contig {
-		return t.impl.data[t.impl.offset : t.impl.offset+t.impl.numel]
+	if t.Impl.Contig {
+		return t.Impl.Data[t.Impl.Offset : t.Impl.Offset+t.Impl.Numel]
 	}
-	return t.cloneImpl().data
+	return t.CloneImpl().Data
 }
 
 // writer is a counting, sticky-error writer shared by the serialization paths.
@@ -151,7 +151,7 @@ func writeEntry[T DType](w *writer, name string, t *Tensor[T]) error {
 	if !utf8.ValidString(name) {
 		return fmt.Errorf("gotorch: entry name %q is not valid UTF-8", name)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	if len(sizes) > math.MaxUint8 {
 		return fmt.Errorf("gotorch: entry %q has %d dims", name, len(sizes))
 	}

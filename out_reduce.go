@@ -20,16 +20,16 @@ func outInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 	if dst == nil {
 		return src, nil
 	}
-	if !shapeEq(dst.impl.sizes, src.impl.sizes) {
-		return nil, fmt.Errorf("%w: out dst %v vs result %v", ErrShapeMismatch, dst.impl.sizes, src.impl.sizes)
+	if !shapeEq(dst.Impl.Sizes, src.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: out dst %v vs result %v", ErrShapeMismatch, dst.Impl.Sizes, src.Impl.Sizes)
 	}
-	if !dst.impl.contig {
-		return nil, fmt.Errorf("%w: out dst must be contiguous, got %v", ErrShapeMismatch, dst.impl.sizes)
+	if !dst.Impl.Contig {
+		return nil, fmt.Errorf("%w: out dst must be contiguous, got %v", ErrShapeMismatch, dst.Impl.Sizes)
 	}
-	if len(dst.impl.data) < src.impl.numel {
-		return nil, fmt.Errorf("%w: out dst storage %d < %d", ErrShapeMismatch, len(dst.impl.data), src.impl.numel)
+	if len(dst.Impl.Data) < src.Impl.Numel {
+		return nil, fmt.Errorf("%w: out dst storage %d < %d", ErrShapeMismatch, len(dst.Impl.Data), src.Impl.Numel)
 	}
-	copy(dst.impl.data, src.impl.data)
+	copy(dst.Impl.Data, src.Impl.Data)
 	return dst, nil
 }
 
@@ -973,7 +973,7 @@ func MatrixRankOut[T DType](dst *Tensor[int64], t *Tensor[T], tol float64, useTo
 // (aten::linalg_matrix_rank.atol_rtol_tensor_out 与 .out_tol_tensor 归并 —
 // tol 张量取首元素；int64 输出特例).
 func MatrixRankTolTensorOut[T DType](dst *Tensor[int64], t *Tensor[T], tol *Tensor[float64]) error {
-	if tol == nil || tol.impl.numel != 1 {
+	if tol == nil || tol.Impl.Numel != 1 {
 		return fmt.Errorf("%w: matrix_rank tol tensor must hold exactly 1 element", ErrShapeMismatch)
 	}
 	out, err := MatrixRank(t, asFloat64(flatValue(tol, 0)), true)
@@ -1042,7 +1042,7 @@ func PinvAtolRtolFloatOut[T DType](dst, t *Tensor[T], rtol, atol float64, hermit
 // PinvAtolRtolTensorOut writes the pseudo-inverse with tensor rtol/atol into
 // dst (aten::linalg_pinv.atol_rtol_tensor_out — 0-dim 张量取首元素).
 func PinvAtolRtolTensorOut[T DType](dst, t *Tensor[T], rtol, atol *Tensor[float64]) error {
-	if rtol == nil || atol == nil || rtol.impl.numel != 1 || atol.impl.numel != 1 {
+	if rtol == nil || atol == nil || rtol.Impl.Numel != 1 || atol.Impl.Numel != 1 {
 		return fmt.Errorf("%w: pinv rtol/atol tensors must hold exactly 1 element", ErrShapeMismatch)
 	}
 	out, err := Pinv(t, 0, asFloat64(flatValue(rtol, 0)), asFloat64(flatValue(atol, 0)), false, true, false)

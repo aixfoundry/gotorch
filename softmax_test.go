@@ -21,7 +21,7 @@ func TestSoftmaxHand(t *testing.T) {
 	z := e * (1 + e + e*e)
 	want := []float64{e / z, e * e / z, e * e * e / z}
 	for i, w := range want {
-		if got := out.impl.data[i]; math.Abs(got-w) > 1e-12 {
+		if got := out.Impl.Data[i]; math.Abs(got-w) > 1e-12 {
 			t.Fatalf("softmax[%d]=%v want %v", i, got, w)
 		}
 	}
@@ -42,8 +42,8 @@ func TestSoftmaxStable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 4 {
-		if math.Abs(sa.impl.data[i]-sb.impl.data[i]) > 1e-12 {
-			t.Fatalf("shifted softmax[%d]: %v vs %v", i, sa.impl.data[i], sb.impl.data[i])
+		if math.Abs(sa.Impl.Data[i]-sb.Impl.Data[i]) > 1e-12 {
+			t.Fatalf("shifted softmax[%d]: %v vs %v", i, sa.Impl.Data[i], sb.Impl.Data[i])
 		}
 	}
 }
@@ -64,7 +64,7 @@ func TestSoftmaxDim0(t *testing.T) {
 			sum += exp[j]
 		}
 		for j := range 3 {
-			if got := out.impl.data[j*2+c]; math.Abs(got-exp[j]/sum) > 1e-12 {
+			if got := out.Impl.Data[j*2+c]; math.Abs(got-exp[j]/sum) > 1e-12 {
 				t.Fatalf("softmax dim0 [%d,%d]=%v want %v", j, c, got, exp[j]/sum)
 			}
 		}
@@ -97,7 +97,7 @@ func TestLogSoftmaxHand(t *testing.T) {
 	logZ := math.Log(math.E * (1 + math.E + math.E*math.E))
 	want := []float64{1 - logZ, 2 - logZ, 3 - logZ}
 	for i, w := range want {
-		if got := out.impl.data[i]; math.Abs(got-w) > 1e-12 {
+		if got := out.Impl.Data[i]; math.Abs(got-w) > 1e-12 {
 			t.Fatalf("log_softmax[%d]=%v want %v", i, got, w)
 		}
 	}
@@ -117,10 +117,10 @@ func TestLogSoftmaxStable(t *testing.T) {
 	}
 	var sum float64
 	for i := range 4 {
-		if math.Abs(la.impl.data[i]-lb.impl.data[i]) > 1e-12 {
-			t.Fatalf("shifted log_softmax[%d]: %v vs %v", i, la.impl.data[i], lb.impl.data[i])
+		if math.Abs(la.Impl.Data[i]-lb.Impl.Data[i]) > 1e-12 {
+			t.Fatalf("shifted log_softmax[%d]: %v vs %v", i, la.Impl.Data[i], lb.Impl.Data[i])
 		}
-		sum += math.Exp(la.impl.data[i])
+		sum += math.Exp(la.Impl.Data[i])
 	}
 	if math.Abs(sum-1) > 1e-12 {
 		t.Fatalf("exp(log_softmax) sums to %v, want 1", sum)
@@ -215,7 +215,7 @@ func TestLogSoftmaxLSEIdentity(t *testing.T) {
 					}
 				}
 				want := tt.data[elem] - lse
-				if got := ls.impl.data[elem]; math.Abs(got-want) > 1e-10 {
+				if got := ls.Impl.Data[elem]; math.Abs(got-want) > 1e-10 {
 					t.Fatalf("case %d identity at slice %d elem %d: %v vs %v", ci, o, j, got, want)
 				}
 			}
@@ -228,7 +228,7 @@ func TestLogSoftmaxLSEIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ld := lseT.impl.data
+		ld := lseT.Impl.Data
 		drop := make([]bool, len(tt.size))
 		drop[d] = true
 		for i := range idx {

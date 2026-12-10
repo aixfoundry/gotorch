@@ -66,9 +66,9 @@ func PoissonT[T DType](lam *Tensor[T]) (*Tensor[T], error) {
 	if err := checkFloatT[T]("poisson"); err != nil {
 		return nil, err
 	}
-	data := make([]T, lam.impl.numel)
+	data := make([]T, lam.Impl.Numel)
 	i := 0
-	for v := range lam.iterSeq() {
+	for v := range lam.IterSeq() {
 		l := asFloat64(v)
 		if l < 0 || math.IsNaN(l) {
 			return nil, fmt.Errorf("%w: poisson lambda %v must be non-negative", ErrShapeMismatch, l)
@@ -121,9 +121,9 @@ func StandardGamma[T DType](alpha *Tensor[T]) (*Tensor[T], error) {
 	if err := checkFloatT[T]("standard_gamma"); err != nil {
 		return nil, err
 	}
-	data := make([]T, alpha.impl.numel)
+	data := make([]T, alpha.Impl.Numel)
 	i := 0
-	for v := range alpha.iterSeq() {
+	for v := range alpha.IterSeq() {
 		a := asFloat64(v)
 		if a <= 0 || math.IsNaN(a) {
 			return nil, fmt.Errorf("%w: standard_gamma alpha %v must be positive", ErrShapeMismatch, a)
@@ -145,10 +145,10 @@ func SampleDirichlet[T DType](alpha *Tensor[T]) (*Tensor[T], error) {
 	if err := checkFloatT[T]("dirichlet"); err != nil {
 		return nil, err
 	}
-	data := make([]T, alpha.impl.numel)
+	data := make([]T, alpha.Impl.Numel)
 	sum := 0.0
 	i := 0
-	for v := range alpha.iterSeq() {
+	for v := range alpha.IterSeq() {
 		a := asFloat64(v)
 		if a <= 0 || math.IsNaN(a) {
 			return nil, fmt.Errorf("%w: dirichlet alpha %v must be positive", ErrShapeMismatch, a)
@@ -177,23 +177,23 @@ func BernoulliTensorInplace[T DType](t, p *Tensor[T]) (*Tensor[T], error) {
 	if err := inplaceGuard("bernoulli_", t); err != nil {
 		return nil, err
 	}
-	shape, err := broadcastShapes(t.impl.sizes, p.impl.sizes)
+	shape, err := broadcastShapes(t.Impl.Sizes, p.Impl.Sizes)
 	if err != nil {
 		return nil, fmt.Errorf("bernoulli_: %w", err)
 	}
-	if !shapeEq(shape, t.impl.sizes) {
-		return nil, fmt.Errorf("%w: bernoulli_ p %v not broadcastable to self %v", ErrShapeMismatch, p.impl.sizes, t.impl.sizes)
+	if !shapeEq(shape, t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: bernoulli_ p %v not broadcastable to self %v", ErrShapeMismatch, p.Impl.Sizes, t.Impl.Sizes)
 	}
 	pc := broadcastImpls(shape, p)
-	for i := range t.impl.numel {
-		f := asFloat64(pc.data[broadcastIndex(pc, shape, i)])
+	for i := range t.Impl.Numel {
+		f := asFloat64(pc.Data[broadcastIndex(pc, shape, i)])
 		if f < 0 || f > 1 {
 			return nil, fmt.Errorf("%w: bernoulli_ expects p to be in [0, 1], but got p=%v", ErrShapeMismatch, f)
 		}
 		if rootRand.Float64() < f {
-			t.writeFlat(i, oneTyped[T]())
+			t.WriteFlat(i, oneTyped[T]())
 		} else {
-			t.writeFlat(i, zeroTyped[T]())
+			t.WriteFlat(i, zeroTyped[T]())
 		}
 	}
 	return t, nil

@@ -3,9 +3,9 @@ package gotorch
 import "fmt"
 
 // indexInts collects an int64 index tensor in row-major logical order.
-func indexInts(t *Tensor[int64]) []int64 {
-	out := make([]int64, 0, t.impl.numel)
-	for v := range t.iterSeq() {
+func IndexInts(t *Tensor[int64]) []int64 {
+	out := make([]int64, 0, t.Impl.Numel)
+	for v := range t.IterSeq() {
 		out = append(out, v)
 	}
 	return out
@@ -16,26 +16,26 @@ func indexInts(t *Tensor[int64]) []int64 {
 // len(indices). Backward scatter-adds g back onto the selected positions, so
 // repeated indices accumulate.
 func IndexSelect[T DType](x *Tensor[T], dim int, indices *Tensor[int64]) (*Tensor[T], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: index_select dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if len(indices.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: index_select indices rank %d", ErrShapeMismatch, len(indices.impl.sizes))
+	if len(indices.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_select indices rank %d", ErrShapeMismatch, len(indices.Impl.Sizes))
 	}
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	for _, iv := range indexInts(indices) {
 		if iv < 0 || int(iv) >= size {
 			return nil, fmt.Errorf("%w: index_select index %d out of range %d", ErrDimInvalid, iv, size)
 		}
 	}
-	outSizes := append([]int(nil), x.impl.sizes...)
-	outSizes[d] = indices.impl.sizes[0]
+	outSizes := append([]int(nil), x.Impl.Sizes...)
+	outSizes[d] = indices.Impl.Sizes[0]
 	return record("IndexSelect", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return indexSelectForward(x, d, indexInts(indices), outSizes), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{indexScatterAdd(g, d, indexInts(indices), x.impl.sizes, outSizes)}, nil
+			return []*Tensor[T]{indexScatterAdd(g, d, indexInts(indices), x.Impl.Sizes, outSizes)}, nil
 		})
 }
 
@@ -46,23 +46,23 @@ func (x *Tensor[T]) IndexSelect(dim int, indices *Tensor[int64]) (*Tensor[T], er
 
 // indexSelectForward gathers rows along d from x.
 func indexSelectForward[T DType](x *Tensor[T], d int, ind []int64, outSizes []int) *Tensor[T] {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	data := make([]T, product(outSizes))
 	idx := make([]int, n)
 	for flat := range data {
-		off := x.impl.offset
+		off := x.Impl.Offset
 		for i := range n {
 			di := idx[i]
 			if i == d {
 				di = int(ind[idx[i]])
 			}
-			off += di * x.impl.strides[i]
+			off += di * x.Impl.Strides[i]
 		}
-		data[flat] = x.impl.data[off]
+		data[flat] = x.Impl.Data[off]
 		increment(idx, outSizes)
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides(outSizes, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides(outSizes, nil)
 	return res
 }
 
@@ -73,7 +73,7 @@ func indexScatterAdd[T DType](g *Tensor[T], d int, ind []int64, xSizes, outSizes
 	add := arith[T]().add
 	data := make([]T, product(xSizes))
 	idx := make([]int, n)
-	for gv := range g.iterSeq() {
+	for gv := range g.IterSeq() {
 		off := 0
 		mul := 1
 		for i := n - 1; i >= 0; i-- {
@@ -87,8 +87,8 @@ func indexScatterAdd[T DType](g *Tensor[T], d int, ind []int64, xSizes, outSizes
 		data[off] = add(data[off], gv)
 		increment(idx, outSizes)
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides(xSizes, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides(xSizes, nil)
 	return res
 }
 
@@ -96,31 +96,31 @@ func indexScatterAdd[T DType](g *Tensor[T], d int, ind []int64, xSizes, outSizes
 // (aten::gather). Output has index's shape. Backward scatters g back to x;
 // index is non-differentiable.
 func Gather[T DType](x *Tensor[T], dim int, index *Tensor[int64]) (*Tensor[T], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: gather dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if len(index.impl.sizes) != n {
-		return nil, fmt.Errorf("%w: gather index rank %d for x rank %d", ErrShapeMismatch, len(index.impl.sizes), n)
+	if len(index.Impl.Sizes) != n {
+		return nil, fmt.Errorf("%w: gather index rank %d for x rank %d", ErrShapeMismatch, len(index.Impl.Sizes), n)
 	}
 	for i := range n {
-		if i != d && index.impl.sizes[i] > x.impl.sizes[i] {
-			return nil, fmt.Errorf("%w: gather index dim %d size %d > %d", ErrShapeMismatch, i, index.impl.sizes[i], x.impl.sizes[i])
+		if i != d && index.Impl.Sizes[i] > x.Impl.Sizes[i] {
+			return nil, fmt.Errorf("%w: gather index dim %d size %d > %d", ErrShapeMismatch, i, index.Impl.Sizes[i], x.Impl.Sizes[i])
 		}
 	}
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	iv := indexInts(index)
 	for _, v := range iv {
 		if v < 0 || int(v) >= size {
 			return nil, fmt.Errorf("%w: gather index %d out of range %d", ErrDimInvalid, v, size)
 		}
 	}
-	idxSizes := append([]int(nil), index.impl.sizes...)
+	idxSizes := append([]int(nil), index.Impl.Sizes...)
 	return record("Gather", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return gatherForward(x, d, iv, idxSizes), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{gatherBackward(g, d, iv, x.impl.sizes, idxSizes)}, nil
+			return []*Tensor[T]{gatherBackward(g, d, iv, x.Impl.Sizes, idxSizes)}, nil
 		})
 }
 
@@ -135,19 +135,19 @@ func gatherForward[T DType](x *Tensor[T], d int, iv []int64, idxSizes []int) *Te
 	data := make([]T, product(idxSizes))
 	idx := make([]int, n)
 	for flat := range data {
-		off := x.impl.offset
+		off := x.Impl.Offset
 		for i := range n {
 			di := idx[i]
 			if i == d {
 				di = int(iv[flat])
 			}
-			off += di * x.impl.strides[i]
+			off += di * x.Impl.Strides[i]
 		}
-		data[flat] = x.impl.data[off]
+		data[flat] = x.Impl.Data[off]
 		increment(idx, idxSizes)
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides(idxSizes, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides(idxSizes, nil)
 	return res
 }
 
@@ -158,7 +158,7 @@ func gatherBackward[T DType](g *Tensor[T], d int, iv []int64, xSizes, idxSizes [
 	data := make([]T, product(xSizes))
 	idx := make([]int, n)
 	flat := 0
-	for gv := range g.iterSeq() {
+	for gv := range g.IterSeq() {
 		off := 0
 		mul := 1
 		for i := n - 1; i >= 0; i-- {
@@ -173,8 +173,8 @@ func gatherBackward[T DType](g *Tensor[T], d int, iv []int64, xSizes, idxSizes [
 		increment(idx, idxSizes)
 		flat++
 	}
-	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = res.impl.setSizesAndStrides(xSizes, nil)
+	res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = res.Impl.SetSizesAndStrides(xSizes, nil)
 	return res
 }
 
@@ -184,20 +184,20 @@ func gatherBackward[T DType](g *Tensor[T], d int, iv []int64, xSizes, idxSizes [
 // positions along d (duplicates accumulate, matching the aten gather
 // convention; index is non-differentiable).
 func TakeAlongDim[T DType](x *Tensor[T], index *Tensor[int64], dim int) (*Tensor[T], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: take_along_dim dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if len(index.impl.sizes) != n {
-		return nil, fmt.Errorf("%w: take_along_dim index rank %d for x rank %d", ErrShapeMismatch, len(index.impl.sizes), n)
+	if len(index.Impl.Sizes) != n {
+		return nil, fmt.Errorf("%w: take_along_dim index rank %d for x rank %d", ErrShapeMismatch, len(index.Impl.Sizes), n)
 	}
 	for i := range n {
-		if i != d && index.impl.sizes[i] != x.impl.sizes[i] && index.impl.sizes[i] != 1 {
-			return nil, fmt.Errorf("%w: take_along_dim index dim %d size %d (want %d or 1)", ErrShapeMismatch, i, index.impl.sizes[i], x.impl.sizes[i])
+		if i != d && index.Impl.Sizes[i] != x.Impl.Sizes[i] && index.Impl.Sizes[i] != 1 {
+			return nil, fmt.Errorf("%w: take_along_dim index dim %d size %d (want %d or 1)", ErrShapeMismatch, i, index.Impl.Sizes[i], x.Impl.Sizes[i])
 		}
 	}
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	iv := indexInts(index)
 	for _, v := range iv {
 		if v < 0 || int(v) >= size {
@@ -206,8 +206,8 @@ func TakeAlongDim[T DType](x *Tensor[T], index *Tensor[int64], dim int) (*Tensor
 	}
 	// 输出形状 = 广播(index, x)：非 d 维扩到 x 的大小，d 维取 index 的
 	// 大小（torch take_along_dim 的 expand_as 语义）。
-	idxSizes := append([]int(nil), x.impl.sizes...)
-	idxSizes[d] = index.impl.sizes[d]
+	idxSizes := append([]int(nil), x.Impl.Sizes...)
+	idxSizes[d] = index.Impl.Sizes[d]
 	return record("TakeAlongDim", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			// x 的非 d 维 size-1 时按 stride-0 读取（广播）；d 维恢复 x 的
@@ -215,8 +215,8 @@ func TakeAlongDim[T DType](x *Tensor[T], index *Tensor[int64], dim int) (*Tensor
 			// 输出坐标 ix 处的 index 值 = index 存储在 iStrides 寻址下的
 			// 值（size-1 广播维 stride 0，自然重复）。
 			xImpl := broadcastImpls(idxSizes, x)
-			xImpl.strides[d] = x.impl.strides[d]
-			iStrides := mapStrides(idxSizes, index.impl.sizes, index.impl.strides)
+			xImpl.Strides[d] = x.Impl.Strides[d]
+			iStrides := mapStrides(idxSizes, index.Impl.Sizes, index.Impl.Strides)
 			data := make([]T, product(idxSizes))
 			ix := make([]int, n)
 			for flat := range data {
@@ -224,24 +224,24 @@ func TakeAlongDim[T DType](x *Tensor[T], index *Tensor[int64], dim int) (*Tensor
 				for i := range n {
 					ioff += ix[i] * iStrides[i]
 				}
-				di := int(index.impl.data[index.impl.offset+ioff])
+				di := int(index.Impl.Data[index.Impl.Offset+ioff])
 				off := 0
 				for i := range n {
 					if i == d {
-						off += di * xImpl.strides[i]
+						off += di * xImpl.Strides[i]
 					} else {
-						off += ix[i] * xImpl.strides[i]
+						off += ix[i] * xImpl.Strides[i]
 					}
 				}
-				data[flat] = xImpl.data[off]
+				data[flat] = xImpl.Data[off]
 				increment(ix, idxSizes)
 			}
-			res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = res.impl.setSizesAndStrides(idxSizes, nil)
+			res := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = res.Impl.SetSizesAndStrides(idxSizes, nil)
 			return res, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{gatherAtDim(g, d, iv, x.impl.sizes, n)}, nil
+			return []*Tensor[T]{gatherAtDim(g, d, iv, x.Impl.Sizes, n)}, nil
 		})
 }
 
@@ -278,13 +278,13 @@ func ScatterValue[T DType](x *Tensor[T], dim int, index *Tensor[int64], value T)
 		func() (*Tensor[T], error) { return scatterValueForward(x, d, outSizes, ind, value), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// x 侧：被写位置梯度置 0（value 是常量），未写位直传。
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			gx := make([]T, product(outSizes))
-			copy(gx, gc.impl.data[gc.impl.offset:])
+			copy(gx, gc.Impl.Data[gc.Impl.Offset:])
 			for _, pos := range scatterValueTargets[T](outSizes, ind, d) {
 				gx[pos] = zeroTyped[T]()
 			}
-			return []*Tensor[T]{&Tensor[T]{impl: contigImpl(gx, outSizes)}}, nil
+			return []*Tensor[T]{&Tensor[T]{Impl: contigImpl(gx, outSizes)}}, nil
 		})
 }
 
@@ -319,15 +319,15 @@ func ScatterValueReduce[T DType](x *Tensor[T], dim int, index *Tensor[int64], va
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// add：dx = g（未写位直传、写位加过常量仍恒等）；multiply：
 			// 写位 dx = g·value（out/value），未写位直传。
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			gx := make([]T, product(outSizes))
-			copy(gx, gc.impl.data[gc.impl.offset:])
+			copy(gx, gc.Impl.Data[gc.Impl.Offset:])
 			for _, pos := range scatterValueTargets[T](outSizes, ind, d) {
 				if reduce == "multiply" {
 					gx[pos] = arith[T]().mul(gx[pos], value)
 				}
 			}
-			return []*Tensor[T]{&Tensor[T]{impl: contigImpl(gx, outSizes)}}, nil
+			return []*Tensor[T]{&Tensor[T]{Impl: contigImpl(gx, outSizes)}}, nil
 		})
 }
 
@@ -348,7 +348,7 @@ func ScatterAddInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], src
 	if err != nil {
 		return nil, err
 	}
-	out := scatterInto(t.Clone(), d, indexInts(indT), src, len(t.impl.sizes), true)
+	out := scatterInto(t.Clone(), d, indexInts(indT), src, len(t.Impl.Sizes), true)
 	inplaceCopy(t, out)
 	return t, nil
 }
@@ -376,26 +376,26 @@ func (t *Tensor[T]) ScatterSrcInplace(dim int, index *Tensor[int64], src *Tensor
 // index dims expanded — torch keeps x's dims there) and the index values
 // in row-major order over the index shape.
 func scatterValueIndex[T DType](name string, x *Tensor[T], dim int, index *Tensor[int64]) (int, []int, []int64, error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return 0, nil, nil, fmt.Errorf("%w: %s dim %d of rank %d", ErrDimInvalid, name, dim, n)
 	}
-	if len(index.impl.sizes) != n {
-		return 0, nil, nil, fmt.Errorf("%w: %s index rank %d for x rank %d", ErrShapeMismatch, name, len(index.impl.sizes), n)
+	if len(index.Impl.Sizes) != n {
+		return 0, nil, nil, fmt.Errorf("%w: %s index rank %d for x rank %d", ErrShapeMismatch, name, len(index.Impl.Sizes), n)
 	}
 	for i := range n {
-		if i != d && index.impl.sizes[i] != x.impl.sizes[i] && index.impl.sizes[i] != 1 {
-			return 0, nil, nil, fmt.Errorf("%w: %s: expected index %v to be no larger than self %v apart from dimension %d", ErrShapeMismatch, name, index.impl.sizes, x.impl.sizes, d)
+		if i != d && index.Impl.Sizes[i] != x.Impl.Sizes[i] && index.Impl.Sizes[i] != 1 {
+			return 0, nil, nil, fmt.Errorf("%w: %s: expected index %v to be no larger than self %v apart from dimension %d", ErrShapeMismatch, name, index.Impl.Sizes, x.Impl.Sizes, d)
 		}
 	}
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	for _, iv := range indexInts(index) {
 		if iv < 0 || int(iv) >= size {
 			return 0, nil, nil, fmt.Errorf("%w: %s index %d out of range %d", ErrDimInvalid, name, iv, size)
 		}
 	}
-	return d, append([]int(nil), x.impl.sizes...), indexInts(index), nil
+	return d, append([]int(nil), x.Impl.Sizes...), indexInts(index), nil
 }
 
 // scatterValueTargets enumerates the flat output positions the scatter.value
@@ -446,9 +446,9 @@ func scatterValueApply[T DType](sizes []int, ind []int64, d int, dst *Tensor[T],
 		case dst == nil:
 			targets = append(targets, off)
 		case fold != nil:
-			dst.impl.data[dst.impl.offset+off] = fold(dst.impl.data[dst.impl.offset+off], value)
+			dst.Impl.Data[dst.Impl.Offset+off] = fold(dst.Impl.Data[dst.Impl.Offset+off], value)
 		default:
-			dst.impl.data[dst.impl.offset+off] = value
+			dst.Impl.Data[dst.Impl.Offset+off] = value
 		}
 		increment(idx, iLens)
 	}
@@ -476,11 +476,11 @@ func scatterValueApply[T DType](sizes []int, ind []int64, d int, dst *Tensor[T],
 // with dim d replaced by len(ind).
 func indexCopyForward[T DType](x *Tensor[T], d int, ind []int64, src *Tensor[T]) *Tensor[T] {
 	out := x.Clone()
-	cs := contigStrides(x.impl.sizes)
-	sc := src.contiguousInto()
-	scs := contigStrides(src.impl.sizes)
-	coords := make([]int, len(x.impl.sizes))
-	for range product(sc.impl.sizes) {
+	cs := contigStrides(x.Impl.Sizes)
+	sc := src.ContiguousInto()
+	scs := contigStrides(src.Impl.Sizes)
+	coords := make([]int, len(x.Impl.Sizes))
+	for range product(sc.Impl.Sizes) {
 		pos, sPos := 0, 0
 		for i := range coords {
 			sPos += coords[i] * scs[i]
@@ -490,8 +490,8 @@ func indexCopyForward[T DType](x *Tensor[T], d int, ind []int64, src *Tensor[T])
 				pos += coords[i] * cs[i]
 			}
 		}
-		out.impl.data[out.impl.offset+pos] = sc.impl.data[sc.impl.offset+sPos]
-		increment(coords, sc.impl.sizes)
+		out.Impl.Data[out.Impl.Offset+pos] = sc.Impl.Data[sc.Impl.Offset+sPos]
+		increment(coords, sc.Impl.Sizes)
 	}
 	return out
 }
@@ -504,63 +504,63 @@ func IndexCopy[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor
 
 // IndexCopy is the method form of IndexCopy.
 func (x *Tensor[T]) IndexCopy(dim int, index *Tensor[int64], src *Tensor[T]) (*Tensor[T], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: index_copy dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if len(index.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: index_copy index rank %d", ErrShapeMismatch, len(index.impl.sizes))
+	if len(index.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_copy index rank %d", ErrShapeMismatch, len(index.Impl.Sizes))
 	}
 	ind := indexInts(index)
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	for _, iv := range ind {
 		if iv < 0 || int(iv) >= size {
 			return nil, fmt.Errorf("%w: index_copy: index %d is out of bounds for dimension %d with size %d", ErrDimInvalid, iv, d, size)
 		}
 	}
-	if len(src.impl.sizes) != n {
-		return nil, fmt.Errorf("%w: index_copy src rank %d, want %d", ErrShapeMismatch, len(src.impl.sizes), n)
+	if len(src.Impl.Sizes) != n {
+		return nil, fmt.Errorf("%w: index_copy src rank %d, want %d", ErrShapeMismatch, len(src.Impl.Sizes), n)
 	}
 	for i := range n {
-		if i != d && src.impl.sizes[i] != x.impl.sizes[i] {
-			return nil, fmt.Errorf("%w: index_copy: expected src %v to match self %v apart from dimension %d", ErrShapeMismatch, src.impl.sizes, x.impl.sizes, d)
+		if i != d && src.Impl.Sizes[i] != x.Impl.Sizes[i] {
+			return nil, fmt.Errorf("%w: index_copy: expected src %v to match self %v apart from dimension %d", ErrShapeMismatch, src.Impl.Sizes, x.Impl.Sizes, d)
 		}
 	}
-	if src.impl.sizes[d] != len(ind) {
-		return nil, fmt.Errorf("%w: index_copy src dim %d size %d, want index length %d", ErrShapeMismatch, d, src.impl.sizes[d], len(ind))
+	if src.Impl.Sizes[d] != len(ind) {
+		return nil, fmt.Errorf("%w: index_copy src dim %d size %d, want index length %d", ErrShapeMismatch, d, src.Impl.Sizes[d], len(ind))
 	}
 	return record("IndexCopy", []*Tensor[T]{x, src},
 		func() (*Tensor[T], error) { return indexCopyForward(x, d, ind, src), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// contig 坐标法：src 逻辑坐标 → x 写位（contig strides）；gx 被
 			// 写位清零、其余透传，gsrc 按其逻辑序收集（torch 探针钉）。
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			var zero T
 			gx := g.Clone()
-			gxData := make([]T, x.impl.numel)
-			copy(gxData, gc.impl.data[gc.impl.offset:gc.impl.offset+x.impl.numel])
-			gsd := make([]T, src.impl.numel)
+			gxData := make([]T, x.Impl.Numel)
+			copy(gxData, gc.Impl.Data[gc.Impl.Offset:gc.Impl.Offset+x.Impl.Numel])
+			gsd := make([]T, src.Impl.Numel)
 			coords := make([]int, n)
-			xcs := contigStrides(x.impl.sizes)
-			for range product(src.impl.sizes) {
+			xcs := contigStrides(x.Impl.Sizes)
+			for range product(src.Impl.Sizes) {
 				xPos, sPos, gPos := 0, 0, 0
 				for i := range coords {
-					gPos += coords[i] * gc.impl.strides[i]
-					sPos += coords[i] * src.impl.strides[i]
+					gPos += coords[i] * gc.Impl.Strides[i]
+					sPos += coords[i] * src.Impl.Strides[i]
 					if i == d {
 						xPos += int(ind[coords[i]]) * xcs[d]
 					} else {
 						xPos += coords[i] * xcs[i]
 					}
 				}
-				gv := gc.impl.data[gc.impl.offset+gPos]
+				gv := gc.Impl.Data[gc.Impl.Offset+gPos]
 				gxData[xPos] = zero
 				gsd[sPos] = gv
-				increment(coords, src.impl.sizes)
+				increment(coords, src.Impl.Sizes)
 			}
-			gx = &Tensor[T]{impl: contigImpl(gxData, x.impl.sizes)}
-			gsrc, err := tensorFrom(gsd, src.impl.sizes)
+			gx = &Tensor[T]{Impl: contigImpl(gxData, x.Impl.Sizes)}
+			gsrc, err := tensorFrom(gsd, src.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -650,7 +650,7 @@ func IndexReduce[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tens
 
 // IndexReduce is the method form of IndexReduce.
 func (x *Tensor[T]) IndexReduce(dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
-	n := len(x.impl.sizes)
+	n := len(x.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: index_reduce dim %d of rank %d", ErrDimInvalid, dim, n)
@@ -666,49 +666,49 @@ func (x *Tensor[T]) IndexReduce(dim int, index *Tensor[int64], src *Tensor[T], r
 	default:
 		return nil, fmt.Errorf("%w: index_reduce(): Expected reduce to be one of prod, mean, amax or amin but got %s", ErrDimInvalid, reduce)
 	}
-	if len(index.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: index_reduce index rank %d", ErrShapeMismatch, len(index.impl.sizes))
+	if len(index.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_reduce index rank %d", ErrShapeMismatch, len(index.Impl.Sizes))
 	}
 	ind := indexInts(index)
-	size := x.impl.sizes[d]
+	size := x.Impl.Sizes[d]
 	for _, iv := range ind {
 		if iv < 0 || int(iv) >= size {
 			return nil, fmt.Errorf("%w: index_reduce: index %d is out of bounds for dimension %d with size %d", ErrDimInvalid, iv, d, size)
 		}
 	}
 	// src 形状：与 index 等长的 d 维 + 其余维同 x（torch 校验报错钉）。
-	if len(src.impl.sizes) != n {
-		return nil, fmt.Errorf("%w: index_reduce src rank %d, want %d", ErrShapeMismatch, len(src.impl.sizes), n)
+	if len(src.Impl.Sizes) != n {
+		return nil, fmt.Errorf("%w: index_reduce src rank %d, want %d", ErrShapeMismatch, len(src.Impl.Sizes), n)
 	}
 	for i := range n {
-		if i != d && src.impl.sizes[i] != x.impl.sizes[i] {
-			return nil, fmt.Errorf("%w: index_reduce: source tensor shape must match self tensor shape, excluding the specified dimension. Got self.shape = %v source.shape = %v", ErrShapeMismatch, x.impl.sizes, src.impl.sizes)
+		if i != d && src.Impl.Sizes[i] != x.Impl.Sizes[i] {
+			return nil, fmt.Errorf("%w: index_reduce: source tensor shape must match self tensor shape, excluding the specified dimension. Got self.shape = %v source.shape = %v", ErrShapeMismatch, x.Impl.Sizes, src.Impl.Sizes)
 		}
 	}
-	if src.impl.sizes[d] != len(ind) {
-		return nil, fmt.Errorf("%w: index_reduce_: Number of indices (%d) should be equal to source.size(dim): (%d), for dim: %d", ErrShapeMismatch, len(ind), src.impl.sizes[d], d)
+	if src.Impl.Sizes[d] != len(ind) {
+		return nil, fmt.Errorf("%w: index_reduce_: Number of indices (%d) should be equal to source.size(dim): (%d), for dim: %d", ErrShapeMismatch, len(ind), src.Impl.Sizes[d], d)
 	}
 	// index_reduce 是 ScatterReduce 的 1-D index 特例：index 沿非 d 维广播
 	// 到 x 形后即可复用 ScatterReduce 的校验与内核（prod/mean/amax/amin 的
 	// include_self/mean 计数语义两核一致——探针钉）。
-	idxND := &Tensor[int64]{impl: &tensorImpl[int64]{}}
+	idxND := &Tensor[int64]{Impl: &TensorImpl[int64]{}}
 	// setSizesAndStrides 不会失败：index 来自合法张量。
-	_ = idxND.impl.setSizesAndStrides(index.impl.sizes, nil)
-	idxND.impl.data = ind
+	_ = idxND.Impl.SetSizesAndStrides(index.Impl.Sizes, nil)
+	idxND.Impl.Data = ind
 	// ScatterReduce 要求 index 形状 == src 形状 == x 秩；index_reduce 的
 	// 1-D index 形不满足时构造广播视图：index 沿非 d 维广播到 x 形。
 	broadcastIdx := make([]int, n)
 	broadcastIdx[d] = len(ind)
 	for i := range n {
 		if i != d {
-			broadcastIdx[i] = x.impl.sizes[i]
+			broadcastIdx[i] = x.Impl.Sizes[i]
 		}
 	}
 	idxB := broadcastImpls(broadcastIdx, idxND)
-	idxView := &Tensor[int64]{impl: idxB}
+	idxView := &Tensor[int64]{Impl: idxB}
 	srcB := src
-	if !shapeEq(src.impl.sizes, broadcastIdx) {
-		srcB = &Tensor[T]{impl: broadcastImpls(broadcastIdx, src)}
+	if !shapeEq(src.Impl.Sizes, broadcastIdx) {
+		srcB = &Tensor[T]{Impl: broadcastImpls(broadcastIdx, src)}
 	}
 	return ScatterReduce(x, dim, idxView, srcB, scatterReduce, includeSelf)
 }
@@ -749,29 +749,29 @@ func (x *Tensor[T]) IndexPut(indices []*Tensor[int64], values *Tensor[T], accumu
 	if len(indices) == 0 {
 		return nil, fmt.Errorf("%w: index_put requires at least one index tensor", ErrShapeMismatch)
 	}
-	if len(indices) > len(x.impl.sizes) {
-		return nil, fmt.Errorf("%w: index_put %d indices for rank %d", ErrShapeMismatch, len(indices), len(x.impl.sizes))
+	if len(indices) > len(x.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: index_put %d indices for rank %d", ErrShapeMismatch, len(indices), len(x.Impl.Sizes))
 	}
 	inds := make([]int64, len(indices))
 	// torch: 索引区域形状 = 各 index 张量的广播形（probe: 两个 [2] 索引 ->
 	// region [2]，values [2] 直接匹配）；本实现要求所有 index 等长。
 	indLen := int64(-1)
 	for i, ind := range indices {
-		switch len(ind.impl.sizes) {
+		switch len(ind.Impl.Sizes) {
 		case 0:
 			inds[i] = 1
 		case 1:
-			inds[i] = int64(ind.impl.sizes[0])
+			inds[i] = int64(ind.Impl.Sizes[0])
 		default:
-			return nil, fmt.Errorf("%w: index_put index %d must be 0-D or 1-D, got %v", ErrShapeMismatch, i, ind.impl.sizes)
+			return nil, fmt.Errorf("%w: index_put index %d must be 0-D or 1-D, got %v", ErrShapeMismatch, i, ind.Impl.Sizes)
 		}
 		if i > 0 && inds[i] != indLen {
 			return nil, fmt.Errorf("%w: index_put index tensors must broadcast to one shape, got %d vs %d", ErrShapeMismatch, inds[i], indLen)
 		}
 		indLen = inds[i]
-		d := normDim(i, len(x.impl.sizes))
-		if int64(x.impl.sizes[d]) < inds[i] {
-			return nil, fmt.Errorf("%w: index_put index %d length %d exceeds dim %d size %d", ErrShapeMismatch, i, inds[i], d, x.impl.sizes[d])
+		d := normDim(i, len(x.Impl.Sizes))
+		if int64(x.Impl.Sizes[d]) < inds[i] {
+			return nil, fmt.Errorf("%w: index_put index %d length %d exceeds dim %d size %d", ErrShapeMismatch, i, inds[i], d, x.Impl.Sizes[d])
 		}
 	}
 	regSizes := []int{int(indLen)}
@@ -783,11 +783,11 @@ func (x *Tensor[T]) IndexPut(indices []*Tensor[int64], values *Tensor[T], accumu
 	for i := range regSizes {
 		j := len(regSizes) - 1 - i
 		vd := 1
-		if k := len(values.impl.sizes) - 1 - i; k >= 0 {
-			vd = values.impl.sizes[k]
+		if k := len(values.Impl.Sizes) - 1 - i; k >= 0 {
+			vd = values.Impl.Sizes[k]
 		}
 		if vd != regSizes[j] && vd != 1 {
-			return nil, fmt.Errorf("%w: index_put: value tensor of shape %v cannot be broadcast to indexing result of shape %v", ErrShapeMismatch, values.impl.sizes, regSizes)
+			return nil, fmt.Errorf("%w: index_put: value tensor of shape %v cannot be broadcast to indexing result of shape %v", ErrShapeMismatch, values.Impl.Sizes, regSizes)
 		}
 	}
 	return record("IndexPut", []*Tensor[T]{x, values},
@@ -806,14 +806,14 @@ func (x *Tensor[T]) IndexPut(indices []*Tensor[int64], values *Tensor[T], accumu
 				off := 0
 				for d := range indices {
 					iv := iis[d][i]
-					off += int(iv) * x.impl.strides[d]
+					off += int(iv) * x.Impl.Strides[d]
 				}
-				val := vs.data[vs.offset+broadcastIndex(vs, regSizes, i)]
-				p := out.impl.offset + off
+				val := vs.Data[vs.Offset+broadcastIndex(vs, regSizes, i)]
+				p := out.Impl.Offset + off
 				if accumulate {
-					out.impl.data[p] = add(out.impl.data[p], val)
+					out.Impl.Data[p] = add(out.Impl.Data[p], val)
 				} else {
-					out.impl.data[p] = val
+					out.Impl.Data[p] = val
 				}
 			}
 			return out, nil
@@ -832,17 +832,17 @@ func (x *Tensor[T]) IndexPut(indices []*Tensor[int64], values *Tensor[T], accumu
 				for i := range product(regSizes) {
 					off := 0
 					for d := range indices {
-						off += int(iis[d][i]) * x.impl.strides[d]
+						off += int(iis[d][i]) * x.Impl.Strides[d]
 					}
-					gx.impl.data[gx.impl.offset+off] = zero
+					gx.Impl.Data[gx.Impl.Offset+off] = zero
 				}
 			}
 			gv := broadcastImpls(regSizes, g)
 			gvd := make([]T, product(regSizes))
 			for i := range gvd {
-				gvd[i] = flatValue(&Tensor[T]{impl: gv}, i)
+				gvd[i] = flatValue(&Tensor[T]{Impl: gv}, i)
 			}
-			gvalues, err := sumToShape(&Tensor[T]{impl: contigImpl(gvd, regSizes)}, values.impl.sizes)
+			gvalues, err := sumToShape(&Tensor[T]{Impl: contigImpl(gvd, regSizes)}, values.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -872,8 +872,8 @@ func (t *Tensor[T]) IndexFillSDim(dim int, index *Tensor[int64], value T) (*Tens
 // IndexFillTDim fills positions along dim with a 0-D tensor value
 // (aten::index_fill_.int_Tensor).
 func IndexFillTDim[T DType](t *Tensor[T], dim int, index *Tensor[int64], value *Tensor[T]) (*Tensor[T], error) {
-	if len(value.impl.sizes) != 0 {
-		return nil, fmt.Errorf("%w: index_fill_ only supports a 0-dimensional value tensor, but got tensor with %d dimension(s)", ErrShapeMismatch, len(value.impl.sizes))
+	if len(value.Impl.Sizes) != 0 {
+		return nil, fmt.Errorf("%w: index_fill_ only supports a 0-dimensional value tensor, but got tensor with %d dimension(s)", ErrShapeMismatch, len(value.Impl.Sizes))
 	}
 	return t.IndexFill(dim, index, flatValue(value, 0))
 }
@@ -896,13 +896,13 @@ func (t *Tensor[T]) IndexFillTDim(dim int, index *Tensor[int64], value *Tensor[T
 // accumulate=false are last-write-wins in forward and gradient-UNDEFINED
 // (documented limitation, same as IndexPut).
 func Put[T DType](x *Tensor[T], index *Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
-	if len(index.impl.sizes) > 1 {
-		return nil, fmt.Errorf("%w: put index must be 0-D or 1-D, got %v", ErrShapeMismatch, index.impl.sizes)
+	if len(index.Impl.Sizes) > 1 {
+		return nil, fmt.Errorf("%w: put index must be 0-D or 1-D, got %v", ErrShapeMismatch, index.Impl.Sizes)
 	}
 	ints := indexInts(index)
-	n := x.impl.numel
-	if values.impl.numel != len(ints) {
-		return nil, fmt.Errorf("%w: put_(): Expected source and index to have the same number of elements, but got source.numel() = %d, index.numel() = %d", ErrShapeMismatch, values.impl.numel, len(ints))
+	n := x.Impl.Numel
+	if values.Impl.Numel != len(ints) {
+		return nil, fmt.Errorf("%w: put_(): Expected source and index to have the same number of elements, but got source.numel() = %d, index.numel() = %d", ErrShapeMismatch, values.Impl.Numel, len(ints))
 	}
 	for i, iv := range ints {
 		if iv < 0 {
@@ -915,33 +915,33 @@ func Put[T DType](x *Tensor[T], index *Tensor[int64], values *Tensor[T], accumul
 	return record("Put", []*Tensor[T]{x, values},
 		func() (*Tensor[T], error) {
 			out := x.Clone()
-			oc := out.contiguousInto()
+			oc := out.ContiguousInto()
 			add := arith[T]().add
-			vs := values.contiguousInto()
+			vs := values.ContiguousInto()
 			for i, p := range ints {
 				v := flatValue(vs, i)
 				if accumulate {
-					oc.impl.data[int(p)] = add(oc.impl.data[int(p)], v)
+					oc.Impl.Data[int(p)] = add(oc.Impl.Data[int(p)], v)
 				} else {
-					oc.impl.data[int(p)] = v
+					oc.Impl.Data[int(p)] = v
 				}
 			}
 			return oc, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.contiguousInto()
+			gc := g.ContiguousInto()
 			gx := gc.Clone()
 			var zero T
 			if !accumulate {
 				for _, p := range ints {
-					gx.impl.data[int(p)] = zero
+					gx.Impl.Data[int(p)] = zero
 				}
 			}
 			gd := make([]T, len(ints))
 			for i, p := range ints {
 				gd[i] = flatValue(gc, int(p))
 			}
-			gv, err := tensorFrom(gd, values.impl.sizes)
+			gv, err := tensorFrom(gd, values.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -971,4 +971,10 @@ func PutInplace[T DType](x *Tensor[T], index *Tensor[int64], values *Tensor[T], 
 // PutInplace is the method form of PutInplace (torch 的 Tensor.put_).
 func (x *Tensor[T]) PutInplace(index *Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
 	return PutInplace(x, index, values, accumulate)
+}
+
+// indexInts is the package-internal spelling of IndexInts (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func indexInts(t *Tensor[int64]) []int64 {
+	return IndexInts(t)
 }

@@ -76,7 +76,7 @@ func TestTransposeAndT(t *testing.T) {
 			// 转置后按逻辑序读。
 			want := []float32{0, 3, 1, 4, 2, 5}
 			i := 0
-			for v := range y.iterSeq() {
+			for v := range y.IterSeq() {
 				if v != want[i] {
 					t.Fatalf("logical [%d]=%v want %v", i, v, want[i])
 				}
@@ -167,7 +167,7 @@ func TestExpand(t *testing.T) {
 				t.Fatalf("broadcast stride %v", e.Strides())
 			}
 			i := 0
-			for v := range e.iterSeq() {
+			for v := range e.IterSeq() {
 				if v != tt.want[i] {
 					t.Fatalf("[%d]=%v want %v", i, v, tt.want[i])
 				}
@@ -200,8 +200,8 @@ func TestContiguous(t *testing.T) {
 	})
 	t.Run("view of view with offset", func(t *testing.T) {
 		// 行切片式：offset view（手造 1x3 offset=3）。
-		sub := &Tensor[float32]{impl: &tensorImpl[float32]{data: x.Data(), offset: 3}}
-		_ = sub.impl.setSizesAndStrides([]int{3}, nil)
+		sub := &Tensor[float32]{Impl: &TensorImpl[float32]{Data: x.Data(), Offset: 3}}
+		_ = sub.Impl.SetSizesAndStrides([]int{3}, nil)
 		v, err := sub.View(3, 1)
 		if err != nil {
 			t.Fatal(err)

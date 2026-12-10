@@ -7,7 +7,7 @@ import "fmt"
 // Shares the same impl data; no re-slicing, only offset+strides.
 // Backward reshapes the gradient back to the source shape (view backward).
 func (t *Tensor[T]) View(sizes ...int) (*Tensor[T], error) {
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	return record("View", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.viewInto(sizes...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -27,18 +27,18 @@ func viewBackward[T DType](g *Tensor[T], src []int) (*Tensor[T], error) {
 
 // viewInto is the P1 view body, extracted for the record closure.
 func (t *Tensor[T]) viewInto(sizes ...int) (*Tensor[T], error) {
-	if !t.impl.contig && t.impl.numel != 0 {
+	if !t.Impl.Contig && t.Impl.Numel != 0 {
 		return nil, fmt.Errorf("%w: view on non-contiguous tensor", ErrViewIncompatible)
 	}
-	out, err := inferSizes(sizes, t.impl.numel)
+	out, err := inferSizes(sizes, t.Impl.Numel)
 	if err != nil {
 		return nil, err
 	}
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
-	if err := res.setSizesAndStrides(out, nil); err != nil {
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	if err := res.SetSizesAndStrides(out, nil); err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: res}, nil
+	return &Tensor[T]{Impl: res}, nil
 }
 
 // inferSizes resolves a -1 in sizes to match wantNumel.
@@ -75,7 +75,7 @@ func inferSizes(sizes []int, wantNumel int) ([]int, error) {
 // Reshape returns a view when strides allow, otherwise a copy.
 // Backward reshapes the gradient back to the source shape.
 func (t *Tensor[T]) Reshape(sizes ...int) (*Tensor[T], error) {
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	return record("Reshape", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.reshapeInto(sizes...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -92,13 +92,13 @@ func (t *Tensor[T]) reshapeInto(sizes ...int) (*Tensor[T], error) {
 	if v, err := t.View(sizes...); err == nil {
 		return v, nil
 	}
-	out, err := inferSizes(sizes, t.impl.numel)
+	out, err := inferSizes(sizes, t.Impl.Numel)
 	if err != nil {
 		return nil, err
 	}
-	res := &Tensor[T]{impl: t.cloneImpl()}
+	res := &Tensor[T]{Impl: t.CloneImpl()}
 	// cloneImpl 已是同 shape；这里重建目标 shape 的连续拷贝。
-	if err := res.impl.setSizesAndStrides(out, nil); err != nil {
+	if err := res.Impl.SetSizesAndStrides(out, nil); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -107,7 +107,7 @@ func (t *Tensor[T]) reshapeInto(sizes ...int) (*Tensor[T], error) {
 // Transpose swaps dimensions dim0 and dim1 as a zero-copy view (strides swap).
 // Backward transposes the gradient back with the same dims.
 func (t *Tensor[T]) Transpose(dim0, dim1 int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	i, j := normDim(dim0, n), normDim(dim1, n)
 	return record("Transpose", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -129,14 +129,14 @@ func Transpose[T DType](t *Tensor[T], dim0, dim1 int) (*Tensor[T], error) {
 
 // withDimsSwapped builds the swapped-dims view impl.
 func (t *Tensor[T]) withDimsSwapped(i, j int) *Tensor[T] {
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
-	sizes := append([]int(nil), t.impl.sizes...)
-	strides := append([]int(nil), t.impl.strides...)
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	sizes := append([]int(nil), t.Impl.Sizes...)
+	strides := append([]int(nil), t.Impl.Strides...)
 	sizes[i], sizes[j] = sizes[j], sizes[i]
 	strides[i], strides[j] = strides[j], strides[i]
 	// setSizesAndStrides 不会失败：输入是合法 sizes/strides 对。
-	_ = res.setSizesAndStrides(sizes, strides)
-	return &Tensor[T]{impl: res}
+	_ = res.SetSizesAndStrides(sizes, strides)
+	return &Tensor[T]{Impl: res}
 }
 
 // T returns the 2D transpose view. Non-2D tensors error, matching aten::t.
@@ -145,8 +145,8 @@ func (t *Tensor[T]) T() (*Tensor[T], error) {
 	src := t
 	return record("T", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			if len(src.impl.sizes) != 2 {
-				return nil, fmt.Errorf("%w: t() expects 2 dims, got %d", ErrDimInvalid, len(src.impl.sizes))
+			if len(src.Impl.Sizes) != 2 {
+				return nil, fmt.Errorf("%w: t() expects 2 dims, got %d", ErrDimInvalid, len(src.Impl.Sizes))
 			}
 			return src.withDimsSwapped(0, 1), nil
 		},
@@ -159,7 +159,7 @@ func (t *Tensor[T]) T() (*Tensor[T], error) {
 // Squeeze removes all size-1 dims when dim is nil, or the one given dim.
 // Zero-copy view. Backward unsqueezes the dropped dims back.
 func (t *Tensor[T]) Squeeze(dim ...int) (*Tensor[T], error) {
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	return record("Squeeze", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.squeezeInto(dim...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -173,11 +173,11 @@ func Squeeze[T DType](t *Tensor[T], dim ...int) (*Tensor[T], error) { return t.S
 
 // squeezeInto is the P1 squeeze body, extracted for the record closure.
 func (t *Tensor[T]) squeezeInto(dim ...int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	var drop map[int]bool
 	if len(dim) == 0 {
 		drop = map[int]bool{}
-		for i, s := range t.impl.sizes {
+		for i, s := range t.Impl.Sizes {
 			if s == 1 {
 				drop[i] = true
 			}
@@ -187,23 +187,23 @@ func (t *Tensor[T]) squeezeInto(dim ...int) (*Tensor[T], error) {
 		if d < 0 {
 			return nil, fmt.Errorf("%w: squeeze dim %d of %d-dim tensor", ErrDimInvalid, dim[0], n)
 		}
-		if t.impl.sizes[d] != 1 {
+		if t.Impl.Sizes[d] != 1 {
 			return t, nil // squeezing a non-1 dim is a no-op in PyTorch
 		}
 		drop = map[int]bool{d: true}
 	}
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
 	sizes := make([]int, 0, n)
 	strides := make([]int, 0, n)
-	for i := range t.impl.sizes {
+	for i := range t.Impl.Sizes {
 		if !drop[i] {
-			sizes = append(sizes, t.impl.sizes[i])
-			strides = append(strides, t.impl.strides[i])
+			sizes = append(sizes, t.Impl.Sizes[i])
+			strides = append(strides, t.Impl.Strides[i])
 		}
 	}
 	// setSizesAndStrides 不会失败：源合法。
-	_ = res.setSizesAndStrides(sizes, strides)
-	return &Tensor[T]{impl: res}, nil
+	_ = res.SetSizesAndStrides(sizes, strides)
+	return &Tensor[T]{Impl: res}, nil
 }
 
 // unsqueezeDropped re-inserts the size-1 dims that squeeze removed, using
@@ -230,8 +230,8 @@ func unsqueezeDropped[T DType](g *Tensor[T], src []int, dim []int) (*Tensor[T], 
 	for i, s := range src {
 		switch {
 		case !drop[i]:
-			if gi >= len(g.impl.sizes) || g.impl.sizes[gi] != s {
-				return nil, fmt.Errorf("%w: squeeze backward grad %v for src %v", ErrShapeMismatch, g.impl.sizes, src)
+			if gi >= len(g.Impl.Sizes) || g.Impl.Sizes[gi] != s {
+				return nil, fmt.Errorf("%w: squeeze backward grad %v for src %v", ErrShapeMismatch, g.Impl.Sizes, src)
 			}
 			out = append(out, s)
 			gi++
@@ -241,8 +241,8 @@ func unsqueezeDropped[T DType](g *Tensor[T], src []int, dim []int) (*Tensor[T], 
 			out = append(out, s) // no-op squeeze dim
 		}
 	}
-	if gi != len(g.impl.sizes) {
-		return nil, fmt.Errorf("%w: squeeze backward grad %v for src %v", ErrShapeMismatch, g.impl.sizes, src)
+	if gi != len(g.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: squeeze backward grad %v for src %v", ErrShapeMismatch, g.Impl.Sizes, src)
 	}
 	res, err := g.View(out...)
 	return res, err
@@ -264,7 +264,7 @@ func Unsqueeze[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.Un
 
 // unsqueezeInto is the P1 unsqueeze body, extracted for the record closure.
 func (t *Tensor[T]) unsqueezeInto(dim int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := dim
 	if d < 0 {
 		d += n + 1
@@ -272,23 +272,23 @@ func (t *Tensor[T]) unsqueezeInto(dim int) (*Tensor[T], error) {
 	if d < 0 || d > n {
 		return nil, fmt.Errorf("%w: unsqueeze dim %d of %d-dim tensor", ErrDimInvalid, dim, n)
 	}
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
-	sizes := append(append([]int(nil), t.impl.sizes[:d]...), 1)
-	sizes = append(sizes, t.impl.sizes[d:]...)
-	strides := append(append([]int(nil), t.impl.strides[:d]...), 1)
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	sizes := append(append([]int(nil), t.Impl.Sizes[:d]...), 1)
+	sizes = append(sizes, t.Impl.Sizes[d:]...)
+	strides := append(append([]int(nil), t.Impl.Strides[:d]...), 1)
 	if d < n {
-		strides[d] = t.impl.strides[d] * t.impl.sizes[d]
+		strides[d] = t.Impl.Strides[d] * t.Impl.Sizes[d]
 	}
-	strides = append(strides, t.impl.strides[d:]...)
-	_ = res.setSizesAndStrides(sizes, strides)
-	return &Tensor[T]{impl: res}, nil
+	strides = append(strides, t.Impl.Strides[d:]...)
+	_ = res.SetSizesAndStrides(sizes, strides)
+	return &Tensor[T]{Impl: res}, nil
 }
 
 // Expand broadcasts the tensor to sizes (right-aligned; -1 keeps the dim)
 // as a zero-copy view with stride=0 on broadcast dims.
 // derivatives.yaml expand: self: sum_to_size(grad) — sumToShape back to src.
 func (t *Tensor[T]) Expand(sizes ...int) (*Tensor[T], error) {
-	src := t.impl.sizes
+	src := t.Impl.Sizes
 	return record("Expand", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.expandInto(sizes) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -302,7 +302,7 @@ func Expand[T DType](t *Tensor[T], sizes ...int) (*Tensor[T], error) { return t.
 
 // expandInto is the P1 expand body, extracted for the record closure.
 func (t *Tensor[T]) expandInto(sizes []int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if len(sizes) < n {
 		return nil, fmt.Errorf("%w: expand to %d dims from %d dims", ErrShapeMismatch, len(sizes), n)
 	}
@@ -312,7 +312,7 @@ func (t *Tensor[T]) expandInto(sizes []int) (*Tensor[T], error) {
 		src := i - (len(sizes) - n)
 		s := sizes[i]
 		if s == -1 && src >= 0 {
-			s = t.impl.sizes[src]
+			s = t.Impl.Sizes[src]
 		}
 		if s < 0 {
 			return nil, fmt.Errorf("%w: expand negative size %d", ErrShapeMismatch, sizes[i])
@@ -320,26 +320,26 @@ func (t *Tensor[T]) expandInto(sizes []int) (*Tensor[T], error) {
 		switch {
 		case src < 0:
 			out[i], strides[i] = s, 0 // 新前导维，广播
-		case t.impl.sizes[src] == s:
-			out[i], strides[i] = s, t.impl.strides[src]
-		case t.impl.sizes[src] == 1:
+		case t.Impl.Sizes[src] == s:
+			out[i], strides[i] = s, t.Impl.Strides[src]
+		case t.Impl.Sizes[src] == 1:
 			out[i], strides[i] = s, 0 // 广播维 stride=0
 		default:
-			return nil, fmt.Errorf("%w: expand size %d at dim %d from %d", ErrShapeMismatch, sizes[i], i-(len(sizes)-n), t.impl.sizes[src])
+			return nil, fmt.Errorf("%w: expand size %d at dim %d from %d", ErrShapeMismatch, sizes[i], i-(len(sizes)-n), t.Impl.Sizes[src])
 		}
 	}
-	res := &tensorImpl[T]{data: t.impl.data, offset: t.impl.offset}
-	if err := res.setSizesAndStrides(out, strides); err != nil {
+	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	if err := res.SetSizesAndStrides(out, strides); err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: res}, nil
+	return &Tensor[T]{Impl: res}, nil
 }
 
 // Contiguous returns t itself when already contiguous, otherwise a real
 // copy in contiguous row-major layout. Backward: passthrough (identity).
 func (t *Tensor[T]) Contiguous() *Tensor[T] {
 	out, _ := record("Contiguous", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return t.contiguousInto(), nil },
+		func() (*Tensor[T], error) { return t.ContiguousInto(), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return []*Tensor[T]{g}, nil })
 	return out
 }
@@ -348,17 +348,17 @@ func (t *Tensor[T]) Contiguous() *Tensor[T] {
 func Contiguous[T DType](t *Tensor[T]) *Tensor[T] { return t.Contiguous() }
 
 // contiguousInto is the P1 contiguous body, extracted for the record closure.
-func (t *Tensor[T]) contiguousInto() *Tensor[T] {
-	if t.impl.contig {
+func (t *Tensor[T]) ContiguousInto() *Tensor[T] {
+	if t.Impl.Contig {
 		return t
 	}
-	return &Tensor[T]{impl: t.cloneImpl()}
+	return &Tensor[T]{Impl: t.CloneImpl()}
 }
 
 // Clone returns a new tensor with copied storage. Backward: passthrough.
 func (t *Tensor[T]) Clone() *Tensor[T] {
 	out, _ := record("Clone", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return &Tensor[T]{impl: t.cloneImpl()}, nil },
+		func() (*Tensor[T], error) { return &Tensor[T]{Impl: t.CloneImpl()}, nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return []*Tensor[T]{g}, nil })
 	return out
 }

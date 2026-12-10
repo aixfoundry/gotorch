@@ -353,7 +353,7 @@ func TestConvNDBatchGradOc2(t *testing.T) {
 	}()), []int{2, 2, 4})
 	w, _ := tensorFrom(fromFloat64s[float64](make([]float64, 18)), []int{3, 2, 3})
 	for i := range 18 {
-		w.impl.data[i] = 1
+		w.Impl.Data[i] = 1
 	}
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
@@ -369,8 +369,8 @@ func TestConvNDBatchGradOc2(t *testing.T) {
 	if err := y.Backward(seed); err != nil {
 		t.Fatal(err)
 	}
-	gw := w.impl.grad.impl.data
-	gx := x.impl.grad.impl.data
+	gw := w.Impl.Grad.Impl.Data
+	gx := x.Impl.Grad.Impl.Data
 	wantGW := []float64{30, 44, 36, 54, 76, 60, 30, 44, 36, 54, 76, 60, 30, 44, 36, 54, 76, 60}
 	wantGX := []float64{6, 9, 9, 6, 6, 9, 9, 6, 6, 9, 9, 6, 6, 9, 9, 6}
 	for i := range wantGW {

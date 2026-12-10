@@ -116,15 +116,15 @@ func (ld *Tensor[T]) LdlSolve(b, piv *Tensor[T]) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	bn := len(b.impl.sizes)
-	if bn < 2 || b.impl.sizes[bn-2] != n {
-		return nil, fmt.Errorf("%w: ldl_solve B %v against LD %v", ErrShapeMismatch, b.impl.sizes, ld.impl.sizes)
+	bn := len(b.Impl.Sizes)
+	if bn < 2 || b.Impl.Sizes[bn-2] != n {
+		return nil, fmt.Errorf("%w: ldl_solve B %v against LD %v", ErrShapeMismatch, b.Impl.Sizes, ld.Impl.Sizes)
 	}
-	cols := b.impl.sizes[bn-1]
+	cols := b.Impl.Sizes[bn-1]
 	bBases := matBases(b, batch)
 	ldBases := matBases(ld, batch)
-	sr := b.impl.strides[bn-2]
-	sc := b.impl.strides[bn-1]
+	sr := b.Impl.Strides[bn-2]
+	sc := b.Impl.Strides[bn-1]
 	outData := make([]T, batch*n*cols)
 	for bi := range batch {
 		lu := matToF64(ld, ldBases[bi], n, n)
@@ -132,7 +132,7 @@ func (ld *Tensor[T]) LdlSolve(b, piv *Tensor[T]) (*Tensor[T], error) {
 		base := bBases[bi]
 		for r := range n {
 			for c := range cols {
-				x[r*cols+c] = asFloat64(b.impl.data[base+r*sr+c*sc])
+				x[r*cols+c] = asFloat64(b.Impl.Data[base+r*sr+c*sc])
 			}
 		}
 		// L y = b（unit lower）。
@@ -170,7 +170,7 @@ func (ld *Tensor[T]) LdlSolve(b, piv *Tensor[T]) (*Tensor[T], error) {
 			outData[bi*n*cols+i] = fromFloat64[T](v)
 		}
 	}
-	return tensorFrom(outData, b.impl.sizes)
+	return tensorFrom(outData, b.Impl.Sizes)
 }
 
 // LdlSolve is the function form (torch order: ldl_solve(LD, piv, B)).

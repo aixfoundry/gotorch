@@ -41,7 +41,7 @@ func TestBroadcastTensorsAndShapes(t *testing.T) {
 			t.Fatalf("scalar bcast %v", logical(out[0]))
 		}
 		// 视图语义：stride-0，共享 base。
-		if out[0].impl.data != nil && len(out[0].impl.data) != 1 {
+		if out[0].Impl.Data != nil && len(out[0].Impl.Data) != 1 {
 			t.Fatal("broadcast view must share storage")
 		}
 	})

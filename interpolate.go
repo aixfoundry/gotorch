@@ -16,9 +16,9 @@ import (
 // only legal with linear/bilinear/trilinear, as in torch. recomputeScaleFactor
 // is not implemented (torch deprecated it; passing true errors out).
 func Interpolate[T DType](x *Tensor[T], mode string, size []int, scaleFactor []float64, alignCorners bool, recomputeScaleFactor bool) (*Tensor[T], error) {
-	rank := len(x.impl.sizes)
+	rank := len(x.Impl.Sizes)
 	if rank < 3 || rank > 5 {
-		return nil, fmt.Errorf("%w: interpolate expects rank 3..5, got %v", ErrShapeMismatch, x.impl.sizes)
+		return nil, fmt.Errorf("%w: interpolate expects rank 3..5, got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	spatial := rank - 2
 	switch mode {
@@ -63,7 +63,7 @@ func Interpolate[T DType](x *Tensor[T], mode string, size []int, scaleFactor []f
 		}
 		out = make([]int, spatial)
 		for i := range out {
-			s := float64(x.impl.sizes[2+i]) * scales[i]
+			s := float64(x.Impl.Sizes[2+i]) * scales[i]
 			if s <= 0 || s != math.Trunc(s) {
 				return nil, fmt.Errorf("%w: interpolate scale %v gives non-integer output for dim %d", ErrShapeMismatch, scales[i], i)
 			}
@@ -192,18 +192,18 @@ func aaUpsample2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool, radius f
 	if err := checkUpsampleShape(x, oH, oW); err != nil {
 		return nil, err
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	hIdx, hW := aaTable(src[2], oH, alignCorners, radius, kernel)
 	wIdx, wW := aaTable(src[3], oW, alignCorners, radius, kernel)
 	return record(opName, []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			n, c := src[0], src[1]
-			sh, sw := x.impl.strides[2], x.impl.strides[3]
+			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
 			data := make([]T, n*c*oH*oW)
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for oh := range oH {
 						for ow := range oW {
 							v := 0.0
@@ -211,7 +211,7 @@ func aaUpsample2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool, radius f
 								row := base + ih*sh
 								wv := hW[oh][k]
 								for m, iw := range wIdx[ow] {
-									v += wv * wW[ow][m] * asFloat64(x.impl.data[row+iw*sw])
+									v += wv * wW[ow][m] * asFloat64(x.Impl.Data[row+iw*sw])
 								}
 							}
 							data[on] = fromFloat64[T](v)
@@ -223,7 +223,7 @@ func aaUpsample2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool, radius f
 			return tensorFrom(data, []int{n, c, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto().impl.data
+			gg := g.ContiguousInto().Impl.Data
 			add := arith[T]().add
 			data := make([]T, product(src))
 			n, c := src[0], src[1]
@@ -244,8 +244,8 @@ func aaUpsample2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool, radius f
 					}
 				}
 			}
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = out.impl.setSizesAndStrides(src, nil)
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
 }
@@ -287,10 +287,10 @@ func resolveVecSizes(ins []int, scales []float64) ([]int, error) {
 // torch's Python API reaches with tensor scales). Output size is
 // floor(in·scale) per dim.
 func UpsampleNearest1dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -305,10 +305,10 @@ func (x *Tensor[T]) UpsampleNearest1dVec(scales []float64) (*Tensor[T], error) {
 // UpsampleNearestExact1dVec is the .vec form of UpsampleNearestExact1d
 // (aten::_upsample_nearest_exact1d.vec).
 func UpsampleNearestExact1dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -323,10 +323,10 @@ func (x *Tensor[T]) UpsampleNearestExact1dVec(scales []float64) (*Tensor[T], err
 // UpsampleLinear1dVec is the .vec form of UpsampleLinear1d
 // (aten::upsample_linear1d.vec).
 func UpsampleLinear1dVec[T DType](x *Tensor[T], scales []float64, alignCorners bool) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -341,10 +341,10 @@ func (x *Tensor[T]) UpsampleLinear1dVec(scales []float64, alignCorners bool) (*T
 // UpsampleNearest2dVec is the .vec form of UpsampleNearest2d
 // (aten::upsample_nearest2d.vec).
 func UpsampleNearest2dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -359,10 +359,10 @@ func (x *Tensor[T]) UpsampleNearest2dVec(scales []float64) (*Tensor[T], error) {
 // UpsampleNearestExact2dVec is the .vec form of UpsampleNearestExact2d
 // (aten::_upsample_nearest_exact2d.vec).
 func UpsampleNearestExact2dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -377,10 +377,10 @@ func (x *Tensor[T]) UpsampleNearestExact2dVec(scales []float64) (*Tensor[T], err
 // UpsampleBilinear2dVec is the .vec form of UpsampleBilinear2d
 // (aten::upsample_bilinear2d.vec).
 func UpsampleBilinear2dVec[T DType](x *Tensor[T], scales []float64, alignCorners bool) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -395,10 +395,10 @@ func (x *Tensor[T]) UpsampleBilinear2dVec(scales []float64, alignCorners bool) (
 // UpsampleNearest3dVec is the .vec form of UpsampleNearest3d
 // (aten::upsample_nearest3d.vec).
 func UpsampleNearest3dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -413,10 +413,10 @@ func (x *Tensor[T]) UpsampleNearest3dVec(scales []float64) (*Tensor[T], error) {
 // UpsampleNearestExact3dVec is the .vec form of UpsampleNearestExact3d
 // (aten::_upsample_nearest_exact3d.vec).
 func UpsampleNearestExact3dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -431,10 +431,10 @@ func (x *Tensor[T]) UpsampleNearestExact3dVec(scales []float64) (*Tensor[T], err
 // UpsampleTrilinearVec is the .vec form of UpsampleTrilinear
 // (aten::upsample_trilinear3d.vec).
 func UpsampleTrilinearVec[T DType](x *Tensor[T], scales []float64, alignCorners bool) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	out, err := resolveVecSizes(x.Impl.Sizes[2:], scales)
 	if err != nil {
 		return nil, err
 	}
@@ -494,18 +494,18 @@ func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*T
 	if err := checkUpsampleShape(x, oH, oW); err != nil {
 		return nil, err
 	}
-	src := append([]int(nil), x.impl.sizes...)
+	src := append([]int(nil), x.Impl.Sizes...)
 	hIdx, hW := bicubicTable(src[2], oH, alignCorners)
 	wIdx, wW := bicubicTable(src[3], oW, alignCorners)
 	return record("UpsampleBicubic2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			n, c := src[0], src[1]
-			sh, sw := x.impl.strides[2], x.impl.strides[3]
+			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
 			data := make([]T, n*c*oH*oW)
 			on := 0
 			for ni := range n {
 				for ci := range c {
-					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
 					for oh := range oH {
 						for ow := range oW {
 							v := 0.0
@@ -513,7 +513,7 @@ func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*T
 								row := base + ih*sh
 								wv := hW[oh][k]
 								for m, iw := range wIdx[ow] {
-									v += wv * wW[ow][m] * asFloat64(x.impl.data[row+iw*sw])
+									v += wv * wW[ow][m] * asFloat64(x.Impl.Data[row+iw*sw])
 								}
 							}
 							data[on] = fromFloat64[T](v)
@@ -527,7 +527,7 @@ func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*T
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			n, c := src[0], src[1]
 			gx := make([]float64, n*c*src[2]*src[3])
-			gd := g.impl.data
+			gd := g.Impl.Data
 			on := 0
 			for ni := range n {
 				for ci := range c {

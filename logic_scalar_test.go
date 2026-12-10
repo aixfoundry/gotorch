@@ -42,8 +42,8 @@ func TestLogicScalarRefTable(t *testing.T) {
 			t.Fatalf("%s: forward: %v", tc.name, err)
 		}
 		for i := range tc.out {
-			if !refClose32(tc.name, i, out.impl.data[i], tc.out[i]) {
-				t.Fatalf("%s: out[%d] = %v, want %v", tc.name, i, out.impl.data[i], tc.out[i])
+			if !refClose32(tc.name, i, out.Impl.Data[i], tc.out[i]) {
+				t.Fatalf("%s: out[%d] = %v, want %v", tc.name, i, out.Impl.Data[i], tc.out[i])
 			}
 		}
 		if tc.grad == nil {
@@ -58,8 +58,8 @@ func TestLogicScalarRefTable(t *testing.T) {
 		}
 		g := x.Grad()
 		for i := range tc.grad {
-			if !refClose32(tc.name, i, g.impl.data[i], tc.grad[i]) {
-				t.Fatalf("%s: grad[%d] = %v, want %v", tc.name, i, g.impl.data[i], tc.grad[i])
+			if !refClose32(tc.name, i, g.Impl.Data[i], tc.grad[i]) {
+				t.Fatalf("%s: grad[%d] = %v, want %v", tc.name, i, g.Impl.Data[i], tc.grad[i])
 			}
 		}
 	}
@@ -88,13 +88,13 @@ func TestLogicBinaryRefTable(t *testing.T) {
 			t.Fatalf("%s: forward: %v", tc.name, err)
 		}
 		for i := range tc.out {
-			if !refClose32(tc.name, i, out.impl.data[i], tc.out[i]) {
-				t.Fatalf("%s: out[%d] = %v, want %v", tc.name, i, out.impl.data[i], tc.out[i])
+			if !refClose32(tc.name, i, out.Impl.Data[i], tc.out[i]) {
+				t.Fatalf("%s: out[%d] = %v, want %v", tc.name, i, out.Impl.Data[i], tc.out[i])
 			}
 		}
 		if tc.ga == nil {
 			// 无梯度算子必须不建图（heaviside/nextafter 在 torch 无导数）
-			if out.impl.gradFn != nil {
+			if out.Impl.GradFn != nil {
 				t.Fatalf("%s: must not build a graph", tc.name)
 			}
 			continue
@@ -108,13 +108,13 @@ func TestLogicBinaryRefTable(t *testing.T) {
 		}
 		ga := a.Grad()
 		for i := range tc.ga {
-			if !refClose32(tc.name, i, ga.impl.data[i], tc.ga[i]) {
-				t.Fatalf("%s: ga[%d] = %v, want %v", tc.name, i, ga.impl.data[i], tc.ga[i])
+			if !refClose32(tc.name, i, ga.Impl.Data[i], tc.ga[i]) {
+				t.Fatalf("%s: ga[%d] = %v, want %v", tc.name, i, ga.Impl.Data[i], tc.ga[i])
 			}
 			if gb := b.Grad(); gb != nil { // fmod 留 b 的梯度 unset（torch 同）
 				for i := range tc.gb {
-					if !refClose32(tc.name, i, gb.impl.data[i], tc.gb[i]) {
-						t.Fatalf("%s: gb[%d] = %v, want %v", tc.name, i, gb.impl.data[i], tc.gb[i])
+					if !refClose32(tc.name, i, gb.Impl.Data[i], tc.gb[i]) {
+						t.Fatalf("%s: gb[%d] = %v, want %v", tc.name, i, gb.Impl.Data[i], tc.gb[i])
 					}
 				}
 			}
@@ -141,7 +141,7 @@ func TestLogicCmpScalarRefTable(t *testing.T) {
 		if !slices.Equal(got.Data(), tc.out) {
 			t.Fatalf("%s: got %v want %v", tc.name, got.Data(), tc.out)
 		}
-		if got.impl.gradFn != nil {
+		if got.Impl.GradFn != nil {
 			t.Fatalf("%s: comparison must not build a graph", tc.name)
 		}
 	}
@@ -180,7 +180,7 @@ func TestLogicalFamily(t *testing.T) {
 		if !slices.Equal(got.Data(), tc.out) {
 			t.Fatalf("%s: got %v want %v", tc.name, got.Data(), tc.out)
 		}
-		if got.impl.gradFn != nil {
+		if got.Impl.GradFn != nil {
 			t.Fatalf("%s: must not build a graph", tc.name)
 		}
 	}

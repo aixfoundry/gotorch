@@ -31,19 +31,19 @@ type DType interface {
 // Tensor is a lightweight handle; sharing impl is view semantics.
 // Copying a Tensor is cheap and shares data, like PyTorch's intrusive_ptr.
 type Tensor[T DType] struct {
-	impl *tensorImpl[T]
+	Impl *TensorImpl[T]
 }
 
-// tensorImpl holds the shared storage (equivalent of Storage), offset,
+// TensorImpl holds the shared storage (equivalent of Storage), offset,
 // sizes and strides. Views share the same data slice via offset+strides,
 // never re-slicing.
-type tensorImpl[T DType] struct {
-	data    []T // shared storage
-	offset  int // storage_offset in elements
-	sizes   []int
-	strides []int
-	numel   int
-	contig  bool // cached flag, recomputed in setSizesAndStrides
+type TensorImpl[T DType] struct {
+	Data    []T // shared storage
+	Offset  int // storage_offset in elements
+	Sizes   []int
+	Strides []int
+	Numel   int
+	Contig  bool // cached flag, recomputed in setSizesAndStrides
 
 	// Autograd meta (docs/architecture/03-autograd.md AutogradMeta), flat on
 	// the impl: grad is nil until Backward runs; gradFn != nil means
@@ -51,17 +51,17 @@ type tensorImpl[T DType] struct {
 	// counts in-place writes; P2 has no bump points (no in-place ops and
 	// view+inplace+grad is unsupported) — bump in every in-place kernel
 	// when P3 adds one.
-	grad         *Tensor[T]
-	gradFn       *Node[T]
-	requiresGrad bool
-	version      int
+	Grad         *Tensor[T]
+	GradFn       *Node[T]
+	RequiresGrad bool
+	Version      int
 }
 
 // newImpl builds an impl over data with the given sizes and default
 // contiguous strides.
-func newImpl[T DType](data []T, sizes []int) (*tensorImpl[T], error) {
-	impl := &tensorImpl[T]{data: data}
-	if err := impl.setSizesAndStrides(sizes, nil); err != nil {
+func newImpl[T DType](data []T, sizes []int) (*TensorImpl[T], error) {
+	impl := &TensorImpl[T]{Data: data}
+	if err := impl.SetSizesAndStrides(sizes, nil); err != nil {
 		return nil, err
 	}
 	return impl, nil
@@ -69,7 +69,7 @@ func newImpl[T DType](data []T, sizes []int) (*tensorImpl[T], error) {
 
 // setSizesAndStrides sets sizes and strides (nil strides => contiguous
 // default) and recomputes the contiguous cache bit.
-func (t *tensorImpl[T]) setSizesAndStrides(sizes, strides []int) error {
+func (t *TensorImpl[T]) SetSizesAndStrides(sizes, strides []int) error {
 	n := len(sizes)
 	if len(strides) > 0 && len(strides) != n {
 		return fmt.Errorf("%w: %d strides for %d dims", ErrShapeMismatch, len(strides), n)
@@ -113,22 +113,22 @@ func (t *tensorImpl[T]) setSizesAndStrides(sizes, strides []int) error {
 	if strides == nil {
 		strides = make([]int, n)
 	}
-	t.sizes = append(t.sizes[:0], sizes...)
-	t.strides = append(t.strides[:0], strides...)
-	t.numel = numel
-	t.contig = contig
+	t.Sizes = append(t.Sizes[:0], sizes...)
+	t.Strides = append(t.Strides[:0], strides...)
+	t.Numel = numel
+	t.Contig = contig
 	return nil
 }
 
 // storageLen returns the required storage length for offset+strided access.
-func (t *tensorImpl[T]) storageLen() int {
-	if t.numel == 0 {
+func (t *TensorImpl[T]) StorageLen() int {
+	if t.Numel == 0 {
 		return 0
 	}
 	last := 0
-	for i := range t.sizes {
-		if t.sizes[i] > 0 {
-			end := t.offset + t.strides[i]*(t.sizes[i]-1) + 1
+	for i := range t.Sizes {
+		if t.Sizes[i] > 0 {
+			end := t.Offset + t.Strides[i]*(t.Sizes[i]-1) + 1
 			if end > last {
 				last = end
 			}
@@ -144,11 +144,11 @@ func New[T DType](data []T, sizes ...int) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	numel := impl.numel
+	numel := impl.Numel
 	if numel != len(data) {
 		return nil, fmt.Errorf("%w: %d elements for sizes %v (numel %d)", ErrShapeMismatch, len(data), sizes, numel)
 	}
-	return &Tensor[T]{impl: impl}, nil
+	return &Tensor[T]{Impl: impl}, nil
 }
 
 // Zeros creates a zero-filled tensor of the given sizes.
@@ -157,7 +157,7 @@ func Zeros[T DType](sizes ...int) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: impl}, nil
+	return &Tensor[T]{Impl: impl}, nil
 }
 
 // Ones creates a one-filled tensor of the given sizes.
@@ -186,7 +186,7 @@ func Full[T DType](value T, sizes ...int) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tensor[T]{impl: impl}, nil
+	return &Tensor[T]{Impl: impl}, nil
 }
 
 // Data returns the shared backing slice; no copy is made. Only valid on a
@@ -196,73 +196,73 @@ func Full[T DType](value T, sizes ...int) (*Tensor[T], error) {
 // return the shorter storage slice, never a panic; use Contiguous().Data()
 // for logical-order elements.
 func (t *Tensor[T]) Data() []T {
-	if t.impl.contig && t.impl.offset == 0 {
-		return t.impl.data
+	if t.Impl.Contig && t.Impl.Offset == 0 {
+		return t.Impl.Data
 	}
-	end := t.impl.offset + t.impl.numel
-	if end > len(t.impl.data) {
-		end = len(t.impl.data)
+	end := t.Impl.Offset + t.Impl.Numel
+	if end > len(t.Impl.Data) {
+		end = len(t.Impl.Data)
 	}
-	return t.impl.data[t.impl.offset:end]
+	return t.Impl.Data[t.Impl.Offset:end]
 }
 
 // Shape returns the tensor sizes (do not mutate).
-func (t *Tensor[T]) Shape() []int { return t.impl.sizes }
+func (t *Tensor[T]) Shape() []int { return t.Impl.Sizes }
 
 // Strides returns the tensor strides (do not mutate).
-func (t *Tensor[T]) Strides() []int { return t.impl.strides }
+func (t *Tensor[T]) Strides() []int { return t.Impl.Strides }
 
 // Numel returns the total element count.
-func (t *Tensor[T]) Numel() int { return t.impl.numel }
+func (t *Tensor[T]) Numel() int { return t.Impl.Numel }
 
 // Dim returns the size along dimension i (negative indexes from the end).
 func (t *Tensor[T]) Dim(i int) (int, error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	j := normDim(i, n)
 	if j < 0 {
 		return 0, fmt.Errorf("%w: dim %d of %d-dim tensor", ErrDimInvalid, i, n)
 	}
-	return t.impl.sizes[j], nil
+	return t.Impl.Sizes[j], nil
 }
 
 // Item returns the single element of a 0-dim (or numel==1) tensor.
 func (t *Tensor[T]) Item() (T, error) {
-	if t.impl.numel != 1 {
+	if t.Impl.Numel != 1 {
 		var zero T
-		return zero, fmt.Errorf("%w: Item on tensor with numel %d", ErrShapeMismatch, t.impl.numel)
+		return zero, fmt.Errorf("%w: Item on tensor with numel %d", ErrShapeMismatch, t.Impl.Numel)
 	}
-	return t.impl.data[t.impl.offset], nil
+	return t.Impl.Data[t.Impl.Offset], nil
 }
 
 // Index returns the element at a multi-dim index (broadcast-safe, stride-aware).
 func (t *Tensor[T]) Index(idx ...int) (T, error) {
-	if len(idx) != len(t.impl.sizes) {
+	if len(idx) != len(t.Impl.Sizes) {
 		var zero T
-		return zero, fmt.Errorf("%w: %d indices for %d dims", ErrShapeMismatch, len(idx), len(t.impl.sizes))
+		return zero, fmt.Errorf("%w: %d indices for %d dims", ErrShapeMismatch, len(idx), len(t.Impl.Sizes))
 	}
-	off := t.impl.offset
+	off := t.Impl.Offset
 	for i, d := range idx {
-		if d < 0 || d >= t.impl.sizes[i] {
+		if d < 0 || d >= t.Impl.Sizes[i] {
 			var zero T
 			return zero, fmt.Errorf("%w: index %d out of range for dim %d", ErrDimInvalid, d, i)
 		}
-		off += d * t.impl.strides[i]
+		off += d * t.Impl.Strides[i]
 	}
-	return t.impl.data[off], nil
+	return t.Impl.Data[off], nil
 }
 
 // IsContiguous reports the cached contiguity flag.
-func (t *Tensor[T]) IsContiguous() bool { return t.impl.contig }
+func (t *Tensor[T]) IsContiguous() bool { return t.Impl.Contig }
 
 // cloneImpl allocates fresh contiguous storage holding the same logical
 // elements, whatever the source strides.
-func (t *Tensor[T]) cloneImpl() *tensorImpl[T] {
-	data := make([]T, t.impl.numel)
-	out := &tensorImpl[T]{data: data}
+func (t *Tensor[T]) CloneImpl() *TensorImpl[T] {
+	data := make([]T, t.Impl.Numel)
+	out := &TensorImpl[T]{Data: data}
 	// setSizesAndStrides 不会失败：sizes 复制自合法张量。
-	_ = out.setSizesAndStrides(t.impl.sizes, nil)
+	_ = out.SetSizesAndStrides(t.Impl.Sizes, nil)
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		data[i] = v
 		i++
 	}
@@ -274,25 +274,25 @@ func (t *Tensor[T]) cloneImpl() *tensorImpl[T] {
 
 // iterSeq yields logical elements in row-major order, stride-aware
 // (naturally handles stride=0 broadcast views and offset).
-func (t *Tensor[T]) iterSeq() func(yield func(T) bool) {
+func (t *Tensor[T]) IterSeq() func(yield func(T) bool) {
 	return func(yield func(T) bool) {
-		if t.impl.numel == 0 {
+		if t.Impl.Numel == 0 {
 			return
 		}
-		idx := make([]int, len(t.impl.sizes))
+		idx := make([]int, len(t.Impl.Sizes))
 		for {
-			off := t.impl.offset
+			off := t.Impl.Offset
 			for i, d := range idx {
-				off += d * t.impl.strides[i]
+				off += d * t.Impl.Strides[i]
 			}
-			if !yield(t.impl.data[off]) {
+			if !yield(t.Impl.Data[off]) {
 				return
 			}
 			// odometer increment
 			i := len(idx) - 1
 			for ; i >= 0; i-- {
 				idx[i]++
-				if idx[i] < t.impl.sizes[i] {
+				if idx[i] < t.Impl.Sizes[i] {
 					break
 				}
 				idx[i] = 0
@@ -305,7 +305,7 @@ func (t *Tensor[T]) iterSeq() func(yield func(T) bool) {
 }
 
 // product returns the product of sizes (empty => 1, the 0-dim numel).
-func product(sizes []int) int {
+func Product(sizes []int) int {
 	n := 1
 	for _, s := range sizes {
 		n *= s
@@ -314,7 +314,7 @@ func product(sizes []int) int {
 }
 
 // normDim normalizes a possibly negative dim; returns -1 if out of range.
-func normDim(dim, n int) int {
+func NormDim(dim, n int) int {
 	if dim < 0 {
 		dim += n
 	}
@@ -340,20 +340,20 @@ func (t *Tensor[T]) Set_(source *Tensor[T]) (*Tensor[T], error) {
 		return nil, err
 	}
 	// Logical copy through writeFlat keeps non-contiguous t coherent.
-	if t.impl.numel == source.impl.numel {
+	if t.Impl.Numel == source.Impl.Numel {
 		i := 0
-		for v := range source.iterSeq() {
-			t.writeFlat(i, v)
+		for v := range source.IterSeq() {
+			t.WriteFlat(i, v)
 			i++
 		}
 	} else {
-		data := make([]T, source.impl.numel)
-		copy(data, source.impl.data)
-		if err := t.impl.setSizesAndStrides(append([]int(nil), source.impl.sizes...), nil); err != nil {
+		data := make([]T, source.Impl.Numel)
+		copy(data, source.Impl.Data)
+		if err := t.Impl.SetSizesAndStrides(append([]int(nil), source.Impl.Sizes...), nil); err != nil {
 			return nil, err
 		}
-		t.impl.data = data
-		t.impl.offset = 0
+		t.Impl.Data = data
+		t.Impl.Offset = 0
 	}
 	return t, nil
 }
@@ -375,25 +375,25 @@ func (t *Tensor[T]) Resize_(sizes ...int) (*Tensor[T], error) {
 	}
 	n := product(sizes)
 	switch {
-	case n < t.impl.numel: // shrink: keep the leading logical elements
+	case n < t.Impl.Numel: // shrink: keep the leading logical elements
 		data := make([]T, n)
 		i := 0
-		for v := range t.iterSeq() {
+		for v := range t.IterSeq() {
 			if i == n {
 				break
 			}
 			data[i] = v
 			i++
 		}
-		t.impl.data = data
-		t.impl.offset = 0
-	case n > t.impl.numel: // grow: contig copy + zero-filled tail
+		t.Impl.Data = data
+		t.Impl.Offset = 0
+	case n > t.Impl.Numel: // grow: contig copy + zero-filled tail
 		data := make([]T, n)
-		copy(data, t.impl.data[t.impl.offset:t.impl.offset+t.impl.numel])
-		t.impl.data = data
-		t.impl.offset = 0
+		copy(data, t.Impl.Data[t.Impl.Offset:t.Impl.Offset+t.Impl.Numel])
+		t.Impl.Data = data
+		t.Impl.Offset = 0
 	}
-	if err := t.impl.setSizesAndStrides(sizes, nil); err != nil {
+	if err := t.Impl.SetSizesAndStrides(sizes, nil); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -424,17 +424,17 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 	if numChunks <= 0 {
 		return nil, fmt.Errorf("%w: _chunk_cat expects positive num_chunks", ErrShapeMismatch)
 	}
-	rank := len(tensors[0].impl.sizes)
+	rank := len(tensors[0].Impl.Sizes)
 	d := normDim(dim, rank)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: _chunk_cat dim %d of rank %d", ErrDimInvalid, dim, rank)
 	}
 	for _, t := range tensors {
-		if len(t.impl.sizes) != rank {
-			return nil, fmt.Errorf("%w: _chunk_cat rank %d vs %d", ErrShapeMismatch, len(t.impl.sizes), rank)
+		if len(t.Impl.Sizes) != rank {
+			return nil, fmt.Errorf("%w: _chunk_cat rank %d vs %d", ErrShapeMismatch, len(t.Impl.Sizes), rank)
 		}
 		for i := range d {
-			if t.impl.sizes[i] != tensors[0].impl.sizes[i] {
+			if t.Impl.Sizes[i] != tensors[0].Impl.Sizes[i] {
 				return nil, fmt.Errorf("%w: _chunk_cat expects same sizes of 0,...,%d dimensions for all tensors", ErrShapeMismatch, d-1)
 			}
 		}
@@ -452,7 +452,7 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 	for j := range numChunks {
 		var parts []*Tensor[T]
 		for _, t := range tensors {
-			ts := t.impl.sizes[d]
+			ts := t.Impl.Sizes[d]
 			tChunk := (ts + numChunks - 1) / numChunks
 			start := j * tChunk
 			if start >= ts {
@@ -473,9 +473,9 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 		}
 		chunks[j] = chunkCat{cat: cat, valid: true}
 		if d == 0 {
-			maxNumel = max(maxNumel, cat.impl.numel)
+			maxNumel = max(maxNumel, cat.Impl.Numel)
 		} else {
-			width = max(width, cat.impl.sizes[d])
+			width = max(width, cat.Impl.Sizes[d])
 		}
 	}
 	// Assemble: dim==0 → (nc, maxNumel) flat-padded rows; dim>0 →
@@ -484,7 +484,7 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 	if d == 0 {
 		rowLen = maxNumel
 	}
-	outSizes := append([]int(nil), tensors[0].impl.sizes[:d]...)
+	outSizes := append([]int(nil), tensors[0].Impl.Sizes[:d]...)
 	outSizes = append(outSizes, numChunks, rowLen)
 	data := make([]T, product(outSizes))
 	// stride between consecutive (prefix-lane) rows of the output's tail.
@@ -494,23 +494,23 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 			continue // zeros stay
 		}
 		cat := chunks[j].cat
-		// source lanes: for d==0 one lane (whole cat); else cat.sizes[:d].
-		srcLanes := product(cat.impl.sizes[:d])
-		inner := cat.impl.sizes[d]
+		// source lanes: for d==0 one lane (whole cat); else cat.Sizes[:d].
+		srcLanes := product(cat.Impl.Sizes[:d])
+		inner := cat.Impl.Sizes[d]
 		trailing := 1
-		for _, s := range cat.impl.sizes[d+1:] {
+		for _, s := range cat.Impl.Sizes[d+1:] {
 			trailing *= s
 		}
 		if d == 0 {
 			// flat row: no dim decomposition — the whole cat is the row.
-			srcLanes, inner, trailing = 1, cat.impl.numel, 1
+			srcLanes, inner, trailing = 1, cat.Impl.Numel, 1
 		}
 		for lane := range srcLanes {
 			for i := range inner {
 				for tr := range trailing {
 					src := lane*inner*trailing + i*trailing + tr
 					dst := lane*laneStride + j*rowLen + i*trailing + tr
-					data[dst] = cat.impl.data[cat.impl.offset+src]
+					data[dst] = cat.Impl.Data[cat.Impl.Offset+src]
 				}
 			}
 		}
@@ -522,3 +522,9 @@ func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], er
 func (t *Tensor[T]) ChunkCat(others []*Tensor[T], numChunks, dim int) (*Tensor[T], error) {
 	return ChunkCat(append([]*Tensor[T]{t}, others...), numChunks, dim)
 }
+
+// normDim is the package-internal spelling of NormDim.
+func normDim(dim, n int) int { return NormDim(dim, n) }
+
+// product is the package-internal spelling of Product.
+func product(sizes []int) int { return Product(sizes) }

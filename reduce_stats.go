@@ -31,16 +31,16 @@ func isNaNT[T DType](v T) bool {
 // keep 输出尺寸为 1 的槽位形状。f 累加一个非 NaN 值到槽位。
 // 返回 (每槽累加结果, 每槽非 NaN 计数)。全 NaN 槽位 count=0。
 func nanLaneStats[T DType](t *Tensor[T], drop []bool, keepShape []int, init func() T, f func(acc T, v T) T) ([]T, []int, error) {
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, nil, fmt.Errorf("%w: NaN reduction of empty tensor", ErrShapeMismatch)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	outNum := product(keepShape)
 	acc := make([]T, outNum)
 	count := make([]int, outNum)
 	seen := make([]bool, outNum)
 	idx := make([]int, len(sizes))
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !isNaNT(v) {
 			of := outIndex(idx, sizes, drop)
 			if seen[of] {
@@ -65,11 +65,11 @@ func nanLaneStats[T DType](t *Tensor[T], drop []bool, keepShape []int, init func
 // （可乘每槽系数 scale，如 1/count；nil 表示全 1）落在每个非 NaN 元素上，
 // NaN 位置得 0。
 func nanScatter[T DType](t *Tensor[T], gExp *Tensor[T], drop []bool, counts []int, scale func(of int) float64) (*Tensor[T], error) {
-	sizes := t.impl.sizes
-	data := make([]T, t.impl.numel)
+	sizes := t.Impl.Sizes
+	data := make([]T, t.Impl.Numel)
 	idx := make([]int, len(sizes))
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !isNaNT(v) {
 			of := outIndex(idx, sizes, drop)
 			s := 1.0
@@ -89,7 +89,7 @@ func nanScatter[T DType](t *Tensor[T], gExp *Tensor[T], drop []bool, counts []in
 // contribute nothing; an all-NaN slot sums to 0 (torch semantics). Gradients
 // land on non-NaN elements only.
 func (t *Tensor[T]) NanSum(dims []int) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -142,7 +142,7 @@ func keepOutShapes(sizes []int, drop []bool) ([]int, []int) {
 // all-NaN slot is NaN (torch semantics, zero-division avoided by pinning).
 // Backward spreads g/count over the non-NaN elements of each slot.
 func (t *Tensor[T]) NanMean(dims []int) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func NanMin[T DType](t *Tensor[T], dims []int) (*Tensor[T], error) { return t.Na
 // nanExtreme shares the NanMax/NanMin forward+backward. The fold picks one
 // input value unchanged so the extremum comparison in backward is exact.
 func (t *Tensor[T]) nanExtreme(dims []int, wantMax bool) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -232,10 +232,10 @@ func (t *Tensor[T]) nanExtreme(dims []int, wantMax bool) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				if !isNaNT(v) && eqAny(any(v), any(flatValue(extKeep, outIndex(idx, sizes, drop)))) {
 					data[i] = flatValue(gExp, i)
 				}
@@ -251,13 +251,13 @@ func (t *Tensor[T]) nanExtreme(dims []int, wantMax bool) (*Tensor[T], error) {
 // int64 tensor (numpy nanargmax convention: NaN skipped, first-seen wins).
 // All-NaN input errors. Non-differentiable (like ArgMax).
 func (t *Tensor[T]) NanArgmax() (*Tensor[int64], error) {
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: nanargmax of empty tensor", ErrShapeMismatch)
 	}
 	bestIdx := -1
 	var best T
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !isNaNT(v) && (bestIdx < 0 || gtAny(any(v), any(best))) {
 			best, bestIdx = v, i
 		}
@@ -275,13 +275,13 @@ func NanArgmax[T DType](t *Tensor[T]) (*Tensor[int64], error) { return t.NanArgm
 // NanArgmin returns the flat index of the minimum ignoring NaN. All-NaN
 // input errors. Non-differentiable.
 func (t *Tensor[T]) NanArgmin() (*Tensor[int64], error) {
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: nanargmin of empty tensor", ErrShapeMismatch)
 	}
 	bestIdx := -1
 	var best T
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !isNaNT(v) && (bestIdx < 0 || ltAny(any(v), any(best))) {
 			best, bestIdx = v, i
 		}
@@ -302,7 +302,7 @@ func NanArgmin[T DType](t *Tensor[T]) (*Tensor[int64], error) { return t.NanArgm
 // holding the median value among non-NaN elements (torch nanmedian marks one
 // position differentiable).
 func (t *Tensor[T]) NanMedian() (*Tensor[T], error) {
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: nanmedian of empty tensor", ErrShapeMismatch)
 	}
 	vals := logicalT(t)
@@ -322,14 +322,14 @@ func (t *Tensor[T]) NanMedian() (*Tensor[T], error) {
 	return record("NanMedian", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return scalarTensor(med), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			out, err := Zeros[T](t.impl.sizes...)
+			out, err := Zeros[T](t.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
-			gv := g.impl.data[g.impl.offset]
+			gv := g.Impl.Data[g.Impl.Offset]
 			for i, v := range vals {
 				if !isNaNT(v) && eqAny(any(v), any(med)) {
-					out.impl.data[i] = gv
+					out.Impl.Data[i] = gv
 					break
 				}
 			}
@@ -345,7 +345,7 @@ func NanMedian[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.NanMedian()
 // values pinned against numpy nanvar). unbiased divides by count−1.
 // Backward: 2(x−mean)/denom on non-NaN elements.
 func (t *Tensor[T]) NanVar(dims []int, unbiased bool) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -377,7 +377,7 @@ func (t *Tensor[T]) NanVar(dims []int, unbiased bool) (*Tensor[T], error) {
 			out := make([]T, len(acc))
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				if !isNaNT(v) {
 					of := outIndex(idx, sizes, drop)
 					if counts[of] > 0 {
@@ -407,10 +407,10 @@ func (t *Tensor[T]) NanVar(dims []int, unbiased bool) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				if !isNaNT(v) {
 					of := outIndex(idx, sizes, drop)
 					n := counts[of]
@@ -437,7 +437,7 @@ func NanVar[T DType](t *Tensor[T], dims []int, unbiased bool) (*Tensor[T], error
 // numpy nanstd convention). Backward chains through 1/(2·std), 0 where the
 // slot is degenerate.
 func (t *Tensor[T]) NanStd(dims []int, unbiased bool) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -475,10 +475,10 @@ func (t *Tensor[T]) NanStd(dims []int, unbiased bool) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				if !isNaNT(v) {
 					of := outIndex(idx, sizes, drop)
 					n := counts[of]
@@ -523,17 +523,17 @@ func (t *Tensor[T]) nanVarSlots(drop []bool, keepShape, outShape []int, corr int
 		return nil, nil, err
 	}
 	out := make([]T, product(keepShape))
-	idx := make([]int, len(t.impl.sizes))
+	idx := make([]int, len(t.Impl.Sizes))
 	i := 0
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		if !isNaNT(v) {
-			of := outIndex(idx, t.impl.sizes, drop)
+			of := outIndex(idx, t.Impl.Sizes, drop)
 			if counts[of] > 0 {
 				d := asFloat64(v) - asFloat64(flatValue(meanT, of))
 				out[of] = addRed(out[of], fromFloat64[T](d*d))
 			}
 		}
-		increment(idx, t.impl.sizes)
+		increment(idx, t.Impl.Sizes)
 		i++
 	}
 	for j := range out {
@@ -556,12 +556,12 @@ func (t *Tensor[T]) nanVarSlots(drop []bool, keepShape, outShape []int, corr int
 // value; index → last position of the winning value). Values are
 // differentiable — torch puts the full gradient on the last occurrence.
 func (t *Tensor[T]) Mode(dim int) (*Tensor[T], *Tensor[int64], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: mode dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	laneLen := sizes[d]
 	if laneLen == 0 {
 		return nil, nil, fmt.Errorf("%w: mode of empty lane", ErrShapeMismatch)
@@ -569,7 +569,7 @@ func (t *Tensor[T]) Mode(dim int) (*Tensor[T], *Tensor[int64], error) {
 	outSizes := append([]int(nil), sizes...)
 	outSizes[d] = 1
 	outStrides := contigStrides(outSizes)
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	lanes := product(sizes) / laneLen
 	// 每条 lane 的胜者：计数最大者；平局取值最小者；同值记最晚位置（torch 钉值）。
 	type winner struct {
@@ -580,15 +580,15 @@ func (t *Tensor[T]) Mode(dim int) (*Tensor[T], *Tensor[int64], error) {
 	wins := make([]winner, lanes)
 	for lane := range lanes {
 		off := laneOffset(lane, sizes, d)
-		base := t.impl.offset
+		base := t.Impl.Offset
 		for i, c := range off {
-			base += c * t.impl.strides[i]
+			base += c * t.Impl.Strides[i]
 		}
 		// 先扫描计数（值可能乱序出现，最晚位置也要全量扫出）。
 		counts := map[any]int{}
 		vals := make([]T, 0, laneLen)
 		for j := range laneLen {
-			v := t.impl.data[base+j*sd]
+			v := t.Impl.Data[base+j*sd]
 			if counts[any(v)] == 0 {
 				vals = append(vals, v)
 			}
@@ -603,7 +603,7 @@ func (t *Tensor[T]) Mode(dim int) (*Tensor[T], *Tensor[int64], error) {
 		}
 		last := 0
 		for j := laneLen - 1; j >= 0; j-- {
-			if eqAny(any(t.impl.data[base+j*sd]), any(best)) {
+			if eqAny(any(t.Impl.Data[base+j*sd]), any(best)) {
 				last = j
 				break
 			}
@@ -624,19 +624,19 @@ func (t *Tensor[T]) Mode(dim int) (*Tensor[T], *Tensor[int64], error) {
 				data[of] = wins[lane].val
 				ix[of] = int64(wins[lane].last)
 			}
-			indices = &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+			indices = &Tensor[int64]{Impl: &TensorImpl[int64]{Data: ix}}
 			// setSizesAndStrides 不会失败：outSizes 来自合法源。
-			_ = indices.impl.setSizesAndStrides(outSizes, nil)
-			vout := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-			_ = vout.impl.setSizesAndStrides(outSizes, nil)
+			_ = indices.Impl.SetSizesAndStrides(outSizes, nil)
+			vout := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = vout.Impl.SetSizesAndStrides(outSizes, nil)
 			return vout, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto()
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				lane := laneOrdinal(idx, sizes, d)
 				if w := wins[lane]; eqAny(any(v), any(w.val)) && idx[d] == w.last {
 					// 输出 flat：d 处为 0。
@@ -727,10 +727,10 @@ func quantileImpl[T DType](t *Tensor[T], qs []float64, dim int, nan bool) (*Tens
 	if len(qs) == 0 {
 		return nil, fmt.Errorf("%w: quantile() q must be non-empty", ErrShapeMismatch)
 	}
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: quantile() input tensor must be non-empty", ErrShapeMismatch)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	var d int
 	if dim < 0 {
 		d = -1 // flatten
@@ -740,19 +740,19 @@ func quantileImpl[T DType](t *Tensor[T], qs []float64, dim int, nan bool) (*Tens
 		}
 	}
 	// lane 集合：flatten 时一条 lane；否则沿非 d 轴枚举。
-	laneLen := t.impl.numel
+	laneLen := t.Impl.Numel
 	var sizes []int
 	if d >= 0 {
-		sizes = t.impl.sizes
+		sizes = t.Impl.Sizes
 		laneLen = sizes[d]
 	}
 	if laneLen == 0 {
 		return nil, fmt.Errorf("%w: quantile of empty lane", ErrShapeMismatch)
 	}
-	lanes := t.impl.numel / laneLen
+	lanes := t.Impl.Numel / laneLen
 	sd := 1
 	if d >= 0 {
-		sd = t.impl.strides[d]
+		sd = t.Impl.Strides[d]
 	}
 	// 输出形状与 flat：single q flatten → 0-dim；multi flatten → [len(qs)]；
 	// single q + dim → sizes 折 d；multi + dim → d 处 len(qs)。
@@ -826,13 +826,13 @@ func quantileImpl[T DType](t *Tensor[T], qs []float64, dim int, nan bool) (*Tens
 	info := make([]laneInfo, lanes)
 	for lane := range lanes {
 		off := laneOffset(lane, sizes, d)
-		base := t.impl.offset
+		base := t.Impl.Offset
 		for i, c := range off {
-			base += c * t.impl.strides[i]
+			base += c * t.Impl.Strides[i]
 		}
 		li := laneInfo{}
 		for j := range laneLen {
-			v := asFloat64(t.impl.data[base+j*sd])
+			v := asFloat64(t.Impl.Data[base+j*sd])
 			if !nan || !math.IsNaN(v) {
 				li.vals = append(li.vals, v)
 				li.pos = append(li.pos, j)
@@ -859,8 +859,8 @@ func quantileImpl[T DType](t *Tensor[T], qs []float64, dim int, nan bool) (*Tens
 	return record("Quantile", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return tensorFrom(data, outSizes) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto()
-			flat := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			flat := make([]T, t.Impl.Numel)
 			for lane := range lanes {
 				li := info[lane]
 				if len(li.vals) == 0 {
@@ -881,7 +881,7 @@ func quantileImpl[T DType](t *Tensor[T], qs []float64, dim int, nan bool) (*Tens
 					}
 				}
 			}
-			ga, err := tensorFrom(flat, t.impl.sizes)
+			ga, err := tensorFrom(flat, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -978,7 +978,7 @@ func (t *Tensor[T]) Cov(correction int) (*Tensor[T], error) {
 				gs[0] = append([]float64(nil), gg...)
 				gs[1] = append([]float64(nil), gg...)
 			}
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			for a := range nv {
 				for c := range obs {
 					s := 0.0
@@ -988,7 +988,7 @@ func (t *Tensor[T]) Cov(correction int) (*Tensor[T], error) {
 					data[a*obs+c] = fromFloat64[T](2 * s / den)
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -1007,13 +1007,13 @@ func fromFloat64s[T DType](f []float64) []T {
 
 // covShape validates Cov/Corrcoef input: 1-D (nv=1) or 2-D [vars, obs].
 func covShape[T DType](t *Tensor[T]) (nv, obs int, err error) {
-	switch len(t.impl.sizes) {
+	switch len(t.Impl.Sizes) {
 	case 1:
-		return 1, t.impl.sizes[0], nil
+		return 1, t.Impl.Sizes[0], nil
 	case 2:
-		return t.impl.sizes[0], t.impl.sizes[1], nil
+		return t.Impl.Sizes[0], t.Impl.Sizes[1], nil
 	default:
-		return 0, 0, fmt.Errorf("%w: cov expects 1-D or 2-D input, got %v", ErrShapeMismatch, t.impl.sizes)
+		return 0, 0, fmt.Errorf("%w: cov expects 1-D or 2-D input, got %v", ErrShapeMismatch, t.Impl.Sizes)
 	}
 }
 
@@ -1078,7 +1078,7 @@ func (t *Tensor[T]) Corrcoef() (*Tensor[T], error) {
 			return tensorFrom(fromFloat64s[T](corr), []int{nv, nv})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			gg := logicalFloats(g)
 			var gs [2][]float64
 			if nv == 1 {
@@ -1123,7 +1123,7 @@ func (t *Tensor[T]) Corrcoef() (*Tensor[T], error) {
 					data[a*obs+c] = fromFloat64[T](asFloat64(data[a*obs+c]) - s)
 				}
 			}
-			ga, err := tensorFrom(data, t.impl.sizes)
+			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -1149,24 +1149,24 @@ func Corrcoef[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Corrcoef() }
 // d sign = sign·(d log|det| − d det/det)... implemented via the adjugate:
 // grad = adj(A)ᵀ·g_sign + adj(A)ᵀ·A⁻¹ᵀ·g_logabs, zero when singular.
 func (t *Tensor[T]) Slogdet() (*Tensor[T], *Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	n := len(sizes)
 	if n < 2 || sizes[n-1] != sizes[n-2] {
 		return nil, nil, fmt.Errorf("%w: slogdet expects square matrices, got %v", ErrShapeMismatch, sizes)
 	}
 	dim := sizes[n-1]
 	batch := product(sizes[:n-2])
-	// 批量基址：只走前导维（2-D 时就是 [t.impl.offset]）。
+	// 批量基址：只走前导维（2-D 时就是 [t.Impl.Offset]）。
 	inBases := make([]int, 1, max(batch, 1))
-	inBases[0] = t.impl.offset
+	inBases[0] = t.Impl.Offset
 	if n > 2 {
 		inBases = inBases[:0]
 		idx := make([]int, n-2)
 		lead := sizes[:n-2]
 		for range batch {
-			off := t.impl.offset
+			off := t.Impl.Offset
 			for i := range idx {
-				off += idx[i] * t.impl.strides[i]
+				off += idx[i] * t.Impl.Strides[i]
 			}
 			inBases = append(inBases, off)
 			increment(idx, lead)
@@ -1178,7 +1178,7 @@ func (t *Tensor[T]) Slogdet() (*Tensor[T], *Tensor[T], error) {
 		m := make([]float64, dim*dim)
 		for r := range dim {
 			for c := range dim {
-				m[r*dim+c] = asFloat64(t.impl.data[base+r*t.impl.strides[n-1]+c*t.impl.strides[n-2]])
+				m[r*dim+c] = asFloat64(t.Impl.Data[base+r*t.Impl.Strides[n-1]+c*t.Impl.Strides[n-2]])
 			}
 		}
 		mats[b] = m
@@ -1211,8 +1211,8 @@ func (t *Tensor[T]) Slogdet() (*Tensor[T], *Tensor[T], error) {
 			return logs, err
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto()
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			data := make([]T, t.Impl.Numel)
 			for b, base := range inBases {
 				if slog[b].singular {
 					continue // 奇异：梯度 0（torch 该点不可微）
@@ -1223,7 +1223,7 @@ func (t *Tensor[T]) Slogdet() (*Tensor[T], *Tensor[T], error) {
 					for c := range dim {
 						// d log|det|/dA_rc = (A⁻¹)ᵀ_rc；torch 把 sign 视为常数。
 						g := gl * adj[r*dim+c] / slog[b].det
-						data[base+r*t.impl.strides[n-1]+c*t.impl.strides[n-2]] = fromFloat64[T](g)
+						data[base+r*t.Impl.Strides[n-1]+c*t.Impl.Strides[n-2]] = fromFloat64[T](g)
 					}
 				}
 			}
@@ -1358,8 +1358,8 @@ func Slogdet[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[T], error) { return t.S
 // and NaN values are skipped. min == max puts all matching values in the
 // middle bin (torch-pinned).
 func (t *Tensor[T]) Histc(bins int, min, max float64) (*Tensor[int64], error) {
-	if len(t.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: histc expects 1-D input, got %v", ErrShapeMismatch, t.impl.sizes)
+	if len(t.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: histc expects 1-D input, got %v", ErrShapeMismatch, t.Impl.Sizes)
 	}
 	if bins <= 0 {
 		return nil, fmt.Errorf("%w: histc bins must be > 0, got %d", ErrShapeMismatch, bins)
@@ -1368,7 +1368,7 @@ func (t *Tensor[T]) Histc(bins int, min, max float64) (*Tensor[int64], error) {
 		return nil, fmt.Errorf("%w: histc max %v must be ≥ min %v", ErrShapeMismatch, max, min)
 	}
 	hist := make([]int64, bins)
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		x := asFloat64(v)
 		if math.IsNaN(x) || x < min || x > max {
 			continue
@@ -1404,8 +1404,8 @@ func Histc[T DType](t *Tensor[T], bins int, min, max float64) (*Tensor[int64], e
 // edge counts toward the higher bin except the last edge, which is
 // right-closed. Values outside the edge range are skipped.
 func Histogram[T DType](t *Tensor[T], edges *Tensor[float64]) (*Tensor[float64], *Tensor[float64], error) {
-	if len(edges.impl.sizes) != 1 || edges.impl.numel < 2 {
-		return nil, nil, fmt.Errorf("%w: histogram edges must be 1-D with ≥ 2 entries, got %v", ErrShapeMismatch, edges.impl.sizes)
+	if len(edges.Impl.Sizes) != 1 || edges.Impl.Numel < 2 {
+		return nil, nil, fmt.Errorf("%w: histogram edges must be 1-D with ≥ 2 entries, got %v", ErrShapeMismatch, edges.Impl.Sizes)
 	}
 	e := logicalFloats(edges)
 	for i := 1; i < len(e); i++ {
@@ -1414,7 +1414,7 @@ func Histogram[T DType](t *Tensor[T], edges *Tensor[float64]) (*Tensor[float64],
 		}
 	}
 	hist := make([]float64, len(e)-1)
-	for v := range t.iterSeq() {
+	for v := range t.IterSeq() {
 		x := asFloat64(v)
 		if math.IsNaN(x) || x < e[0] || x > e[len(e)-1] {
 			continue
@@ -1450,8 +1450,8 @@ func (t *Tensor[T]) Histogram(edges *Tensor[float64]) (*Tensor[float64], *Tensor
 // replacement numSamples must not exceed the number of positive weights'
 // support length (torch: ≤ numel). Non-differentiable: discrete samples.
 func Multinomial[T DType](probs *Tensor[T], numSamples int, replacement bool) (*Tensor[int64], error) {
-	if len(probs.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: multinomial expects 1-D input, got %v", ErrShapeMismatch, probs.impl.sizes)
+	if len(probs.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: multinomial expects 1-D input, got %v", ErrShapeMismatch, probs.Impl.Sizes)
 	}
 	if numSamples < 0 {
 		return nil, fmt.Errorf("%w: multinomial num_samples %d", ErrShapeMismatch, numSamples)
@@ -1501,9 +1501,9 @@ func Multinomial[T DType](probs *Tensor[T], numSamples int, replacement bool) (*
 // non-differentiable in p (its backward is zero), so this op is never
 // recorded.
 func Bernoulli[T DType](p *Tensor[T]) (*Tensor[T], error) {
-	data := make([]T, p.impl.numel)
+	data := make([]T, p.Impl.Numel)
 	i := 0
-	for v := range p.iterSeq() {
+	for v := range p.IterSeq() {
 		f := asFloat64(v)
 		if f < 0 || f > 1 {
 			return nil, fmt.Errorf("%w: bernoulli probability %v outside [0,1]", ErrShapeMismatch, f)
@@ -1533,7 +1533,7 @@ func (t *Tensor[T]) Bernoulli() (*Tensor[T], error) { return Bernoulli(t) }
 // 2(x−mean)/(N−corr)，mean 支 g/N（FD/钉值验证）。VarMeanInplace 不存在
 // 于 aten → 跳过。
 func (t *Tensor[T]) VarMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, nil, err
@@ -1568,12 +1568,12 @@ func (t *Tensor[T]) VarMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Te
 			// keepdim 输出是 keepShape（size-1 维），先广播回输入形状再散；
 			// 非 keepdim 走 expandReduced（Var 同款）。sumToShape 对
 			// [out]→[in] 非退化形状无法展开，此处均直散。
-			gg := g.contiguousInto()
+			gg := g.ContiguousInto()
 			gB := gg
 			if keepDim {
-				gB = &Tensor[T]{impl: broadcastImpls(sizes, gg)}
-			} else if !slices.Equal(gg.impl.sizes, sizes) {
-				gB = &Tensor[T]{impl: broadcastImpls(sizes, gg)}
+				gB = &Tensor[T]{Impl: broadcastImpls(sizes, gg)}
+			} else if !slices.Equal(gg.Impl.Sizes, sizes) {
+				gB = &Tensor[T]{Impl: broadcastImpls(sizes, gg)}
 			}
 			dev, err := binaryOp(nil, t, meanKeep, arith[T]().sub)
 			if err != nil {
@@ -1596,11 +1596,11 @@ func (t *Tensor[T]) VarMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Te
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// mean 支梯度 g/N 散回输入（keepShape g 先广播回输入形状）。
-			gg := g.contiguousInto()
-			gB := &Tensor[T]{impl: broadcastImpls(sizes, gg)}
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			gB := &Tensor[T]{Impl: broadcastImpls(sizes, gg)}
+			data := make([]T, t.Impl.Numel)
 			i := 0
-			for v := range gB.iterSeq() {
+			for v := range gB.IterSeq() {
 				data[i] = scaleFloat(v, 1.0/float64(n))
 				i++
 			}
@@ -1623,7 +1623,7 @@ func VarMean[T DType](t *Tensor[T], dims []int, unbiased, keepDim bool) (*Tensor
 // 反向经 1/(2·std)，mean 反向 g/N，两者均 expandReduced/sumToShape 散回
 // 输入；torch std_mean 与 std/mean 独立调用逐位一致探针钉）。
 func (t *Tensor[T]) StdMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, nil, err
@@ -1665,12 +1665,12 @@ func (t *Tensor[T]) StdMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Te
 			return tensorFrom(data, outShapes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto()
-			gB := &Tensor[T]{impl: broadcastImpls(sizes, gg)}
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			gB := &Tensor[T]{Impl: broadcastImpls(sizes, gg)}
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				of := outIndex(idx, sizes, drop)
 				var dx float64
 				if stdVals[of] != 0 {
@@ -1693,11 +1693,11 @@ func (t *Tensor[T]) StdMean(dims []int, unbiased, keepDim bool) (*Tensor[T], *Te
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// mean 支梯度 g/N 散回输入（keepShape g 先广播回输入形状）。
-			gg := g.contiguousInto()
-			gB := &Tensor[T]{impl: broadcastImpls(sizes, gg)}
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			gB := &Tensor[T]{Impl: broadcastImpls(sizes, gg)}
+			data := make([]T, t.Impl.Numel)
 			i := 0
-			for v := range gB.iterSeq() {
+			for v := range gB.IterSeq() {
 				data[i] = scaleFloat(v, 1.0/float64(n))
 				i++
 			}
@@ -1727,12 +1727,12 @@ type nanMedianPick[T DType] struct {
 // 该排序位的原 lane 位置（并列取稳定序）；全 NaN lane 值 NaN、index 0，
 // 且梯度落在位置 0（torch 钉值）。可微：梯度散射到选中位置。
 func (t *Tensor[T]) NanMedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int64], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: nanmedian dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	laneLen := sizes[d]
 	if laneLen == 0 {
 		return nil, nil, fmt.Errorf("%w: nanmedian of empty lane", ErrShapeMismatch)
@@ -1745,18 +1745,18 @@ func (t *Tensor[T]) NanMedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int
 		outSizes[d] = 1
 	}
 	lanes := product(sizes) / laneLen
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	picks := make([]nanMedianPick[T], lanes)
 	for lane := range lanes {
 		off := laneOffset(lane, sizes, d)
-		base := t.impl.offset
+		base := t.Impl.Offset
 		for i, c := range off {
-			base += c * t.impl.strides[i]
+			base += c * t.Impl.Strides[i]
 		}
 		var vals []T
 		var poss []int
 		for j := range laneLen {
-			v := t.impl.data[base+j*sd]
+			v := t.Impl.Data[base+j*sd]
 			if !isNaNT(v) {
 				vals = append(vals, v)
 				poss = append(poss, j)
@@ -1785,19 +1785,19 @@ func (t *Tensor[T]) NanMedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int
 				vd[lane] = picks[lane].val
 				ix[lane] = int64(picks[lane].pos)
 			}
-			indices = &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+			indices = &Tensor[int64]{Impl: &TensorImpl[int64]{Data: ix}}
 			// setSizesAndStrides 不会失败：outSizes 来自合法源。
-			_ = indices.impl.setSizesAndStrides(outSizes, nil)
-			vout := &Tensor[T]{impl: &tensorImpl[T]{data: vd}}
-			_ = vout.impl.setSizesAndStrides(outSizes, nil)
+			_ = indices.Impl.SetSizesAndStrides(outSizes, nil)
+			vout := &Tensor[T]{Impl: &TensorImpl[T]{Data: vd}}
+			_ = vout.Impl.SetSizesAndStrides(outSizes, nil)
 			return vout, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto()
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				_ = v
 				lane := laneOrdinal(idx, sizes, d)
 				if idx[d] == picks[lane].pos {
@@ -1862,12 +1862,12 @@ func LogDet[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.LogDet() }
 // 取稳定排序后靠前的原位置。torch CPU 钉值：lane 含 NaN 时值 NaN、index
 // 为第一个 NaN 的位置、梯度落在该位置。可微：梯度散射到 index 位置。
 func (t *Tensor[T]) MedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int64], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: median dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	laneLen := sizes[d]
 	if laneLen == 0 {
 		return nil, nil, fmt.Errorf("%w: median of empty lane", ErrShapeMismatch)
@@ -1880,19 +1880,19 @@ func (t *Tensor[T]) MedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int64]
 		outShape = append(outShape, sizes[d+1:]...)
 	}
 	lanes := product(sizes) / laneLen
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	picks := make([]nanMedianPick[T], lanes)
 	for lane := range lanes {
 		off := laneOffset(lane, sizes, d)
-		base := t.impl.offset
+		base := t.Impl.Offset
 		for i, c := range off {
-			base += c * t.impl.strides[i]
+			base += c * t.Impl.Strides[i]
 		}
 		vals := make([]T, 0, laneLen)
 		poss := make([]int, 0, laneLen)
 		firstNaN := -1
 		for j := range laneLen {
-			v := t.impl.data[base+j*sd]
+			v := t.Impl.Data[base+j*sd]
 			if isNaNT(v) {
 				if firstNaN < 0 {
 					firstNaN = j
@@ -1925,19 +1925,19 @@ func (t *Tensor[T]) MedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int64]
 				vd[lane] = picks[lane].val
 				ix[lane] = int64(picks[lane].pos)
 			}
-			indices = &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+			indices = &Tensor[int64]{Impl: &TensorImpl[int64]{Data: ix}}
 			// setSizesAndStrides 不会失败：outShape 来自合法源。
-			_ = indices.impl.setSizesAndStrides(outShape, nil)
-			vout := &Tensor[T]{impl: &tensorImpl[T]{data: vd}}
-			_ = vout.impl.setSizesAndStrides(outShape, nil)
+			_ = indices.Impl.SetSizesAndStrides(outShape, nil)
+			vout := &Tensor[T]{Impl: &TensorImpl[T]{Data: vd}}
+			_ = vout.Impl.SetSizesAndStrides(outShape, nil)
 			return vout, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.contiguousInto()
-			data := make([]T, t.impl.numel)
+			gg := g.ContiguousInto()
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for range t.iterSeq() {
+			for range t.IterSeq() {
 				lane := laneOrdinal(idx, sizes, d)
 				if idx[d] == picks[lane].pos {
 					data[i] = flatValue(gg, lane)
@@ -1981,7 +1981,7 @@ func (t *Tensor[T]) MedianDimValues(dim int, keepDim bool) (*Tensor[T], error) {
 func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
 	slices, ok := uniqueDimSlices(t, dim)
 	if !ok {
-		return nil, nil, nil, fmt.Errorf("%w: unique dim %d of rank %d", ErrDimInvalid, dim, len(t.impl.sizes))
+		return nil, nil, nil, fmt.Errorf("%w: unique dim %d of rank %d", ErrDimInvalid, dim, len(t.Impl.Sizes))
 	}
 	lanes := len(slices)
 	// 字典序升序稳定排序（并列保持首见序）：逐位 uniqEq 相等则继续，
@@ -2006,7 +2006,7 @@ func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts 
 		}
 		first = append(first, i)
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	dd := normDim(dim, len(sizes))
 	outSizes := append([]int(nil), sizes...)
 	outSizes[dd] = len(first)
@@ -2034,7 +2034,7 @@ func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts 
 		}
 		slot++
 	}
-	out = &Tensor[T]{impl: contigImpl(scatter, outSizes)}
+	out = &Tensor[T]{Impl: contigImpl(scatter, outSizes)}
 	if returnInverse {
 		inv := make([]int64, lanes)
 		g := 0
@@ -2044,7 +2044,7 @@ func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts 
 			}
 			inv[order[i]] = int64(g)
 		}
-		inverse = &Tensor[int64]{impl: contigImpl(inv, []int{lanes})}
+		inverse = &Tensor[int64]{Impl: contigImpl(inv, []int{lanes})}
 	}
 	if returnCounts {
 		cnt := make([]int64, len(first))
@@ -2055,7 +2055,7 @@ func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts 
 			}
 			cnt[gi] = int64(end - start)
 		}
-		counts = &Tensor[int64]{impl: contigImpl(cnt, []int{len(cnt)})}
+		counts = &Tensor[int64]{Impl: contigImpl(cnt, []int{len(cnt)})}
 	}
 	_ = sorted // torch CPU dim 变体恒排序（探针钉值）；标志仅保持 API 兼容。
 	return out, inverse, counts, nil
@@ -2065,30 +2065,30 @@ func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts 
 // coordinate; elements enumerate the other axes row-major. Returns nil
 // when dim is invalid or a slice is empty.
 func uniqueDimSlices[T DType](t *Tensor[T], dim int) ([][]T, bool) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, false
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	lanes := sizes[d]
 	if lanes == 0 {
 		return nil, false
 	}
 	other := product(sizes) / lanes
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	out := make([][]T, lanes)
 	for k := range lanes {
 		s := make([]T, other)
 		idx := make([]int, n)
 		for e := range other {
-			addr := t.impl.offset + k*sd
+			addr := t.Impl.Offset + k*sd
 			for i := range n {
 				if i != d {
-					addr += idx[i] * t.impl.strides[i]
+					addr += idx[i] * t.Impl.Strides[i]
 				}
 			}
-			s[e] = t.impl.data[addr]
+			s[e] = t.Impl.Data[addr]
 			// 非 d 轴行主序自增。
 			for i := n - 1; i >= 0; i-- {
 				if i == d {
@@ -2131,7 +2131,7 @@ func UniqueDim[T DType](t *Tensor[T], dim int, sorted bool, returnInverse, retur
 func (t *Tensor[T]) UniqueDimConsecutive(dim int, returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
 	slices, ok := uniqueDimSlices(t, dim)
 	if !ok {
-		return nil, nil, nil, fmt.Errorf("%w: unique_consecutive dim %d of rank %d", ErrDimInvalid, dim, len(t.impl.sizes))
+		return nil, nil, nil, fmt.Errorf("%w: unique_consecutive dim %d of rank %d", ErrDimInvalid, dim, len(t.Impl.Sizes))
 	}
 	var runs [][]T
 	var inv []int64
@@ -2147,7 +2147,7 @@ func (t *Tensor[T]) UniqueDimConsecutive(dim int, returnInverse, returnCounts bo
 			inv = append(inv, int64(len(runs)-1))
 		}
 	}
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	dd := normDim(dim, len(sizes))
 	outSizes := append([]int(nil), sizes...)
 	outSizes[dd] = len(runs)
@@ -2169,12 +2169,12 @@ func (t *Tensor[T]) UniqueDimConsecutive(dim int, returnInverse, returnCounts bo
 			scatter[flat+k*strides[dd]] = r[e]
 		}
 	}
-	out = &Tensor[T]{impl: contigImpl(scatter, outSizes)}
+	out = &Tensor[T]{Impl: contigImpl(scatter, outSizes)}
 	if returnInverse {
-		inverse = &Tensor[int64]{impl: contigImpl(inv, []int{len(inv)})}
+		inverse = &Tensor[int64]{Impl: contigImpl(inv, []int{len(inv)})}
 	}
 	if returnCounts {
-		counts = &Tensor[int64]{impl: contigImpl(cnt, []int{len(cnt)})}
+		counts = &Tensor[int64]{Impl: contigImpl(cnt, []int{len(cnt)})}
 	}
 	return out, inverse, counts, nil
 }
@@ -2188,7 +2188,7 @@ func UniqueDimConsecutive[T DType](t *Tensor[T], dim int, returnInverse, returnC
 // sqrt(Var). unbiased divides by N-1, otherwise N. Backward chains the
 // variance gradient through 1/(2·std), taking 0 where std is 0.
 func (t *Tensor[T]) Std(dims []int, unbiased bool) (*Tensor[T], error) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err
@@ -2231,10 +2231,10 @@ func (t *Tensor[T]) Std(dims []int, unbiased bool) (*Tensor[T], error) {
 			return tensorFrom(data, outShape)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.impl.numel)
+			data := make([]T, t.Impl.Numel)
 			idx := make([]int, len(sizes))
 			i := 0
-			for v := range t.iterSeq() {
+			for v := range t.IterSeq() {
 				of := outIndex(idx, sizes, drop)
 				var dx float64
 				if stdVals[of] != 0 {

@@ -51,15 +51,15 @@ func TestMaskedSelectNoGrad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.impl.gradFn != nil {
-		t.Fatalf("masked_select built a graph node %v under NoGrad", out.impl.gradFn.Name)
+	if out.Impl.GradFn != nil {
+		t.Fatalf("masked_select built a graph node %v under NoGrad", out.Impl.GradFn.Name)
 	}
 	// 有图路径前向值不变。
 	out2, err := x.MaskedSelect(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out2.impl.gradFn == nil {
+	if out2.Impl.GradFn == nil {
 		t.Fatal("masked_select missing grad_fn with grad enabled")
 	}
 	if !slices.Equal(out2.Data(), out.Data()) {

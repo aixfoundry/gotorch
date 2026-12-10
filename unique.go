@@ -12,11 +12,11 @@ import (
 // returnInverse maps each input element to its output position,
 // returnCounts reports each output element's multiplicity.
 func (t *Tensor[T]) Unique(sorted bool, returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, nil, nil, fmt.Errorf("%w: unique of empty tensor", ErrShapeMismatch)
 	}
-	vals := make([]T, 0, t.impl.numel)
-	for v := range t.iterSeq() {
+	vals := make([]T, 0, t.Impl.Numel)
+	for v := range t.IterSeq() {
 		vals = append(vals, v)
 	}
 	order := make([]int, len(vals))
@@ -37,7 +37,7 @@ func (t *Tensor[T]) Unique(sorted bool, returnInverse, returnCounts bool) (out *
 		first = append(first, i)
 		data = append(data, vals[src])
 	}
-	out = &Tensor[T]{impl: contigImpl(data, []int{len(data)})}
+	out = &Tensor[T]{Impl: contigImpl(data, []int{len(data)})}
 	if returnInverse {
 		// group index of each sorted position = searchsorted(first, i)
 		inv := make([]int64, len(order))
@@ -48,7 +48,7 @@ func (t *Tensor[T]) Unique(sorted bool, returnInverse, returnCounts bool) (out *
 			}
 			inv[order[i]] = int64(g)
 		}
-		inverse = &Tensor[int64]{impl: contigImpl(inv, []int{len(inv)})}
+		inverse = &Tensor[int64]{Impl: contigImpl(inv, []int{len(inv)})}
 	}
 	if returnCounts {
 		cnt := make([]int64, len(first))
@@ -59,7 +59,7 @@ func (t *Tensor[T]) Unique(sorted bool, returnInverse, returnCounts bool) (out *
 			}
 			cnt[gi] = int64(end - start)
 		}
-		counts = &Tensor[int64]{impl: contigImpl(cnt, []int{len(cnt)})}
+		counts = &Tensor[int64]{Impl: contigImpl(cnt, []int{len(cnt)})}
 	}
 	return out, inverse, counts, nil
 }
@@ -83,11 +83,11 @@ func uniqEq(a, b any) bool {
 // adjacent NaNs are never equal. returnInverse maps each input position to
 // its run number, returnCounts holds every run's length.
 func (t *Tensor[T]) UniqueConsecutive(returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
-	if t.impl.numel == 0 {
+	if t.Impl.Numel == 0 {
 		return nil, nil, nil, fmt.Errorf("%w: unique_consecutive of empty tensor", ErrShapeMismatch)
 	}
-	vals := make([]T, 0, t.impl.numel)
-	for v := range t.iterSeq() {
+	vals := make([]T, 0, t.Impl.Numel)
+	for v := range t.IterSeq() {
 		vals = append(vals, v)
 	}
 	var data []T
@@ -104,12 +104,12 @@ func (t *Tensor[T]) UniqueConsecutive(returnInverse, returnCounts bool) (out *Te
 			inv = append(inv, int64(len(data)-1))
 		}
 	}
-	out = &Tensor[T]{impl: contigImpl(data, []int{len(data)})}
+	out = &Tensor[T]{Impl: contigImpl(data, []int{len(data)})}
 	if returnInverse {
-		inverse = &Tensor[int64]{impl: contigImpl(inv, []int{len(inv)})}
+		inverse = &Tensor[int64]{Impl: contigImpl(inv, []int{len(inv)})}
 	}
 	if returnCounts {
-		counts = &Tensor[int64]{impl: contigImpl(cnt, []int{len(cnt)})}
+		counts = &Tensor[int64]{Impl: contigImpl(cnt, []int{len(cnt)})}
 	}
 	return out, inverse, counts, nil
 }

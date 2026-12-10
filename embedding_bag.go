@@ -25,26 +25,26 @@ const (
 // include_last_offset is not implemented (comment-only limitation, per
 // spec).
 func EmbeddingBag[T DType](weight *Tensor[T], input *Tensor[int64], offsets *Tensor[int64], mode EmbeddingBagMode, perSampleWeights *Tensor[T], paddingIdx int) (*Tensor[T], error) {
-	if len(weight.impl.sizes) != 2 {
-		return nil, fmt.Errorf("%w: embedding_bag weight must be 2-D, got %v", ErrShapeMismatch, weight.impl.sizes)
+	if len(weight.Impl.Sizes) != 2 {
+		return nil, fmt.Errorf("%w: embedding_bag weight must be 2-D, got %v", ErrShapeMismatch, weight.Impl.Sizes)
 	}
 	if perSampleWeights != nil {
 		if mode != EmbeddingBagSum {
 			return nil, fmt.Errorf("embedding_bag: per_sample_weights is only supported for mode='sum' (got mode %d)", mode)
 		}
-		if !equalInts(perSampleWeights.impl.sizes, input.impl.sizes) {
-			return nil, fmt.Errorf("%w: embedding_bag per_sample_weights %v must match input %v", ErrShapeMismatch, perSampleWeights.impl.sizes, input.impl.sizes)
+		if !equalInts(perSampleWeights.Impl.Sizes, input.Impl.Sizes) {
+			return nil, fmt.Errorf("%w: embedding_bag per_sample_weights %v must match input %v", ErrShapeMismatch, perSampleWeights.Impl.Sizes, input.Impl.Sizes)
 		}
 	}
 	var offs []int64
 	bags := 0
-	switch len(input.impl.sizes) {
+	switch len(input.Impl.Sizes) {
 	case 2:
 		if offsets != nil {
 			return nil, fmt.Errorf("embedding_bag: if input is 2D, then offsets has to be None (functional.py:2720-2726)")
 		}
-		bags = input.impl.sizes[0]
-		n := int64(input.impl.sizes[1])
+		bags = input.Impl.Sizes[0]
+		n := int64(input.Impl.Sizes[1])
 		offs = make([]int64, bags)
 		for b := range int64(bags) { // offsets = arange(0, numel, N) (functional.py:2726-2728)
 			offs[b] = b * n
@@ -56,9 +56,9 @@ func EmbeddingBag[T DType](weight *Tensor[T], input *Tensor[int64], offsets *Ten
 		offs = offsets.Data()
 		bags = len(offs)
 	default:
-		return nil, fmt.Errorf("embedding_bag: input has to be 1D or 2D Tensor, but got dimension %d (functional.py:2739-2741)", len(input.impl.sizes))
+		return nil, fmt.Errorf("embedding_bag: input has to be 1D or 2D Tensor, but got dimension %d (functional.py:2739-2741)", len(input.Impl.Sizes))
 	}
-	ws := weight.impl.sizes
+	ws := weight.Impl.Sizes
 	// psw joins the graph so its gradient (g · embedding row, torch's
 	// _embedding_bag_per_sample_weights_backward) flows too.
 	inputs := []*Tensor[T]{weight}
@@ -106,9 +106,9 @@ func bagRange(offs []int64, b, n int) (int64, int64) {
 // embeddingBagForward aggregates each bag; empty bags produce zeros in every
 // mode (verified on torch 2.12.1, including max).
 func embeddingBagForward[T DType](w *Tensor[T], input *Tensor[int64], offs []int64, bags int, mode EmbeddingBagMode, psw *Tensor[T], padIdx int) (*Tensor[T], error) {
-	rows, dim := w.impl.sizes[0], w.impl.sizes[1]
-	wd := w.impl.data
-	wOff, wStride := w.impl.offset, w.impl.strides
+	rows, dim := w.Impl.Sizes[0], w.Impl.Sizes[1]
+	wd := w.Impl.Data
+	wOff, wStride := w.Impl.Offset, w.Impl.Strides
 	in := input.Data()
 	var pw []T
 	if psw != nil {
@@ -153,8 +153,8 @@ func embeddingBagForward[T DType](w *Tensor[T], input *Tensor[int64], offs []int
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides([]int{bags, dim}, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides([]int{bags, dim}, nil)
 	return out, nil
 }
 
@@ -166,9 +166,9 @@ func embeddingBagForward[T DType](w *Tensor[T], input *Tensor[int64], offs []int
 // 2.12.1); padding rows get zero gradient.
 func embeddingBagBackward[T DType](w *Tensor[T], ws []int, input *Tensor[int64], offs []int64, bags int, mode EmbeddingBagMode, psw *Tensor[T], padIdx int, g *Tensor[T]) ([]*Tensor[T], error) {
 	rows, dim := ws[0], ws[1]
-	wd := w.impl.data
-	wOff, wStride := w.impl.offset, w.impl.strides
-	gg := g.contiguousInto().impl.data
+	wd := w.Impl.Data
+	wOff, wStride := w.Impl.Offset, w.Impl.Strides
+	gg := g.ContiguousInto().Impl.Data
 	in := input.Data()
 	var pw []T
 	if psw != nil {
@@ -234,8 +234,8 @@ func embeddingBagBackward[T DType](w *Tensor[T], ws []int, input *Tensor[int64],
 			}
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(ws, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(ws, nil)
 	gs := []*Tensor[T]{out}
 	if psw != nil {
 		// d loss/d psw[r] = g[bag(r)] · w[idx[r]] (sum mode; torch's
@@ -253,7 +253,7 @@ func embeddingBagBackward[T DType](w *Tensor[T], ws []int, input *Tensor[int64],
 			}
 			gp[r] = acc
 		}
-		gt, err := New(gp, psw.impl.sizes...)
+		gt, err := New(gp, psw.Impl.Sizes...)
 		if err != nil {
 			return nil, err
 		}

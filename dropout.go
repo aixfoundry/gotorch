@@ -17,8 +17,8 @@ func dropoutChannelPlan[T DType](x *Tensor[T], p float64, rank int, name string)
 	if p < 0 || p >= 1 {
 		return fmt.Errorf("%w: %s probability %v outside [0,1)", ErrDimInvalid, name, p)
 	}
-	if len(x.impl.sizes) < rank {
-		return fmt.Errorf("%w: %s expects rank ≥ %d, got %v", ErrShapeMismatch, name, rank, x.impl.sizes)
+	if len(x.Impl.Sizes) < rank {
+		return fmt.Errorf("%w: %s expects rank ≥ %d, got %v", ErrShapeMismatch, name, rank, x.Impl.Sizes)
 	}
 	return nil
 }
@@ -36,13 +36,13 @@ func channelDropout[T DType](name string, x *Tensor[T], p float64, minRank int) 
 		return x, nil
 	}
 	scale := 1 / (1 - p)
-	plane := product(x.impl.sizes[2:])
+	plane := product(x.Impl.Sizes[2:])
 	var keep []bool
 	return record(name, []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
-			keep = make([]bool, x.impl.numel)
-			out := make([]T, x.impl.numel)
-			drops := make([]bool, x.impl.numel/plane)
+			keep = make([]bool, x.Impl.Numel)
+			out := make([]T, x.Impl.Numel)
+			drops := make([]bool, x.Impl.Numel/plane)
 			for pi := range drops {
 				drops[pi] = rootRand.Float64() < p
 			}
@@ -52,18 +52,18 @@ func channelDropout[T DType](name string, x *Tensor[T], p float64, minRank int) 
 					continue
 				}
 				keep[i] = true
-				out[i] = scaleFloat(x.impl.data[x.impl.offset+i], scale)
+				out[i] = scaleFloat(x.Impl.Data[x.Impl.Offset+i], scale)
 			}
-			return tensorFrom(out, x.impl.sizes)
+			return tensorFrom(out, x.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gx := make([]T, g.impl.numel)
+			gx := make([]T, g.Impl.Numel)
 			for i := range gx {
 				if keep[i] {
 					gx[i] = scaleFloat(flatValue(g, i), scale)
 				}
 			}
-			o, ferr := tensorFrom(gx, x.impl.sizes)
+			o, ferr := tensorFrom(gx, x.Impl.Sizes)
 			return []*Tensor[T]{o}, ferr
 		})
 }
@@ -73,8 +73,8 @@ func channelDropout[T DType](name string, x *Tensor[T], p float64, minRank int) 
 // survivors by 1/(1-p). Eval is identity. Backward routes each gradient
 // element through the saved channel mask.
 func Dropout1d[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: dropout1d expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: dropout1d expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	return channelDropout("Dropout1d", x, p, 3)
 }
@@ -86,8 +86,8 @@ func (x *Tensor[T]) Dropout1d(p float64) (*Tensor[T], error) { return Dropout1d(
 // F.dropout2d): whole (n,c) planes zeroed with probability p, survivors
 // scaled 1/(1-p). Rank ≥ 3 inputs flatten the tail like torch.
 func Dropout2d[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) < 3 {
-		return nil, fmt.Errorf("%w: dropout2d expects rank ≥ 3 [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) < 3 {
+		return nil, fmt.Errorf("%w: dropout2d expects rank ≥ 3 [N,C,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	return channelDropout("Dropout2d", x, p, 3)
 }
@@ -98,8 +98,8 @@ func (x *Tensor[T]) Dropout2d(p float64) (*Tensor[T], error) { return Dropout2d(
 // Dropout3d is the [N,C,D,H,W] channel dropout (aten feature_dropout,
 // F.dropout3d): whole (n,c) volumes zeroed with probability p.
 func Dropout3d[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
-	if len(x.impl.sizes) < 4 {
-		return nil, fmt.Errorf("%w: dropout3d expects rank ≥ 4 [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) < 4 {
+		return nil, fmt.Errorf("%w: dropout3d expects rank ≥ 4 [N,C,D,H,W], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	return channelDropout("Dropout3d", x, p, 4)
 }
@@ -145,22 +145,22 @@ func alphaDropoutCore[T DType](name string, x *Tensor[T], p float64, channelWise
 	if p < 0 || p >= 1 {
 		return nil, fmt.Errorf("%w: %s probability %v outside [0,1)", ErrDimInvalid, name, p)
 	}
-	if channelWise && len(x.impl.sizes) < 2 {
-		return nil, fmt.Errorf("%w: %s requires rank ≥ 2, got %v", ErrShapeMismatch, name, x.impl.sizes)
+	if channelWise && len(x.Impl.Sizes) < 2 {
+		return nil, fmt.Errorf("%w: %s requires rank ≥ 2, got %v", ErrShapeMismatch, name, x.Impl.Sizes)
 	}
 	ap, scale, shift := alphaDropoutTransform(p)
 	plane := 1
 	if channelWise {
-		plane = product(x.impl.sizes[2:])
+		plane = product(x.Impl.Sizes[2:])
 	}
 	var keep []bool
 	return record(name, []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
-			keep = make([]bool, x.impl.numel)
-			out := make([]T, x.impl.numel)
+			keep = make([]bool, x.Impl.Numel)
+			out := make([]T, x.Impl.Numel)
 			// mask draws: one per element (AlphaDropout) or per channel
 			// (FeatureAlphaDropout; the whole plane shares the draw)
-			nDraw := x.impl.numel / plane
+			nDraw := x.Impl.Numel / plane
 			drops := make([]bool, nDraw)
 			for i := range drops {
 				drops[i] = rootRand.Float64() < p
@@ -171,18 +171,18 @@ func alphaDropoutCore[T DType](name string, x *Tensor[T], p float64, channelWise
 					continue
 				}
 				keep[i] = true
-				out[i] = fromFloat64[T](scale*asFloat64(x.impl.data[x.impl.offset+i]) + shift)
+				out[i] = fromFloat64[T](scale*asFloat64(x.Impl.Data[x.Impl.Offset+i]) + shift)
 			}
-			return tensorFrom(out, x.impl.sizes)
+			return tensorFrom(out, x.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gx := make([]T, g.impl.numel)
+			gx := make([]T, g.Impl.Numel)
 			for i := range gx {
 				if keep[i] {
 					gx[i] = scaleFloat(flatValue(g, i), scale)
 				}
 			}
-			o, ferr := tensorFrom(gx, x.impl.sizes)
+			o, ferr := tensorFrom(gx, x.Impl.Sizes)
 			return []*Tensor[T]{o}, ferr
 		})
 }
@@ -234,24 +234,24 @@ func (t *Tensor[T]) Dropout(p float64, train bool) (*Tensor[T], error) {
 	var keep []bool
 	return record("Dropout", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			keep = make([]bool, t.impl.numel)
-			out := make([]T, t.impl.numel)
+			keep = make([]bool, t.Impl.Numel)
+			out := make([]T, t.Impl.Numel)
 			for i := range out {
 				keep[i] = rootRand.Float64() >= p
 				if keep[i] {
 					out[i] = scaleFloat(flatValue(t, i), scale)
 				}
 			}
-			return tensorFrom(out, t.impl.sizes)
+			return tensorFrom(out, t.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gx := make([]T, g.impl.numel)
+			gx := make([]T, g.Impl.Numel)
 			for i := range gx {
 				if keep[i] {
 					gx[i] = scaleFloat(flatValue(g, i), scale)
 				}
 			}
-			o, ferr := tensorFrom(gx, t.impl.sizes)
+			o, ferr := tensorFrom(gx, t.Impl.Sizes)
 			return []*Tensor[T]{o}, ferr
 		})
 }
@@ -274,13 +274,13 @@ func (t *Tensor[T]) FeatureDropout(p float64, train bool) (*Tensor[T], error) {
 		return t, nil
 	}
 	scale := 1 / (1 - p)
-	plane := product(t.impl.sizes[2:])
+	plane := product(t.Impl.Sizes[2:])
 	var keep []bool
 	return record("FeatureDropout", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			keep = make([]bool, t.impl.numel)
-			out := make([]T, t.impl.numel)
-			nPlanes := t.impl.numel / plane
+			keep = make([]bool, t.Impl.Numel)
+			out := make([]T, t.Impl.Numel)
+			nPlanes := t.Impl.Numel / plane
 			drops := make([]bool, nPlanes)
 			for pi := range drops {
 				drops[pi] = rootRand.Float64() < p
@@ -292,16 +292,16 @@ func (t *Tensor[T]) FeatureDropout(p float64, train bool) (*Tensor[T], error) {
 				keep[i] = true
 				out[i] = scaleFloat(flatValue(t, i), scale)
 			}
-			return tensorFrom(out, t.impl.sizes)
+			return tensorFrom(out, t.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gx := make([]T, g.impl.numel)
+			gx := make([]T, g.Impl.Numel)
 			for i := range gx {
 				if keep[i] {
 					gx[i] = scaleFloat(flatValue(g, i), scale)
 				}
 			}
-			o, ferr := tensorFrom(gx, t.impl.sizes)
+			o, ferr := tensorFrom(gx, t.Impl.Sizes)
 			return []*Tensor[T]{o}, ferr
 		})
 }
@@ -317,8 +317,8 @@ func dropoutPlan[T DType](name string, x *Tensor[T], p float64, minRank int) err
 	if p < 0 || p > 1 {
 		return fmt.Errorf("%w: %s probability has to be between 0 and 1, but got %v", ErrDimInvalid, name, p)
 	}
-	if len(x.impl.sizes) < minRank {
-		return fmt.Errorf("%w: %s requires at least %d dimensions in the input, got %v", ErrShapeMismatch, name, minRank, x.impl.sizes)
+	if len(x.Impl.Sizes) < minRank {
+		return fmt.Errorf("%w: %s requires at least %d dimensions in the input, got %v", ErrShapeMismatch, name, minRank, x.Impl.Sizes)
 	}
 	return nil
 }

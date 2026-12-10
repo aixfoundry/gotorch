@@ -15,27 +15,27 @@ func TestAuditDualFormCombineEinsum(t *testing.T) {
 	dst, _ := Zeros[float64](2)
 	dm, errM := dst.AddTo(a, b)
 	df, errF := AddTo(dst, a, b)
-	if errM != nil || errF != nil || !slices.Equal(dm.impl.data, df.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(dm.Impl.Data, df.Impl.Data) {
 		t.Fatal("AddTo dual form mismatch")
 	}
 	catM, errM := a.Cat([]*Tensor[float64]{b}, 0)
 	catF, errF := Cat([]*Tensor[float64]{a, b}, 0)
-	if errM != nil || errF != nil || !slices.Equal(catM.impl.data, catF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(catM.Impl.Data, catF.Impl.Data) {
 		t.Fatal("Cat dual form mismatch")
 	}
 	stM, errM := a.Stack([]*Tensor[float64]{b}, 0)
 	stF, errF := Stack([]*Tensor[float64]{a, b}, 0)
-	if errM != nil || errF != nil || !slices.Equal(stM.impl.data, stF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(stM.Impl.Data, stF.Impl.Data) {
 		t.Fatal("Stack dual form mismatch")
 	}
 	esM, errM := a.Einsum("i,i->", b)
 	esF, errF := Einsum("i,i->", []*Tensor[float64]{a, b})
-	if errM != nil || errF != nil || esM.impl.data[0] != esF.impl.data[0] {
+	if errM != nil || errF != nil || esM.Impl.Data[0] != esF.Impl.Data[0] {
 		t.Fatal("Einsum dual form mismatch")
 	}
 	mgM, errM := a.Meshgrid([]*Tensor[float64]{b})
 	mgF, errF := Meshgrid([]*Tensor[float64]{a, b})
-	if errM != nil || errF != nil || !slices.Equal(mgM[0].impl.data, mgF[0].impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(mgM[0].Impl.Data, mgF[0].Impl.Data) {
 		t.Fatal("Meshgrid dual form mismatch")
 	}
 }
@@ -48,15 +48,15 @@ func TestAuditDualFormW62(t *testing.T) {
 	vmM, vmMM, errM := x.VarMean([]int{1}, true, false)
 	vmF, vmMF, errF := VarMean(x, []int{1}, true, false)
 	if errM != nil || errF != nil ||
-		!slices.Equal(vmM.impl.data, vmF.impl.data) ||
-		!slices.Equal(vmMM.impl.data, vmMF.impl.data) {
+		!slices.Equal(vmM.Impl.Data, vmF.Impl.Data) ||
+		!slices.Equal(vmMM.Impl.Data, vmMF.Impl.Data) {
 		t.Fatal("VarMean dual form mismatch")
 	}
 	smM, smMM, errM := x.StdMean(nil, false, true)
 	smF, smMF, errF := StdMean(x, nil, false, true)
 	if errM != nil || errF != nil ||
-		!slices.Equal(smM.impl.data, smF.impl.data) ||
-		!slices.Equal(smMM.impl.data, smMF.impl.data) {
+		!slices.Equal(smM.Impl.Data, smF.Impl.Data) ||
+		!slices.Equal(smMM.Impl.Data, smMF.Impl.Data) {
 		t.Fatal("StdMean dual form mismatch")
 	}
 
@@ -64,8 +64,8 @@ func TestAuditDualFormW62(t *testing.T) {
 	nvM, niM, errM := x.NanMedianDim(1, false)
 	nvF, niF, errF := NanMedianDim(x, 1, false)
 	if errM != nil || errF != nil ||
-		!slices.Equal(nvM.impl.data, nvF.impl.data) ||
-		!slices.Equal(niM.impl.data, niF.impl.data) {
+		!slices.Equal(nvM.Impl.Data, nvF.Impl.Data) ||
+		!slices.Equal(niM.Impl.Data, niF.Impl.Data) {
 		t.Fatal("NanMedianDim dual form mismatch")
 	}
 
@@ -73,7 +73,7 @@ func TestAuditDualFormW62(t *testing.T) {
 	sq, _ := New([]float64{4, 1, 2, 3}, 2, 2)
 	ldM, errM := sq.LogDet()
 	ldF, errF := LogDet(sq)
-	if errM != nil || errF != nil || !slices.Equal(ldM.impl.data, ldF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(ldM.Impl.Data, ldF.Impl.Data) {
 		t.Fatal("LogDet dual form mismatch")
 	}
 
@@ -81,24 +81,24 @@ func TestAuditDualFormW62(t *testing.T) {
 	sp, _ := New([]float64{-0.8, 0.3, 1.7}, 3)
 	lsM, errM := sp.LogSigmoid()
 	lsF, errF := LogSigmoid(sp)
-	if errM != nil || errF != nil || !slices.Equal(lsM.impl.data, lsF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(lsM.Impl.Data, lsF.Impl.Data) {
 		t.Fatal("LogSigmoid dual form mismatch")
 	}
 	li, _ := New([]float64{0.25, 0.5}, 2)
 	liM, errM := LogitInplace(li)
 	li2, _ := New([]float64{0.25, 0.5}, 2)
 	liF, errF := LogitInplace(li2)
-	if errM != nil || errF != nil || !slices.Equal(liM.impl.data, liF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(liM.Impl.Data, liF.Impl.Data) {
 		t.Fatal("LogitInplace dual form mismatch")
 	}
 	lpM, errM := li.LogitS(0.1)
 	lpF, errF := LogitS(li, 0.1)
-	if errM != nil || errF != nil || !slices.Equal(lpM.impl.data, lpF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(lpM.Impl.Data, lpF.Impl.Data) {
 		t.Fatal("LogitS dual form mismatch")
 	}
 	mvM, errM := li.MvLgamma(2)
 	mvF, errF := MvLgamma(li, 2)
-	if errM != nil || errF != nil || !slices.Equal(mvM.impl.data, mvF.impl.data) {
+	if errM != nil || errF != nil || !slices.Equal(mvM.Impl.Data, mvF.Impl.Data) {
 		t.Fatal("MvLgamma dual form mismatch")
 	}
 }

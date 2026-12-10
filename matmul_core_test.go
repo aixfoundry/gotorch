@@ -294,7 +294,7 @@ func TestBmmPins(t *testing.T) {
 		t.Fatalf("Bmm int64: %v", err)
 	}
 	if flatValue(gi, 0) != 19 || flatValue(gi, 3) != 50 {
-		t.Errorf("Bmm int64 = %v, want [19 22 43 50] flat", gi.impl.data)
+		t.Errorf("Bmm int64 = %v, want [19 22 43 50] flat", gi.Impl.Data)
 	}
 	// batch=2 独立批乘：b1=[[1,2,3],[4,5,6]], b2=[[5,6],[7,8],[9,10]] → [[46,54],[118,136]]；
 	// b=[[7,8,9],[1,2,3]], b2=[[11,12],[13,14],[15,16]] → [[248,284],[310,356]]。
@@ -399,7 +399,7 @@ func TestAddbmmBaddbmmPins(t *testing.T) {
 		t.Fatalf("Addbmm int64: %v", err)
 	}
 	if flatValue(ga, 0) != 362 || flatValue(ga, 3) != 212 {
-		t.Errorf("Addbmm int64 = %v", ga.impl.data)
+		t.Errorf("Addbmm int64 = %v", ga.Impl.Data)
 	}
 	zb, _ := Zeros[int64](2, 2, 2)
 	gb, err := Baddbmm(zb, i1, i2, 1, 1)
@@ -407,7 +407,7 @@ func TestAddbmmBaddbmmPins(t *testing.T) {
 		t.Fatalf("Baddbmm int64: %v", err)
 	}
 	if flatValue(gb, 0) != 46 || flatValue(gb, 4) != 316 {
-		t.Errorf("Baddbmm int64 = %v", gb.impl.data)
+		t.Errorf("Baddbmm int64 = %v", gb.Impl.Data)
 	}
 }
 
@@ -488,7 +488,7 @@ func TestAddmmBetaZero(t *testing.T) {
 		t.Fatalf("Backward: %v", err)
 	}
 	if g := inp.Grad(); g != nil {
-		for i := range g.impl.numel {
+		for i := range g.Impl.Numel {
 			if flatValue(g, i) != 0 {
 				t.Errorf("beta0 input grad[%d] = %v, want 0", i, flatValue(g, i))
 			}
@@ -597,7 +597,7 @@ func TestAddmvPins(t *testing.T) {
 		t.Fatalf("Addmv beta0: %v", err)
 	}
 	if math.Abs(flatValue(g0, 0)-3) > 1e-12 || math.Abs(flatValue(g0, 1)-7) > 1e-12 {
-		t.Errorf("Addmv beta0 NaN = %v, want [3,7]", g0.impl.data)
+		t.Errorf("Addmv beta0 NaN = %v, want [3,7]", g0.Impl.Data)
 	}
 	// int64: torch.addmv(zeros(2), [[1,2],[3,4]], [5,6]) = [11, 39]... 探针 [11, 29]？手动：1*5+2*6=17, 3*5+4*6=39
 	zi, _ := Zeros[int64](2)
@@ -608,7 +608,7 @@ func TestAddmvPins(t *testing.T) {
 		t.Fatalf("Addmv int64: %v", err)
 	}
 	if flatValue(gi, 0) != 17 || flatValue(gi, 1) != 39 {
-		t.Errorf("Addmv int64 = %v, want [17 39]", gi.impl.data)
+		t.Errorf("Addmv int64 = %v, want [17 39]", gi.Impl.Data)
 	}
 }
 
@@ -691,8 +691,8 @@ func TestChainMatmulPins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ChainMatmul method: %v", err)
 	}
-	if mc.impl.numel != got.impl.numel || flatValue(mc, 0) != 12 {
-		t.Errorf("ChainMatmul method = %v", mc.impl.data)
+	if mc.Impl.Numel != got.Impl.Numel || flatValue(mc, 0) != 12 {
+		t.Errorf("ChainMatmul method = %v", mc.Impl.Data)
 	}
 }
 

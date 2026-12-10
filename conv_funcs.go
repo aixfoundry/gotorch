@@ -180,15 +180,15 @@ func convGroupX[T DType](x *Tensor[T], n, icg, inNumel int, gi int, gm *convGeom
 					idx[i] = f % gm.in[i]
 					f /= gm.in[i]
 				}
-				off := x.impl.offset + nI*x.impl.strides[0] + ch*x.impl.strides[1]
+				off := x.Impl.Offset + nI*x.Impl.Strides[0] + ch*x.Impl.Strides[1]
 				flat := 0
 				mul := 1
 				for i := rank - 1; i >= 0; i-- {
-					off += idx[i] * x.impl.strides[2+i]
+					off += idx[i] * x.Impl.Strides[2+i]
 					flat += idx[i] * mul
 					mul *= gm.in[i]
 				}
-				xg[(nI*icg+icI)*inNumel+flat] = x.impl.data[off]
+				xg[(nI*icg+icI)*inNumel+flat] = x.Impl.Data[off]
 			}
 		}
 	}
@@ -202,8 +202,8 @@ func ppOf(gm *convGeom) int { return product(gm.out) }
 // bias [outC] or nil; single Custom node, forward im2col+matmulND per group,
 // backward gw/gx/gb per group. Error texts mirror torch's conv shape checks.
 func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []int) (*Tensor[T], error) {
-	xs := x.impl.sizes
-	ws := w.impl.sizes
+	xs := x.Impl.Sizes
+	ws := w.Impl.Sizes
 	rank := len(k)
 	if len(xs) != rank+2 {
 		return nil, fmt.Errorf("%w: %s expects input rank %d, got %v", ErrShapeMismatch, name, rank+2, xs)
@@ -219,8 +219,8 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 	if xs[1] != inC {
 		return nil, fmt.Errorf("%w: Given groups=%d, weight of size %v, expected input%v to have %d channels, but got %d channels instead", ErrShapeMismatch, groups, ws, xs, inC, xs[1])
 	}
-	if b != nil && !shapeEq(b.impl.sizes, []int{ws[0]}) {
-		return nil, fmt.Errorf("%w: %s bias expects [%d], got %v", ErrShapeMismatch, name, ws[0], b.impl.sizes)
+	if b != nil && !shapeEq(b.Impl.Sizes, []int{ws[0]}) {
+		return nil, fmt.Errorf("%w: %s bias expects [%d], got %v", ErrShapeMismatch, name, ws[0], b.Impl.Sizes)
 	}
 	gm := &convGeom{k: k, s: s, p: p, d: d, in: make([]int, rank), out: make([]int, rank)}
 	for i := range rank {
@@ -279,10 +279,10 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 			return tensorFrom(full, outShape)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gd := g.contiguousInto().impl.data
+			gd := g.ContiguousInto().Impl.Data
 			wd := w.Contiguous().Data()
-			gw := make([]T, w.impl.numel)
-			gx := make([]T, x.impl.numel)
+			gw := make([]T, w.Impl.Numel)
+			gx := make([]T, x.Impl.Numel)
 			for gi := range groups {
 				xg := convGroupX(x, n, icg, inNumel, gi, gm)
 				gg := make([]T, n*ocg*pp)
@@ -358,17 +358,17 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 // [outC,inC/groups,k] and optional bias [outC] (aten::conv1d). 布局与数值
 // 沿 nn.Conv1d 内核（[1,k] 权重视图复用 2-D 通路），图共享：x/w/b 各自进图。
 func Conv1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, groups int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: conv1d expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv1d expects [N,C,L], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	if len(w.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: conv1d expects weight rank 3, got %v", ErrShapeMismatch, w.impl.sizes)
+	if len(w.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv1d expects weight rank 3, got %v", ErrShapeMismatch, w.Impl.Sizes)
 	}
 	// torch conv1d 把 stride/pad/dilation 只作用于长度维（高度维 1/0/1），
 	// 沿 nn.Conv1d 的 [1,k] 权重视图约定。
 	geom := [][]int{{1, stride}, {0, padding}, {1, dilation}}
 	s, p, d := geom[0], geom[1], geom[2]
-	oc, icg, kw := w.impl.sizes[0], w.impl.sizes[1], w.impl.sizes[2]
+	oc, icg, kw := w.Impl.Sizes[0], w.Impl.Sizes[1], w.Impl.Sizes[2]
 	// 权重视图 [oc,icg,1,k] 作为 Reshape 图节点，梯度 reshape 回 [oc,icg,k]。
 	w4, err := w.Reshape(oc, icg, 1, kw)
 	if err != nil {
@@ -394,8 +394,8 @@ func (x *Tensor[T]) Conv1d(w, b *Tensor[T], stride, padding, dilation, groups in
 // [outC,inC/groups,kH,kW] (aten::conv2d). strides/paddings/dilations 接受
 // torch int-or-tuple：长度 1 复制，长度 2 逐维。
 func Conv2d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int, groups int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 4 || len(w.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: conv2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	if len(x.Impl.Sizes) != 4 || len(w.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: conv2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, x.Impl.Sizes, w.Impl.Sizes)
 	}
 	s, err := convNormalize("conv2d", "stride", strides, 2)
 	if err != nil {
@@ -409,7 +409,7 @@ func Conv2d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int, gro
 	if err != nil {
 		return nil, err
 	}
-	k := w.impl.sizes[2:]
+	k := w.Impl.Sizes[2:]
 	return convND("conv2d", x, w, b, groups, append([]int{}, k...), s, p, d)
 }
 
@@ -421,8 +421,8 @@ func (x *Tensor[T]) Conv2d(w, b *Tensor[T], strides, paddings, dilations []int, 
 // Conv3d computes the 3-D cross-correlation on x [N,C,D,H,W] with weight
 // [outC,inC/groups,kD,kH,kW] (aten::conv3d).
 func Conv3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int, groups int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 5 || len(w.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: conv3d expects 5-D input and weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	if len(x.Impl.Sizes) != 5 || len(w.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: conv3d expects 5-D input and weight, got %v and %v", ErrShapeMismatch, x.Impl.Sizes, w.Impl.Sizes)
 	}
 	s, err := convNormalize("conv3d", "stride", strides, 3)
 	if err != nil {
@@ -436,7 +436,7 @@ func Conv3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int, gro
 	if err != nil {
 		return nil, err
 	}
-	k := w.impl.sizes[2:]
+	k := w.Impl.Sizes[2:]
 	return convND("conv3d", x, w, b, groups, append([]int{}, k...), s, p, d)
 }
 
@@ -453,7 +453,7 @@ func (x *Tensor[T]) Conv3d(w, b *Tensor[T], strides, paddings, dilations []int, 
 // scatter / gather, pinned against torch 2.12.1). Weight follows the torch
 // transposed-conv layout [inC, outC/groups, k].
 func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, outputPadding, groups int) (*Tensor[T], error) {
-	xs, ws := x.impl.sizes, w.impl.sizes
+	xs, ws := x.Impl.Sizes, w.Impl.Sizes
 	if len(xs) != 3 || len(ws) != 3 {
 		return nil, fmt.Errorf("%w: conv_transpose1d expects 3-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)
 	}
@@ -468,8 +468,8 @@ func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, out
 	if stride < 1 || dilation < 1 || padding < 0 || outputPadding < 0 {
 		return nil, fmt.Errorf("%w: conv_transpose1d stride %d padding %d dilation %d outputPadding %d", ErrShapeMismatch, stride, padding, dilation, outputPadding)
 	}
-	if b != nil && !shapeEq(b.impl.sizes, []int{ws[1] * groups}) {
-		return nil, fmt.Errorf("%w: conv_transpose1d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.impl.sizes)
+	if b != nil && !shapeEq(b.Impl.Sizes, []int{ws[1] * groups}) {
+		return nil, fmt.Errorf("%w: conv_transpose1d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.Impl.Sizes)
 	}
 	n, l := xs[0], xs[2]
 	k := ws[2]
@@ -477,11 +477,11 @@ func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, out
 	if oL <= 0 {
 		return nil, fmt.Errorf("%w: conv_transpose1d output size %d too small (input %v weight %v)", ErrShapeMismatch, oL, xs, ws)
 	}
-	xc := x.contiguousInto().impl.data
-	wc := w.contiguousInto().impl.data
+	xc := x.ContiguousInto().Impl.Data
+	wc := w.ContiguousInto().Impl.Data
 	var bc []T
 	if b != nil {
-		bc = b.contiguousInto().impl.data
+		bc = b.ContiguousInto().Impl.Data
 	}
 	inL := l
 	outL := oL
@@ -526,7 +526,7 @@ func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, out
 			return tensorFrom(data, []int{n, g * ocg, outL})
 		},
 		func(gd, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gdC := gd.contiguousInto().impl.data
+			gdC := gd.ContiguousInto().Impl.Data
 			gx := make([]T, len(xc))
 			gw := make([]T, len(wc))
 			var gb []T
@@ -624,11 +624,11 @@ func Convolution[T DType](dim int, x, w, b *Tensor[T], strides, paddings, dilati
 // 探针钉：== Conv1d 于 x.permute(1,2,0)、w.permute(2,1,0)（padding 直传）后
 // permute(2,0,1) 转回 time-major。groups=1。
 func ConvTBC[T DType](x, w, b *Tensor[T], padding int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: conv_tbc expects input [T,B,C], got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv_tbc expects input [T,B,C], got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	if len(w.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: conv_tbc expects weight [k,inC,outC], got %v", ErrShapeMismatch, w.impl.sizes)
+	if len(w.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv_tbc expects weight [k,inC,outC], got %v", ErrShapeMismatch, w.Impl.Sizes)
 	}
 	xc, err := x.Permute(1, 2, 0) // [B,C,T]
 	if err != nil {
@@ -665,12 +665,12 @@ func (x *Tensor[T]) ConvTBC(w, b *Tensor[T], padding int) (*Tensor[T], error) {
 // _conv_depthwise3d): groups=inC 语义，weight [C,1,kD,kH,kW]。薄壳校验
 // groups==inC 后转发 Conv3d 内核（W42 已支持 groups>1）。
 func ConvDepthwise3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 5 {
-		return nil, fmt.Errorf("%w: _conv_depthwise3d expects input rank 5, got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 5 {
+		return nil, fmt.Errorf("%w: _conv_depthwise3d expects input rank 5, got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
-	inC := x.impl.sizes[1]
-	if len(w.impl.sizes) != 5 || w.impl.sizes[0] != inC || w.impl.sizes[1] != 1 {
-		return nil, fmt.Errorf("%w: _conv_depthwise3d weight must be [%d,1,kD,kH,kW], got %v", ErrShapeMismatch, inC, w.impl.sizes)
+	inC := x.Impl.Sizes[1]
+	if len(w.Impl.Sizes) != 5 || w.Impl.Sizes[0] != inC || w.Impl.Sizes[1] != 1 {
+		return nil, fmt.Errorf("%w: _conv_depthwise3d weight must be [%d,1,kD,kH,kW], got %v", ErrShapeMismatch, inC, w.Impl.Sizes)
 	}
 	return Conv3d(x, w, b, strides, paddings, dilations, inC)
 }
@@ -688,7 +688,7 @@ func (x *Tensor[T]) ConvDepthwise3d(w, b *Tensor[T], strides, paddings, dilation
 // W63 先例：显式 gather 循环，nn 模块态持随机初始化权重、out= 语义需要
 // 显式权重入参）。Backward 三向（gather 转置，output_padding 边带不进 tap）。
 func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
-	xs, ws := x.impl.sizes, w.impl.sizes
+	xs, ws := x.Impl.Sizes, w.Impl.Sizes
 	if len(xs) != 4 || len(ws) != 4 {
 		return nil, fmt.Errorf("%w: conv_transpose2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)
 	}
@@ -710,8 +710,8 @@ func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if sH < 1 || sW < 1 || dH < 1 || dW < 1 || pH < 0 || pW < 0 || opH < 0 || opW < 0 {
 		return nil, fmt.Errorf("%w: conv_transpose2d stride %v padding %v output_padding %v dilation %v", ErrShapeMismatch, strides, paddings, outputPaddings, dilations)
 	}
-	if b != nil && !shapeEq(b.impl.sizes, []int{ws[1] * groups}) {
-		return nil, fmt.Errorf("%w: conv_transpose2d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.impl.sizes)
+	if b != nil && !shapeEq(b.Impl.Sizes, []int{ws[1] * groups}) {
+		return nil, fmt.Errorf("%w: conv_transpose2d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.Impl.Sizes)
 	}
 	kH, kW := ws[2], ws[3]
 	n, inH, inW := xs[0], xs[2], xs[3]
@@ -720,11 +720,11 @@ func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if oH <= 0 || oW <= 0 {
 		return nil, fmt.Errorf("%w: conv_transpose2d output size %dx%d too small (input %v weight %v)", ErrShapeMismatch, oH, oW, xs, ws)
 	}
-	xc := x.contiguousInto().impl.data
-	wc := w.contiguousInto().impl.data
+	xc := x.ContiguousInto().Impl.Data
+	wc := w.ContiguousInto().Impl.Data
 	var bc []T
 	if b != nil {
-		bc = b.contiguousInto().impl.data
+		bc = b.ContiguousInto().Impl.Data
 	}
 	inputs := []*Tensor[T]{x, w}
 	if b != nil {
@@ -776,7 +776,7 @@ func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 			return tensorFrom(data, []int{n, groups * ocg, oH, oW})
 		},
 		func(gd, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gdC := gd.contiguousInto().impl.data
+			gdC := gd.ContiguousInto().Impl.Data
 			gx := make([]T, len(xc))
 			gw := make([]T, len(wc))
 			var gb []T
@@ -854,7 +854,7 @@ func (x *Tensor[T]) ConvTranspose2d(w, b *Tensor[T], strides, paddings, outputPa
 // ConvTranspose2d generalized to (D,H,W) with groups support（ConvTranspose1d
 // W63 先例 + ConvTranspose3d 模块态尺寸公式）.
 func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
-	xs, ws := x.impl.sizes, w.impl.sizes
+	xs, ws := x.Impl.Sizes, w.Impl.Sizes
 	if len(xs) != 5 || len(ws) != 5 {
 		return nil, fmt.Errorf("%w: conv_transpose3d expects 5-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)
 	}
@@ -874,8 +874,8 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 			return nil, fmt.Errorf("%w: conv_transpose3d stride %v padding %v output_padding %v dilation %v", ErrShapeMismatch, strides, paddings, outputPaddings, dilations)
 		}
 	}
-	if b != nil && !shapeEq(b.impl.sizes, []int{ws[1] * groups}) {
-		return nil, fmt.Errorf("%w: conv_transpose3d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.impl.sizes)
+	if b != nil && !shapeEq(b.Impl.Sizes, []int{ws[1] * groups}) {
+		return nil, fmt.Errorf("%w: conv_transpose3d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.Impl.Sizes)
 	}
 	kD, kH, kW := ws[2], ws[3], ws[4]
 	n, inD, inH, inW := xs[0], xs[2], xs[3], xs[4]
@@ -889,11 +889,11 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if oD <= 0 || oH <= 0 || oW <= 0 {
 		return nil, fmt.Errorf("%w: conv_transpose3d output size %dx%dx%d too small (input %v weight %v)", ErrShapeMismatch, oD, oH, oW, xs, ws)
 	}
-	xc := x.contiguousInto().impl.data
-	wc := w.contiguousInto().impl.data
+	xc := x.ContiguousInto().Impl.Data
+	wc := w.ContiguousInto().Impl.Data
 	var bc []T
 	if b != nil {
-		bc = b.contiguousInto().impl.data
+		bc = b.ContiguousInto().Impl.Data
 	}
 	inputs := []*Tensor[T]{x, w}
 	if b != nil {
@@ -954,7 +954,7 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 			return tensorFrom(data, []int{n, groups * ocg, oD, oH, oW})
 		},
 		func(gd, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gdC := gd.contiguousInto().impl.data
+			gdC := gd.ContiguousInto().Impl.Data
 			gx := make([]T, len(xc))
 			gw := make([]T, len(wc))
 			var gb []T
@@ -1040,7 +1040,7 @@ func (x *Tensor[T]) ConvTranspose3d(w, b *Tensor[T], strides, paddings, outputPa
 // channel C, kernel product, L, H, W) (torch col2im preconditions: dim 1
 // divisible by the kernel product, dim 2 equal to the block count).
 func foldGeometry[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, dilation []int) (cb, kk, l, h, w int, err error) {
-	s := input.impl.sizes
+	s := input.Impl.Sizes
 	if len(s) != 3 {
 		return 0, 0, 0, 0, 0, fmt.Errorf("%w: fold expects [N, C×∏k, L], got %v", ErrShapeMismatch, s)
 	}
@@ -1077,13 +1077,13 @@ func Fold[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, di
 	if err != nil {
 		return nil, err
 	}
-	s := input.impl.sizes
+	s := input.Impl.Sizes
 	n, cb := s[0], s[1]/kk
 	oh := (h+2*ph-dh*(kh-1)-1)/sh + 1
 	ow := (w+2*pw-dw*(kw-1)-1)/sw + 1
 	return record("Fold", []*Tensor[T]{input},
 		func() (*Tensor[T], error) {
-			id := input.contiguousInto().impl.data
+			id := input.ContiguousInto().Impl.Data
 			data := make([]T, n*cb*h*w)
 			add := arith[T]().add
 			for ni := range n {
@@ -1111,7 +1111,7 @@ func Fold[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, di
 			return tensorFrom(data, []int{n, cb, h, w})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gd := g.contiguousInto().impl.data
+			gd := g.ContiguousInto().Impl.Data
 			data := make([]T, n*cb*kk*l)
 			add := arith[T]().add
 			for ni := range n {
@@ -1160,7 +1160,7 @@ func (input *Tensor[T]) Col2im(outputSize, kernelSize, stride, padding, dilation
 // [N, C×∏k, L]): Unfold provides the generic dim-window form; this gives
 // the conv-convention layout torch's F.unfold returns.
 func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []int) (*Tensor[T], error) {
-	s := input.impl.sizes
+	s := input.Impl.Sizes
 	if len(s) != 4 {
 		return nil, fmt.Errorf("%w: im2col expects [N,C,H,W], got %v", ErrShapeMismatch, s)
 	}
@@ -1178,7 +1178,7 @@ func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []i
 	l := oh * ow
 	return record("Im2col", []*Tensor[T]{input},
 		func() (*Tensor[T], error) {
-			id := input.contiguousInto().impl.data
+			id := input.ContiguousInto().Impl.Data
 			data := make([]T, n*c*kk*l)
 			for ni := range n {
 				for i := range oh {
@@ -1203,7 +1203,7 @@ func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []i
 			return tensorFrom(data, []int{n, c * kk, l})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gd := g.contiguousInto().impl.data
+			gd := g.ContiguousInto().Impl.Data
 			data := make([]T, n*c*h*w)
 			add := arith[T]().add
 			for ni := range n {
@@ -1251,8 +1251,8 @@ func convSamePads(k, d int) (int, int) {
 // mode (aten::conv1d.padding). "valid" pads nothing; "same" keeps the input
 // length (stride must be 1).
 func Conv1dPaddingMode[T DType](x, w, b *Tensor[T], stride int, padding string, dilation, groups int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 3 || len(w.impl.sizes) != 3 {
-		return nil, fmt.Errorf("%w: conv1d expects [N,C,L] input and rank-3 weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	if len(x.Impl.Sizes) != 3 || len(w.Impl.Sizes) != 3 {
+		return nil, fmt.Errorf("%w: conv1d expects [N,C,L] input and rank-3 weight, got %v and %v", ErrShapeMismatch, x.Impl.Sizes, w.Impl.Sizes)
 	}
 	switch padding {
 	case "valid":
@@ -1261,9 +1261,9 @@ func Conv1dPaddingMode[T DType](x, w, b *Tensor[T], stride int, padding string, 
 		if stride != 1 {
 			return nil, fmt.Errorf("%w: padding='same' is not supported for strided convolutions", ErrShapeMismatch)
 		}
-		kw := w.impl.sizes[2]
+		kw := w.Impl.Sizes[2]
 		p0, p1 := convSamePads(kw, dilation)
-		w4, err := w.Reshape(w.impl.sizes[0], w.impl.sizes[1], 1, kw)
+		w4, err := w.Reshape(w.Impl.Sizes[0], w.Impl.Sizes[1], 1, kw)
 		if err != nil {
 			return nil, err
 		}
@@ -1292,8 +1292,8 @@ func (x *Tensor[T]) Conv1dPaddingMode(w, b *Tensor[T], stride int, padding strin
 // Conv2dPaddingMode computes the 2-D cross-correlation with a string padding
 // mode (aten::conv2d.padding). All strides must be 1 for "same".
 func Conv2dPaddingMode[T DType](x, w, b *Tensor[T], strides []int, padding string, dilations []int, groups int) (*Tensor[T], error) {
-	if len(x.impl.sizes) != 4 || len(w.impl.sizes) != 4 {
-		return nil, fmt.Errorf("%w: conv2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, x.impl.sizes, w.impl.sizes)
+	if len(x.Impl.Sizes) != 4 || len(w.Impl.Sizes) != 4 {
+		return nil, fmt.Errorf("%w: conv2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, x.Impl.Sizes, w.Impl.Sizes)
 	}
 	switch padding {
 	case "valid":
@@ -1308,7 +1308,7 @@ func Conv2dPaddingMode[T DType](x, w, b *Tensor[T], strides []int, padding strin
 		if err != nil {
 			return nil, err
 		}
-		k := w.impl.sizes[2:]
+		k := w.Impl.Sizes[2:]
 		// pad 对最后一维（W）先行：ConstantPadNd 右到左。
 		pW0, pW1 := convSamePads(k[1], d[1])
 		pH0, pH1 := convSamePads(k[0], d[0])

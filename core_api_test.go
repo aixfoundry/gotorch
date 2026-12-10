@@ -29,11 +29,11 @@ func TestEnableGradNoGradNesting(t *testing.T) {
 	got := NoGrad(func() bool {
 		x := leafCoreF32(t, []float32{1, 2}, 2)
 		y := NoGrad(func() *Tensor[float32] { y, err := x.Mul(x); requireNoErr(t, err); return y })
-		if y.impl.gradFn != nil {
+		if y.Impl.GradFn != nil {
 			t.Fatal("plain NoGrad multiply must not record")
 		}
 		z := EnableGrad(func() *Tensor[float32] { z, err := x.Mul(x); requireNoErr(t, err); return z })
-		return z.impl.gradFn != nil
+		return z.Impl.GradFn != nil
 	})
 	if !got {
 		t.Fatal("EnableGrad inside NoGrad must record (torch: grad_fn != None)")
@@ -45,7 +45,7 @@ func TestEnableGradNoGradNesting(t *testing.T) {
 	off := EnableGrad(func() bool {
 		x := leafCoreF32(t, []float32{3}, 1)
 		y := NoGrad(func() *Tensor[float32] { y, err := x.Mul(x); requireNoErr(t, err); return y })
-		return y.impl.gradFn == nil
+		return y.Impl.GradFn == nil
 	})
 	if !off {
 		t.Fatal("NoGrad inside EnableGrad must not record")
@@ -207,7 +207,7 @@ func TestGradScalerInfSkipsStep(t *testing.T) {
 	requireNoErr(t, err)
 	requireNoErr(t, p.SetRequiresGrad(true))
 	// Inject inf into the leaf gradient directly (the f16-overflow analog).
-	p.impl.grad, err = New([]float64{math.Inf(1), 2}, 2)
+	p.Impl.Grad, err = New([]float64{math.Inf(1), 2}, 2)
 	requireNoErr(t, err)
 
 	opt := &fakeOpt{}
@@ -224,7 +224,7 @@ func TestGradScalerInfSkipsStep(t *testing.T) {
 	}
 	// After backoff the clean path resumes growing.
 	sc.Unscale([]*Tensor[float64]{p}) // grad still inf in buffer? No: Step zeroed via opt; re-inject clean grad
-	p.impl.grad, err = New([]float64{1, 2}, 2)
+	p.Impl.Grad, err = New([]float64{1, 2}, 2)
 	requireNoErr(t, err)
 	sc.Unscale([]*Tensor[float64]{p})
 	if !sc.Step(opt) {

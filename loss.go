@@ -33,13 +33,13 @@ func firstErr(errs ...error) error {
 // torch/nn/modules/loss.py）。Backward: |d|<β → g·d/β（reduction mean 除
 // numel），否则 g·sign(d)。
 func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Reduction) (*Tensor[T], error) {
-	if !shapeEq(input.impl.sizes, target.impl.sizes) {
-		return nil, fmt.Errorf("%w: smooth_l1_loss shapes %v vs %v", ErrShapeMismatch, input.impl.sizes, target.impl.sizes)
+	if !shapeEq(input.Impl.Sizes, target.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: smooth_l1_loss shapes %v vs %v", ErrShapeMismatch, input.Impl.Sizes, target.Impl.Sizes)
 	}
 	if beta < 0 {
 		return nil, fmt.Errorf("%w: smooth_l1_loss does not support negative values for beta (got %v)", ErrDimInvalid, beta)
 	}
-	n := input.impl.numel
+	n := input.Impl.Numel
 	// 根包无 nn.Reduction，用闭包返回的元素张量做 mean/sum（reduction 语义
 	// 与 torch "mean"/"sum"/"none" 对齐，默认 mean）。
 	elem := func() (*Tensor[T], error) {
@@ -56,7 +56,7 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 			}
 		}
 		return record("SmoothL1Loss", []*Tensor[T]{input, target},
-			func() (*Tensor[T], error) { return tensorFrom(out, input.impl.sizes) },
+			func() (*Tensor[T], error) { return tensorFrom(out, input.Impl.Sizes) },
 			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 				// 归约缩放由上游 Mean/Sum 图节点完成：这里 seed 取 g 的首个
 				// 元素（标量种子约定，沿 nn/loss_more.go reductionSeed），
@@ -77,13 +77,13 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 					}
 					gx[i] = fromFloat64[T](seed * v)
 				}
-				gi, ferr := tensorFrom(gx, input.impl.sizes)
+				gi, ferr := tensorFrom(gx, input.Impl.Sizes)
 				// d/dtarget = −d/dinput（torch 探针：gt = −gi）。
 				gtData := make([]T, n)
 				for i := range gx {
 					gtData[i] = scaleFloat(gx[i], -1)
 				}
-				gt, ferr2 := tensorFrom(gtData, input.impl.sizes)
+				gt, ferr2 := tensorFrom(gtData, input.Impl.Sizes)
 				return []*Tensor[T]{gi, gt}, firstErr(ferr, ferr2)
 			})
 	}
@@ -117,7 +117,7 @@ func (input *Tensor[T]) SmoothL1Loss(target *Tensor[T], beta float64, reduction 
 }
 
 func nllPlan[T DType](input, target *Tensor[T], name string) (n, c int, err error) {
-	is, ts := input.impl.sizes, target.impl.sizes
+	is, ts := input.Impl.Sizes, target.Impl.Sizes
 	if len(is) < 2 {
 		return 0, 0, fmt.Errorf("%w: %s expects input rank ≥ 2, got %v", ErrShapeMismatch, name, is)
 	}
@@ -150,7 +150,7 @@ func nllKernel[T DType](input, target *Tensor[T], weight []float64, ignoreIndex 
 	if perr != nil {
 		return 0, 0, perr
 	}
-	spatial := product(target.impl.sizes[1:])
+	spatial := product(target.Impl.Sizes[1:])
 	inf := logicalFloats(input)
 	tv := logicalFloats(target)
 	for i, cls := range tv {
@@ -175,8 +175,8 @@ func nllWeights[T DType](weight *Tensor[T], c int, name string) ([]float64, erro
 	if weight == nil {
 		return nil, nil
 	}
-	if weight.impl.numel != c {
-		return nil, fmt.Errorf("%w: %s weight numel %d vs classes %d", ErrShapeMismatch, name, weight.impl.numel, c)
+	if weight.Impl.Numel != c {
+		return nil, fmt.Errorf("%w: %s weight numel %d vs classes %d", ErrShapeMismatch, name, weight.Impl.Numel, c)
 	}
 	return logicalFloats(weight), nil
 }
@@ -217,8 +217,8 @@ func nllLossNdCore[T DType](name string, input, target *Tensor[T], weight *Tenso
 			switch reduction {
 			case ReduceNone:
 				// 逐位置元素损失（含 weight；ignore 位置置 0 — torch 探针）。
-				spatial := product(target.impl.sizes[1:])
-				elem := make([]T, target.impl.numel)
+				spatial := product(target.Impl.Sizes[1:])
+				elem := make([]T, target.Impl.Numel)
 				inf := logicalFloats(input)
 				for i, cls := range logicalFloats(target) {
 					if int64(cls) == ignoreIndex {
@@ -230,7 +230,7 @@ func nllLossNdCore[T DType](name string, input, target *Tensor[T], weight *Tenso
 					}
 					elem[i] = fromFloat64[T](-wv * inf[nllInputFlat(i, c, spatial, int(cls))])
 				}
-				return tensorFrom(elem, target.impl.sizes)
+				return tensorFrom(elem, target.Impl.Sizes)
 			case ReduceSum:
 				return tensorFrom([]T{fromFloat64[T](loss)}, []int{1})
 			default: // mean: loss / totalWeight（torch；totalWeight 0 → NaN 沿除法）
@@ -246,8 +246,8 @@ func nllLossNdCore[T DType](name string, input, target *Tensor[T], weight *Tenso
 			if reduction == ReduceMean {
 				seed = seed / max(totalWeight, 1e-300) // 退化域（全 ignore）不除零
 			}
-			spatial := product(target.impl.sizes[1:])
-			gx := make([]T, input.impl.numel)
+			spatial := product(target.Impl.Sizes[1:])
+			gx := make([]T, input.Impl.Numel)
 			for i, cls := range logicalFloats(target) {
 				if int64(cls) == ignoreIndex {
 					continue
@@ -258,7 +258,7 @@ func nllLossNdCore[T DType](name string, input, target *Tensor[T], weight *Tenso
 				}
 				gx[nllInputFlat(i, c, spatial, int(cls))] = fromFloat64[T](-seed * wv)
 			}
-			gi, ferr := tensorFrom(gx, input.impl.sizes)
+			gi, ferr := tensorFrom(gx, input.Impl.Sizes)
 			return []*Tensor[T]{gi}, ferr
 		})
 }
@@ -315,12 +315,12 @@ func NllLoss2dForward[T DType](input, target *Tensor[T], weight *Tensor[T], redu
 // ∂/∂x[j] = +1/C（探针钉 x=[.1,.2,.3,.4], y=[1,2,-1,-1] sum grad =
 // [.5,-.5,-.5,.5]；FD 校验）。
 func MultilabelMarginLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
-	is := input.impl.sizes
+	is := input.Impl.Sizes
 	if len(is) != 2 {
 		return nil, fmt.Errorf("%w: multilabel_margin_loss expects [N,C], got %v", ErrShapeMismatch, is)
 	}
-	if !shapeEq(target.impl.sizes, is) {
-		return nil, fmt.Errorf("%w: multilabel_margin_loss target %v vs input %v", ErrShapeMismatch, target.impl.sizes, is)
+	if !shapeEq(target.Impl.Sizes, is) {
+		return nil, fmt.Errorf("%w: multilabel_margin_loss target %v vs input %v", ErrShapeMismatch, target.Impl.Sizes, is)
 	}
 	n, c := is[0], is[1]
 	xf := logicalFloats(input)
@@ -383,7 +383,7 @@ func MultilabelMarginLoss[T DType](input, target *Tensor[T], reduction Reduction
 			} else if reduction == ReduceSum {
 				seed = asFloat64(flatValue(g, 0))
 			}
-			gx := make([]T, input.impl.numel)
+			gx := make([]T, input.Impl.Numel)
 			for i := range n {
 				row := xf[i*c : (i+1)*c]
 				for y := range sets[i] {
@@ -399,7 +399,7 @@ func MultilabelMarginLoss[T DType](input, target *Tensor[T], reduction Reduction
 					}
 				}
 			}
-			gi, ferr := tensorFrom(gx, input.impl.sizes)
+			gi, ferr := tensorFrom(gx, input.Impl.Sizes)
 			return []*Tensor[T]{gi}, ferr
 		})
 }
@@ -417,7 +417,7 @@ func MultilabelMarginLossForward[T DType](input, target *Tensor[T], reduction in
 	if err != nil {
 		return nil, nil, err
 	}
-	n, c := input.impl.sizes[0], input.impl.sizes[1]
+	n, c := input.Impl.Sizes[0], input.Impl.Sizes[1]
 	it := make([]T, n*c)
 	tf := logicalFloats(target)
 	for i := range n {
@@ -429,6 +429,6 @@ func MultilabelMarginLossForward[T DType](input, target *Tensor[T], reduction in
 			it[i*c+int(v)] = oneTyped[T]()
 		}
 	}
-	itt, terr := tensorFrom(it, input.impl.sizes)
+	itt, terr := tensorFrom(it, input.Impl.Sizes)
 	return loss, itt, terr
 }

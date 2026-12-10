@@ -22,8 +22,8 @@ func sdpaMaskMerge[T DType](scores *Tensor[T], mask *Tensor[T], isBool bool) (*T
 	if mask == nil {
 		return scores, nil
 	}
-	ms := mask.impl.sizes
-	ss := scores.impl.sizes
+	ms := mask.Impl.Sizes
+	ss := scores.Impl.Sizes
 	if len(ms) > len(ss) {
 		return nil, fmt.Errorf("%w: sdpa mask rank %d > scores rank %d", ErrShapeMismatch, len(ms), len(ss))
 	}
@@ -36,16 +36,16 @@ func sdpaMaskMerge[T DType](scores *Tensor[T], mask *Tensor[T], isBool bool) (*T
 		// torch 2.12.1 SDPA bool 探针语义：True=允许、False=屏蔽（探针钉
 		// [[True,False],[False,False]] → row0 只看 col0、row1 全屏蔽输出 0；
 		// 即 bool 0 位置加性 −1e9 有界填充 — MHA 同款 finite-range 裁量）。
-		mb := make([]T, mask.impl.numel)
+		mb := make([]T, mask.Impl.Numel)
 		big := fromFloat64[T](-1e9)
-		for i, v := range mask.impl.data[mask.impl.offset : mask.impl.offset+mask.impl.numel] {
+		for i, v := range mask.Impl.Data[mask.Impl.Offset : mask.Impl.Offset+mask.Impl.Numel] {
 			if gtAny(any(zeroTyped[T]()), any(v)) || eqAnyBool(v) {
 				mb[i] = big
 			}
 		}
-		mask = &Tensor[T]{impl: func() *tensorImpl[T] {
-			impl := &tensorImpl[T]{data: mb}
-			_ = impl.setSizesAndStrides(mask.impl.sizes, nil)
+		mask = &Tensor[T]{Impl: func() *TensorImpl[T] {
+			impl := &TensorImpl[T]{Data: mb}
+			_ = impl.SetSizesAndStrides(mask.Impl.Sizes, nil)
 			return impl
 		}()}
 	}
@@ -62,14 +62,14 @@ func sdpaMaskMerge[T DType](scores *Tensor[T], mask *Tensor[T], isBool bool) (*T
 // backward 图推导）。GQA：只支持等头数 — k/v 键维须一致（enable_gqa 头
 // 广播不在实现范围）。
 func ScaledDotProductAttention[T DType](q, k, v, attnMask *Tensor[T], maskIsBool bool, dropoutP float64, isCausal bool, scale float64, train bool) (*Tensor[T], error) {
-	qs, ks, vs := q.impl.sizes, k.impl.sizes, v.impl.sizes
+	qs, ks, vs := q.Impl.Sizes, k.Impl.Sizes, v.Impl.Sizes
 	if len(qs) < 2 || len(ks) < 2 || len(vs) < 2 {
 		return nil, fmt.Errorf("%w: sdpa expects (.., L, E)/(.., S, E) inputs, got %v/%v/%v", ErrShapeMismatch, qs, ks, vs)
 	}
 	if qs[len(qs)-1] != ks[len(ks)-1] {
 		return nil, fmt.Errorf("%w: sdpa q/k last dim %d vs %d", ErrShapeMismatch, qs[len(qs)-1], ks[len(ks)-1])
 	}
-	if vs[len(vs)-1] != v.impl.sizes[len(vs)-1] || ks[len(ks)-2] != vs[len(vs)-2] {
+	if vs[len(vs)-1] != v.Impl.Sizes[len(vs)-1] || ks[len(ks)-2] != vs[len(vs)-2] {
 		return nil, fmt.Errorf("%w: sdpa k/v key dims %v vs %v", ErrShapeMismatch, ks, vs)
 	}
 	L, S, E := qs[len(qs)-2], ks[len(ks)-2], qs[len(qs)-1]

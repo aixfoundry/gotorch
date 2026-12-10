@@ -11,15 +11,15 @@ import (
 // Values are differentiable (gradient scattered through the indices); the
 // indices are not.
 func (t *Tensor[T]) TopK(k, dim int) (values *Tensor[T], indices *Tensor[int64], err error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: topk dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if k < 0 || k > t.impl.sizes[d] {
-		return nil, nil, fmt.Errorf("%w: topk k=%d for dim size %d", ErrShapeMismatch, k, t.impl.sizes[d])
+	if k < 0 || k > t.Impl.Sizes[d] {
+		return nil, nil, fmt.Errorf("%w: topk k=%d for dim size %d", ErrShapeMismatch, k, t.Impl.Sizes[d])
 	}
-	values, indices, err = t.sortRecorded("TopK", d, k, true, append(append([]int(nil), t.impl.sizes[:d]...), append([]int{k}, t.impl.sizes[d+1:]...)...))
+	values, indices, err = t.sortRecorded("TopK", d, k, true, append(append([]int(nil), t.Impl.Sizes[:d]...), append([]int{k}, t.Impl.Sizes[d+1:]...)...))
 	return values, indices, err
 }
 
@@ -32,14 +32,14 @@ func TopK[T DType](t *Tensor[T], k, dim int) (values *Tensor[T], indices *Tensor
 // the int64 indices that produced them (aten::sort). Values are
 // differentiable; indices are not.
 func (t *Tensor[T]) Sort(dim int, descending bool) (values *Tensor[T], indices *Tensor[int64], err error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: sort dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	outSizes := append([]int(nil), t.impl.sizes...)
-	outSizes[d] = t.impl.sizes[d]
-	values, indices, err = t.sortRecorded("Sort", d, t.impl.sizes[d], descending, outSizes)
+	outSizes := append([]int(nil), t.Impl.Sizes...)
+	outSizes[d] = t.Impl.Sizes[d]
+	values, indices, err = t.sortRecorded("Sort", d, t.Impl.Sizes[d], descending, outSizes)
 	return values, indices, err
 }
 
@@ -60,7 +60,7 @@ func (t *Tensor[T]) sortRecorded(name string, d, k int, descending bool, outSize
 			return v, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{scatterByIndices(g, idx, t.impl.sizes, d)}, nil
+			return []*Tensor[T]{scatterByIndices(g, idx, t.Impl.Sizes, d)}, nil
 		})
 	if err != nil {
 		return nil, nil, err
@@ -73,9 +73,9 @@ func (t *Tensor[T]) sortRecorded(name string, d, k int, descending bool, outSize
 // KthValue's dim-removed [.. k ..] tail layout — entry k-1 of each lane is
 // written at collapsed position k-1).
 func sortForward[T DType](t *Tensor[T], k, d int, descending bool, outSizes []int) (*Tensor[T], *Tensor[int64]) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	laneLen := sizes[d]
-	inBases := laneBases(t.impl.offset, sizes, t.impl.strides, d)
+	inBases := laneBases(t.Impl.Offset, sizes, t.Impl.Strides, d)
 	outStrides := contigStrides(outSizes)
 	// KthValue's outSizes drops d entirely: enumerate output lanes by the
 	// same row-major order laneBases would produce (via the input lane
@@ -110,23 +110,23 @@ func sortForward[T DType](t *Tensor[T], k, d int, descending bool, outSizes []in
 			outLane[od[i]] = 0
 		}
 	}
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	data := make([]T, product(outSizes))
 	ix := make([]int64, product(outSizes))
 	for lane, base := range inBases {
 		vals := make([]T, laneLen)
 		for j := range laneLen {
-			vals[j] = t.impl.data[base+j*sd]
+			vals[j] = t.Impl.Data[base+j*sd]
 		}
 		for j, src := range sortedLane(vals, descending, k) {
 			data[outBases[lane]+j*osd] = vals[src]
 			ix[outBases[lane]+j*osd] = int64(src)
 		}
 	}
-	values := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = values.impl.setSizesAndStrides(outSizes, nil)
-	indices := &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
-	_ = indices.impl.setSizesAndStrides(outSizes, nil)
+	values := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = values.Impl.SetSizesAndStrides(outSizes, nil)
+	indices := &Tensor[int64]{Impl: &TensorImpl[int64]{Data: ix}}
+	_ = indices.Impl.SetSizesAndStrides(outSizes, nil)
 	return values, indices
 }
 
@@ -156,23 +156,23 @@ func sortedLane[T DType](vals []T, descending bool, k int) []int {
 func scatterByIndices[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, d int) *Tensor[T] {
 	outStrides := contigStrides(inSizes)
 	outBases := laneBases(0, inSizes, outStrides, d)
-	idxStrides := contigStrides(idx.impl.sizes)
-	idxBases := laneBases(0, idx.impl.sizes, idxStrides, d)
-	outLen := idx.impl.sizes[d]
-	gg := g.contiguousInto()
+	idxStrides := contigStrides(idx.Impl.Sizes)
+	idxBases := laneBases(0, idx.Impl.Sizes, idxStrides, d)
+	outLen := idx.Impl.Sizes[d]
+	gg := g.ContiguousInto()
 	sd := outStrides[d]
 	isd := idxStrides[d]
 	add := arith[T]().add
 	data := make([]T, product(inSizes))
 	for lane := range outBases {
 		for j := range outLen {
-			pos := int(idx.impl.data[idxBases[lane]+j*isd])
+			pos := int(idx.Impl.Data[idxBases[lane]+j*isd])
 			off := outBases[lane] + pos*sd
-			data[off] = add(data[off], gg.impl.data[gg.impl.offset+idxBases[lane]+j*isd])
+			data[off] = add(data[off], gg.Impl.Data[gg.Impl.Offset+idxBases[lane]+j*isd])
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(inSizes, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(inSizes, nil)
 	return out
 }
 
@@ -181,8 +181,8 @@ func scatterByIndices[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, 
 // inserted at coordinate idx[L].
 func kthScatterGrad[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, d int) *Tensor[T] {
 	outStrides := contigStrides(inSizes)
-	idxLanes := product(idx.impl.sizes)
-	gg := g.contiguousInto()
+	idxLanes := product(idx.Impl.Sizes)
+	gg := g.ContiguousInto()
 	data := make([]T, product(inSizes))
 	// enumerate input lanes over inSizes with the d slot pinned to 0, in the
 	// same row-major order as g's lanes.
@@ -192,8 +192,8 @@ func kthScatterGrad[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, d 
 		for i := range inSizes {
 			off += lane[i] * outStrides[i]
 		}
-		pos := int(idx.impl.data[idx.impl.offset+L])
-		data[off+pos*outStrides[d]] = gg.impl.data[gg.impl.offset+L]
+		pos := int(idx.Impl.Data[idx.Impl.Offset+L])
+		data[off+pos*outStrides[d]] = gg.Impl.Data[gg.Impl.Offset+L]
 		// increment the non-d coordinates
 		for i := len(inSizes) - 1; i >= 0; i-- {
 			if i == d {
@@ -206,8 +206,8 @@ func kthScatterGrad[T DType](g *Tensor[T], idx *Tensor[int64], inSizes []int, d 
 			lane[i] = 0
 		}
 	}
-	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = out.impl.setSizesAndStrides(inSizes, nil)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(inSizes, nil)
 	return out
 }
 
@@ -232,7 +232,7 @@ func Argsort[T DType](t *Tensor[T], dim int, descending bool, stable bool) (*Ten
 // Msort sorts the rows of a 2-or-more-dim tensor along dim 0 (aten::msort,
 // equivalent to Sort(dim=0).values). Values are differentiable.
 func Msort[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	if len(t.impl.sizes) < 1 {
+	if len(t.Impl.Sizes) < 1 {
 		return nil, fmt.Errorf("%w: msort of rank-0 tensor", ErrShapeMismatch)
 	}
 	values, _, err := t.Sort(0, false)
@@ -249,15 +249,15 @@ func (t *Tensor[T]) Msort() (*Tensor[T], error) { return Msort(t) }
 // k-th returns the last NaN's index. The value is differentiable (gradient
 // flows to the selected element); the index is not.
 func (t *Tensor[T]) KthValue(k, dim int) (values *Tensor[T], indices *Tensor[int64], err error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, nil, fmt.Errorf("%w: kthvalue dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	if k < 1 || k > t.impl.sizes[d] {
+	if k < 1 || k > t.Impl.Sizes[d] {
 		return nil, nil, fmt.Errorf("%w: kthvalue(): selected number k out of range for dimension %d", ErrShapeMismatch, d)
 	}
-	outSizes := append([]int(nil), t.impl.sizes...)
+	outSizes := append([]int(nil), t.Impl.Sizes...)
 	outSizes = append(outSizes[:d], outSizes[d+1:]...)
 	return t.kthRecorded(d, k, outSizes)
 }
@@ -274,7 +274,7 @@ func (t *Tensor[T]) kthRecorded(d, k int, outSizes []int) (*Tensor[T], *Tensor[i
 			return v, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{kthScatterGrad(g, idx, t.impl.sizes, d)}, nil
+			return []*Tensor[T]{kthScatterGrad(g, idx, t.Impl.Sizes, d)}, nil
 		})
 	if err != nil {
 		return nil, nil, err
@@ -285,9 +285,9 @@ func (t *Tensor[T]) kthRecorded(d, k int, outSizes []int) (*Tensor[T], *Tensor[i
 // kthForward selects the k-th smallest of every lane along d (stable
 // ascending, NaN last) into one output slot per dim-removed lane.
 func kthForward[T DType](t *Tensor[T], k, d int, outSizes []int) (*Tensor[T], *Tensor[int64]) {
-	sizes := t.impl.sizes
+	sizes := t.Impl.Sizes
 	laneLen := sizes[d]
-	inBases := laneBases(t.impl.offset, sizes, t.impl.strides, d)
+	inBases := laneBases(t.Impl.Offset, sizes, t.Impl.Strides, d)
 	outStrides := contigStrides(outSizes)
 	outBases := make([]int, len(inBases))
 	outLane := make([]int, len(outSizes))
@@ -299,22 +299,22 @@ func kthForward[T DType](t *Tensor[T], k, d int, outSizes []int) (*Tensor[T], *T
 		outBases[lane] = off
 		increment(outLane, outSizes)
 	}
-	sd := t.impl.strides[d]
+	sd := t.Impl.Strides[d]
 	data := make([]T, product(outSizes))
 	ix := make([]int64, product(outSizes))
 	for lane, base := range inBases {
 		vals := make([]T, laneLen)
 		for j := range laneLen {
-			vals[j] = t.impl.data[base+j*sd]
+			vals[j] = t.Impl.Data[base+j*sd]
 		}
 		src := sortedLane(vals, false, k)[k-1]
 		data[outBases[lane]] = vals[src]
 		ix[outBases[lane]] = int64(src)
 	}
-	values := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
-	_ = values.impl.setSizesAndStrides(outSizes, nil)
-	indices := &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
-	_ = indices.impl.setSizesAndStrides(outSizes, nil)
+	values := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = values.Impl.SetSizesAndStrides(outSizes, nil)
+	indices := &Tensor[int64]{Impl: &TensorImpl[int64]{Data: ix}}
+	_ = indices.Impl.SetSizesAndStrides(outSizes, nil)
 	return values, indices
 }
 
@@ -341,40 +341,40 @@ func SearchSorted[T DType](sortedSequence *Tensor[T], values *Tensor[T], right b
 
 // searchSortedKernel is the shared SearchSorted body.
 func searchSortedKernel[T DType](seq *Tensor[T], values *Tensor[T], right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
-	n := len(seq.impl.sizes)
+	n := len(seq.Impl.Sizes)
 	if n == 0 {
 		return nil, fmt.Errorf("%w: searchsorted boundaries tensor must be at least 1-D", ErrShapeMismatch)
 	}
-	if len(values.impl.sizes) != n {
-		return nil, fmt.Errorf("%w: searchsorted values rank %d, want %d", ErrShapeMismatch, len(values.impl.sizes), n)
+	if len(values.Impl.Sizes) != n {
+		return nil, fmt.Errorf("%w: searchsorted values rank %d, want %d", ErrShapeMismatch, len(values.Impl.Sizes), n)
 	}
 	for i := range n - 1 {
-		if values.impl.sizes[i] != seq.impl.sizes[i] {
-			return nil, fmt.Errorf("%w: searchsorted values %v vs boundaries %v", ErrShapeMismatch, values.impl.sizes, seq.impl.sizes)
+		if values.Impl.Sizes[i] != seq.Impl.Sizes[i] {
+			return nil, fmt.Errorf("%w: searchsorted values %v vs boundaries %v", ErrShapeMismatch, values.Impl.Sizes, seq.Impl.Sizes)
 		}
 	}
 	var sortIdx []int64
 	if sorter != nil {
-		if !slices.Equal(sorter.impl.sizes, seq.impl.sizes) {
-			return nil, fmt.Errorf("%w: searchsorted sorter %v, want %v", ErrShapeMismatch, sorter.impl.sizes, seq.impl.sizes)
+		if !slices.Equal(sorter.Impl.Sizes, seq.Impl.Sizes) {
+			return nil, fmt.Errorf("%w: searchsorted sorter %v, want %v", ErrShapeMismatch, sorter.Impl.Sizes, seq.Impl.Sizes)
 		}
 		sortIdx = indexInts(sorter)
 	}
-	laneLen := seq.impl.sizes[n-1]
-	lanes := product(seq.impl.sizes) / max(laneLen, 1)
-	seqBases := laneBases(seq.impl.offset, seq.impl.sizes, seq.impl.strides, n-1)
-	valBases := laneBases(values.impl.offset, values.impl.sizes, values.impl.strides, n-1)
-	sd, vd := seq.impl.strides[n-1], values.impl.strides[n-1]
-	ix := make([]int64, product(values.impl.sizes))
-	valLaneLen := values.impl.sizes[n-1]
+	laneLen := seq.Impl.Sizes[n-1]
+	lanes := product(seq.Impl.Sizes) / max(laneLen, 1)
+	seqBases := laneBases(seq.Impl.Offset, seq.Impl.Sizes, seq.Impl.Strides, n-1)
+	valBases := laneBases(values.Impl.Offset, values.Impl.Sizes, values.Impl.Strides, n-1)
+	sd, vd := seq.Impl.Strides[n-1], values.Impl.Strides[n-1]
+	ix := make([]int64, product(values.Impl.Sizes))
+	valLaneLen := values.Impl.Sizes[n-1]
 	for lane := range lanes {
 		for j := range valLaneLen {
-			v := values.impl.data[valBases[lane]+j*vd]
+			v := values.Impl.Data[valBases[lane]+j*vd]
 			ix[lane*valLaneLen+j] = int64(searchLane(seq, sortIdx, seqBases[lane], sd, laneLen, v, right))
 		}
 	}
-	out := &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
-	_ = out.impl.setSizesAndStrides(values.impl.sizes, nil)
+	out := &Tensor[int64]{Impl: &TensorImpl[int64]{Data: ix}}
+	_ = out.Impl.SetSizesAndStrides(values.Impl.Sizes, nil)
 	return out, nil
 }
 
@@ -388,9 +388,9 @@ func searchLane[T DType](seq *Tensor[T], sortIdx []int64, base, sd, laneLen int,
 	lo, hi := 0, laneLen
 	for lo < hi {
 		mid := int(uint(lo+hi) >> 1)
-		sv := seq.impl.data[base+mid*sd]
+		sv := seq.Impl.Data[base+mid*sd]
 		if sortIdx != nil {
-			sv = seq.impl.data[base+int(sortIdx[mid])*sd]
+			sv = seq.Impl.Data[base+int(sortIdx[mid])*sd]
 		}
 		switch {
 		case ssLess(any(sv), any(v)):
@@ -428,19 +428,19 @@ func ssLess(a, b any) bool {
 // 恒 int64（torch 的 out_int32=True 返回 int32，本仓库不提供该选项，
 // 返回类型注明 int64）。Not differentiable (integer output).
 func SearchSortedScalar[T DType](sortedSequence *Tensor[T], value T, right bool, sorter *Tensor[int64]) (*Tensor[int64], error) {
-	if len(sortedSequence.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: searchsorted: input value can be a scalar only when boundaries tensor dimension is 1, but we got boundaries tensor dim(%d)", ErrShapeMismatch, len(sortedSequence.impl.sizes))
+	if len(sortedSequence.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: searchsorted: input value can be a scalar only when boundaries tensor dimension is 1, but we got boundaries tensor dim(%d)", ErrShapeMismatch, len(sortedSequence.Impl.Sizes))
 	}
-	if sorter != nil && !slices.Equal(sorter.impl.sizes, sortedSequence.impl.sizes) {
-		return nil, fmt.Errorf("%w: searchsorted sorter %v, want %v", ErrShapeMismatch, sorter.impl.sizes, sortedSequence.impl.sizes)
+	if sorter != nil && !slices.Equal(sorter.Impl.Sizes, sortedSequence.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: searchsorted sorter %v, want %v", ErrShapeMismatch, sorter.Impl.Sizes, sortedSequence.Impl.Sizes)
 	}
 	var sortIdx []int64
 	if sorter != nil {
 		sortIdx = indexInts(sorter)
 	}
-	pos := searchLane(sortedSequence, sortIdx, sortedSequence.impl.offset, sortedSequence.impl.strides[0], sortedSequence.impl.sizes[0], value, right)
-	out := &Tensor[int64]{impl: &tensorImpl[int64]{data: []int64{int64(pos)}}}
-	_ = out.impl.setSizesAndStrides([]int{}, nil)
+	pos := searchLane(sortedSequence, sortIdx, sortedSequence.Impl.Offset, sortedSequence.Impl.Strides[0], sortedSequence.Impl.Sizes[0], value, right)
+	out := &Tensor[int64]{Impl: &TensorImpl[int64]{Data: []int64{int64(pos)}}}
+	_ = out.Impl.SetSizesAndStrides([]int{}, nil)
 	return out, nil
 }
 
@@ -467,7 +467,7 @@ func uniqLess(a, b any) bool {
 
 // laneBases returns the storage offsets of each lane's dim-d element 0,
 // enumerating the other dims in row-major order.
-func laneBases(offset int, sizes, strides []int, d int) []int {
+func LaneBases(offset int, sizes, strides []int, d int) []int {
 	laneLen := sizes[d]
 	if laneLen == 0 {
 		return nil
@@ -506,22 +506,22 @@ func laneBases(offset int, sizes, strides []int, d int) []int {
 // the int32 result dtype (torch out_int32), otherwise int64. Not
 // differentiable (integer output).
 func (t *Tensor[T]) Bucketize(boundaries *Tensor[T], right, outInt32 bool) (*Tensor[int64], error) {
-	if len(boundaries.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: bucketize boundaries tensor must be 1 dimension, but got dim(%d)", ErrShapeMismatch, len(boundaries.impl.sizes))
+	if len(boundaries.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: bucketize boundaries tensor must be 1 dimension, but got dim(%d)", ErrShapeMismatch, len(boundaries.Impl.Sizes))
 	}
-	if boundaries.impl.sizes[0] == 0 {
+	if boundaries.Impl.Sizes[0] == 0 {
 		return nil, fmt.Errorf("%w: bucketize: boundaries must be non-empty", ErrShapeMismatch)
 	}
 	in := t
-	data := make([]int64, product(in.impl.sizes))
-	idx := make([]int, len(in.impl.sizes))
-	bb := boundaries.impl.data[boundaries.impl.offset:]
+	data := make([]int64, product(in.Impl.Sizes))
+	idx := make([]int, len(in.Impl.Sizes))
+	bb := boundaries.Impl.Data[boundaries.Impl.Offset:]
 	for i := range data {
 		v := flatValue(in, i)
 		data[i] = int64(bucketLane(bb, len(bb), v, right))
 		for j := len(idx) - 1; j >= 0; j-- {
 			idx[j]++
-			if idx[j] < in.impl.sizes[j] {
+			if idx[j] < in.Impl.Sizes[j] {
 				break
 			}
 			idx[j] = 0
@@ -530,8 +530,8 @@ func (t *Tensor[T]) Bucketize(boundaries *Tensor[T], right, outInt32 bool) (*Ten
 	// outInt32 仅作语义开关（DType 无 int32）：bucketize 返回 int64，值域一致，
 	// 值为桶索引不溢出；需要 int32 存储时调用方自行窄化。
 	_ = outInt32
-	out := &Tensor[int64]{impl: &tensorImpl[int64]{data: data}}
-	_ = out.impl.setSizesAndStrides(in.impl.sizes, nil)
+	out := &Tensor[int64]{Impl: &TensorImpl[int64]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(in.Impl.Sizes, nil)
 	return out, nil
 }
 
@@ -574,4 +574,10 @@ func bucketLane[T DType](bb []T, n int, v T, right bool) int {
 		}
 	}
 	return lo
+}
+
+// laneBases is the package-internal spelling of LaneBases (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func laneBases(offset int, sizes, strides []int, d int) []int {
+	return LaneBases(offset, sizes, strides, d)
 }

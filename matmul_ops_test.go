@@ -228,8 +228,8 @@ func TestKron(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Kron: %v", err)
 	}
-	if !slices.Equal(k.impl.sizes, []int{4, 4}) {
-		t.Fatalf("kron shape %v, want [4,4]", k.impl.sizes)
+	if !slices.Equal(k.Impl.Sizes, []int{4, 4}) {
+		t.Fatalf("kron shape %v, want [4,4]", k.Impl.Sizes)
 	}
 	want := []float64{
 		5, 6, 10, 12,
@@ -257,8 +257,8 @@ func TestKron(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Kron mixed: %v", err)
 	}
-	if !slices.Equal(k2.impl.sizes, []int{2, 4}) {
-		t.Errorf("kron mixed shape %v, want [2,4]", k2.impl.sizes)
+	if !slices.Equal(k2.Impl.Sizes, []int{2, 4}) {
+		t.Errorf("kron mixed shape %v, want [2,4]", k2.Impl.Sizes)
 	}
 	// 0-dim（探针 shape [2,3]，值缩放）。
 	s0, _ := New([]float64{2}, 1)
@@ -267,8 +267,8 @@ func TestKron(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Kron 0d: %v", err)
 	}
-	if !slices.Equal(k3.impl.sizes, []int{2, 3}) {
-		t.Errorf("kron 0d shape %v, want [2,3]", k3.impl.sizes)
+	if !slices.Equal(k3.Impl.Sizes, []int{2, 3}) {
+		t.Errorf("kron 0d shape %v, want [2,3]", k3.Impl.Sizes)
 	}
 	for i := range 6 {
 		if math.Abs(flatValue(k3, i)-2*float64(i+1)) > 1e-12 {
@@ -318,7 +318,7 @@ func TestInner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inner 1d: %v", err)
 	}
-	if s.impl.numel != 1 || math.Abs(flatValue(s, 0)-11) > 1e-12 {
+	if s.Impl.Numel != 1 || math.Abs(flatValue(s, 0)-11) > 1e-12 {
 		t.Errorf("inner 1d = %v, want 11", flatValue(s, 0))
 	}
 	// 批广播（探针 shape [2,3,5]）。
@@ -328,8 +328,8 @@ func TestInner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inner bc: %v", err)
 	}
-	if !slices.Equal(bc.impl.sizes, []int{2, 3, 5}) {
-		t.Errorf("inner bc shape %v, want [2,3,5]", bc.impl.sizes)
+	if !slices.Equal(bc.Impl.Sizes, []int{2, 3, 5}) {
+		t.Errorf("inner bc shape %v, want [2,3,5]", bc.Impl.Sizes)
 	}
 	// 末维不匹配报错（torch 文案）。
 	bad, _ := New([]float64{1, 2, 3}, 3)
@@ -384,7 +384,7 @@ func TestGer(t *testing.T) {
 		t.Fatalf("Ger: %v", err)
 	}
 	o, _ := Outer(a, b)
-	if !slices.Equal(g.impl.data, o.impl.data) || !slices.Equal(g.impl.sizes, o.impl.sizes) {
+	if !slices.Equal(g.Impl.Data, o.Impl.Data) || !slices.Equal(g.Impl.Sizes, o.Impl.Sizes) {
 		t.Error("ger != outer")
 	}
 	want := []float64{3, 4, 5, 6, 8, 10}

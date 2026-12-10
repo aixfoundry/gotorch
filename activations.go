@@ -62,7 +62,7 @@ func geluGrad[T DType](v T) T {
 
 // sigmoidStable computes 1/(1+e^-x) with the exp(-|x|) form: for x<0 the
 // direct exp(-x) overflows (aten::sigmoid uses the same saturation trick).
-func sigmoidStable(x float64) float64 {
+func SigmoidStable(x float64) float64 {
 	if x >= 0 {
 		return 1 / (1 + math.Exp(-x))
 	}
@@ -383,56 +383,56 @@ func Erfc[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfc() }
 // GLU splits t in half along dim and returns a·σ(b) (functional.py:1737).
 // Backward: a-half grad·σ(b), b-half grad·a·σ(b)·(1−σ(b)).
 func (t *Tensor[T]) GLU(dim int) (*Tensor[T], error) {
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: glu dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
-	size := t.impl.sizes[d]
+	size := t.Impl.Sizes[d]
 	if size%2 != 0 {
 		return nil, fmt.Errorf("%w: glu dim %d has odd size %d (halving needs even)", ErrShapeMismatch, dim, size)
 	}
 	half := size / 2
-	outSizes := append([]int(nil), t.impl.sizes...)
+	outSizes := append([]int(nil), t.Impl.Sizes...)
 	outSizes[d] = half
-	strides := t.impl.strides
-	off := t.impl.offset
+	strides := t.Impl.Strides
+	off := t.Impl.Offset
 	return record("GLU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			out := &Tensor[T]{impl: &tensorImpl[T]{data: make([]T, product(outSizes))}}
-			if err := out.impl.setSizesAndStrides(outSizes, nil); err != nil {
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(outSizes))}}
+			if err := out.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 				return nil, err
 			}
 			idx := make([]int, n)
-			for p := range out.impl.numel {
+			for p := range out.Impl.Numel {
 				base := off
 				for i := range n {
 					base += idx[i] * strides[i]
 				}
-				af := asFloat64(t.impl.data[base])
-				bf := asFloat64(t.impl.data[base+half*strides[d]])
-				out.impl.data[p] = fromFloat64[T](af * sigmoidStable(bf))
+				af := asFloat64(t.Impl.Data[base])
+				bf := asFloat64(t.Impl.Data[base+half*strides[d]])
+				out.Impl.Data[p] = fromFloat64[T](af * sigmoidStable(bf))
 				increment(idx, outSizes)
 			}
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := Zeros[T](t.impl.sizes...)
+			ga, err := Zeros[T](t.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
 			idx := make([]int, n)
-			for p := range g.impl.numel {
+			for p := range g.Impl.Numel {
 				base := off
 				for i := range n {
 					base += idx[i] * strides[i]
 				}
 				bOff := base + half*strides[d]
-				gf := asFloat64(g.impl.data[g.impl.offset+p])
-				af := asFloat64(t.impl.data[base])
-				s := sigmoidStable(asFloat64(t.impl.data[bOff]))
-				ga.impl.data[base] = fromFloat64[T](gf * s)
-				ga.impl.data[bOff] = fromFloat64[T](gf * af * s * (1 - s))
+				gf := asFloat64(g.Impl.Data[g.Impl.Offset+p])
+				af := asFloat64(t.Impl.Data[base])
+				s := sigmoidStable(asFloat64(t.Impl.Data[bOff]))
+				ga.Impl.Data[base] = fromFloat64[T](gf * s)
+				ga.Impl.Data[bOff] = fromFloat64[T](gf * af * s * (1 - s))
 				increment(idx, outSizes)
 			}
 			return []*Tensor[T]{ga}, nil
@@ -637,19 +637,19 @@ func Threshold[T DType](t *Tensor[T], threshold, value T) (*Tensor[T], error) {
 // w_c 于 x<0 判定外——torch 实测 kink 处 gx = w_c)；weight grad = Σ
 // grad·x over x < 0 per channel.
 func (t *Tensor[T]) PReLU(weight *Tensor[T]) (*Tensor[T], error) {
-	if weight == nil || weight.impl.numel == 0 {
+	if weight == nil || weight.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: prelu weight must be non-empty", ErrShapeMismatch)
 	}
-	ws := weight.impl.sizes
+	ws := weight.Impl.Sizes
 	// 通道形：numel C（任意 rank，torch 用 1-D [C]），输入需 [N, C, *]。
-	chForm := weight.impl.numel > 1
+	chForm := weight.Impl.Numel > 1
 	if chForm {
-		if len(t.impl.sizes) < 2 || t.impl.sizes[1] != weight.impl.numel {
+		if len(t.Impl.Sizes) < 2 || t.Impl.Sizes[1] != weight.Impl.Numel {
 			return nil, fmt.Errorf("%w: prelu input %v mismatches %d parameter channels (want [N, C, *])",
-				ErrShapeMismatch, t.impl.sizes, weight.impl.numel)
+				ErrShapeMismatch, t.Impl.Sizes, weight.Impl.Numel)
 		}
 	}
-	xs := t.impl.sizes
+	xs := t.Impl.Sizes
 	return record("PReLU", []*Tensor[T]{t, weight},
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, t, weight, func(x, w T) T {
@@ -662,7 +662,7 @@ func (t *Tensor[T]) PReLU(weight *Tensor[T]) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// 每个位置的通道号：C>1 时取 dim1 坐标，否则 0（chanOf 全 0）。
 			// rank-1 输入不存在 dim1，直接全 0。
-			chanOf := make([]int, t.impl.numel)
+			chanOf := make([]int, t.Impl.Numel)
 			if chForm {
 				idx := make([]int, len(xs))
 				for i := range chanOf {
@@ -670,29 +670,29 @@ func (t *Tensor[T]) PReLU(weight *Tensor[T]) (*Tensor[T], error) {
 					increment(idx, xs)
 				}
 			}
-			wd := make([]float64, weight.impl.numel)
-			for i, v := range weight.impl.data {
+			wd := make([]float64, weight.Impl.Numel)
+			for i, v := range weight.Impl.Data {
 				wd[i] = asFloat64(v)
 			}
-			gc := g.contiguousInto()
-			tc := t.contiguousInto()
-			gx := &Tensor[T]{impl: contigImpl(make([]T, t.impl.numel), xs)}
-			gw := &Tensor[T]{impl: contigImpl(make([]T, weight.impl.numel), ws)}
-			for i := range gx.impl.data {
-				gv := asFloat64(gc.impl.data[i])
+			gc := g.ContiguousInto()
+			tc := t.ContiguousInto()
+			gx := &Tensor[T]{Impl: contigImpl(make([]T, t.Impl.Numel), xs)}
+			gw := &Tensor[T]{Impl: contigImpl(make([]T, weight.Impl.Numel), ws)}
+			for i := range gx.Impl.Data {
+				gv := asFloat64(gc.Impl.Data[i])
 				wf := wd[chanOf[i]]
-				xv := asFloat64(tc.impl.data[i])
+				xv := asFloat64(tc.Impl.Data[i])
 				switch {
 				case xv < 0:
-					gx.impl.data[i] = scaleFloat(gc.impl.data[i], wf)
+					gx.Impl.Data[i] = scaleFloat(gc.Impl.Data[i], wf)
 					ci := chanOf[i]
 					contrib := gv * xv
-					gw.impl.data[ci] = fromFloat64[T](asFloat64(gw.impl.data[ci]) + contrib)
+					gw.Impl.Data[ci] = fromFloat64[T](asFloat64(gw.Impl.Data[ci]) + contrib)
 				case xv == 0:
 					// kink：torch 2.12.1 实测 gx = w_c，weight 无贡献。
-					gx.impl.data[i] = scaleFloat(gc.impl.data[i], wf)
+					gx.Impl.Data[i] = scaleFloat(gc.Impl.Data[i], wf)
 				default:
-					gx.impl.data[i] = gc.impl.data[i]
+					gx.Impl.Data[i] = gc.Impl.Data[i]
 				}
 			}
 			return []*Tensor[T]{gx, gw}, nil
@@ -710,17 +710,17 @@ func (t *Tensor[T]) PixelShuffle(upscaleFactor int) (*Tensor[T], error) {
 	if upscaleFactor <= 0 {
 		return nil, fmt.Errorf("%w: pixel_shuffle factor %d must be > 0", ErrDimInvalid, upscaleFactor)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if n < 3 {
 		return nil, fmt.Errorf("%w: pixel_shuffle expects rank >= 3, got %d", ErrDimInvalid, n)
 	}
-	c := t.impl.sizes[n-3]
-	h, w := t.impl.sizes[n-2], t.impl.sizes[n-1]
+	c := t.Impl.Sizes[n-3]
+	h, w := t.Impl.Sizes[n-2], t.Impl.Sizes[n-1]
 	r := upscaleFactor
 	if c%(r*r) != 0 {
 		return nil, fmt.Errorf("%w: pixel_shuffle channel %d not divisible by r²=%d", ErrShapeMismatch, c, r*r)
 	}
-	lead := t.impl.sizes[:n-3]
+	lead := t.Impl.Sizes[:n-3]
 	v, err := t.Reshape(append(append([]int(nil), lead...), c/(r*r), r, r, h, w)...)
 	if err != nil {
 		return nil, err
@@ -750,16 +750,16 @@ func (t *Tensor[T]) PixelUnshuffle(downscaleFactor int) (*Tensor[T], error) {
 	if downscaleFactor <= 0 {
 		return nil, fmt.Errorf("%w: pixel_unshuffle factor %d must be > 0", ErrDimInvalid, downscaleFactor)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if n < 3 {
 		return nil, fmt.Errorf("%w: pixel_unshuffle expects rank >= 3, got %d", ErrDimInvalid, n)
 	}
-	c, h, w := t.impl.sizes[n-3], t.impl.sizes[n-2], t.impl.sizes[n-1]
+	c, h, w := t.Impl.Sizes[n-3], t.Impl.Sizes[n-2], t.Impl.Sizes[n-1]
 	r := downscaleFactor
 	if h%r != 0 || w%r != 0 {
 		return nil, fmt.Errorf("%w: pixel_unshuffle spatial %dx%d not divisible by r=%d", ErrShapeMismatch, h, w, r)
 	}
-	lead := t.impl.sizes[:n-3]
+	lead := t.Impl.Sizes[:n-3]
 	v, err := t.Reshape(append(append([]int(nil), lead...), c, r, h/r, r, w/r)...)
 	if err != nil {
 		return nil, err
@@ -790,18 +790,18 @@ func (t *Tensor[T]) ChannelShuffle(groups int) (*Tensor[T], error) {
 	if groups <= 0 {
 		return nil, fmt.Errorf("%w: channel_shuffle groups %d must be > 0", ErrDimInvalid, groups)
 	}
-	n := len(t.impl.sizes)
+	n := len(t.Impl.Sizes)
 	if n < 3 {
 		return nil, fmt.Errorf("%w: channel_shuffle expects rank >= 3, got %d", ErrDimInvalid, n)
 	}
-	c := t.impl.sizes[1]
+	c := t.Impl.Sizes[1]
 	if c%groups != 0 {
 		return nil, fmt.Errorf("%w: channel_shuffle channel %d not divisible by groups %d", ErrShapeMismatch, c, groups)
 	}
 	// view (…, g, C/g, rest…) over the flat tail; torch flattens the
 	// non-channel dims into one.
-	rest := product(t.impl.sizes[2:])
-	v, err := t.Reshape(append([]int(nil), t.impl.sizes[0], groups, c/groups, rest)...)
+	rest := product(t.Impl.Sizes[2:])
+	v, err := t.Reshape(append([]int(nil), t.Impl.Sizes[0], groups, c/groups, rest)...)
 	if err != nil {
 		return nil, err
 	}
@@ -811,8 +811,8 @@ func (t *Tensor[T]) ChannelShuffle(groups int) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	out := append([]int(nil), t.impl.sizes[0], c)
-	return p.Reshape(append(out, t.impl.sizes[2:]...)...)
+	out := append([]int(nil), t.Impl.Sizes[0], c)
+	return p.Reshape(append(out, t.Impl.Sizes[2:]...)...)
 }
 
 // ChannelShuffle is the function form of (*Tensor[T]).ChannelShuffle.
@@ -828,7 +828,7 @@ func (t *Tensor[T]) RRelu(lower, upper float64, train bool) (*Tensor[T], error) 
 	if lower < 0 || upper > 1 || lower > upper {
 		return nil, fmt.Errorf("%w: rrelu expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
 	}
-	n := t.impl.numel
+	n := t.Impl.Numel
 	var slopes []float64
 	return record("RRelu", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -847,7 +847,7 @@ func (t *Tensor[T]) RRelu(lower, upper float64, train bool) (*Tensor[T], error) 
 					out[i] = flatValue(t, i)
 				}
 			}
-			return tensorFrom(out, t.impl.sizes)
+			return tensorFrom(out, t.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gx := make([]T, n)
@@ -859,7 +859,7 @@ func (t *Tensor[T]) RRelu(lower, upper float64, train bool) (*Tensor[T], error) 
 					gx[i] = flatValue(g, i)
 				}
 			}
-			o, ferr := tensorFrom(gx, t.impl.sizes)
+			o, ferr := tensorFrom(gx, t.Impl.Sizes)
 			return []*Tensor[T]{o}, ferr
 		})
 }
@@ -880,7 +880,7 @@ func RReluInplace[T DType](t *Tensor[T], lower, upper float64, train bool) (*Ten
 		if lower < 0 || upper > 1 || lower > upper {
 			return nil, fmt.Errorf("%w: rrelu_ expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
 		}
-		for i := range t.impl.numel {
+		for i := range t.Impl.Numel {
 			v := asFloat64(flatValue(t, i))
 			if v >= 0 {
 				continue
@@ -889,7 +889,7 @@ func RReluInplace[T DType](t *Tensor[T], lower, upper float64, train bool) (*Ten
 			if train {
 				s = lower + rootRand.Float64()*(upper-lower)
 			}
-			t.writeFlat(i, fromFloat64[T](v*s))
+			t.WriteFlat(i, fromFloat64[T](v*s))
 		}
 		return t, nil
 	})
@@ -914,10 +914,10 @@ func RReluWithNoise[T DType](t *Tensor[T], lower, upper float64, train bool, noi
 	if lower < 0 || upper > 1 || lower > upper {
 		return nil, fmt.Errorf("%w: rrelu expects lower <= upper and in [0,1], got [%v,%v]", ErrDimInvalid, lower, upper)
 	}
-	if noise == nil || !slices.Equal(noise.impl.sizes, t.impl.sizes) {
-		return nil, fmt.Errorf("%w: rrelu_with_noise noise %v vs input %v", ErrShapeMismatch, noiseImplSizes(noise), t.impl.sizes)
+	if noise == nil || !slices.Equal(noise.Impl.Sizes, t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: rrelu_with_noise noise %v vs input %v", ErrShapeMismatch, noiseImplSizes(noise), t.Impl.Sizes)
 	}
-	n := t.impl.numel
+	n := t.Impl.Numel
 	var slopes []float64
 	return record("RReluWithNoise", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
@@ -931,9 +931,9 @@ func RReluWithNoise[T DType](t *Tensor[T], lower, upper float64, train bool, noi
 					if v < 0 {
 						s = lower + rootRand.Float64()*(upper-lower)
 						slopes[i] = s
-						noise.writeFlat(i, fromFloat64[T](s))
+						noise.WriteFlat(i, fromFloat64[T](s))
 					} else {
-						noise.writeFlat(i, oneTyped[T]())
+						noise.WriteFlat(i, oneTyped[T]())
 					}
 				} else {
 					slopes[i] = s
@@ -944,7 +944,7 @@ func RReluWithNoise[T DType](t *Tensor[T], lower, upper float64, train bool, noi
 					out[i] = flatValue(t, i)
 				}
 			}
-			return tensorFrom(out, t.impl.sizes)
+			return tensorFrom(out, t.Impl.Sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gx := make([]T, n)
@@ -956,7 +956,7 @@ func RReluWithNoise[T DType](t *Tensor[T], lower, upper float64, train bool, noi
 					gx[i] = flatValue(g, i)
 				}
 			}
-			o, ferr := tensorFrom(gx, t.impl.sizes)
+			o, ferr := tensorFrom(gx, t.Impl.Sizes)
 			return []*Tensor[T]{o}, ferr
 		})
 }
@@ -966,7 +966,7 @@ func noiseImplSizes[T DType](t *Tensor[T]) []int {
 	if t == nil {
 		return nil
 	}
-	return t.impl.sizes
+	return t.Impl.Sizes
 }
 
 // RReluWithNoise is the method form of RReluWithNoise.
@@ -1006,3 +1006,9 @@ func (t *Tensor[T]) Relu6() (*Tensor[T], error) {
 
 // Relu6 is the function form of (*Tensor[T]).Relu6.
 func Relu6[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu6() }
+
+// sigmoidStable is the package-internal spelling of SigmoidStable (extension packages
+// call the exported form); thin shell keeps in-package call sites unchanged.
+func sigmoidStable(x float64) float64 {
+	return SigmoidStable(x)
+}

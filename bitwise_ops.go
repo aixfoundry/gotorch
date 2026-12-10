@@ -78,15 +78,15 @@ func xorBits[T DType](a, b T) T {
 // tensor, returning length max(max(x)+1, minlength) (aten::bincount).
 // Non-differentiable: never recorded.
 func Bincount(x *Tensor[int64], minlength int) (*Tensor[int64], error) {
-	if len(x.impl.sizes) != 1 {
-		return nil, fmt.Errorf("%w: bincount expects 1-D input, got %v", ErrShapeMismatch, x.impl.sizes)
+	if len(x.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: bincount expects 1-D input, got %v", ErrShapeMismatch, x.Impl.Sizes)
 	}
 	if minlength < 0 {
 		return nil, fmt.Errorf("%w: bincount minlength %d", ErrShapeMismatch, minlength)
 	}
 	hist := map[int64]int{}
 	maxV := int64(-1)
-	for v := range x.iterSeq() {
+	for v := range x.IterSeq() {
 		if v < 0 {
 			return nil, fmt.Errorf("%w: bincount negative value %d", ErrDimInvalid, v)
 		}
@@ -112,15 +112,15 @@ func OneHot(x *Tensor[int64], numClasses int) (*Tensor[int64], error) {
 	if numClasses <= 0 {
 		return nil, fmt.Errorf("%w: one_hot numClasses %d", ErrShapeMismatch, numClasses)
 	}
-	data := make([]int64, x.impl.numel*numClasses)
+	data := make([]int64, x.Impl.Numel*numClasses)
 	i := 0
-	for v := range x.iterSeq() {
+	for v := range x.IterSeq() {
 		if v < 0 || int(v) >= numClasses {
 			return nil, fmt.Errorf("%w: one_hot label %d out of range [0,%d)", ErrDimInvalid, v, numClasses)
 		}
 		data[i*numClasses+int(v)] = 1
 		i++
 	}
-	sizes := append(append([]int(nil), x.impl.sizes...), numClasses)
+	sizes := append(append([]int(nil), x.Impl.Sizes...), numClasses)
 	return tensorFrom(data, sizes)
 }
