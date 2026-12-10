@@ -42,9 +42,9 @@
 - [x] `aten::addmv_`
 - [x] `aten::addr`
 - [ ] `aten::addr.out`
-- [ ] `aten::addr_`
+- [x] `aten::addr_`
 - [x] `aten::adjoint`
-- [ ] `aten::affine_grid_generator`
+- [ ] `aten::affine_grid_generator` — N/A(INTERNAL)
 - [ ] `aten::affine_grid_generator_backward`
 - [x] `aten::alpha_dropout`
 - [x] `aten::alpha_dropout_`
@@ -126,7 +126,7 @@
 - [x] `aten::cartesian_prod`
 - [ ] `aten::ccol_indices` — N/A(SPARSE)
 - [ ] `aten::ccol_indices_copy` — N/A(SPARSE)
-- [ ] `aten::cdist`
+- [x] `aten::cdist`
 - [x] `aten::ceil`
 - [ ] `aten::ceil.out`
 - [x] `aten::ceil_`
@@ -136,7 +136,7 @@
 - [ ] `aten::chain_matmul.out`
 - [x] `aten::chalf`
 - [x] `aten::channel_shuffle`
-- [ ] `aten::choose_qparams_optimized`
+- [ ] `aten::choose_qparams_optimized` — N/A(QUANT)
 - [x] `aten::clamp`
 - [x] `aten::clamp.Tensor`
 - [ ] `aten::clamp.Tensor_out`
@@ -293,7 +293,7 @@
 - [x] `aten::float_power.Scalar`
 - [x] `aten::float_power.Scalar_out`
 - [x] `aten::float_power.Tensor_Scalar`
-- [ ] `aten::float_power.Tensor_Scalar_out`
+- [x] `aten::float_power.Tensor_Scalar_out`
 - [x] `aten::float_power.Tensor_Tensor`
 - [x] `aten::float_power.Tensor_Tensor_out`
 - [x] `aten::float_power_.Scalar`
@@ -327,8 +327,8 @@
 - [x] `aten::fractional_max_pool3d.output`
 - [ ] `aten::fractional_max_pool3d_backward`
 - [ ] `aten::fractional_max_pool3d_backward.grad_input`
-- [ ] `aten::frexp.Tensor`
-- [ ] `aten::frexp.Tensor_out`
+- [x] `aten::frexp.Tensor`
+- [x] `aten::frexp.Tensor_out`
 - [x] `aten::frobenius_norm.dim`
 - [x] `aten::frobenius_norm.out`
 - [ ] `aten::fused_moving_avg_obs_fake_quant` — N/A(QUANT)
@@ -426,9 +426,9 @@
 - [x] `aten::lcm`
 - [ ] `aten::lcm.out`
 - [x] `aten::lcm_`
-- [ ] `aten::ldexp.Tensor`
+- [x] `aten::ldexp.Tensor`
 - [ ] `aten::ldexp.out`
-- [ ] `aten::ldexp_`
+- [x] `aten::ldexp_`
 - [x] `aten::lgamma`
 - [ ] `aten::lgamma.out`
 - [x] `aten::lgamma_`
@@ -451,8 +451,8 @@
 - [ ] `aten::log_sigmoid.out`
 - [ ] `aten::log_sigmoid_backward`
 - [ ] `aten::log_sigmoid_backward.grad_input`
-- [ ] `aten::log_sigmoid_forward`
-- [ ] `aten::log_sigmoid_forward.output`
+- [ ] `aten::log_sigmoid_forward` — N/A(INTERNAL)
+- [ ] `aten::log_sigmoid_forward.output` — N/A(INTERNAL)
 - [x] `aten::logaddexp`
 - [ ] `aten::logaddexp.out`
 - [x] `aten::logaddexp2`
@@ -523,12 +523,12 @@
 - [x] `aten::nan_to_num`
 - [ ] `aten::nan_to_num.out`
 - [x] `aten::nan_to_num_`
-- [ ] `aten::nanmean`
+- [x] `aten::nanmean`
 - [ ] `aten::nanmean.out`
-- [ ] `aten::nanmedian`
+- [x] `aten::nanmedian`
 - [x] `aten::nanmedian.dim`
 - [x] `aten::nanmedian.dim_values`
-- [ ] `aten::nanquantile`
+- [x] `aten::nanquantile`
 - [ ] `aten::nanquantile.out`
 - [ ] `aten::nanquantile.scalar`
 - [ ] `aten::nanquantile.scalar_out`
@@ -548,24 +548,24 @@
 - [ ] `aten::native_norm.ScalarOpt_dim_dtype`
 - [x] `aten::nuclear_norm`
 - [x] `aten::nuclear_norm.dim`
-- [ ] `aten::nuclear_norm.dim_out`
+- [x] `aten::nuclear_norm.dim_out`
 - [ ] `aten::nuclear_norm.out`
-- [ ] `aten::numel`
-- [ ] `aten::numpy_T`
+- [x] `aten::numel`
+- [ ] `aten::numpy_T` — N/A(PLATFORM)
 - [x] `aten::outer`
 - [ ] `aten::outer.out`
 - [ ] `aten::output_nr`
 - [x] `aten::pairwise_distance`
 - [ ] `aten::pdist`
-- [ ] `aten::pin_memory`
-- [ ] `aten::pinverse`
+- [ ] `aten::pin_memory` — N/A(PLATFORM)
+- [x] `aten::pinverse`
 - [x] `aten::polygamma`
 - [ ] `aten::polygamma.out`
-- [ ] `aten::polygamma_`
-- [ ] `aten::positive`
+- [x] `aten::polygamma_`
+- [x] `aten::positive`
 - [x] `aten::pow.Scalar`
 - [ ] `aten::pow.Scalar_out`
-- [ ] `aten::pow.Tensor_Scalar`
+- [x] `aten::pow.Tensor_Scalar`
 - [ ] `aten::pow.Tensor_Scalar_out`
 - [x] `aten::pow.Tensor_Tensor`
 - [ ] `aten::pow.Tensor_Tensor_out`
@@ -575,12 +575,12 @@
 - [x] `aten::promote_types`
 - [ ] `aten::put`
 - [ ] `aten::put_`
-- [ ] `aten::q_per_channel_axis`
-- [ ] `aten::q_per_channel_scales`
-- [ ] `aten::q_per_channel_zero_points`
-- [ ] `aten::q_scale`
-- [ ] `aten::q_zero_point`
-- [ ] `aten::qscheme`
+- [ ] `aten::q_per_channel_axis` — N/A(QUANT)
+- [ ] `aten::q_per_channel_scales` — N/A(QUANT)
+- [ ] `aten::q_per_channel_zero_points` — N/A(QUANT)
+- [ ] `aten::q_scale` — N/A(QUANT)
+- [ ] `aten::q_zero_point` — N/A(QUANT)
+- [ ] `aten::qscheme` — N/A(QUANT)
 - [x] `aten::quantile`
 - [ ] `aten::quantile.out`
 - [ ] `aten::quantile.scalar`
@@ -593,11 +593,11 @@
 - [x] `aten::rad2deg`
 - [ ] `aten::rad2deg.out`
 - [ ] `aten::rad2deg_`
-- [ ] `aten::ravel`
+- [x] `aten::ravel`
 - [x] `aten::reciprocal`
 - [ ] `aten::reciprocal.out`
-- [ ] `aten::reciprocal_`
-- [ ] `aten::record_stream`
+- [x] `aten::reciprocal_`
+- [ ] `aten::record_stream` — N/A(PLATFORM)
 - [x] `aten::reflection_pad1d`
 - [ ] `aten::reflection_pad1d.out`
 - [ ] `aten::reflection_pad1d_backward`
@@ -641,90 +641,90 @@
 - [ ] `aten::retains_grad`
 - [ ] `aten::rms_norm`
 - [x] `aten::round`
-- [ ] `aten::round.decimals`
+- [x] `aten::round.decimals`
 - [ ] `aten::round.decimals_out`
 - [ ] `aten::round.out`
 - [x] `aten::round_`
-- [ ] `aten::round_.decimals`
-- [ ] `aten::row_indices`
-- [ ] `aten::row_indices_copy`
+- [x] `aten::round_.decimals`
+- [ ] `aten::row_indices` — N/A(SPARSE)
+- [ ] `aten::row_indices_copy` — N/A(SPARSE)
 - [x] `aten::row_stack`
 - [ ] `aten::row_stack.out`
-- [ ] `aten::rrelu`
-- [ ] `aten::rrelu_`
+- [x] `aten::rrelu`
+- [x] `aten::rrelu_`
 - [ ] `aten::rrelu_with_noise`
 - [ ] `aten::rrelu_with_noise.out`
 - [ ] `aten::rrelu_with_noise_`
 - [ ] `aten::rrelu_with_noise_backward`
 - [x] `aten::rsqrt`
 - [ ] `aten::rsqrt.out`
-- [ ] `aten::rsqrt_`
+- [x] `aten::rsqrt_`
 - [x] `aten::rsub.Scalar`
-- [ ] `aten::rsub.Tensor`
+- [x] `aten::rsub.Tensor`
 - [x] `aten::searchsorted.Scalar`
-- [ ] `aten::searchsorted.Scalar_out`
-- [ ] `aten::searchsorted.Tensor`
+- [x] `aten::searchsorted.Scalar_out`
+- [x] `aten::searchsorted.Tensor`
 - [ ] `aten::searchsorted.Tensor_out`
-- [ ] `aten::segment_reduce`
-- [ ] `aten::sgn`
+- [x] `aten::segment_reduce`
+- [x] `aten::sgn`
 - [ ] `aten::sgn.out`
-- [ ] `aten::sgn_`
+- [x] `aten::sgn_`
 - [x] `aten::sign`
 - [ ] `aten::sign.out`
-- [ ] `aten::sign_`
+- [x] `aten::sign_`
 - [x] `aten::sin`
 - [ ] `aten::sin.out`
 - [x] `aten::sin_`
 - [x] `aten::sinc`
 - [ ] `aten::sinc.out`
-- [ ] `aten::sinc_`
+- [x] `aten::sinc_`
 - [x] `aten::sinh`
 - [ ] `aten::sinh.out`
 - [x] `aten::sinh_`
-- [ ] `aten::size.int`
+- [x] `aten::size.int`
 - [x] `aten::slogdet`
 - [ ] `aten::slogdet.out`
-- [ ] `aten::slow_conv3d`
+- [x] `aten::slow_conv3d`
 - [ ] `aten::slow_conv3d.out`
-- [ ] `aten::slow_conv3d_forward`
-- [ ] `aten::slow_conv3d_forward.output`
-- [ ] `aten::slow_conv_dilated2d`
-- [ ] `aten::slow_conv_dilated3d`
-- [ ] `aten::slow_conv_transpose2d`
+- [ ] `aten::slow_conv3d_forward` — N/A(INTERNAL)
+- [ ] `aten::slow_conv3d_forward.output` — N/A(INTERNAL)
+- [x] `aten::slow_conv_dilated2d`
+- [x] `aten::slow_conv_dilated3d`
+- [x] `aten::slow_conv_transpose2d`
 - [ ] `aten::slow_conv_transpose2d.out`
-- [ ] `aten::slow_conv_transpose3d`
+- [x] `aten::slow_conv_transpose3d`
 - [ ] `aten::slow_conv_transpose3d.out`
-- [ ] `aten::smm`
+- [x] `aten::smm`
 - [x] `aten::sqrt`
 - [ ] `aten::sqrt.out`
 - [x] `aten::sqrt_`
 - [x] `aten::square`
 - [ ] `aten::square.out`
-- [ ] `aten::square_`
-- [ ] `aten::sspaddmm`
+- [x] `aten::square_`
+- [ ] `aten::sspaddmm` — N/A(SPARSE)
 - [ ] `aten::sspaddmm.out`
-- [ ] `aten::storage_offset`
-- [ ] `aten::stride.int`
+- [x] `aten::storage_offset`
+- [x] `aten::stride.int`
 - [x] `aten::sub.Scalar`
 - [x] `aten::sub.Tensor`
 - [ ] `aten::sub.out`
 - [x] `aten::sub_.Scalar`
 - [x] `aten::sub_.Tensor`
-- [ ] `aten::subtract.Scalar`
-- [ ] `aten::subtract.Tensor`
+- [x] `aten::subtract.Scalar`
+- [x] `aten::subtract.Tensor`
 - [ ] `aten::subtract.out`
-- [ ] `aten::subtract_.Scalar`
-- [ ] `aten::subtract_.Tensor`
-- [ ] `aten::sym_constrain_range`
-- [ ] `aten::sym_constrain_range_for_size`
-- [ ] `aten::sym_is_contiguous`
-- [ ] `aten::sym_numel`
-- [ ] `aten::sym_size.int`
-- [ ] `aten::sym_storage_offset`
-- [ ] `aten::sym_stride.int`
+- [x] `aten::subtract_.Scalar`
+- [x] `aten::subtract_.Tensor`
+- [ ] `aten::sym_constrain_range` — N/A(INTERNAL)
+- [ ] `aten::sym_constrain_range_for_size` — N/A(INTERNAL)
+- [ ] `aten::sym_is_contiguous` — N/A(INTERNAL)
+- [ ] `aten::sym_numel` — N/A(INTERNAL)
+- [ ] `aten::sym_size.int` — N/A(INTERNAL)
+- [ ] `aten::sym_storage_offset` — N/A(INTERNAL)
+- [ ] `aten::sym_stride.int` — N/A(INTERNAL)
 - [x] `aten::t`
-- [ ] `aten::t_`
-- [ ] `aten::t_copy`
+- [x] `aten::t_`
+- [x] `aten::t_copy`
 - [x] `aten::tan`
 - [ ] `aten::tan.out`
 - [x] `aten::tan_`
@@ -733,7 +733,7 @@
 - [x] `aten::tanh_`
 - [ ] `aten::tanh_backward`
 - [ ] `aten::tanh_backward.grad_input`
-- [ ] `aten::thnn_conv2d`
+- [x] `aten::thnn_conv2d`
 - [ ] `aten::thnn_conv2d.out`
 - [x] `aten::threshold`
 - [ ] `aten::threshold.out`
@@ -746,23 +746,23 @@
 - [x] `aten::trapezoid.x`
 - [ ] `aten::trapz.dx`
 - [ ] `aten::trapz.x`
-- [ ] `aten::true_divide.Scalar`
-- [ ] `aten::true_divide.Tensor`
+- [x] `aten::true_divide.Scalar`
+- [x] `aten::true_divide.Tensor`
 - [ ] `aten::true_divide.out`
-- [ ] `aten::true_divide_.Scalar`
-- [ ] `aten::true_divide_.Tensor`
+- [x] `aten::true_divide_.Scalar`
+- [x] `aten::true_divide_.Tensor`
 - [x] `aten::trunc`
 - [ ] `aten::trunc.out`
 - [x] `aten::trunc_`
-- [ ] `aten::type_as`
-- [ ] `aten::unsafe_chunk`
-- [ ] `aten::unsafe_split.Tensor`
-- [ ] `aten::unsafe_split_with_sizes`
+- [x] `aten::type_as`
+- [x] `aten::unsafe_chunk`
+- [x] `aten::unsafe_split.Tensor`
+- [x] `aten::unsafe_split_with_sizes`
 - [ ] `aten::value_selecting_reduction_backward`
-- [ ] `aten::values`
-- [ ] `aten::values_copy`
+- [ ] `aten::values` — N/A(SPARSE)
+- [ ] `aten::values_copy` — N/A(SPARSE)
 - [x] `aten::vander`
-- [ ] `aten::vdot`
+- [x] `aten::vdot`
 - [ ] `aten::vdot.out`
 - [ ] `aten::vsplit.array`
 - [ ] `aten::vsplit.int`
@@ -819,7 +819,7 @@
 - [x] `aten::convolution`
 - [ ] `aten::convolution_backward`
 - [ ] `aten::convolution_backward_overrideable`
-- [ ] `aten::convolution_overrideable`
+- [x] `aten::convolution_overrideable`
 - [x] `aten::dropout`
 - [x] `aten::dropout_`
 - [x] `aten::embedding`
@@ -827,7 +827,7 @@
 - [x] `aten::embedding_bag`
 - [x] `aten::embedding_bag.padding_idx`
 - [ ] `aten::embedding_dense_backward`
-- [ ] `aten::embedding_renorm_`
+- [x] `aten::embedding_renorm_`
 - [ ] `aten::embedding_sparse_backward`
 - [x] `aten::feature_alpha_dropout`
 - [x] `aten::feature_alpha_dropout_`
@@ -856,30 +856,30 @@
 - [ ] `aten::linear_backward`
 - [x] `aten::log_softmax.int`
 - [ ] `aten::log_softmax.int_out`
-- [ ] `aten::lstm.data`
-- [ ] `aten::lstm.input`
-- [ ] `aten::lstm_cell`
+- [ ] `aten::lstm.data` — N/A(INTERNAL)
+- [ ] `aten::lstm.input` — N/A(INTERNAL)
+- [x] `aten::lstm_cell`
 - [ ] `aten::lstm_mps_backward`
 - [x] `aten::mish`
 - [ ] `aten::mish.out`
 - [ ] `aten::mish_`
 - [ ] `aten::mish_backward`
 - [x] `aten::one_hot`
-- [ ] `aten::pad`
-- [ ] `aten::pad_sequence`
+- [x] `aten::pad`
+- [x] `aten::pad_sequence`
 - [x] `aten::pixel_shuffle`
 - [x] `aten::pixel_unshuffle`
 - [x] `aten::relu`
 - [x] `aten::relu6`
-- [ ] `aten::relu6_`
+- [x] `aten::relu6_`
 - [x] `aten::relu_`
-- [ ] `aten::rnn_relu.data`
-- [ ] `aten::rnn_relu.input`
-- [ ] `aten::rnn_relu_cell`
-- [ ] `aten::rnn_tanh.data`
-- [ ] `aten::rnn_tanh.input`
-- [ ] `aten::rnn_tanh_cell`
-- [ ] `aten::scaled_dot_product_attention`
+- [ ] `aten::rnn_relu.data` — N/A(INTERNAL)
+- [ ] `aten::rnn_relu.input` — N/A(INTERNAL)
+- [x] `aten::rnn_relu_cell`
+- [ ] `aten::rnn_tanh.data` — N/A(INTERNAL)
+- [ ] `aten::rnn_tanh.input` — N/A(INTERNAL)
+- [x] `aten::rnn_tanh_cell`
+- [x] `aten::scaled_dot_product_attention`
 - [x] `aten::selu`
 - [x] `aten::selu_`
 - [x] `aten::sigmoid`
@@ -905,40 +905,40 @@
 - [x] `aten::softsign`
 - [x] `aten::unfold`
 - [ ] `aten::unfold_backward`
-- [ ] `aten::unfold_copy`
-- [ ] `aten::upsample_bicubic2d`
+- [x] `aten::unfold_copy`
+- [x] `aten::upsample_bicubic2d`
 - [ ] `aten::upsample_bicubic2d.out`
-- [ ] `aten::upsample_bicubic2d.vec`
+- [x] `aten::upsample_bicubic2d.vec`
 - [ ] `aten::upsample_bicubic2d_backward`
 - [ ] `aten::upsample_bicubic2d_backward.grad_input`
 - [x] `aten::upsample_bilinear2d`
 - [ ] `aten::upsample_bilinear2d.out`
-- [ ] `aten::upsample_bilinear2d.vec`
+- [x] `aten::upsample_bilinear2d.vec`
 - [ ] `aten::upsample_bilinear2d_backward`
 - [ ] `aten::upsample_bilinear2d_backward.grad_input`
-- [ ] `aten::upsample_linear1d`
+- [x] `aten::upsample_linear1d`
 - [ ] `aten::upsample_linear1d.out`
-- [ ] `aten::upsample_linear1d.vec`
+- [x] `aten::upsample_linear1d.vec`
 - [ ] `aten::upsample_linear1d_backward`
 - [ ] `aten::upsample_linear1d_backward.grad_input`
-- [ ] `aten::upsample_nearest1d`
+- [x] `aten::upsample_nearest1d`
 - [ ] `aten::upsample_nearest1d.out`
-- [ ] `aten::upsample_nearest1d.vec`
+- [x] `aten::upsample_nearest1d.vec`
 - [ ] `aten::upsample_nearest1d_backward`
 - [ ] `aten::upsample_nearest1d_backward.grad_input`
 - [x] `aten::upsample_nearest2d`
 - [ ] `aten::upsample_nearest2d.out`
-- [ ] `aten::upsample_nearest2d.vec`
+- [x] `aten::upsample_nearest2d.vec`
 - [ ] `aten::upsample_nearest2d_backward`
 - [ ] `aten::upsample_nearest2d_backward.grad_input`
 - [x] `aten::upsample_nearest3d`
 - [ ] `aten::upsample_nearest3d.out`
-- [ ] `aten::upsample_nearest3d.vec`
+- [x] `aten::upsample_nearest3d.vec`
 - [ ] `aten::upsample_nearest3d_backward`
 - [ ] `aten::upsample_nearest3d_backward.grad_input`
 - [x] `aten::upsample_trilinear3d`
 - [ ] `aten::upsample_trilinear3d.out`
-- [ ] `aten::upsample_trilinear3d.vec`
+- [x] `aten::upsample_trilinear3d.vec`
 - [ ] `aten::upsample_trilinear3d_backward`
 - [ ] `aten::upsample_trilinear3d_backward.grad_input`
 
@@ -964,14 +964,14 @@
 - [x] `aten::expand_as`
 - [x] `aten::expand_copy`
 - [x] `aten::flatten.using_ints`
-- [ ] `aten::flatten_dense_tensors`
+- [x] `aten::flatten_dense_tensors`
 - [x] `aten::flip`
 - [ ] `aten::fliplr`
 - [ ] `aten::flipud`
 - [x] `aten::gather`
 - [ ] `aten::gather.out`
 - [ ] `aten::gather_backward`
-- [ ] `aten::index.Tensor`
+- [x] `aten::index.Tensor`
 - [ ] `aten::index.Tensor_out`
 - [x] `aten::index_add`
 - [ ] `aten::index_add.out`
@@ -994,24 +994,24 @@
 - [ ] `aten::moveaxis.int`
 - [ ] `aten::moveaxis.intlist`
 - [x] `aten::narrow`
-- [ ] `aten::narrow.Tensor`
-- [ ] `aten::narrow_copy`
+- [x] `aten::narrow.Tensor`
+- [x] `aten::narrow_copy`
 - [ ] `aten::narrow_copy.out`
 - [x] `aten::permute`
-- [ ] `aten::permute_copy`
+- [x] `aten::permute_copy`
 - [x] `aten::repeat`
-- [ ] `aten::repeat_interleave.Tensor`
-- [ ] `aten::repeat_interleave.self_Tensor`
+- [x] `aten::repeat_interleave.Tensor`
+- [x] `aten::repeat_interleave.self_Tensor`
 - [x] `aten::repeat_interleave.self_int`
 - [x] `aten::reshape`
 - [x] `aten::reshape_as`
 - [x] `aten::resize_`
-- [ ] `aten::resize_as_`
-- [ ] `aten::resize_as_sparse_`
+- [x] `aten::resize_as_`
+- [ ] `aten::resize_as_sparse_` — N/A(SPARSE)
 - [x] `aten::resolve_conj`
 - [x] `aten::resolve_neg`
 - [x] `aten::roll`
-- [ ] `aten::rot90`
+- [x] `aten::rot90`
 - [x] `aten::scatter.reduce`
 - [x] `aten::scatter.reduce_out`
 - [x] `aten::scatter.src`
@@ -1032,8 +1032,8 @@
 - [ ] `aten::scatter_reduce_.two`
 - [ ] `aten::select.int`
 - [ ] `aten::select_backward`
-- [ ] `aten::select_copy.int`
-- [ ] `aten::select_scatter`
+- [x] `aten::select_copy.int`
+- [x] `aten::select_scatter`
 - [x] `aten::set_`
 - [ ] `aten::set_.source_Storage`
 - [ ] `aten::set_.source_Storage_storage_offset`
@@ -1042,62 +1042,62 @@
 - [ ] `aten::set_data`
 - [ ] `aten::slice.Tensor`
 - [ ] `aten::slice_backward`
-- [ ] `aten::slice_copy.Tensor`
-- [ ] `aten::slice_inverse`
-- [ ] `aten::slice_scatter`
-- [ ] `aten::split.Tensor`
+- [x] `aten::slice_copy.Tensor`
+- [x] `aten::slice_inverse`
+- [x] `aten::slice_scatter`
+- [x] `aten::split.Tensor`
 - [x] `aten::split.sizes`
 - [ ] `aten::split_copy.Tensor`
 - [ ] `aten::split_copy.Tensor_out`
-- [ ] `aten::split_with_sizes`
+- [x] `aten::split_with_sizes`
 - [ ] `aten::split_with_sizes_copy`
 - [ ] `aten::split_with_sizes_copy.out`
 - [x] `aten::squeeze`
-- [ ] `aten::squeeze.dim`
-- [ ] `aten::squeeze.dims`
-- [ ] `aten::squeeze_`
+- [x] `aten::squeeze.dim`
+- [x] `aten::squeeze.dims`
+- [x] `aten::squeeze_`
 - [ ] `aten::squeeze_.dim`
 - [ ] `aten::squeeze_.dims`
 - [x] `aten::squeeze_copy`
-- [ ] `aten::squeeze_copy.dim`
-- [ ] `aten::squeeze_copy.dims`
+- [x] `aten::squeeze_copy.dim`
+- [x] `aten::squeeze_copy.dims`
 - [x] `aten::swapaxes`
-- [ ] `aten::swapaxes_`
+- [x] `aten::swapaxes_`
 - [x] `aten::swapdims`
-- [ ] `aten::swapdims_`
+- [x] `aten::swapdims_`
 - [x] `aten::take`
 - [ ] `aten::take.out`
 - [x] `aten::take_along_dim`
 - [ ] `aten::take_along_dim.out`
 - [x] `aten::tile`
 - [x] `aten::transpose.int`
-- [ ] `aten::transpose_`
+- [x] `aten::transpose_`
 - [ ] `aten::transpose_copy.int`
 - [x] `aten::tril`
 - [ ] `aten::tril.out`
-- [ ] `aten::tril_`
+- [x] `aten::tril_`
 - [x] `aten::tril_indices`
 - [x] `aten::triu`
 - [ ] `aten::triu.out`
-- [ ] `aten::triu_`
+- [x] `aten::triu_`
 - [x] `aten::triu_indices`
-- [ ] `aten::unbind.int`
-- [ ] `aten::unbind_copy.int`
+- [x] `aten::unbind.int`
+- [x] `aten::unbind_copy.int`
 - [ ] `aten::unbind_copy.int_out`
-- [ ] `aten::unflatten.int`
-- [ ] `aten::unflatten_dense_tensors`
+- [x] `aten::unflatten.int`
+- [x] `aten::unflatten_dense_tensors`
 - [x] `aten::unsqueeze`
-- [ ] `aten::unsqueeze_`
-- [ ] `aten::unsqueeze_copy`
+- [x] `aten::unsqueeze_`
+- [x] `aten::unsqueeze_copy`
 - [x] `aten::view`
 - [ ] `aten::view.dtype`
 - [x] `aten::view_as`
 - [x] `aten::view_as_complex`
-- [ ] `aten::view_as_complex_copy`
+- [x] `aten::view_as_complex_copy`
 - [x] `aten::view_as_real`
-- [ ] `aten::view_as_real_copy`
-- [ ] `aten::view_copy`
-- [ ] `aten::view_copy.dtype`
+- [x] `aten::view_as_real_copy`
+- [x] `aten::view_copy`
+- [x] `aten::view_copy.dtype`
 
 ## 归约/统计（128）
 
@@ -1145,13 +1145,13 @@
 - [ ] `aten::histogramdd.TensorList_bins`
 - [ ] `aten::histogramdd.int_bins`
 - [x] `aten::kthvalue`
-- [ ] `aten::kthvalue.values`
+- [x] `aten::kthvalue.values`
 - [x] `aten::logcumsumexp`
 - [ ] `aten::logcumsumexp.out`
 - [x] `aten::max`
-- [ ] `aten::max.dim`
-- [ ] `aten::max.dim_max`
-- [ ] `aten::max.other`
+- [x] `aten::max.dim`
+- [x] `aten::max.dim_max`
+- [x] `aten::max.other`
 - [ ] `aten::max.out`
 - [ ] `aten::max.unary_out`
 - [x] `aten::max_pool1d`
@@ -1181,15 +1181,15 @@
 - [ ] `aten::median.dim`
 - [ ] `aten::median.dim_values`
 - [x] `aten::min`
-- [ ] `aten::min.dim`
-- [ ] `aten::min.dim_min`
-- [ ] `aten::min.other`
+- [x] `aten::min.dim`
+- [x] `aten::min.dim_min`
+- [x] `aten::min.other`
 - [ ] `aten::min.out`
 - [ ] `aten::min.unary_out`
 - [x] `aten::minimum`
 - [ ] `aten::minimum.out`
 - [x] `aten::mode`
-- [ ] `aten::mode.values`
+- [x] `aten::mode.values`
 - [x] `aten::msort`
 - [ ] `aten::msort.out`
 - [x] `aten::norm.Scalar`
@@ -1200,42 +1200,42 @@
 - [x] `aten::norm.out`
 - [ ] `aten::norm_except_dim`
 - [x] `aten::prod`
-- [ ] `aten::prod.dim_int`
+- [x] `aten::prod.dim_int`
 - [ ] `aten::prod.int_out`
 - [x] `aten::sort`
-- [ ] `aten::sort.stable`
-- [ ] `aten::sort.values`
+- [x] `aten::sort.stable`
+- [x] `aten::sort.values`
 - [ ] `aten::sort.values_stable`
-- [ ] `aten::std`
+- [x] `aten::std`
 - [x] `aten::std.correction`
-- [ ] `aten::std.correction_out`
-- [ ] `aten::std.dim`
+- [x] `aten::std.correction_out`
+- [x] `aten::std.dim`
 - [ ] `aten::std.out`
 - [x] `aten::std_mean`
-- [ ] `aten::std_mean.correction`
+- [x] `aten::std_mean.correction`
 - [x] `aten::std_mean.dim`
 - [x] `aten::sum`
 - [ ] `aten::sum.IntList_out`
 - [x] `aten::sum.dim_IntList`
-- [ ] `aten::sum_to_size`
+- [x] `aten::sum_to_size`
 - [x] `aten::unique_consecutive`
 - [ ] `aten::unique_dim`
 - [ ] `aten::unique_dim_consecutive`
 - [x] `aten::var`
-- [ ] `aten::var.correction`
+- [x] `aten::var.correction`
 - [ ] `aten::var.correction_out`
 - [x] `aten::var.dim`
 - [ ] `aten::var.out`
 - [x] `aten::var_mean`
-- [ ] `aten::var_mean.correction`
+- [x] `aten::var_mean.correction`
 - [x] `aten::var_mean.dim`
 
 ## 比较/逻辑/掩码（182）
 
 - [x] `aten::allclose`
 - [x] `aten::argsort`
-- [ ] `aten::argsort.stable`
-- [ ] `aten::argsort.stable_out`
+- [x] `aten::argsort.stable`
+- [x] `aten::argsort.stable_out`
 - [x] `aten::bitwise_and.Scalar`
 - [ ] `aten::bitwise_and.Scalar_Tensor`
 - [ ] `aten::bitwise_and.Scalar_out`
@@ -1305,8 +1305,8 @@
 - [ ] `aten::is_contiguous.memory_format`
 - [ ] `aten::is_distributed` — N/A(PLATFORM)
 - [x] `aten::is_floating_point`
-- [ ] `aten::is_inference`
-- [ ] `aten::is_leaf`
+- [x] `aten::is_inference`
+- [x] `aten::is_leaf`
 - [x] `aten::is_neg`
 - [x] `aten::is_nonzero`
 - [ ] `aten::is_pinned` — N/A(PLATFORM)
@@ -1334,9 +1334,9 @@
 - [ ] `aten::leaky_relu_backward`
 - [ ] `aten::leaky_relu_backward.grad_input`
 - [x] `aten::lerp.Scalar`
-- [ ] `aten::lerp.Scalar_out`
+- [x] `aten::lerp.Scalar_out`
 - [x] `aten::lerp.Tensor`
-- [ ] `aten::lerp.Tensor_out`
+- [x] `aten::lerp.Tensor_out`
 - [x] `aten::lerp_.Scalar`
 - [x] `aten::lerp_.Tensor`
 - [x] `aten::less.Scalar`
@@ -1388,16 +1388,16 @@
 - [x] `aten::neg`
 - [ ] `aten::neg.out`
 - [x] `aten::neg_`
-- [ ] `aten::negative`
+- [x] `aten::negative`
 - [ ] `aten::negative.out`
-- [ ] `aten::negative_`
-- [ ] `aten::nested_to_padded_tensor`
+- [x] `aten::negative_`
+- [ ] `aten::nested_to_padded_tensor` — N/A(SPARSE)
 - [x] `aten::nextafter`
 - [ ] `aten::nextafter.out`
 - [ ] `aten::nextafter_`
 - [x] `aten::nonzero`
 - [ ] `aten::nonzero.out`
-- [ ] `aten::nonzero_numpy`
+- [ ] `aten::nonzero_numpy` — N/A(INTERNAL)
 - [ ] `aten::nonzero_static`
 - [ ] `aten::nonzero_static.out`
 - [x] `aten::not_equal.Scalar`
@@ -1417,9 +1417,9 @@
 
 ## 创建/组合（107）
 
-- [ ] `aten::arange`
+- [x] `aten::arange`
 - [ ] `aten::arange.out`
-- [ ] `aten::arange.start`
+- [x] `aten::arange.start`
 - [ ] `aten::arange.start_out`
 - [x] `aten::arange.start_step`
 - [x] `aten::cat`
@@ -1435,12 +1435,12 @@
 - [ ] `aten::copy.out`
 - [x] `aten::copy_`
 - [ ] `aten::copy_sparse_to_sparse_` — N/A(SPARSE)
-- [ ] `aten::copysign.Scalar`
+- [x] `aten::copysign.Scalar`
 - [ ] `aten::copysign.Scalar_out`
-- [ ] `aten::copysign.Tensor`
+- [x] `aten::copysign.Tensor`
 - [ ] `aten::copysign.out`
 - [x] `aten::copysign_.Scalar`
-- [ ] `aten::copysign_.Tensor`
+- [x] `aten::copysign_.Tensor`
 - [x] `aten::detach`
 - [x] `aten::detach_`
 - [x] `aten::detach_copy`
@@ -1451,7 +1451,7 @@
 - [x] `aten::empty_like`
 - [x] `aten::empty_permuted`
 - [x] `aten::empty_strided`
-- [ ] `aten::eye`
+- [x] `aten::eye`
 - [x] `aten::eye.m`
 - [ ] `aten::eye.m_out`
 - [ ] `aten::eye.out`
@@ -1459,7 +1459,7 @@
 - [x] `aten::full`
 - [ ] `aten::full.out`
 - [x] `aten::full_like`
-- [ ] `aten::hstack`
+- [x] `aten::hstack`
 - [ ] `aten::hstack.out`
 - [x] `aten::imag`
 - [x] `aten::item`
@@ -1479,59 +1479,59 @@
 - [x] `aten::logspace.Tensor_Tensor`
 - [ ] `aten::logspace.Tensor_Tensor_out`
 - [ ] `aten::logspace.out`
-- [ ] `aten::new_empty`
-- [ ] `aten::new_empty_strided`
-- [ ] `aten::new_full`
-- [ ] `aten::new_ones`
-- [ ] `aten::new_zeros`
+- [x] `aten::new_empty`
+- [x] `aten::new_empty_strided`
+- [x] `aten::new_full`
+- [x] `aten::new_ones`
+- [x] `aten::new_zeros`
 - [x] `aten::ones`
 - [ ] `aten::ones.out`
-- [ ] `aten::ones_like`
-- [ ] `aten::polar`
+- [x] `aten::ones_like`
+- [x] `aten::polar`
 - [ ] `aten::polar.out`
-- [ ] `aten::range`
+- [x] `aten::range`
 - [ ] `aten::range.out`
 - [ ] `aten::range.out_`
 - [ ] `aten::range.step`
 - [x] `aten::real`
-- [ ] `aten::scalar_tensor`
+- [x] `aten::scalar_tensor`
 - [x] `aten::stack`
 - [ ] `aten::stack.out`
-- [ ] `aten::tensor_split.indices`
+- [x] `aten::tensor_split.indices`
 - [x] `aten::tensor_split.sections`
-- [ ] `aten::tensor_split.tensor_indices_or_sections`
-- [ ] `aten::tensordot`
+- [x] `aten::tensor_split.tensor_indices_or_sections`
+- [x] `aten::tensordot`
 - [ ] `aten::tensordot.out`
 - [x] `aten::to.device`
 - [x] `aten::to.dtype`
 - [x] `aten::to.dtype_layout`
 - [x] `aten::to.other`
-- [ ] `aten::to_dense`
+- [ ] `aten::to_dense` — N/A(SPARSE)
 - [ ] `aten::to_dense_backward`
-- [ ] `aten::to_mkldnn`
+- [ ] `aten::to_mkldnn` — N/A(PLATFORM)
 - [ ] `aten::to_mkldnn_backward`
-- [ ] `aten::to_padded_tensor`
-- [ ] `aten::to_sparse`
-- [ ] `aten::to_sparse.sparse_dim`
-- [ ] `aten::to_sparse_bsc`
-- [ ] `aten::to_sparse_bsr`
-- [ ] `aten::to_sparse_csc`
-- [ ] `aten::to_sparse_csr`
+- [ ] `aten::to_padded_tensor` — N/A(SPARSE)
+- [ ] `aten::to_sparse` — N/A(SPARSE)
+- [ ] `aten::to_sparse.sparse_dim` — N/A(SPARSE)
+- [ ] `aten::to_sparse_bsc` — N/A(SPARSE)
+- [ ] `aten::to_sparse_bsr` — N/A(SPARSE)
+- [ ] `aten::to_sparse_csc` — N/A(SPARSE)
+- [ ] `aten::to_sparse_csr` — N/A(SPARSE)
 - [x] `aten::topk`
 - [ ] `aten::topk.values`
-- [ ] `aten::vstack`
+- [x] `aten::vstack`
 - [ ] `aten::vstack.out`
 - [x] `aten::zeros`
 - [ ] `aten::zeros.out`
-- [ ] `aten::zeros_like`
+- [x] `aten::zeros_like`
 
 ## 随机数生成（56）
 
 - [x] `aten::bernoulli`
 - [ ] `aten::bernoulli.out`
 - [x] `aten::bernoulli.p`
-- [ ] `aten::bernoulli_.Tensor`
-- [ ] `aten::bernoulli_.float`
+- [x] `aten::bernoulli_.Tensor`
+- [x] `aten::bernoulli_.float`
 - [x] `aten::cauchy_`
 - [x] `aten::exponential_`
 - [x] `aten::geometric_`
@@ -1548,7 +1548,7 @@
 - [x] `aten::normal.float_float_out`
 - [x] `aten::normal_`
 - [x] `aten::normal_functional`
-- [ ] `aten::poisson`
+- [x] `aten::poisson`
 - [x] `aten::rand`
 - [ ] `aten::rand.generator`
 - [ ] `aten::rand.generator_out`
@@ -1576,8 +1576,8 @@
 - [ ] `aten::randn_like`
 - [ ] `aten::randn_like.generator`
 - [x] `aten::random_`
-- [ ] `aten::random_.from`
-- [ ] `aten::random_.to`
+- [x] `aten::random_.from`
+- [x] `aten::random_.to`
 - [x] `aten::randperm`
 - [ ] `aten::randperm.generator`
 - [ ] `aten::randperm.generator_out`
@@ -1600,8 +1600,8 @@
 - [x] `aten::cumprod_`
 - [ ] `aten::cumprod_backward`
 - [x] `aten::geqrf`
-- [ ] `aten::geqrf.a`
-- [ ] `aten::linalg__powsum`
+- [x] `aten::geqrf.a`
+- [x] `aten::linalg__powsum`
 - [x] `aten::linalg_cholesky`
 - [ ] `aten::linalg_cholesky.out`
 - [x] `aten::linalg_cholesky_ex`
@@ -1609,7 +1609,7 @@
 - [x] `aten::linalg_cond`
 - [ ] `aten::linalg_cond.out`
 - [x] `aten::linalg_cond.p_str`
-- [ ] `aten::linalg_cond.p_str_out`
+- [x] `aten::linalg_cond.p_str_out`
 - [x] `aten::linalg_cross`
 - [ ] `aten::linalg_cross.out`
 - [x] `aten::linalg_det`
@@ -1651,7 +1651,7 @@
 - [x] `aten::linalg_matrix_norm`
 - [ ] `aten::linalg_matrix_norm.out`
 - [x] `aten::linalg_matrix_norm.str_ord`
-- [ ] `aten::linalg_matrix_norm.str_ord_out`
+- [x] `aten::linalg_matrix_norm.str_ord_out`
 - [x] `aten::linalg_matrix_power`
 - [ ] `aten::linalg_matrix_power.out`
 - [x] `aten::linalg_matrix_rank`
@@ -1677,7 +1677,7 @@
 - [ ] `aten::linalg_pinv.out`
 - [x] `aten::linalg_pinv.out_rcond_tensor`
 - [x] `aten::linalg_pinv.rcond_tensor`
-- [ ] `aten::linalg_polar`
+- [x] `aten::linalg_polar`
 - [ ] `aten::linalg_polar.out`
 - [x] `aten::linalg_qr`
 - [ ] `aten::linalg_qr.out`
@@ -1702,11 +1702,11 @@
 - [ ] `aten::linalg_vecdot.out`
 - [x] `aten::linalg_vector_norm`
 - [ ] `aten::linalg_vector_norm.out`
-- [ ] `aten::lu_solve`
+- [x] `aten::lu_solve`
 - [ ] `aten::lu_solve.out`
-- [ ] `aten::lu_unpack`
+- [x] `aten::lu_unpack`
 - [ ] `aten::lu_unpack.out`
-- [ ] `aten::matrix_H`
+- [x] `aten::matrix_H`
 - [x] `aten::matrix_exp`
 - [ ] `aten::matrix_exp_backward`
 - [x] `aten::matrix_power`
@@ -1715,17 +1715,17 @@
 - [ ] `aten::orgqr.out`
 - [ ] `aten::ormqr`
 - [ ] `aten::ormqr.out`
-- [ ] `aten::svd`
-- [ ] `aten::svd.U`
-- [ ] `aten::triangular_solve`
-- [ ] `aten::triangular_solve.X`
+- [x] `aten::svd`
+- [x] `aten::svd.U`
+- [x] `aten::triangular_solve`
+- [x] `aten::triangular_solve.X`
 
 ## 损失函数（51）
 
 - [x] `aten::cosine_embedding_loss`
 - [x] `aten::cross_entropy_loss`
-- [ ] `aten::ctc_loss.IntList`
-- [ ] `aten::ctc_loss.Tensor`
+- [x] `aten::ctc_loss.IntList`
+- [x] `aten::ctc_loss.Tensor`
 - [x] `aten::hinge_embedding_loss`
 - [x] `aten::huber_loss`
 - [ ] `aten::huber_loss.out`
@@ -1752,7 +1752,7 @@
 - [ ] `aten::multilabel_margin_loss_forward.output`
 - [x] `aten::nll_loss`
 - [ ] `aten::nll_loss.out`
-- [ ] `aten::nll_loss2d`
+- [x] `aten::nll_loss2d`
 - [ ] `aten::nll_loss2d.out`
 - [ ] `aten::nll_loss2d_backward`
 - [ ] `aten::nll_loss2d_backward.grad_input`
@@ -1760,9 +1760,9 @@
 - [ ] `aten::nll_loss2d_forward.output`
 - [ ] `aten::nll_loss_backward`
 - [ ] `aten::nll_loss_backward.grad_input`
-- [ ] `aten::nll_loss_forward`
+- [x] `aten::nll_loss_forward`
 - [ ] `aten::nll_loss_forward.output`
-- [ ] `aten::nll_loss_nd`
+- [x] `aten::nll_loss_nd`
 - [x] `aten::poisson_nll_loss`
 - [x] `aten::smooth_l1_loss`
 - [ ] `aten::smooth_l1_loss.out`
@@ -1803,7 +1803,7 @@
 - [ ] `aten::fft_hfft.out`
 - [x] `aten::fft_hfft2`
 - [ ] `aten::fft_hfft2.out`
-- [ ] `aten::fft_hfftn`
+- [x] `aten::fft_hfftn`
 - [ ] `aten::fft_hfftn.out`
 - [x] `aten::fft_ifft`
 - [ ] `aten::fft_ifft.out`
@@ -1816,7 +1816,7 @@
 - [ ] `aten::fft_ihfft.out`
 - [x] `aten::fft_ihfft2`
 - [ ] `aten::fft_ihfft2.out`
-- [ ] `aten::fft_ihfftn`
+- [x] `aten::fft_ihfftn`
 - [ ] `aten::fft_ihfftn.out`
 - [x] `aten::fft_irfft`
 - [ ] `aten::fft_irfft.out`
@@ -1838,24 +1838,24 @@
 
 ## 稀疏（后置阶段）（19）
 
-- [ ] `aten::sparse_bsc_tensor.ccol_row_value`
-- [ ] `aten::sparse_bsc_tensor.ccol_row_value_size`
-- [ ] `aten::sparse_bsr_tensor.crow_col_value`
-- [ ] `aten::sparse_bsr_tensor.crow_col_value_size`
-- [ ] `aten::sparse_compressed_tensor.comp_plain_value`
-- [ ] `aten::sparse_compressed_tensor.comp_plain_value_size`
-- [ ] `aten::sparse_coo_tensor.indices`
-- [ ] `aten::sparse_coo_tensor.indices_size`
-- [ ] `aten::sparse_coo_tensor.size`
-- [ ] `aten::sparse_csc_tensor.ccol_row_value`
-- [ ] `aten::sparse_csc_tensor.ccol_row_value_size`
-- [ ] `aten::sparse_csr_tensor.crow_col_value`
-- [ ] `aten::sparse_csr_tensor.crow_col_value_size`
-- [ ] `aten::sparse_dim`
-- [ ] `aten::sparse_mask`
-- [ ] `aten::sparse_resize_`
-- [ ] `aten::sparse_resize_and_clear_`
-- [ ] `aten::sparse_sampled_addmm`
+- [ ] `aten::sparse_bsc_tensor.ccol_row_value` — N/A(SPARSE)
+- [ ] `aten::sparse_bsc_tensor.ccol_row_value_size` — N/A(SPARSE)
+- [ ] `aten::sparse_bsr_tensor.crow_col_value` — N/A(SPARSE)
+- [ ] `aten::sparse_bsr_tensor.crow_col_value_size` — N/A(SPARSE)
+- [ ] `aten::sparse_compressed_tensor.comp_plain_value` — N/A(SPARSE)
+- [ ] `aten::sparse_compressed_tensor.comp_plain_value_size` — N/A(SPARSE)
+- [ ] `aten::sparse_coo_tensor.indices` — N/A(SPARSE)
+- [ ] `aten::sparse_coo_tensor.indices_size` — N/A(SPARSE)
+- [ ] `aten::sparse_coo_tensor.size` — N/A(SPARSE)
+- [ ] `aten::sparse_csc_tensor.ccol_row_value` — N/A(SPARSE)
+- [ ] `aten::sparse_csc_tensor.ccol_row_value_size` — N/A(SPARSE)
+- [ ] `aten::sparse_csr_tensor.crow_col_value` — N/A(SPARSE)
+- [ ] `aten::sparse_csr_tensor.crow_col_value_size` — N/A(SPARSE)
+- [ ] `aten::sparse_dim` — N/A(SPARSE)
+- [ ] `aten::sparse_mask` — N/A(SPARSE)
+- [ ] `aten::sparse_resize_` — N/A(SPARSE)
+- [ ] `aten::sparse_resize_and_clear_` — N/A(SPARSE)
+- [ ] `aten::sparse_sampled_addmm` — N/A(SPARSE)
 - [ ] `aten::sparse_sampled_addmm.out`
 
 ## 特殊数学函数 (torch.special)（170）
@@ -1894,23 +1894,23 @@
 - [ ] `aten::special_chebyshev_polynomial_w.out`
 - [ ] `aten::special_chebyshev_polynomial_w.x_scalar`
 - [ ] `aten::special_chebyshev_polynomial_w.x_scalar_out`
-- [ ] `aten::special_digamma`
+- [x] `aten::special_digamma`
 - [ ] `aten::special_digamma.out`
 - [x] `aten::special_entr`
 - [ ] `aten::special_entr.out`
-- [ ] `aten::special_erf`
+- [x] `aten::special_erf`
 - [ ] `aten::special_erf.out`
-- [ ] `aten::special_erfc`
+- [x] `aten::special_erfc`
 - [ ] `aten::special_erfc.out`
 - [x] `aten::special_erfcx`
 - [ ] `aten::special_erfcx.out`
-- [ ] `aten::special_erfinv`
+- [x] `aten::special_erfinv`
 - [ ] `aten::special_erfinv.out`
-- [ ] `aten::special_exp2`
+- [x] `aten::special_exp2`
 - [ ] `aten::special_exp2.out`
 - [x] `aten::special_expit`
 - [ ] `aten::special_expit.out`
-- [ ] `aten::special_expm1`
+- [x] `aten::special_expm1`
 - [ ] `aten::special_expm1.out`
 - [x] `aten::special_gammainc`
 - [ ] `aten::special_gammainc.out`
@@ -1936,7 +1936,7 @@
 - [ ] `aten::special_i0e.out`
 - [x] `aten::special_i1`
 - [ ] `aten::special_i1.out`
-- [ ] `aten::special_i1e`
+- [x] `aten::special_i1e`
 - [ ] `aten::special_i1e.out`
 - [x] `aten::special_laguerre_polynomial_l`
 - [ ] `aten::special_laguerre_polynomial_l.n_scalar`
@@ -1950,18 +1950,18 @@
 - [ ] `aten::special_legendre_polynomial_p.out`
 - [ ] `aten::special_legendre_polynomial_p.x_scalar`
 - [ ] `aten::special_legendre_polynomial_p.x_scalar_out`
-- [ ] `aten::special_log1p`
+- [x] `aten::special_log1p`
 - [ ] `aten::special_log1p.out`
 - [x] `aten::special_log_ndtr`
 - [ ] `aten::special_log_ndtr.out`
-- [ ] `aten::special_log_softmax`
-- [ ] `aten::special_logit`
+- [x] `aten::special_log_softmax`
+- [x] `aten::special_logit`
 - [ ] `aten::special_logit.out`
-- [ ] `aten::special_logsumexp`
+- [x] `aten::special_logsumexp`
 - [ ] `aten::special_logsumexp.out`
-- [ ] `aten::special_modified_bessel_i0`
+- [x] `aten::special_modified_bessel_i0`
 - [ ] `aten::special_modified_bessel_i0.out`
-- [ ] `aten::special_modified_bessel_i1`
+- [x] `aten::special_modified_bessel_i1`
 - [ ] `aten::special_modified_bessel_i1.out`
 - [x] `aten::special_modified_bessel_k0`
 - [ ] `aten::special_modified_bessel_k0.out`
@@ -1971,17 +1971,17 @@
 - [ ] `aten::special_multigammaln.out`
 - [x] `aten::special_ndtr`
 - [ ] `aten::special_ndtr.out`
-- [ ] `aten::special_ndtri`
+- [x] `aten::special_ndtri`
 - [ ] `aten::special_ndtri.out`
 - [x] `aten::special_polygamma`
 - [ ] `aten::special_polygamma.out`
 - [x] `aten::special_psi`
 - [ ] `aten::special_psi.out`
-- [ ] `aten::special_round`
+- [x] `aten::special_round`
 - [ ] `aten::special_round.out`
-- [ ] `aten::special_scaled_modified_bessel_k0`
+- [x] `aten::special_scaled_modified_bessel_k0`
 - [ ] `aten::special_scaled_modified_bessel_k0.out`
-- [ ] `aten::special_scaled_modified_bessel_k1`
+- [x] `aten::special_scaled_modified_bessel_k1`
 - [ ] `aten::special_scaled_modified_bessel_k1.out`
 - [x] `aten::special_shifted_chebyshev_polynomial_t`
 - [ ] `aten::special_shifted_chebyshev_polynomial_t.n_scalar`
@@ -2007,9 +2007,9 @@
 - [ ] `aten::special_shifted_chebyshev_polynomial_w.out`
 - [ ] `aten::special_shifted_chebyshev_polynomial_w.x_scalar`
 - [ ] `aten::special_shifted_chebyshev_polynomial_w.x_scalar_out`
-- [ ] `aten::special_sinc`
+- [x] `aten::special_sinc`
 - [ ] `aten::special_sinc.out`
-- [ ] `aten::special_softmax`
+- [x] `aten::special_softmax`
 - [x] `aten::special_spherical_bessel_j0`
 - [ ] `aten::special_spherical_bessel_j0.out`
 - [x] `aten::special_xlog1py`
@@ -2058,15 +2058,15 @@
 - [ ] `aten::_adaptive_avg_pool3d`
 - [ ] `aten::_adaptive_avg_pool3d_backward`
 - [ ] `aten::_add_batch_dim` — N/A(内部件)
-- [ ] `aten::_add_relu.Scalar`
-- [ ] `aten::_add_relu.Tensor`
+- [x] `aten::_add_relu.Scalar`
+- [x] `aten::_add_relu.Tensor`
 - [ ] `aten::_add_relu.out`
-- [ ] `aten::_add_relu_.Scalar`
-- [ ] `aten::_add_relu_.Tensor`
+- [x] `aten::_add_relu_.Scalar`
+- [x] `aten::_add_relu_.Tensor`
 - [x] `aten::_addmm_activation`
 - [ ] `aten::_addmm_activation.out`
-- [ ] `aten::_aminmax`
-- [ ] `aten::_aminmax.dim`
+- [x] `aten::_aminmax`
+- [x] `aten::_aminmax.dim`
 - [ ] `aten::_amp_foreach_non_finite_check_and_unscale_` — N/A(PLATFORM)
 - [ ] `aten::_amp_update_scale_` — N/A(PLATFORM)
 - [ ] `aten::_assert_async` — N/A(内部件)
@@ -2100,13 +2100,13 @@
 - [x] `aten::_compute_linear_combination`
 - [ ] `aten::_compute_linear_combination.out`
 - [ ] `aten::_conj`
-- [ ] `aten::_conj_copy`
+- [x] `aten::_conj_copy`
 - [ ] `aten::_conj_physical`
 - [x] `aten::_conv_depthwise2d`
 - [ ] `aten::_conv_depthwise2d.out` — N/A(内部件)
-- [ ] `aten::_convert_indices_from_coo_to_csr`
+- [ ] `aten::_convert_indices_from_coo_to_csr` — N/A(SPARSE)
 - [ ] `aten::_convert_indices_from_coo_to_csr.out`
-- [ ] `aten::_convert_indices_from_csr_to_coo`
+- [ ] `aten::_convert_indices_from_csr_to_coo` — N/A(SPARSE)
 - [ ] `aten::_convert_indices_from_csr_to_coo.out`
 - [ ] `aten::_convert_weight_to_int4pack` — N/A(平台/量化/稀疏)
 - [ ] `aten::_convert_weight_to_int4pack_for_cpu` — N/A(平台/量化/稀疏)
@@ -2116,9 +2116,9 @@
 - [ ] `aten::_convolution_mode` — N/A(内部件)
 - [x] `aten::_copy_from`
 - [x] `aten::_copy_from_and_resize`
-- [ ] `aten::_cslt_compress`
-- [ ] `aten::_cslt_sparse_mm`
-- [ ] `aten::_cslt_sparse_mm_search`
+- [ ] `aten::_cslt_compress` — N/A(PLATFORM)
+- [ ] `aten::_cslt_sparse_mm` — N/A(PLATFORM)
+- [ ] `aten::_cslt_sparse_mm_search` — N/A(PLATFORM)
 - [ ] `aten::_ctc_loss`
 - [ ] `aten::_ctc_loss.Tensor`
 - [ ] `aten::_ctc_loss_backward`
@@ -2126,22 +2126,22 @@
 - [ ] `aten::_cudnn_attention_backward`
 - [ ] `aten::_cudnn_attention_forward` — N/A(PLATFORM)
 - [ ] `aten::_cudnn_attention_forward_no_dropout_inplace` — N/A(PLATFORM)
-- [ ] `aten::_cudnn_ctc_loss`
-- [ ] `aten::_cudnn_ctc_loss.Tensor`
-- [ ] `aten::_cudnn_init_dropout_state`
-- [ ] `aten::_cudnn_rnn`
+- [ ] `aten::_cudnn_ctc_loss` — N/A(PLATFORM)
+- [ ] `aten::_cudnn_ctc_loss.Tensor` — N/A(PLATFORM)
+- [ ] `aten::_cudnn_init_dropout_state` — N/A(INTERNAL)
+- [ ] `aten::_cudnn_rnn` — N/A(PLATFORM)
 - [ ] `aten::_cudnn_rnn_backward`
-- [ ] `aten::_cudnn_rnn_flatten_weight`
-- [ ] `aten::_cufft_clear_plan_cache`
-- [ ] `aten::_cufft_get_plan_cache_max_size`
-- [ ] `aten::_cufft_get_plan_cache_size`
-- [ ] `aten::_cufft_set_plan_cache_max_size`
+- [ ] `aten::_cudnn_rnn_flatten_weight` — N/A(PLATFORM)
+- [ ] `aten::_cufft_clear_plan_cache` — N/A(PLATFORM)
+- [ ] `aten::_cufft_get_plan_cache_max_size` — N/A(PLATFORM)
+- [ ] `aten::_cufft_get_plan_cache_size` — N/A(PLATFORM)
+- [ ] `aten::_cufft_set_plan_cache_max_size` — N/A(PLATFORM)
 - [ ] `aten::_cummax_helper` — N/A(内部件)
 - [ ] `aten::_cummin_helper`
 - [ ] `aten::_debug_has_internal_overlap` — N/A(INTERNAL)
 - [ ] `aten::_dimI` — N/A(SPARSE)
 - [ ] `aten::_dimV` — N/A(SPARSE)
-- [ ] `aten::_dim_arange`
+- [x] `aten::_dim_arange`
 - [ ] `aten::_dirichlet_grad` — N/A(INTERNAL)
 - [ ] `aten::_dyn_quant_matmul_4bit` — N/A(QUANT)
 - [ ] `aten::_dyn_quant_pack_4bit_weight` — N/A(QUANT)
@@ -2168,7 +2168,7 @@
 - [ ] `aten::_fft_c2r.out` — N/A(内部件)
 - [ ] `aten::_fft_r2c` — N/A(内部件)
 - [ ] `aten::_fft_r2c.out` — N/A(内部件)
-- [ ] `aten::_fill_mem_eff_dropout_mask_`
+- [ ] `aten::_fill_mem_eff_dropout_mask_` — N/A(INTERNAL)
 - [ ] `aten::_flash_attention_backward`
 - [ ] `aten::_flash_attention_forward` — N/A(PLATFORM)
 - [ ] `aten::_flash_attention_forward.quantized` — N/A(平台/量化/稀疏)
@@ -2321,7 +2321,7 @@
 - [x] `aten::_foreach_trunc`
 - [x] `aten::_foreach_trunc_`
 - [x] `aten::_foreach_zero_`
-- [ ] `aten::_functional_assert_async.msg`
+- [ ] `aten::_functional_assert_async.msg` — N/A(INTERNAL)
 - [ ] `aten::_functional_assert_scalar` — N/A(INTERNAL)
 - [ ] `aten::_functional_sym_constrain_range` — N/A(INTERNAL)
 - [ ] `aten::_functional_sym_constrain_range_for_size` — N/A(INTERNAL)
@@ -2350,59 +2350,59 @@
 - [ ] `aten::_histogramdd_bin_edges`
 - [ ] `aten::_histogramdd_from_bin_cts`
 - [ ] `aten::_histogramdd_from_bin_tensors`
-- [ ] `aten::_index_put_impl_`
+- [ ] `aten::_index_put_impl_` — N/A(INTERNAL)
 - [ ] `aten::_indices` — N/A(SPARSE)
 - [ ] `aten::_indices_copy` — N/A(SPARSE)
 - [ ] `aten::_int_mm` — N/A(QUANT)
 - [ ] `aten::_int_mm.out`
-- [ ] `aten::_is_all_true`
-- [ ] `aten::_is_any_true`
-- [ ] `aten::_is_zerotensor`
+- [x] `aten::_is_all_true`
+- [x] `aten::_is_any_true`
+- [x] `aten::_is_zerotensor`
 - [ ] `aten::_jagged_to_padded_dense_forward` — N/A(SPARSE)
 - [ ] `aten::_lazy_clone` — N/A(INTERNAL)
 - [ ] `aten::_linalg_check_errors` — N/A(INTERNAL)
 - [ ] `aten::_linalg_det` — N/A(INTERNAL)
-- [ ] `aten::_linalg_det.result`
+- [x] `aten::_linalg_det.result`
 - [ ] `aten::_linalg_eigh` — N/A(INTERNAL)
-- [ ] `aten::_linalg_eigh.eigenvalues`
+- [x] `aten::_linalg_eigh.eigenvalues`
 - [ ] `aten::_linalg_eigvals` — N/A(INTERNAL)
 - [ ] `aten::_linalg_slogdet` — N/A(INTERNAL)
-- [ ] `aten::_linalg_slogdet.sign`
+- [x] `aten::_linalg_slogdet.sign`
 - [ ] `aten::_linalg_solve_ex` — N/A(INTERNAL)
-- [ ] `aten::_linalg_solve_ex.result`
+- [x] `aten::_linalg_solve_ex.result`
 - [ ] `aten::_linalg_svd` — N/A(INTERNAL)
-- [ ] `aten::_linalg_svd.U`
-- [ ] `aten::_local_scalar_dense`
-- [ ] `aten::_log_softmax`
+- [x] `aten::_linalg_svd.U`
+- [ ] `aten::_local_scalar_dense` — N/A(INTERNAL)
+- [x] `aten::_log_softmax`
 - [ ] `aten::_log_softmax.out`
 - [ ] `aten::_log_softmax_backward_data`
 - [ ] `aten::_log_softmax_backward_data.out`
-- [ ] `aten::_logcumsumexp`
+- [x] `aten::_logcumsumexp`
 - [ ] `aten::_logcumsumexp.out`
-- [ ] `aten::_lstm_mps`
-- [ ] `aten::_lu_with_info`
-- [ ] `aten::_make_dep_token`
-- [ ] `aten::_make_dual`
-- [ ] `aten::_make_dual_copy`
+- [ ] `aten::_lstm_mps` — N/A(PLATFORM)
+- [x] `aten::_lu_with_info`
+- [ ] `aten::_make_dep_token` — N/A(INTERNAL)
+- [ ] `aten::_make_dual` — N/A(INTERNAL)
+- [ ] `aten::_make_dual_copy` — N/A(INTERNAL)
 - [ ] `aten::_make_per_channel_quantized_tensor` — N/A(平台/量化/稀疏)
 - [ ] `aten::_make_per_tensor_quantized_tensor` — N/A(平台/量化/稀疏)
-- [ ] `aten::_masked_scale`
-- [ ] `aten::_masked_softmax`
+- [ ] `aten::_masked_scale` — N/A(INTERNAL)
+- [ ] `aten::_masked_softmax` — N/A(INTERNAL)
 - [ ] `aten::_masked_softmax_backward`
-- [ ] `aten::_mixed_dtypes_linear`
-- [ ] `aten::_mkldnn_reshape`
-- [ ] `aten::_mkldnn_transpose`
-- [ ] `aten::_mkldnn_transpose_`
-- [ ] `aten::_mps_convolution`
-- [ ] `aten::_mps_convolution_transpose`
+- [ ] `aten::_mixed_dtypes_linear` — N/A(PLATFORM)
+- [ ] `aten::_mkldnn_reshape` — N/A(PLATFORM)
+- [ ] `aten::_mkldnn_transpose` — N/A(PLATFORM)
+- [ ] `aten::_mkldnn_transpose_` — N/A(PLATFORM)
+- [ ] `aten::_mps_convolution` — N/A(PLATFORM)
+- [ ] `aten::_mps_convolution_transpose` — N/A(PLATFORM)
 - [ ] `aten::_native_batch_norm_legit`
 - [ ] `aten::_native_batch_norm_legit.no_stats`
 - [ ] `aten::_native_batch_norm_legit.no_stats_out`
 - [ ] `aten::_native_batch_norm_legit.out`
 - [ ] `aten::_native_batch_norm_legit_no_training`
-- [ ] `aten::_native_multi_head_attention`
-- [ ] `aten::_neg_view`
-- [ ] `aten::_neg_view_copy`
+- [ ] `aten::_native_multi_head_attention` — N/A(INTERNAL)
+- [ ] `aten::_neg_view` — N/A(INTERNAL)
+- [ ] `aten::_neg_view_copy` — N/A(INTERNAL)
 - [ ] `aten::_nested_compute_contiguous_strides_offsets` — N/A(内部件)
 - [ ] `aten::_nested_from_padded` — N/A(内部件)
 - [ ] `aten::_nested_from_padded_and_nested_example` — N/A(内部件)
@@ -2431,74 +2431,74 @@
 - [ ] `aten::_new_zeros_with_same_feature_meta`
 - [ ] `aten::_nnpack_available` — N/A(平台/量化/稀疏)
 - [ ] `aten::_nnpack_spatial_convolution` — N/A(平台/量化/稀疏)
-- [ ] `aten::_nnz`
+- [ ] `aten::_nnz` — N/A(INTERNAL)
 - [ ] `aten::_pack_padded_sequence` — N/A(内部件)
 - [ ] `aten::_pack_padded_sequence_backward` — N/A(内部件)
-- [ ] `aten::_pad_circular`
-- [ ] `aten::_pad_enum`
+- [x] `aten::_pad_circular`
+- [x] `aten::_pad_enum`
 - [ ] `aten::_pad_packed_sequence` — N/A(内部件)
-- [ ] `aten::_padded_dense_to_jagged_forward`
+- [ ] `aten::_padded_dense_to_jagged_forward` — N/A(SPARSE)
 - [ ] `aten::_pdist_backward`
-- [ ] `aten::_pdist_forward`
-- [ ] `aten::_philox_key_fold_in`
-- [ ] `aten::_philox_key_fold_in.Tensor`
-- [ ] `aten::_philox_key_split`
-- [ ] `aten::_philox_normal_`
-- [ ] `aten::_philox_normal_.Tensor`
-- [ ] `aten::_philox_randint_`
-- [ ] `aten::_philox_uniform_`
-- [ ] `aten::_philox_uniform_.Tensor`
-- [ ] `aten::_pin_memory`
+- [x] `aten::_pdist_forward`
+- [ ] `aten::_philox_key_fold_in` — N/A(PLATFORM)
+- [ ] `aten::_philox_key_fold_in.Tensor` — N/A(PLATFORM)
+- [ ] `aten::_philox_key_split` — N/A(PLATFORM)
+- [ ] `aten::_philox_normal_` — N/A(PLATFORM)
+- [ ] `aten::_philox_normal_.Tensor` — N/A(PLATFORM)
+- [ ] `aten::_philox_randint_` — N/A(PLATFORM)
+- [ ] `aten::_philox_uniform_` — N/A(PLATFORM)
+- [ ] `aten::_philox_uniform_.Tensor` — N/A(PLATFORM)
+- [ ] `aten::_pin_memory` — N/A(PLATFORM)
 - [ ] `aten::_prelu_kernel`
 - [ ] `aten::_prelu_kernel_backward`
-- [ ] `aten::_print`
-- [ ] `aten::_propagate_xla_data`
+- [ ] `aten::_print` — N/A(INTERNAL)
+- [ ] `aten::_propagate_xla_data` — N/A(PLATFORM)
 - [ ] `aten::_quantize_tensor` — N/A(平台/量化/稀疏)
 - [ ] `aten::_quantize_tensor_dual` — N/A(平台/量化/稀疏)
 - [ ] `aten::_remove_batch_dim` — N/A(内部件)
-- [ ] `aten::_reshape_alias`
+- [ ] `aten::_reshape_alias` — N/A(INTERNAL)
 - [ ] `aten::_reshape_alias_copy`
 - [ ] `aten::_reshape_copy`
 - [ ] `aten::_reshape_from_tensor`
 - [ ] `aten::_resize_output_`
-- [ ] `aten::_rowwise_prune`
-- [ ] `aten::_safe_softmax`
+- [ ] `aten::_rowwise_prune` — N/A(PLATFORM)
+- [x] `aten::_safe_softmax`
 - [ ] `aten::_sample_dirichlet`
-- [ ] `aten::_saturate_weight_to_fp16`
-- [ ] `aten::_scaled_addmm`
+- [ ] `aten::_saturate_weight_to_fp16` — N/A(PLATFORM)
+- [ ] `aten::_scaled_addmm` — N/A(PLATFORM)
 - [ ] `aten::_scaled_addmm.out`
-- [ ] `aten::_scaled_addmm_`
-- [ ] `aten::_scaled_dot_product_attention_math`
-- [ ] `aten::_scaled_dot_product_attention_math_for_mps`
-- [ ] `aten::_scaled_dot_product_cudnn_attention`
+- [ ] `aten::_scaled_addmm_` — N/A(PLATFORM)
+- [ ] `aten::_scaled_dot_product_attention_math` — N/A(PLATFORM)
+- [ ] `aten::_scaled_dot_product_attention_math_for_mps` — N/A(PLATFORM)
+- [ ] `aten::_scaled_dot_product_cudnn_attention` — N/A(PLATFORM)
 - [ ] `aten::_scaled_dot_product_cudnn_attention_backward`
-- [ ] `aten::_scaled_dot_product_efficient_attention`
+- [ ] `aten::_scaled_dot_product_efficient_attention` — N/A(PLATFORM)
 - [ ] `aten::_scaled_dot_product_efficient_attention_backward`
-- [ ] `aten::_scaled_dot_product_flash_attention`
+- [ ] `aten::_scaled_dot_product_flash_attention` — N/A(PLATFORM)
 - [ ] `aten::_scaled_dot_product_flash_attention.quantized` — N/A(平台/量化/稀疏)
 - [ ] `aten::_scaled_dot_product_flash_attention_backward`
-- [ ] `aten::_scaled_dot_product_flash_attention_for_cpu`
+- [ ] `aten::_scaled_dot_product_flash_attention_for_cpu` — N/A(PLATFORM)
 - [ ] `aten::_scaled_dot_product_flash_attention_for_cpu_backward`
-- [ ] `aten::_scaled_dot_product_fused_attention_overrideable`
+- [ ] `aten::_scaled_dot_product_fused_attention_overrideable` — N/A(PLATFORM)
 - [ ] `aten::_scaled_dot_product_fused_attention_overrideable_backward`
-- [ ] `aten::_scaled_grouped_mm`
-- [ ] `aten::_scaled_grouped_mm_v2`
+- [ ] `aten::_scaled_grouped_mm` — N/A(PLATFORM)
+- [ ] `aten::_scaled_grouped_mm_v2` — N/A(PLATFORM)
 - [ ] `aten::_scaled_grouped_mm_v2.out`
-- [ ] `aten::_scaled_mm`
+- [ ] `aten::_scaled_mm` — N/A(PLATFORM)
 - [ ] `aten::_scaled_mm.out`
 - [ ] `aten::_scaled_mm_v2`
 - [ ] `aten::_scaled_mm_v2.out`
 - [ ] `aten::_segment_reduce_backward`
-- [ ] `aten::_shape_as_tensor`
+- [x] `aten::_shape_as_tensor`
 - [ ] `aten::_slow_conv2d_backward.grad_input`
 - [ ] `aten::_slow_conv2d_backward.output_mask`
-- [ ] `aten::_slow_conv2d_forward`
-- [ ] `aten::_slow_conv2d_forward.output`
+- [ ] `aten::_slow_conv2d_forward` — N/A(INTERNAL)
+- [ ] `aten::_slow_conv2d_forward.output` — N/A(INTERNAL)
 - [ ] `aten::_sobol_engine_draw`
 - [ ] `aten::_sobol_engine_ff_`
 - [ ] `aten::_sobol_engine_initialize_state_`
 - [ ] `aten::_sobol_engine_scramble_`
-- [ ] `aten::_softmax`
+- [x] `aten::_softmax`
 - [ ] `aten::_softmax.out`
 - [ ] `aten::_softmax_backward_data`
 - [ ] `aten::_softmax_backward_data.out`
@@ -2539,27 +2539,27 @@
 - [ ] `aten::_sparse_sum.dim_dtype` — N/A(平台/量化/稀疏)
 - [ ] `aten::_sparse_sum.dtype` — N/A(平台/量化/稀疏)
 - [ ] `aten::_sparse_sum_backward` — N/A(平台/量化/稀疏)
-- [ ] `aten::_spdiags`
+- [ ] `aten::_spdiags` — N/A(INTERNAL)
 - [ ] `aten::_spsolve` — N/A(内部件)
-- [ ] `aten::_stack`
+- [ ] `aten::_stack` — N/A(INTERNAL)
 - [ ] `aten::_stack.out`
 - [ ] `aten::_standard_gamma`
 - [ ] `aten::_standard_gamma_grad`
-- [ ] `aten::_test_ambiguous_defaults.a`
-- [ ] `aten::_test_ambiguous_defaults.b`
-- [ ] `aten::_test_autograd_multiple_dispatch.fullcoverage`
-- [ ] `aten::_test_autograd_multiple_dispatch.ntonly`
-- [ ] `aten::_test_autograd_multiple_dispatch_view`
-- [ ] `aten::_test_autograd_multiple_dispatch_view_copy`
-- [ ] `aten::_test_check_tensor`
-- [ ] `aten::_test_functorch_fallback`
-- [ ] `aten::_test_optional_filled_intlist`
-- [ ] `aten::_test_optional_floatlist`
-- [ ] `aten::_test_optional_intlist`
-- [ ] `aten::_test_parallel_materialize`
-- [ ] `aten::_test_serialization_subcmul`
-- [ ] `aten::_test_string_default`
-- [ ] `aten::_test_warn_in_autograd`
+- [ ] `aten::_test_ambiguous_defaults.a` — N/A(INTERNAL)
+- [ ] `aten::_test_ambiguous_defaults.b` — N/A(INTERNAL)
+- [ ] `aten::_test_autograd_multiple_dispatch.fullcoverage` — N/A(INTERNAL)
+- [ ] `aten::_test_autograd_multiple_dispatch.ntonly` — N/A(INTERNAL)
+- [ ] `aten::_test_autograd_multiple_dispatch_view` — N/A(INTERNAL)
+- [ ] `aten::_test_autograd_multiple_dispatch_view_copy` — N/A(INTERNAL)
+- [ ] `aten::_test_check_tensor` — N/A(INTERNAL)
+- [ ] `aten::_test_functorch_fallback` — N/A(INTERNAL)
+- [ ] `aten::_test_optional_filled_intlist` — N/A(INTERNAL)
+- [ ] `aten::_test_optional_floatlist` — N/A(INTERNAL)
+- [ ] `aten::_test_optional_intlist` — N/A(INTERNAL)
+- [ ] `aten::_test_parallel_materialize` — N/A(INTERNAL)
+- [ ] `aten::_test_serialization_subcmul` — N/A(INTERNAL)
+- [ ] `aten::_test_string_default` — N/A(INTERNAL)
+- [ ] `aten::_test_warn_in_autograd` — N/A(INTERNAL)
 - [ ] `aten::_thnn_differentiable_gru_cell_backward` — N/A(内部件)
 - [ ] `aten::_thnn_differentiable_lstm_cell_backward` — N/A(内部件)
 - [ ] `aten::_thnn_fused_gru_cell` — N/A(内部件)
@@ -2568,7 +2568,7 @@
 - [ ] `aten::_thnn_fused_lstm_cell_backward` — N/A(内部件)
 - [ ] `aten::_thnn_fused_lstm_cell_backward_impl` — N/A(内部件)
 - [ ] `aten::_to_copy`
-- [ ] `aten::_to_cpu`
+- [ ] `aten::_to_cpu` — N/A(INTERNAL)
 - [ ] `aten::_to_dense` — N/A(内部件)
 - [ ] `aten::_to_sparse` — N/A(内部件)
 - [ ] `aten::_to_sparse.sparse_dim` — N/A(内部件)
@@ -2577,19 +2577,19 @@
 - [ ] `aten::_to_sparse_csc` — N/A(内部件)
 - [ ] `aten::_to_sparse_csr` — N/A(内部件)
 - [ ] `aten::_to_sparse_semi_structured` — N/A(内部件)
-- [ ] `aten::_transform_bias_rescale_qkv`
-- [ ] `aten::_transformer_encoder_layer_fwd`
-- [ ] `aten::_trilinear`
-- [ ] `aten::_triton_multi_head_attention`
-- [ ] `aten::_triton_scaled_dot_attention`
+- [ ] `aten::_transform_bias_rescale_qkv` — N/A(INTERNAL)
+- [ ] `aten::_transformer_encoder_layer_fwd` — N/A(INTERNAL)
+- [ ] `aten::_trilinear` — N/A(INTERNAL)
+- [ ] `aten::_triton_multi_head_attention` — N/A(INTERNAL)
+- [ ] `aten::_triton_scaled_dot_attention` — N/A(INTERNAL)
 - [ ] `aten::_unique`
 - [ ] `aten::_unique2`
-- [ ] `aten::_unpack_dual`
-- [ ] `aten::_unsafe_index.Tensor`
-- [ ] `aten::_unsafe_index_put`
-- [ ] `aten::_unsafe_masked_index`
-- [ ] `aten::_unsafe_masked_index_put_accumulate`
-- [ ] `aten::_unsafe_view`
+- [ ] `aten::_unpack_dual` — N/A(INTERNAL)
+- [ ] `aten::_unsafe_index.Tensor` — N/A(INTERNAL)
+- [ ] `aten::_unsafe_index_put` — N/A(INTERNAL)
+- [ ] `aten::_unsafe_masked_index` — N/A(INTERNAL)
+- [ ] `aten::_unsafe_masked_index_put_accumulate` — N/A(INTERNAL)
+- [ ] `aten::_unsafe_view` — N/A(INTERNAL)
 - [ ] `aten::_upsample_bicubic2d_aa`
 - [ ] `aten::_upsample_bicubic2d_aa.out`
 - [ ] `aten::_upsample_bicubic2d_aa.vec`
@@ -2623,21 +2623,21 @@
 - [ ] `aten::_upsample_nearest_exact3d.vec`
 - [ ] `aten::_upsample_nearest_exact3d_backward`
 - [ ] `aten::_upsample_nearest_exact3d_backward.grad_input`
-- [ ] `aten::_use_cudnn_ctc_loss`
-- [ ] `aten::_use_cudnn_ctc_loss.Tensor`
-- [ ] `aten::_use_cudnn_rnn_flatten_weight`
-- [ ] `aten::_use_miopen_ctc_loss`
-- [ ] `aten::_use_miopen_ctc_loss.Tensor`
-- [ ] `aten::_validate_compressed_sparse_indices`
-- [ ] `aten::_validate_sparse_bsc_tensor_args`
-- [ ] `aten::_validate_sparse_bsr_tensor_args`
-- [ ] `aten::_validate_sparse_compressed_tensor_args`
-- [ ] `aten::_validate_sparse_coo_tensor_args`
-- [ ] `aten::_validate_sparse_csc_tensor_args`
-- [ ] `aten::_validate_sparse_csr_tensor_args`
-- [ ] `aten::_values`
+- [ ] `aten::_use_cudnn_ctc_loss` — N/A(PLATFORM)
+- [ ] `aten::_use_cudnn_ctc_loss.Tensor` — N/A(PLATFORM)
+- [ ] `aten::_use_cudnn_rnn_flatten_weight` — N/A(PLATFORM)
+- [ ] `aten::_use_miopen_ctc_loss` — N/A(PLATFORM)
+- [ ] `aten::_use_miopen_ctc_loss.Tensor` — N/A(PLATFORM)
+- [ ] `aten::_validate_compressed_sparse_indices` — N/A(INTERNAL)
+- [ ] `aten::_validate_sparse_bsc_tensor_args` — N/A(SPARSE)
+- [ ] `aten::_validate_sparse_bsr_tensor_args` — N/A(SPARSE)
+- [ ] `aten::_validate_sparse_compressed_tensor_args` — N/A(SPARSE)
+- [ ] `aten::_validate_sparse_coo_tensor_args` — N/A(SPARSE)
+- [ ] `aten::_validate_sparse_csc_tensor_args` — N/A(SPARSE)
+- [ ] `aten::_validate_sparse_csr_tensor_args` — N/A(SPARSE)
+- [ ] `aten::_values` — N/A(SPARSE)
 - [ ] `aten::_values_copy`
-- [ ] `aten::_version`
+- [ ] `aten::_version` — N/A(INTERNAL)
 - [ ] `aten::_weight_int4pack_mm` — N/A(平台/量化/稀疏)
 - [ ] `aten::_weight_int4pack_mm_for_cpu` — N/A(平台/量化/稀疏)
 - [ ] `aten::_weight_int4pack_mm_with_scales_and_zeros` — N/A(平台/量化/稀疏)
@@ -2646,6 +2646,6 @@
 - [ ] `aten::_weight_norm_differentiable_backward` — N/A(内部件)
 - [ ] `aten::_weight_norm_interface` — N/A(内部件)
 - [ ] `aten::_weight_norm_interface_backward` — N/A(内部件)
-- [ ] `aten::_wrapped_linear_prepack`
+- [ ] `aten::_wrapped_linear_prepack` — N/A(PLATFORM)
 - [ ] `aten::_wrapped_quantized_linear_prepacked` — N/A(平台/量化/稀疏)
 
