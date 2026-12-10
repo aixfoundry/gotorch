@@ -259,6 +259,70 @@ padded, lengths, _ := nn.PadPackedSequence(packedOut, 0)
 packed 报错（torch 支持但本移植止步单向打包管线）；`lengths` 必须 ≥1。
 
 
+## linalg 分解与求解
+
+```go
+a, _ := gotorch.New([]float64{4, 1, 0, 1, 3, 0, 0, 0, 2}, 3, 3) // SPD 示例
+b, _ := gotorch.Randn[float64](3, 2)
+
+l, _ := gotorch.Cholesky(a, false)      // 下三角 L，LLᵀ = a（upper=true 取 U）
+x, _ := gotorch.Solve(a, b)             // 解 ax = b（LU 消元）
+evals, evecs, _ := gotorch.Eigh(a, "L") // 对称特征分解（uplo "L"/"U"）
+u, s, v, _ := gotorch.Svd(a, true)      // 奇异值分解，a = u·diag(s)·vᵀ
+```
+
+均有张量方法形态（`a.Cholesky(false)` 等）；`CholeskyEx/SolveEx` 额外返回
+LAPACK 风格 info；非 SPD/奇异矩阵返回错误。
+
+## FFT
+
+```go
+x, _ := gotorch.Randn[float64](1024)
+f, _ := gotorch.Fft[float64, complex128](x, -1, "") // dim=-1，norm ""/"backward"/"forward"/"ortho"
+t, _ := gotorch.Ifft[complex128, complex128](f, -1, "backward") // 输入已是复数张量
+
+x2, _ := gotorch.Randn[float64](8, 16)
+f2, _ := gotorch.Fft2[float64, complex128](x2, []int{-1, -2}, "") // 2D/N-D 用 Fft2/FftN
+```
+
+2 幂长度走 radix-2 Cooley-Tukey；非 2 幂走 O(n²) 直接 DFT 慢路径（正确但慢，
+见 docs/benchmarks.md 8192 vs 8191）；`FftFreq/FftShift/IfftShift` 辅助。
+
+## DataLoader
+
+```go
+type dataset struct{ gotorch.TensorDataset[float32] } // 或直接用 TensorDataset
+
+ds := &gotorch.TensorDataset[float32]{Features: fs, Targets: ts} // 逐样本等形
+loader := gotorch.NewDataLoader[float32](ds, 32, true, false)    // batch 32，shuffle，不丢尾
+
+gotorch.ManualSeed(0)                       // shuffle 走根 RNG，可复现
+it, _ := loader.Batches()                   // range-over-func 迭代协议
+for bf, bt := range it {                    // bf/bt 形状 [batch, ...sample]
+	_ = bf
+	_ = bt
+}
+```
+
+`batch < 1` 回退为整数据集一批（torch batch_size=None）；`dropLast=true`
+丢弃不满的尾批。
+
+## GradScaler（AMP 风格梯度缩放）
+
+```go
+scaler := gotorch.NewGradScaler[float32](65536, 2, 0.5, 100) // init/growth/backoff/interval
+opt := optim.NewAdam(params, optim.WithLR(1e-3))
+
+scaled, _ := scaler.Scaled(loss) // loss·scale（记录在图上）
+scaled.Backward(nil)
+scaler.Unscale(params)           // 叶子梯度除回 scale，非有限置 foundInf
+if scaler.Step(opt) {            // foundInf 时跳过 step（权重不动）
+	scaler.Update()              // 按.interval 增长 / inf 回退
+}
+```
+
+库内无 float16，非有限梯度来自用户侧 loss；跳步语义与 torch 一致并有测试。
+
 ## 完整示例
 
 - [examples/train_mlp](../examples/train_mlp)——三团簇高斯数据，MLP + Adam，

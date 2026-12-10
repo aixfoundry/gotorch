@@ -16,16 +16,24 @@
 
 ## 当前状态（对照 reference/ 清单，逐项 grep 核实）
 
-- **算子**：ops.md 勾选 **247** 个（全量 2599，见 [reference/ops.md](reference/ops.md)）
+- **算子**：ops.md 勾选 **2002** 个（全量 2599，见 [reference/ops.md](reference/ops.md)）
 - **优化器**：13 类全齐——SGD/Adam/AdamW/Adadelta/Adagrad/Adamax/ASGD/
   NAdam/RAdam/RMSProp/Rprop/LBFGS（SparseAdam 不做）
-- **学习率调度器**：5 个——StepLR/ExponentialLR/CosineAnnealingLR/
-  MultiStepLR/LambdaLR
-- **nn 模块**：features.md 勾选 98/163 个 Module 类（含 22 个损失函数，
-  见 [reference/features.md](reference/features.md) 与 [usage.md](usage.md)
-  速查表）；覆盖 Linear/Sequential/Conv(1d/2d/3d/转置)/池化(2d/3d/自适应/
-  LP/分数)/BatchNorm/LayerNorm/RNN 系/Transformer/MHA/Embedding(含
-  EmbeddingBag)/Dropout/容器/初始化
+- **学习率调度器**：15 个——StepLR/ExponentialLR/CosineAnnealingLR/
+  MultiStepLR/LambdaLR/ConstantLR/LinearLR/MultiplicativeLR/PolynomialLR/
+  CosineAnnealingWarmRestarts/CyclicLR/OneCycleLR/SequentialLR/
+  ChainedScheduler/ReduceLROnPlateau
+- **nn 模块**：features.md 勾选 304/307 项（含全部 Module 类与损失函数，
+  未做项 autocast/torch.compile 均 N/A，见 [reference/features.md](reference/features.md)
+  与 [usage.md](usage.md) 速查表）；覆盖 Linear/Sequential/Conv(1d/2d/3d/
+  转置)/池化(2d/3d/自适应/LP/分数)/BatchNorm/LayerNorm/RNN 系/Transformer/
+  MHA/Embedding(含 EmbeddingBag)/Dropout/容器/初始化
+- **其他核心能力**：linalg 分解（Cholesky/Svd/Eigh/Solve/LDL）、FFT
+  （1D/2D/N-D radix-2 快路径 + 慢路径）、复数 DType、反向公式算子
+  （*Backward 系列）、DataLoader、GradScaler、泛型 Module[T]/Optimizer[T]、
+  可选 SIMD（GOEXPERIMENT=simd）
+- **并发安全**：`go test -race ./...` 全量通过（2026-12-10，零 data race；
+  P2 引擎按单 goroutine 设计，测试无并发用例）
 - **近期新增能力**：3D 卷积与池化（Conv3d/ConvTranspose3d/MaxPool3d/
   AvgPool3d/自适应 3d/MaxUnpool3d）、变长序列 PackedSequence（pack/pad +
   RNN/LSTM/GRU 单向打包）、分数池化 FractionalMaxPool2d、局部响应归一化
