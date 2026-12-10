@@ -687,36 +687,6 @@ func LinearOut[T DType](dst, input, weight, bias *Tensor[T]) error {
 
 // --- linalg 族 ---
 
-// CholeskyOut writes the Cholesky factor into dst (aten::linalg_cholesky.out).
-func CholeskyOut[T DType](dst, t *Tensor[T], upper bool) error {
-	out, err := Cholesky(t, upper)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// CondOut writes the condition number into dst (aten::linalg_cond.out).
-func CondOut[T DType](dst, t *Tensor[T], p string, pNum float64, useNum bool) error {
-	out, err := Cond(t, p, pNum, useNum)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LinalgCrossOut writes a×b along dim into dst (aten::linalg_cross.out).
-func LinalgCrossOut[T DType](dst, a, b *Tensor[T], dim int) error {
-	out, err := LinalgCross(a, b, dim)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // DetOut writes the determinant into dst (aten::linalg_det.out).
 func DetOut[T DType](dst, t *Tensor[T]) error {
 	out, err := Det(t)
@@ -725,122 +695,6 @@ func DetOut[T DType](dst, t *Tensor[T]) error {
 	}
 	_, err = outInto(dst, out)
 	return err
-}
-
-// EigOut writes the (eigenvalues, eigenvectors) pair into dstW/dstV
-// (aten::linalg_eig.out; C 是复数输出 dtype — 双类型沿 Eig 先例).
-func EigOut[T, C DType](dstW, dstV *Tensor[C], t *Tensor[T]) error {
-	w, v, err := Eig[T, C](t)
-	if err != nil {
-		return err
-	}
-	if _, err := outInto(dstW, w); err != nil {
-		return err
-	}
-	_, err = outInto(dstV, v)
-	return err
-}
-
-// EigvalsOut writes the eigenvalues into dst (aten::linalg_eigvals.out).
-func EigvalsOut[T, C DType](dst *Tensor[C], t *Tensor[T]) error {
-	out, err := Eigvals[T, C](t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// EigvalshOut writes the Hermitian eigenvalues (ascending) into dst
-// (aten::linalg_eigvalsh.out).
-func EigvalshOut[T DType](dst, t *Tensor[T], uplo string) error {
-	out, err := Eigvalsh(t, uplo)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// HouseholderProductOut writes Q = ∏ Hᵢ from packed (a, tau) into dst
-// (aten::linalg_householder_product.out).
-func HouseholderProductOut[T DType](dst, a, tau *Tensor[T]) error {
-	out, err := HouseholderProduct(a, tau)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// OrgqrOut is the same-kernel alias of HouseholderProductOut
-// (aten::orgqr.out — LAPACK orgqr 旧名，同核薄别名).
-func OrgqrOut[T DType](dst, a, tau *Tensor[T]) error { return HouseholderProductOut(dst, a, tau) }
-
-// InvOut writes the matrix inverse into dst (aten::inverse.out).
-func InvOut[T DType](dst, t *Tensor[T]) error {
-	out, err := Inv(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LinalgInvOut is the same-kernel alias of InvOut
-// (aten::linalg_inv.out — 与 inverse 同核，薄别名).
-func LinalgInvOut[T DType](dst, t *Tensor[T]) error { return InvOut(dst, t) }
-
-// LdlFactorOut writes the packed LDLᵀ (LD, pivots) into dst/dstPiv
-// (aten::linalg_ldl_factor.out; piv int64).
-func LdlFactorOut[T DType](dst *Tensor[T], dstPiv *Tensor[int64], t *Tensor[T]) error {
-	ld, piv, err := LdlFactor(t)
-	if err != nil {
-		return err
-	}
-	if _, err := outInto(dst, ld); err != nil {
-		return err
-	}
-	_, err = outInto(dstPiv, piv)
-	return err
-}
-
-// LdlSolveOut writes the LDLᵀ solve X = A⁻¹B into dst
-// (aten::linalg_ldl_solve.out; torch 参数序 ldl_solve(LD, piv, B)).
-func LdlSolveOut[T DType](dst, ld, piv, b *Tensor[T]) error {
-	out, err := LdlSolve(ld, piv, b)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LstsqOut writes the least-squares (solution, rank, residuals, singular
-// values) into the four dsts in torch 返回序 (aten::linalg_lstsq.out;
-// rank int64 特例).
-func LstsqOut[T DType](dstSol *Tensor[T], dstRank *Tensor[int64], dstResid, dstSV *Tensor[T], t, b *Tensor[T], driver string) error {
-	sol, rank, resid, sv, err := Lstsq(t, b, driver)
-	if err != nil {
-		return err
-	}
-	if _, err := outInto(dstSol, sol); err != nil {
-		return err
-	}
-	if _, err := outInto(dstRank, rank); err != nil {
-		return err
-	}
-	if resid != nil {
-		if _, err := outInto(dstResid, resid); err != nil {
-			return err
-		}
-	}
-	if sv != nil {
-		if _, err := outInto(dstSV, sv); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // LuOut writes the (P, L, U) factorization with A = P·L·U into the three
@@ -919,96 +773,9 @@ func LuUnpackOut[T DType](dstP, dstL, dstU, lu, piv *Tensor[T]) error {
 	return err
 }
 
-// LinalgMatmulOut writes torch.linalg.matmul(a,b) into dst
-// (aten::linalg_matmul.out; MatMul 同核).
-func LinalgMatmulOut[T DType](dst, a, b *Tensor[T]) error {
-	out, err := LinalgMatmul(a, b)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// MatrixNormOut writes the matrix norm into dst (aten::linalg_matrix_norm.out
-// — .str_ord_out 的字符串/数值 ord 重载归并入主签名参数齐全版).
-func MatrixNormOut[T DType](dst, t *Tensor[T], ord string, ordNum float64, useNum, keepdim bool) error {
-	out, err := MatrixNorm(t, ord, ordNum, useNum, keepdim)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// MatrixPowerOut writes Aⁿ into dst (aten::matrix_power.out).
-func MatrixPowerOut[T DType](dst, t *Tensor[T], n int) error {
-	out, err := MatrixPower(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LinalgMatrixPowerOut is the same-kernel alias of MatrixPowerOut
-// (aten::linalg_matrix_power.out — torch 双注册名，薄别名).
-func LinalgMatrixPowerOut[T DType](dst, t *Tensor[T], n int) error {
-	return MatrixPowerOut(dst, t, n)
-}
-
-// MatrixRankOut writes the rank into dst (aten::linalg_matrix_rank.out 与
-// .atol_rtol_float_out 归并 — torch 的 atol/rtol float 对并入仓库 base 的
-// (tol, useTol) 参数；int64 输出特例).
-func MatrixRankOut[T DType](dst *Tensor[int64], t *Tensor[T], tol float64, useTol bool) error {
-	out, err := MatrixRank(t, tol, useTol)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// MatrixRankTolTensorOut writes the rank with a tensor tolerance into dst
-// (aten::linalg_matrix_rank.atol_rtol_tensor_out 与 .out_tol_tensor 归并 —
-// tol 张量取首元素；int64 输出特例).
-func MatrixRankTolTensorOut[T DType](dst *Tensor[int64], t *Tensor[T], tol *Tensor[float64]) error {
-	if tol == nil || tol.Impl.Numel != 1 {
-		return fmt.Errorf("%w: matrix_rank tol tensor must hold exactly 1 element", ErrShapeMismatch)
-	}
-	out, err := MatrixRank(t, asFloat64(flatValue(tol, 0)), true)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // MultiDotOut writes the chained product into dst (aten::linalg_multi_dot.out).
 func MultiDotOut[T DType](dst *Tensor[T], mats []*Tensor[T]) error {
 	out, err := MultiDot(mats)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LinalgNormOut writes the vector/matrix norm into dst
-// (aten::linalg_norm.out — ord 字符串/数值重载归并入参数齐全版).
-func LinalgNormOut[T DType](dst, t *Tensor[T], ord string, ordNum float64, useNum bool, dims []int, keepdim bool) error {
-	out, err := LinalgNorm(t, ord, ordNum, useNum, dims, keepdim)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LinalgVectorNormOut writes the vector norm into dst
-// (aten::linalg_vector_norm.out).
-func LinalgVectorNormOut[T DType](dst, t *Tensor[T], ord float64, dims []int, keepdim bool) error {
-	out, err := LinalgVectorNorm(t, ord, dims, keepdim)
 	if err != nil {
 		return err
 	}
@@ -1095,76 +862,9 @@ func SlogdetOut[T DType](dstSign, dstLogabs, t *Tensor[T]) error {
 	return err
 }
 
-// SolveOut writes the square solve X = A⁻¹B into dst (aten::linalg_solve.out).
-func SolveOut[T DType](dst, t, b *Tensor[T]) error {
-	out, err := Solve(t, b)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SolveExOut writes the (solution, info) pair into dst/dstInfo
-// (aten::linalg_solve_ex.out; info int64).
-func SolveExOut[T DType](dst *Tensor[T], dstInfo *Tensor[int64], t, b *Tensor[T]) error {
-	sol, info, err := SolveEx(t, b)
-	if err != nil {
-		return err
-	}
-	if _, err := outInto(dst, sol); err != nil {
-		return err
-	}
-	_, err = outInto(dstInfo, info)
-	return err
-}
-
-// SolveTriangularOut writes the triangular solve into dst
-// (aten::linalg_solve_triangular.out).
-func SolveTriangularOut[T DType](dst, t, b *Tensor[T], upper, left, unitriangular bool) error {
-	out, err := SolveTriangular(t, b, upper, left, unitriangular)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SvdvalsOut writes the singular values into dst (aten::linalg_svdvals.out).
 func SvdvalsOut[T DType](dst, t *Tensor[T]) error {
 	out, err := Svdvals(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// TensorinvOut writes the tensor inverse into dst (aten::linalg_tensorinv.out).
-func TensorinvOut[T DType](dst, t *Tensor[T], ind int) error {
-	out, err := Tensorinv(t, ind)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// TensorsolveOut writes the tensor solve into dst
-// (aten::linalg_tensorsolve.out).
-func TensorsolveOut[T DType](dst, a, b *Tensor[T]) error {
-	out, err := Tensorsolve(a, b)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// VecdotOut writes the dot product along dim into dst
-// (aten::linalg_vecdot.out).
-func VecdotOut[T DType](dst, a, b *Tensor[T], dim int) error {
-	out, err := Vecdot(a, b, dim)
 	if err != nil {
 		return err
 	}

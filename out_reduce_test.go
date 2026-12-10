@@ -256,22 +256,9 @@ func TestOutLosses(t *testing.T) {
 	checkOutErrors(t, "mse_loss.out", func(d *Tensor[float64]) error { return MseLossOut(d, x, y, ReduceSum) }, nil, 1)
 }
 
-// --- linalg 族代表：CholeskyOut / InvOut / SvdvalsOut / QrOut / SolveOut ---
+// --- linalg 族代表：SvdvalsOut / QrOut（迁入件见 gotorch/linalg 测试）---
 
 func TestOutLinalg(t *testing.T) {
-	m := outR64(t, []float64{4, 0, 0, 9}, 2, 2)
-	dst, _ := Zeros[float64](2, 2)
-	if err := CholeskyOut(dst, m, false); err != nil {
-		t.Fatal(err)
-	}
-	outRWant(t, dst.Data(), []float64{2, 0, 0, 3}, "linalg_cholesky.out")
-
-	i, _ := Zeros[float64](2, 2)
-	if err := InvOut(i, m); err != nil {
-		t.Fatal(err)
-	}
-	outRWant(t, i.Data(), []float64{0.25, 0, 0, 1.0 / 9}, "inverse.out") // torch 探针
-
 	s, _ := Zeros[float64](2)
 	if err := SvdvalsOut(s, outR64(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)); err != nil {
 		t.Fatal(err)
@@ -290,14 +277,6 @@ func TestOutLinalg(t *testing.T) {
 		t.Fatal(err)
 	}
 	outRWant(t, prod.Data(), []float64{1, 2, 3, 4}, "qr.out A=QR")
-
-	dstSol, _ := Zeros[float64](2, 1)
-	bv := outR64(t, []float64{1, 2}, 2, 1)
-	if err := SolveOut(dstSol, m, bv); err != nil {
-		t.Fatal(err)
-	}
-	outRWant(t, dstSol.Data(), []float64{0.25, 0.2222222}, "linalg_solve.out") // torch 探针
-	checkOutErrors(t, "inverse.out", func(d *Tensor[float64]) error { return InvOut(d, m) }, []int{2, 2}, 4)
 }
 
 // --- 形状/索引族代表：IndexSelectOut / NarrowCopyOut / MsortOut / HStackOut ---
@@ -541,8 +520,6 @@ func TestOutBatch2Smoke(t *testing.T) {
 	must(MMOut(zMMOut, a2, b2))
 	zMatMulOut, _ := Zeros[float64](2, 2)
 	must(MatMulOut(zMatMulOut, a2, b2))
-	zLinalgMatmulOut, _ := Zeros[float64](2, 2)
-	must(LinalgMatmulOut(zLinalgMatmulOut, a2, b2))
 	zMvOut, _ := Zeros[float64](2)
 	must(MvOut(zMvOut, a2, outR64(t, []float64{1, 2}, 2)))
 	zInnerOut, _ := Zeros[float64]()
@@ -556,33 +533,8 @@ func TestOutBatch2Smoke(t *testing.T) {
 	zLinearOut, _ := Zeros[float64](1, 2)
 	must(LinearOut(zLinearOut, outR64(t, []float64{1, 2}, 1, 2),
 		outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{0.5, 0.5}, 2)))
-	zCondOut, _ := Zeros[float64](1)
-	must(CondOut(zCondOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2), "", 0, false))
-	zLinalgCrossOut, _ := Zeros[float64](3)
-	must(LinalgCrossOut(zLinalgCrossOut, outR64(t, []float64{1, 0, 0}, 3), outR64(t, []float64{0, 1, 0}, 3), 0))
 	zDetOut, _ := Zeros[float64](1, 1)
 	must(DetOut(zDetOut, outR64(t, []float64{4, 1, 2, 3}, 2, 2)))
-	zEigvalshOut, _ := Zeros[float64](2)
-	must(EigvalshOut(zEigvalshOut, outR64(t, []float64{2, 0, 0, 3}, 2, 2), ""))
-	ev, evv, eerr := Eig[float64, complex128](outR64(t, []float64{2, 1, 0, 3}, 2, 2))
-	if eerr != nil {
-		t.Fatal(eerr)
-	}
-	zW, _ := Zeros[complex128](ev.Shape()...)
-	zV, _ := Zeros[complex128](evv.Shape()...)
-	must(EigOut(zW, zV, outR64(t, []float64{2, 1, 0, 3}, 2, 2)))
-	must(EigvalsOut(zW, outR64(t, []float64{2, 1, 0, 3}, 2, 2)))
-	zHouseholderProductOut, _ := Zeros[float64](2, 2)
-	must(HouseholderProductOut(zHouseholderProductOut, outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{0, 0}, 2)))
-	zOrgqrOut, _ := Zeros[float64](2, 2)
-	must(OrgqrOut(zOrgqrOut, outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{0, 0}, 2)))
-	zLinalgInvOut, _ := Zeros[float64](2, 2)
-	must(LinalgInvOut(zLinalgInvOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2)))
-	zLdlFactorOut, _ := Zeros[float64](2, 2)
-	z2LdlFactorOut, _ := Zeros[int64](2)
-	must(LdlFactorOut(zLdlFactorOut, z2LdlFactorOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2)))
-	zLdlSolveOut, _ := Zeros[float64](2, 1)
-	must(LdlSolveOut(zLdlSolveOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2), outR64(t, []float64{1, 2}, 2), outR64(t, []float64{1, 2}, 2, 1)))
 	zLuOut, _ := Zeros[float64](2, 2)
 	z2LuOut, _ := Zeros[float64](2, 2)
 	z3LuOut, _ := Zeros[float64](2, 2)
@@ -608,22 +560,8 @@ func TestOutBatch2Smoke(t *testing.T) {
 	z2LuUnpackOut, _ := Zeros[float64](2, 2)
 	z3LuUnpackOut, _ := Zeros[float64](2, 2)
 	must(LuUnpackOut(zLuUnpackOut, z2LuUnpackOut, z3LuUnpackOut, luf, pivF))
-	zMatrixNormOut, _ := Zeros[float64]()
-	must(MatrixNormOut(zMatrixNormOut, outR64(t, []float64{1, 2, 3, 4}, 2, 2), "fro", 0, false, false))
-	zMatrixPowerOut, _ := Zeros[float64](2, 2)
-	must(MatrixPowerOut(zMatrixPowerOut, outR64(t, []float64{2, 0, 0, 3}, 2, 2), 2))
-	zLinalgMatrixPowerOut, _ := Zeros[float64](2, 2)
-	must(LinalgMatrixPowerOut(zLinalgMatrixPowerOut, outR64(t, []float64{2, 0, 0, 3}, 2, 2), 2))
-	zMatrixRankOut, _ := Zeros[int64]()
-	must(MatrixRankOut(zMatrixRankOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2), 0.1, true))
-	zMatrixRankTolTensorOut, _ := Zeros[int64]()
-	must(MatrixRankTolTensorOut(zMatrixRankTolTensorOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2), outR64(t, []float64{0.1}, 1)))
 	zMultiDotOut, _ := Zeros[float64](1, 1)
 	must(MultiDotOut(zMultiDotOut, []*Tensor[float64]{outR64(t, []float64{1, 0}, 1, 2), outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{1, 2}, 2, 1)}))
-	zLinalgNormOut, _ := Zeros[float64]()
-	must(LinalgNormOut(zLinalgNormOut, outR64(t, []float64{1, 2, 3, 4}, 2, 2), "", 0, false, nil, false))
-	zLinalgVectorNormOut, _ := Zeros[float64](2)
-	must(LinalgVectorNormOut(zLinalgVectorNormOut, outR64(t, []float64{1, 2, 3, 4}, 2, 2), 2, []int{1}, false))
 	zPinvOut, _ := Zeros[float64](2, 2)
 	must(PinvOut(zPinvOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2)))
 	zPinvAtolRtolFloatOut, _ := Zeros[float64](2, 2)
@@ -636,17 +574,6 @@ func TestOutBatch2Smoke(t *testing.T) {
 	zSlogdetOut, _ := Zeros[float64]()
 	z2SlogdetOut, _ := Zeros[float64]()
 	must(SlogdetOut(zSlogdetOut, z2SlogdetOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2)))
-	zSolveExOut, _ := Zeros[float64](2, 1)
-	z2SolveExOut, _ := Zeros[int64]()
-	must(SolveExOut(zSolveExOut, z2SolveExOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2), outR64(t, []float64{1, 2}, 2, 1)))
-	zSolveTriangularOut, _ := Zeros[float64](2, 1)
-	must(SolveTriangularOut(zSolveTriangularOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2), outR64(t, []float64{1, 2}, 2, 1), false, true, false))
-	zTensorinvOut, _ := Zeros[float64](2, 2)
-	must(TensorinvOut(zTensorinvOut, outR64(t, []float64{4, 1, 2, 1}, 2, 2), 1))
-	zTensorsolveOut, _ := Zeros[float64](2)
-	must(TensorsolveOut(zTensorsolveOut, outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{1, 2}, 2)))
-	zVecdotOut, _ := Zeros[float64]()
-	must(VecdotOut(zVecdotOut, outR64(t, []float64{1, 2}, 2), outR64(t, []float64{3, 4}, 2), 0))
 
 	// 损失/索引/池化余项
 	li := outR64(t, []float64{1, 2, 3, 4}, 2, 2)

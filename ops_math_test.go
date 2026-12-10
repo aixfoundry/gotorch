@@ -241,25 +241,6 @@ func TestMiscFinal2Closures(t *testing.T) {
 	if res != t6 || !approxF(t6.Data(), []float64{7, 0, 8, 0}, 0) {
 		t.Fatalf("masked_scatter_ %v", t6.Data())
 	}
-	// Ormqr：Q·other 与 HouseholderProduct 构造一致（正交性断言）。
-	ga, _ := tensorFrom([]float64{4, 1, 2, 3, 8, 7}, []int{3, 2})
-	tau, _ := tensorFrom([]float64{0.5, 0.8}, []int{2})
-	other, _ := tensorFrom([]float64{1, 0, 0, 1, 0, 0}, []int{3, 2})
-	q, err := HouseholderProduct(ga, tau)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leftRes, err := Ormqr(ga, tau, other, true, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref, err := MatMul(q, other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !approxF(leftRes.Data(), ref.Data(), 1e-12) {
-		t.Fatalf("ormqr left %v want %v", leftRes.Data(), ref.Data())
-	}
 	// FromFile：f64 往返。
 	tmp := t.TempDir() + "/vals.bin"
 	vals := []float64{1.5, -2.25, 3.125}

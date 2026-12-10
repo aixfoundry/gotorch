@@ -587,19 +587,6 @@ func TestOutPoolMisc(t *testing.T) {
 		t.Fatal(err)
 	}
 	outWant(t, aadst.Data(), []float64{3, 3, 3, 3}, 1e-12, "_addmm_activation.out")
-	// CholeskySolveOut / CholeskyInverseOut（单位阵）
-	eye2, _ := Eye[float64](2, 2, 0)
-	bcol, _ := Ones[float64](2, 1)
-	csdst, _ := Zeros[float64](2, 1)
-	if err := CholeskySolveOut(csdst, bcol, eye2, false); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, csdst.Data(), []float64{1, 1}, 1e-12, "cholesky_solve.out")
-	cidst, _ := Zeros[float64](2, 2)
-	if err := CholeskyInverseOut(cidst, eye2, false); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, cidst.Data(), []float64{1, 0, 0, 1}, 1e-9, "cholesky_inverse.out")
 	// ChainMatmulOut
 	cmdst, _ := Zeros[float64](2, 2)
 	if err := ChainMatmulOut(cmdst, []*Tensor[float64]{o2, o2}); err != nil {

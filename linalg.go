@@ -366,9 +366,6 @@ func (t *Tensor[T]) Cholesky(upper bool) (*Tensor[T], error) {
 		})
 }
 
-// Cholesky is the function form of (*Tensor[T]).Cholesky.
-func Cholesky[T DType](t *Tensor[T], upper bool) (*Tensor[T], error) { return t.Cholesky(upper) }
-
 // CholeskyEx is Cholesky without the failure error: (L, info), info=0
 // success, k>0 the first non-positive leading minor (aten::linalg_cholesky_ex).
 // No backward (the failed factor is incomplete; torch errors on grad too).
@@ -409,11 +406,6 @@ func (t *Tensor[T]) CholeskyEx(upper bool) (*Tensor[T], *Tensor[int64], error) {
 	return out, infoT, nil
 }
 
-// CholeskyEx is the function form of (*Tensor[T]).CholeskyEx.
-func CholeskyEx[T DType](t *Tensor[T], upper bool) (*Tensor[T], *Tensor[int64], error) {
-	return t.CholeskyEx(upper)
-}
-
 // CholeskySolve solves A X = B given L = chol(A) (torch.cholesky_solve(B, L,
 // upper)): lower → A = L Lᵀ, upper → A = Uᵀ U. Composed of recorded
 // Transpose/MatMul/Inv nodes so gradients flow through B and L (compositional
@@ -450,11 +442,6 @@ func (l *Tensor[T]) CholeskySolve(b *Tensor[T], upper bool) (*Tensor[T], error) 
 	return MatMul(ainv, b)
 }
 
-// CholeskySolve is the function form (torch arg order: cholesky_solve(B, L)).
-func CholeskySolve[T DType](b, l *Tensor[T], upper bool) (*Tensor[T], error) {
-	return l.CholeskySolve(b, upper)
-}
-
 // CholeskyInverse computes A⁻¹ given L = chol(A) (torch.cholesky_inverse).
 // Composed of recorded nodes (differentiable through L).
 func (l *Tensor[T]) CholeskyInverse(upper bool) (*Tensor[T], error) {
@@ -475,11 +462,6 @@ func (l *Tensor[T]) CholeskyInverse(upper bool) (*Tensor[T], error) {
 		return nil, err
 	}
 	return Inv(fac)
-}
-
-// CholeskyInverse is the function form of (*Tensor[T]).CholeskyInverse.
-func CholeskyInverse[T DType](l *Tensor[T], upper bool) (*Tensor[T], error) {
-	return l.CholeskyInverse(upper)
 }
 
 // ---- LU family (partial pivoting, LAPACK getrf semantics) ----
@@ -1426,9 +1408,6 @@ func (t *Tensor[T]) Geqrf() (*Tensor[T], *Tensor[T], error) {
 	return out, tauT, nil
 }
 
-// Geqrf is the function form of (*Tensor[T]).Geqrf.
-func Geqrf[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[T], error) { return t.Geqrf() }
-
 // HouseholderProduct rebuilds Q = ∏ Hᵢ from packed (A, tau)
 // (aten::linalg_householder_product; the inverse of Geqrf). No backward
 // (paired with Geqrf; torch differentiates householder_product but we keep
@@ -1459,11 +1438,6 @@ func (a *Tensor[T]) HouseholderProduct(tau *Tensor[T]) (*Tensor[T], error) {
 		all = append(all, hhApplyQ(am, tauB, m, n, false)...)
 	}
 	return f64ToMat[T](all, shape, m, m)
-}
-
-// HouseholderProduct is the function form of (*Tensor[T]).HouseholderProduct.
-func HouseholderProduct[T DType](a, tau *Tensor[T]) (*Tensor[T], error) {
-	return a.HouseholderProduct(tau)
 }
 
 // Qr computes the Householder QR (aten::linalg_qr). reduced mode returns
@@ -1832,11 +1806,6 @@ func completeOrthogonal(u []float64, m, p int) []float64 {
 		}
 	}
 	return out
-}
-
-// Svd is the function form of (*Tensor[T]).Svd.
-func Svd[T DType](t *Tensor[T], fullMatrices bool) (*Tensor[T], *Tensor[T], *Tensor[T], error) {
-	return t.Svd(fullMatrices)
 }
 
 // Svdvals returns the singular values (aten::linalg_svdvals), batched,
@@ -2241,9 +2210,6 @@ func (t *Tensor[T]) Eigvalsh(uplo string) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
-
-// Eigvalsh is the function form of (*Tensor[T]).Eigvalsh.
-func Eigvalsh[T DType](t *Tensor[T], uplo string) (*Tensor[T], error) { return t.Eigvalsh(uplo) }
 
 // ---- 7. Eig / Eigvals (general real: complex Hessenberg + shifted QR) ----
 
@@ -2774,11 +2740,6 @@ func applyQTFwd(a []float64, tau []float64, m, n int, ab []float64, cols int) {
 	}
 }
 
-// Lstsq is the function form of (*Tensor[T]).Lstsq.
-func Lstsq[T DType](t, b *Tensor[T], driver string) (*Tensor[T], *Tensor[int64], *Tensor[T], *Tensor[T], error) {
-	return t.Lstsq(b, driver)
-}
-
 // ---- 12. Pinv / 13. MatrixRank / 15. Cond / 16. Polar ----
 
 // Pinv computes the Moore–Penrose pseudo-inverse via SVD truncation
@@ -2948,11 +2909,6 @@ func (t *Tensor[T]) MatrixRank(tol float64, useTol bool) (*Tensor[int64], error)
 	return tensorFrom(rank, shape)
 }
 
-// MatrixRank is the function form of (*Tensor[T]).MatrixRank.
-func MatrixRank[T DType](t *Tensor[T], tol float64, useTol bool) (*Tensor[int64], error) {
-	return t.MatrixRank(tol, useTol)
-}
-
 // Polar returns the polar decomposition (P, U) with A = P·U, P symmetric
 // positive semidefinite, U orthogonal: P = U_s·Vh_s (SVD path), U = U_s·Vh_s.
 // torch.linalg.polar was removed in torch 2.12.1 (probed) — pins computed as
@@ -3086,14 +3042,6 @@ func (t *Tensor[T]) Eig[C DType]() (*Tensor[C], *Tensor[C], error) {
 	return wT, vT, nil
 }
 
-// Eig is the function form of (*Tensor[T]).Eig (双类型参数沿 Fft 先例：
-// Eig[float64, complex128](a)).
-func Eig[T, C DType](t *Tensor[T]) (*Tensor[C], *Tensor[C], error) { return EigC[T, C](t) }
-
-// EigC is the explicit-C form of Eig (generic methods cannot add type
-// parameters; the two-argument function form dispatches here).
-func EigC[T, C DType](t *Tensor[T]) (*Tensor[C], *Tensor[C], error) { return t.Eig[C]() }
-
 // Eigvals returns only the eigenvalues of Eig (aten::linalg_eigvals).
 func (t *Tensor[T]) Eigvals[C DType]() (*Tensor[C], error) {
 	const op = "eigvals"
@@ -3114,9 +3062,6 @@ func (t *Tensor[T]) Eigvals[C DType]() (*Tensor[C], error) {
 	outShape := append(append([]int(nil), shape...), n)
 	return tensorFrom(fromCmplxSlice[C](allW), outShape)
 }
-
-// Eigvals is the function form of (*Tensor[T]).Eigvals.
-func Eigvals[T, C DType](t *Tensor[T]) (*Tensor[C], error) { return t.Eigvals[C]() }
 
 // fromCmplxSlice converts complex128 values to the requested dtype C.
 func fromCmplxSlice[C DType](vals []complex128) []C {
@@ -3327,9 +3272,6 @@ func (t *Tensor[T]) MatrixPower(n int) (*Tensor[T], error) {
 	return result, nil
 }
 
-// MatrixPower is the function form of (*Tensor[T]).MatrixPower.
-func MatrixPower[T DType](t *Tensor[T], n int) (*Tensor[T], error) { return t.MatrixPower(n) }
-
 // ---- 19. MultiDot (DP optimal multiplication order) ----
 
 // MultiDot multiplies 2-D (or batched) matrices choosing the DP-optimal
@@ -3393,108 +3335,6 @@ func MultiDot[T DType](mats []*Tensor[T]) (*Tensor[T], error) {
 	}
 	return build(0, p-1)
 }
-
-// ---- 20. Vecdot ----
-
-// Vecdot computes the batched dot product along dim (aten::linalg_vecdot;
-// default dim = -1). Recorded custom node: backward scatters g along dim to
-// both inputs (da = g·b, db = g·a; derivatives.yaml linalg_vecdot).
-func Vecdot[T DType](a, b *Tensor[T], dim int) (*Tensor[T], error) {
-	n := len(a.Impl.Sizes)
-	if n != len(b.Impl.Sizes) {
-		return nil, fmt.Errorf("%w: vecdot ranks %d vs %d", ErrShapeMismatch, n, len(b.Impl.Sizes))
-	}
-	d := normDim(dim, n)
-	if d < 0 {
-		return nil, fmt.Errorf("%w: vecdot dim %d of rank %d", ErrDimInvalid, dim, n)
-	}
-	if !slices.Equal(a.Impl.Sizes, b.Impl.Sizes) {
-		return nil, fmt.Errorf("%w: vecdot shapes %v vs %v", ErrShapeMismatch, a.Impl.Sizes, b.Impl.Sizes)
-	}
-	outSizes := append(append([]int(nil), a.Impl.Sizes[:d]...), a.Impl.Sizes[d+1:]...)
-	od := a.Impl.Strides[d]
-	ob := b.Impl.Strides[d]
-	return record("Vecdot", []*Tensor[T]{a, b},
-		func() (*Tensor[T], error) {
-			lanes := a.Impl.Numel / a.Impl.Sizes[d]
-			data := make([]T, lanes)
-			// 逐 lane 点积（行主序枚举非 reduce 维的 odometer）。
-			keptSizes := append(append([]int(nil), a.Impl.Sizes[:d]...), a.Impl.Sizes[d+1:]...)
-			idx := make([]int, len(keptSizes))
-			for range lanes {
-				dst := vecLaneOrdinal(idx, a.Impl.Sizes, d)
-				s := zeroTyped[T]()
-				ba := a.Impl.Offset
-				bb := b.Impl.Offset
-				for k := range keptSizes {
-					if k >= d {
-						ba += idx[k] * a.Impl.Strides[k+1]
-						bb += idx[k] * b.Impl.Strides[k+1]
-					} else {
-						ba += idx[k] * a.Impl.Strides[k]
-						bb += idx[k] * b.Impl.Strides[k]
-					}
-				}
-				for k := range a.Impl.Sizes[d] {
-					s = arith[T]().add(s, arith[T]().mul(
-						a.Impl.Data[ba+k*od], b.Impl.Data[bb+k*ob]))
-				}
-				data[dst] = s
-				increment(idx, keptSizes)
-			}
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
-			_ = out.Impl.SetSizesAndStrides(outSizes, nil)
-			return out, nil
-		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gc := g.ContiguousInto()
-			gd := gc.Impl.Strides[len(gc.Impl.Sizes)-1]
-			mkGrad := func(src, other *Tensor[T]) *Tensor[T] {
-				data := make([]T, src.Impl.Numel)
-				keptSizes := append(append([]int(nil), src.Impl.Sizes[:d]...), src.Impl.Sizes[d+1:]...)
-				idx := make([]int, len(keptSizes))
-				for range src.Impl.Data {
-					lane := vecLaneOrdinal(idx, src.Impl.Sizes, d)
-					base := src.Impl.Offset
-					for k := range keptSizes {
-						if k >= d {
-							base += idx[k] * src.Impl.Strides[k+1]
-						} else {
-							base += idx[k] * src.Impl.Strides[k]
-						}
-					}
-					off := otherOffset(other, idx, d)
-					for k := range src.Impl.Sizes[d] {
-						// da = g·b（other）；db = g·a。
-						data[base+k*src.Impl.Strides[d]] = arith[T]().mul(
-							gc.Impl.Data[gc.Impl.Offset+lane*gd],
-							other.Impl.Data[off+k*other.Impl.Strides[d]])
-					}
-					increment(idx, keptSizes)
-				}
-				out, _ := tensorFrom(data, src.Impl.Sizes)
-				return out
-			}
-			// da = g_lane·b、db = g_lane·a（vecdot 导数）。
-			ga := mkGrad(a, b)
-			gb := mkGrad(b, a)
-			return []*Tensor[T]{ga, gb}, nil
-		})
-}
-
-// ---- 21. LinalgCross（薄包装既有 Cross 内核）----
-
-// LinalgCross is torch.linalg.cross semantics over the existing Cross kernel
-// (default dim = -1; kernel reused from shape_misc.go, not reimplemented).
-func LinalgCross[T DType](a, b *Tensor[T], dim int) (*Tensor[T], error) {
-	d := dim
-	if d == 0 && len(a.Impl.Sizes) > 0 {
-		d = -1
-	}
-	return a.Cross(b, d)
-}
-
-// ---- 22. MatrixNorm ----
 
 // MatrixNorm computes matrix norms over the last two dims
 // (aten::linalg_matrix_norm): 'fro' (default), 'nuc', ±inf, ±1, ±2. Fro /
@@ -3645,11 +3485,6 @@ func keepdimReshape[T DType](v *Tensor[T], src *Tensor[T], keepdim bool) *Tensor
 	return out
 }
 
-// MatrixNorm is the function form of (*Tensor[T]).MatrixNorm.
-func MatrixNorm[T DType](t *Tensor[T], ord string, ordNum float64, useNum, keepdim bool) (*Tensor[T], error) {
-	return t.MatrixNorm(ord, ordNum, useNum, keepdim)
-}
-
 // ---- 23. LinalgVectorNorm / LinalgNorm ----
 
 // LinalgVectorNorm computes the vector norm over dims (aten::linalg_vector_norm;
@@ -3694,54 +3529,6 @@ func (t *Tensor[T]) LinalgVectorNorm(ord float64, dims []int, keepdim bool) (*Te
 		return nil, err
 	}
 	return out, nil
-}
-
-// LinalgVectorNorm is the function form of (*Tensor[T]).LinalgVectorNorm.
-func LinalgVectorNorm[T DType](t *Tensor[T], ord float64, dims []int, keepdim bool) (*Tensor[T], error) {
-	return t.LinalgVectorNorm(ord, dims, keepdim)
-}
-
-// LinalgNorm dispatches like torch.linalg.norm: 1-D input → vector norm;
-// rank≥2 with ord non-fro/nuc → matrix norm over dims (default last two);
-// 2-D fro default. dim given with 1-D-like semantics routes to the vector
-// kernel (torch rule: dim is a single int or both dims → matrix norm).
-func LinalgNorm[T DType](t *Tensor[T], ord string, ordNum float64, useNum bool, dims []int, keepdim bool) (*Tensor[T], error) {
-	rank := len(t.Impl.Sizes)
-	if rank == 1 || (useNum == false && len(dims) == 1) {
-		d := dims
-		if len(d) == 0 {
-			d = []int{}
-		}
-		return t.LinalgVectorNorm(ordNum, d, keepdim)
-	}
-	if !useNum && (ord == "" || ord == "fro") && len(dims) != 1 {
-		root, err := t.FrobeniusNorm(keepdim)
-		if err != nil {
-			return nil, err
-		}
-		return root, nil
-	}
-	if !useNum && (ord == "nuc" || ordNum == 2 || ordNum == -2) {
-		// matrix-norm SVD 路径保持 dims 语义（默认末两维）。
-		_, s, _, err := t.Svd(false)
-		if err != nil {
-			return nil, err
-		}
-		if ord == "nuc" {
-			return s.Sum()
-		}
-		if ordNum == 2 {
-			return s.Max()
-		}
-		return s.Min()
-	}
-	if useNum {
-		if len(dims) == 1 {
-			return t.LinalgVectorNorm(ordNum, dims, keepdim)
-		}
-		return t.MatrixNorm(ord, ordNum, useNum, keepdim)
-	}
-	return t.MatrixNorm(ord, ordNum, useNum, keepdim)
 }
 
 // ---- 15. Cond ----
@@ -3804,57 +3591,6 @@ func (t *Tensor[T]) Cond(p string, pNum float64, useNum bool) (*Tensor[T], error
 	return Mul(normA, normInv)
 }
 
-// Cond is the function form of (*Tensor[T]).Cond.
-func Cond[T DType](t *Tensor[T], p string, pNum float64, useNum bool) (*Tensor[T], error) {
-	return t.Cond(p, pNum, useNum)
-}
-
-// ---- 24. LinalgMatmul（薄包装 MatMul）----
-
-// LinalgMatmul is torch.linalg.matmul over the existing MatMul kernel
-// (signature-compatible; kernel reused, not reimplemented).
-func LinalgMatmul[T DType](a, b *Tensor[T]) (*Tensor[T], error) { return MatMul(a, b) }
-
-// ---- 26. LinalgDiagonal（薄包装 Diagonal）----
-
-// LinalgDiagonal is torch.linalg.diagonal (dims default -2,-1, offset
-// supported) over the existing Diagonal kernel (thin wrapper).
-func LinalgDiagonal[T DType](t *Tensor[T], offset, dim1, dim2 int) (*Tensor[T], error) {
-	d1, d2 := -2, -1
-	if dim1 != 0 || dim2 != 0 {
-		d1, d2 = dim1, dim2
-	}
-	// torch 默认 dims=(-2,-1)；调用方显式传 0 时表示默认。
-	if dim1 == -2 && dim2 == -1 {
-		d1, d2 = -2, -1
-	}
-	return t.Diagonal(offset, d1, d2)
-}
-
-// ---- 27. LinalgVander（W33 Vander 薄包装）----
-
-// LinalgVander wraps the existing Vander kernel (W33, decreasing powers)
-// and flips columns: torch.linalg.vander (2.12.1, no N arg) uses INCREASING
-// powers — unlike torch.vander's default (probe-pinned).
-func LinalgVander[T Float](x *Tensor[T]) (*Tensor[T], error) {
-	dec, err := Vander(x, -1)
-	if err != nil {
-		return nil, err
-	}
-	n := dec.Impl.Sizes
-	if len(n) != 2 || n[1] == 0 {
-		return dec, nil
-	}
-	cols, rows := n[1], n[0]
-	flat := make([]T, 0, rows*cols)
-	for r := range rows {
-		for j := cols - 1; j >= 0; j-- {
-			flat = append(flat, dec.Impl.Data[r*cols+j])
-		}
-	}
-	return tensorFrom(flat, n)
-}
-
 // ---- 29. Adjoint ----
 
 // Adjoint returns the conjugate transpose over the last two dims
@@ -3908,86 +3644,6 @@ func conjVal[T DType](v T) T {
 // Adjoint is the function form of (*Tensor[T]).Adjoint.
 func Adjoint[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Adjoint() }
 
-// ---- 28. Tensorinv / Tensorsolve ----
-
-// Tensorinv inverts a tensor with `ind` "row" dims (aten::linalg_tensorinv;
-// default ind=2): reshape to square 2-D, invert, reshape back. Recorded
-// Reshape/Inv nodes ⇒ differentiable (Inv's closed form).
-func Tensorinv[T DType](t *Tensor[T], ind int) (*Tensor[T], error) {
-	if ind <= 0 {
-		return nil, fmt.Errorf("%w: tensorinv ind %d (want >0)", ErrShapeMismatch, ind)
-	}
-	sizes := t.Impl.Sizes
-	if ind > len(sizes)-1 {
-		return nil, fmt.Errorf("%w: tensorinv ind %d of rank %d", ErrShapeMismatch, ind, len(sizes))
-	}
-	// 前 ind 维 = "行"，其余 = "列"。
-	prodRow := 1
-	for i := range ind {
-		prodRow *= sizes[i]
-	}
-	prodCol := 1
-	for i := ind; i < len(sizes); i++ {
-		prodCol *= sizes[i]
-	}
-	if prodRow != prodCol {
-		return nil, fmt.Errorf("%w: tensorinv needs square %d x %d", ErrShapeMismatch, prodRow, prodCol)
-	}
-	mat, err := t.Reshape(prodRow, prodCol)
-	if err != nil {
-		return nil, err
-	}
-	inv, err := mat.Inv()
-	if err != nil {
-		return nil, err
-	}
-	outShape := append(append([]int(nil), sizes[ind:]...), sizes[:ind]...)
-	return inv.Reshape(outShape...)
-}
-
-// Tensorsolve solves A·x = b for tensor b (aten::linalg_tensorsolve; dims
-// default all-but-B dims): reshape A to square 2-D (axes from B's shape),
-// solve, reshape x to the trailing-A dims. Recorded nodes ⇒ differentiable.
-func Tensorsolve[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
-	as, bs := a.Impl.Sizes, b.Impl.Sizes
-	// B 的元素数须等于 A 前 rank_b 维的乘积（torch: B broadcast 到 A 的
-	// 尾部维）。torch 默认把 A 重排为 [prodB, rest]；这里沿 torch 默认
-	// dims（把 B 的维移到最前）— 钉值用 2x2x2x2 ⊗ 2x2。
-	prodB := 1
-	for _, s := range bs {
-		prodB *= s
-	}
-	prodA := 1
-	for _, s := range as {
-		prodA *= s
-	}
-	if prodA%prodB != 0 {
-		return nil, fmt.Errorf("%w: tensorsolve B numel %d not dividing A %d", ErrShapeMismatch, prodB, prodA)
-	}
-	// torch 语义：解 x 满足 A·x = B（B 视为 prodB 维）。A 重排为
-	// [prodB, prodA/prodB]。默认轴序：把 A 的维按 B 维优先排列 — 钉值
-	// 情形（方阵 rank-4 ⊗ rank-2）等价于直接 reshape。
-	mat, err := a.Reshape(prodB, prodA/prodB)
-	if err != nil {
-		return nil, err
-	}
-	bm, err := b.Reshape(prodB, 1)
-	if err != nil {
-		return nil, err
-	}
-	x, err := Solve(mat, bm)
-	if err != nil {
-		return nil, err
-	}
-	// x 形状 = A 去掉前 rank_b 维。
-	outShape := append([]int(nil), as[len(bs):]...)
-	// 维度数不足时补齐（torch: x 的 shape = A 的"列"维）。
-	if len(outShape) == 0 {
-		outShape = []int{1}
-	}
-	return x.Reshape(outShape...)
-}
-
 // svdFixSigns applies a deterministic sign convention to (u, s, vh) of one
 // matrix: for each singular triple, the entry of Vh row j with the largest
 // magnitude is made positive (columns of U flipped in tandem). Purely a
@@ -4009,34 +3665,6 @@ func svdFixSigns(u, vh []float64, m, n, p int) {
 			}
 		}
 	}
-}
-
-// vecLaneOrdinal maps a full index (dth component ignored) to the contiguous
-// lane slot of a [.., 1, ..]-shaped output (row-major over kept dims).
-func vecLaneOrdinal(idx []int, sizes []int, d int) int {
-	dst, m := 0, 1
-	for i := len(sizes) - 1; i >= 0; i-- {
-		if i == d {
-			continue
-		}
-		dst += idx[i] * m
-		m *= sizes[i]
-	}
-	return dst
-}
-
-// otherOffset maps kept-dim idx to the storage offset prefix of `other`
-// (skipping the reduced dim d).
-func otherOffset[T DType](t *Tensor[T], idx []int, d int) int {
-	off := t.Impl.Offset
-	for k := range idx {
-		if k >= d {
-			off += idx[k] * t.Impl.Strides[k+1]
-		} else {
-			off += idx[k] * t.Impl.Strides[k]
-		}
-	}
-	return off
 }
 
 // Cdist computes pairwise p-norm distances between two batches of point
@@ -4278,31 +3906,6 @@ func Pdist[T DType](x *Tensor[T], p float64) (*Tensor[T], error) {
 
 // Pdist is the method form of Pdist.
 func (t *Tensor[T]) Pdist(p float64) (*Tensor[T], error) { return Pdist(t, p) }
-
-// Ormqr multiplies other by the orthogonal Q from geqrf factors
-// (aten::ormqr): left ? (transpose ? Qᵀ·other : Q·other)
-//
-//	: (transpose ? other·Qᵀ : other·Q).
-func Ormqr[T DType](input, tau, other *Tensor[T], left, transpose bool) (*Tensor[T], error) {
-	q, err := HouseholderProduct(input, tau)
-	if err != nil {
-		return nil, err
-	}
-	qt, err := q.Transpose(len(q.Impl.Sizes)-2, len(q.Impl.Sizes)-1)
-	if err != nil {
-		return nil, err
-	}
-	if left {
-		if transpose {
-			return MatMul(qt, other)
-		}
-		return MatMul(q, other)
-	}
-	if transpose {
-		return MatMul(other, qt)
-	}
-	return MatMul(other, q)
-}
 
 // Trace returns the sum of the main diagonal of a 2-D tensor (aten::trace).
 // Backward scatters the scalar gradient onto the diagonal (identity mask).

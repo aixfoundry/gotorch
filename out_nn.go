@@ -1069,14 +1069,6 @@ func HistogramBinsTensorOut[T DType](dstHist, dstEdges *Tensor[float64], t *Tens
 
 // --- linalg ---
 
-// OrmqrOut writes the Householder product Q·other (or its transpose/side
-// variants) into dst (aten::ormqr.out).
-func OrmqrOut[T DType](dst, input, tau, other *Tensor[T], left, transpose bool) error {
-	return outWrite("ormqr.out", dst, func() (*Tensor[T], error) {
-		return Ormqr(input, tau, other, left, transpose)
-	})
-}
-
 // ldlFactorExImpl computes the packed LDLᵀ factor with info semantics
 // (aten::linalg_ldl_factor_ex, check_errors=False 姿态：零主元 → info=k+1
 // 而非报错——torch 2.12.1 探针零矩阵 → info=1)。不定矩阵仍报错：本仓库内

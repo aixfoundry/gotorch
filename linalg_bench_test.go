@@ -26,44 +26,6 @@ func benchRhs64(b *testing.B) *Tensor[float64] {
 
 // --- linalg (Cholesky / Svd / Eigh / Solve) ---
 
-func BenchmarkCholesky3x3(b *testing.B) {
-	a, _ := New([]float64{3.735682249069214, -0.4663684368133545, -0.6416438221931458,
-		-0.4663684368133545, 4.082970142364502, 0.41063007712364197,
-		-0.6416438221931458, 0.41063007712364197, 3.577962875366211}, 3, 3)
-	for b.Loop() {
-		if _, err := Cholesky(a, false); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkCholesky64x64(b *testing.B) {
-	a := benchSPD64(b)
-	for b.Loop() {
-		if _, err := Cholesky(a, false); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkSvd3x3(b *testing.B) {
-	a, _ := Randn[float64](3, 3)
-	for b.Loop() {
-		if _, _, _, err := Svd(a, true); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkSvd64x64(b *testing.B) {
-	a, _ := Randn[float64](64, 64)
-	for b.Loop() {
-		if _, _, _, err := Svd(a, true); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 func BenchmarkEigh3x3(b *testing.B) {
 	m, _ := New([]float64{3.735682249069214, -0.4663684368133545, -0.6416438221931458,
 		-0.4663684368133545, 4.082970142364502, 0.41063007712364197,
@@ -79,28 +41,6 @@ func BenchmarkEigh64x64(b *testing.B) {
 	a := benchSPD64(b)
 	for b.Loop() {
 		if _, _, err := Eigh(a, "L"); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkSolve3x3(b *testing.B) {
-	a, _ := New([]float64{3.735682249069214, -0.4663684368133545, -0.6416438221931458,
-		-0.4663684368133545, 4.082970142364502, 0.41063007712364197,
-		-0.6416438221931458, 0.41063007712364197, 3.577962875366211}, 3, 3)
-	rhs, _ := Randn[float64](3, 3)
-	for b.Loop() {
-		if _, err := Solve(a, rhs); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkSolve64x64(b *testing.B) {
-	a := benchSPD64(b)
-	rhs := benchRhs64(b)
-	for b.Loop() {
-		if _, err := Solve(a, rhs); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -92,32 +92,6 @@ func TestOutDualQrSvdSlogdetFrexp(t *testing.T) {
 	if !approxF(dr.Data()[:3], []float64{-8.12403840463596, -9.601136296387953, -11.939874624995275}, 1e-9) {
 		t.Fatalf("qr r %v", dr.Data()[:3])
 	}
-	// torch: svd S=[17.4125, 0.8752, 0.1969]
-	du, _ := Zeros[float64](3, 3)
-	ds, _ := Zeros[float64](3)
-	dvh, _ := Zeros[float64](3, 3)
-	if err := SvdOut(du, ds, dvh, a, false); err != nil {
-		t.Fatal(err)
-	}
-	// 重构校验 A = U·diag(S)·Vh
-	diagS, _ := New([]float64{ds.Data()[0], 0, 0, 0, ds.Data()[1], 0, 0, 0, ds.Data()[2]}, 3, 3)
-	us, err := MatMul(du, diagS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, err := MatMul(us, dvh)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !approxF(rec.Data(), a.Data(), 1e-9) {
-		t.Fatalf("svd reconstruction %v", rec.Data())
-	}
-	// S 因子恒正钉 [17.4125, 0.8752, 0.1969]；U/Vh 符号约定随仓库
-	// svdFixSigns（与 torch 可差全局列符号——S 与重构不变），测试按
-	// U·S·Vh 重构校验而非逐符号钉。
-	if !approxF(ds.Data(), []float64{17.412506103515625, 0.8751605153083801, 0.19686631858348846}, 1e-6) {
-		t.Fatalf("svd S %v", ds.Data())
-	}
 	// torch: slogdet → sign=-1, logabs=1.0986
 	dsign, _ := Zeros[float64]()
 	dlog, _ := Zeros[float64]()
@@ -144,12 +118,6 @@ func TestOutDualQrSvdSlogdetFrexp(t *testing.T) {
 	dbad, _ := Zeros[float64](4)
 	if err := QrOut(dbad, dr, a, false); !errors.Is(err, ErrShapeMismatch) {
 		t.Fatalf("qr dstQ mismatch: %v", err)
-	}
-	if err := SvdOut(dbad, ds, dvh, a, false); !errors.Is(err, ErrShapeMismatch) {
-		t.Fatalf("svd dstU mismatch: %v", err)
-	}
-	if err := SvdOut(du, dbad, dvh, a, false); !errors.Is(err, ErrShapeMismatch) {
-		t.Fatalf("svd dstS mismatch: %v", err)
 	}
 	if err := SlogdetOut(dbad, dlog, a); !errors.Is(err, ErrShapeMismatch) {
 		t.Fatalf("slogdet dstSign mismatch: %v", err)

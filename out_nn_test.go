@@ -729,19 +729,6 @@ func TestOutFinalHistogram(t *testing.T) {
 // [[4,1],[1,3]] → LD [[4,0],[0.25,2.75]]、piv [1,2]、info 0；零矩阵 →
 // info=1）。
 func TestOutFinalLinalg(t *testing.T) {
-	// ormqr 的 input 是 geqrf 的输出 A/tau（torch 探针 geqrf([[1,2],[3,4]])
-	// 后 ormqr(ones(2,2)) = [[-1.2649,-1.2649],[-0.6325,-0.6325]]）。
-	a0, _ := New([]float64{1, 2, 3, 4}, 2, 2)
-	g, tau, err := Geqrf(a0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _ := New([]float64{1, 1, 1, 1}, 2, 2)
-	do, _ := Zeros[float64](2, 2)
-	if err := OrmqrOut(do, g, tau, other, true, false); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, do.Data(), []float64{-1.2649110640673518, -1.2649110640673518, -0.6324555320336759, -0.6324555320336759}, 1e-9, "ormqr.out")
 	// LdlFactorExOut（正常矩阵）
 	b, _ := New([]float64{4, 1, 1, 3}, 2, 2)
 	dld, _ := Zeros[float64](2, 2)

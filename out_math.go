@@ -400,22 +400,6 @@ func ChainMatmulOut[T DType](dst *Tensor[T], mats []*Tensor[T]) error {
 	return outWrite("chain_matmul.out", dst, func() (*Tensor[T], error) { return ChainMatmul(mats) })
 }
 
-// CholeskyInverseOut writes the inverse from a Cholesky factor into dst
-// (aten::cholesky_inverse.out).
-func CholeskyInverseOut[T DType](dst, l *Tensor[T], upper bool) error {
-	return outWrite("cholesky_inverse.out", dst, func() (*Tensor[T], error) {
-		return CholeskyInverse(l, upper)
-	})
-}
-
-// CholeskySolveOut writes the Cholesky solve into dst
-// (aten::cholesky_solve.out).
-func CholeskySolveOut[T DType](dst, b, l *Tensor[T], upper bool) error {
-	return outWrite("cholesky_solve.out", dst, func() (*Tensor[T], error) {
-		return CholeskySolve(b, l, upper)
-	})
-}
-
 // --- clamp 族 ---
 
 // ClampTOut writes clamp with Tensor bounds into dst (aten::clamp.Tensor_out;

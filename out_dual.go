@@ -49,22 +49,6 @@ func CumminOut[T DType](dstV *Tensor[T], dstI *Tensor[int64], t *Tensor[T], dim 
 }
 
 // SvdOut writes the (U, S, Vh) factorization into the three dsts
-// (aten::linalg_svd.out；fullMatrices=false 精简形态).
-func SvdOut[T DType](dstU, dstS, dstVh, t *Tensor[T], fullMatrices bool) error {
-	u, s, vh, err := Svd(t, fullMatrices)
-	if err != nil {
-		return err
-	}
-	if _, err := outInto(dstU, u); err != nil {
-		return err
-	}
-	if _, err := outInto(dstS, s); err != nil {
-		return err
-	}
-	_, err = outInto(dstVh, vh)
-	return err
-}
-
 // FrexpOut writes the (mantissa, exponent) split into dstM/dstE
 // (aten::frexp.out; exponent int64 特例；torch 返回 int32，仓库约定 int64).
 func FrexpOut[T DType](dstM *Tensor[T], dstE *Tensor[int64], t *Tensor[T]) error {

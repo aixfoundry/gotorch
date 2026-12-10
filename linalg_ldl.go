@@ -101,9 +101,6 @@ func (t *Tensor[T]) LdlFactor() (*Tensor[T], *Tensor[int64], error) {
 	return out, pivT, nil
 }
 
-// LdlFactor is the function form of (*Tensor[T]).LdlFactor.
-func LdlFactor[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[int64], error) { return t.LdlFactor() }
-
 // LdlSolve solves A·X = B given packed LD + piv (aten::linalg_ldl_solve):
 // L y = B, D z = y, Lᵀ x = z. Composition-free float64 kernel; no backward
 // (LU-family stance).
@@ -172,6 +169,3 @@ func (ld *Tensor[T]) LdlSolve(b, piv *Tensor[T]) (*Tensor[T], error) {
 	}
 	return tensorFrom(outData, b.Impl.Sizes)
 }
-
-// LdlSolve is the function form (torch order: ldl_solve(LD, piv, B)).
-func LdlSolve[T DType](ld, piv, b *Tensor[T]) (*Tensor[T], error) { return ld.LdlSolve(b, piv) }
