@@ -1268,3 +1268,67 @@ func distRowFast[T gotorch.DType](a, b []T, off, dim int) float64 {
 	}
 	return math.Sqrt(sum)
 }
+
+// NLLLoss2d is torch.nn.NLLLoss2d (loss.py:263, deprecated alias of
+// NLLLoss for spatial inputs): a module shell over the shared NLLLoss
+// kernel. Unlike the plain [N,C] path it flattens rank-3/4 inputs
+// ([N,C,D1] / [N,C,D1,D2]) with spatial targets ([N,D1] / [N,D1,D2]) to
+// rows×classes, runs NLLLoss verbatim (weight/ignoreIndex/reduction all
+// honored) and reshapes the none-reduction output back to the target shape.
+// Probes pin torch 2.12.1: [1,3,1,4] log-probs mean = 1.499253, weighted
+// mean = 2.134500; rank-2 input raises "only batches of spatial targets
+// supported" (a spatial-target shell rejects the flat form).
+type NLLLoss2d[T gotorch.DType] struct {
+	Module[T]
+	weight      *gotorch.Tensor[T]
+	ignoreIndex int64
+	reduction   Reduction
+}
+
+// NewNLLLoss2d builds the module (loss.py NLLLoss2d.__init__).
+func NewNLLLoss2d[T gotorch.DType](weight *gotorch.Tensor[T], ignoreIndex int64, reduction Reduction) (*NLLLoss2d[T], error) {
+	return &NLLLoss2d[T]{weight: weight, ignoreIndex: ignoreIndex, reduction: reduction}, nil
+}
+
+// Forward computes the spatial NLL: rank-3/4 input with matching spatial
+// targets; rank-2 input is rejected (torch's nll_loss_nd spatial-target
+// contract, probed on 2.12.1).
+func (m *NLLLoss2d[T]) Forward(input *gotorch.Tensor[T], target []int64) (*gotorch.Tensor[T], error) {
+	shape := input.Shape()
+	if len(shape) != 3 && len(shape) != 4 {
+		return nil, fmt.Errorf("nn: nll_loss2d expects 3-D/4-D spatial input, got %v", shape)
+	}
+	n, c := shape[0], shape[1]
+	sz := 1
+	for _, s := range shape[2:] {
+		sz *= s
+	}
+	if len(target) != n*sz {
+		return nil, fmt.Errorf("nn: nll_loss2d %d targets for spatial size %d", len(target), n*sz)
+	}
+	rows := n * sz
+	// channels-last flatten: [N,C,S…] → [N,S…,C] → [rows,C] matches torch's
+	// input[b,c,s] ↔ target[b,s] pairing (permute + view, both graph-aware).
+	pc := len(shape) + 1
+	dims := make([]int, 0, pc)
+	for i := 2; i < len(shape); i++ {
+		dims = append(dims, i)
+	}
+	dims = append(dims, 0, 1)
+	pv, err := input.Permute(dims...)
+	if err != nil {
+		return nil, err
+	}
+	in, err := pv.Contiguous().View(rows, c)
+	if err != nil {
+		return nil, err
+	}
+	out, err := NLLLoss(in, target, m.weight, m.ignoreIndex, m.reduction)
+	if err != nil {
+		return nil, err
+	}
+	if m.reduction == ReduceNone {
+		return out.View(append([]int{n}, shape[2:]...)...)
+	}
+	return out, nil
+}
