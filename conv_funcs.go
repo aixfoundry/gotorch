@@ -679,3 +679,359 @@ func ConvDepthwise3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations [
 func (x *Tensor[T]) ConvDepthwise3d(w, b *Tensor[T], strides, paddings, dilations []int) (*Tensor[T], error) {
 	return ConvDepthwise3d(x, w, b, strides, paddings, dilations)
 }
+
+// ConvTranspose2d computes the strided transposed 2-D convolution
+// (aten::conv_transpose2d / slow_conv_transpose2d, F.conv_transpose2d):
+// out[n,oc,y,x] = Σ_{ic,kh,kw} x[n,ic,i,j]·W[ic,oc,kh,kw] where
+// i·sH−pH+kh·dH=y, j·sW−pW+kw·dW=x; 尺寸公式 (H−1)·s − 2p + d·(k−1) +
+// outputPadding + 1；groups>1 沿通道分组建组产出。函数态内核（ConvTranspose1d
+// W63 先例：显式 gather 循环，nn 模块态持随机初始化权重、out= 语义需要
+// 显式权重入参）。Backward 三向（gather 转置，output_padding 边带不进 tap）。
+func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
+	xs, ws := x.impl.sizes, w.impl.sizes
+	if len(xs) != 4 || len(ws) != 4 {
+		return nil, fmt.Errorf("%w: conv_transpose2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)
+	}
+	if groups <= 0 || ws[0]%groups != 0 {
+		return nil, fmt.Errorf("%w: Given groups=%d, expected weight to be divisible by %d at dimension 0, but got weight of size %v instead", ErrShapeMismatch, groups, groups, ws)
+	}
+	icg, ocg := ws[0]/groups, ws[1]
+	inC := icg * groups
+	if xs[1] != inC {
+		return nil, fmt.Errorf("%w: Given groups=%d, weight of size %v, expected input%v to have %d channels, but got %d channels instead", ErrShapeMismatch, groups, ws, xs, inC, xs[1])
+	}
+	if len(strides) != 2 || len(paddings) != 2 || len(outputPaddings) != 2 || len(dilations) != 2 {
+		return nil, fmt.Errorf("%w: conv_transpose2d stride/padding/output_padding/dilation must each have 2 entries", ErrShapeMismatch)
+	}
+	sH, sW := strides[0], strides[1]
+	pH, pW := paddings[0], paddings[1]
+	opH, opW := outputPaddings[0], outputPaddings[1]
+	dH, dW := dilations[0], dilations[1]
+	if sH < 1 || sW < 1 || dH < 1 || dW < 1 || pH < 0 || pW < 0 || opH < 0 || opW < 0 {
+		return nil, fmt.Errorf("%w: conv_transpose2d stride %v padding %v output_padding %v dilation %v", ErrShapeMismatch, strides, paddings, outputPaddings, dilations)
+	}
+	if b != nil && !shapeEq(b.impl.sizes, []int{ws[1] * groups}) {
+		return nil, fmt.Errorf("%w: conv_transpose2d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.impl.sizes)
+	}
+	kH, kW := ws[2], ws[3]
+	n, inH, inW := xs[0], xs[2], xs[3]
+	oH := (inH-1)*sH - 2*pH + dH*(kH-1) + opH + 1
+	oW := (inW-1)*sW - 2*pW + dW*(kW-1) + opW + 1
+	if oH <= 0 || oW <= 0 {
+		return nil, fmt.Errorf("%w: conv_transpose2d output size %dx%d too small (input %v weight %v)", ErrShapeMismatch, oH, oW, xs, ws)
+	}
+	xc := x.contiguousInto().impl.data
+	wc := w.contiguousInto().impl.data
+	var bc []T
+	if b != nil {
+		bc = b.contiguousInto().impl.data
+	}
+	inputs := []*Tensor[T]{x, w}
+	if b != nil {
+		inputs = append(inputs, b)
+	}
+	return record("ConvTranspose2d", inputs,
+		func() (*Tensor[T], error) {
+			data := make([]T, n*groups*ocg*oH*oW)
+			add, mul := arith[T]().add, arith[T]().mul
+			for ni := range n {
+				for gi := range groups {
+					for i := range inH {
+						for j := range inW {
+							for ic := range icg {
+								xv := xc[(ni*inC+gi*icg+ic)*inH*inW+i*inW+j]
+								wBase := ((gi*icg + ic) * ocg) * kH * kW
+								for kh := range kH {
+									y := i*sH - pH + kh*dH
+									if y < 0 || y >= oH {
+										continue
+									}
+									for kw := range kW {
+										xo := j*sW - pW + kw*dW
+										if xo < 0 || xo >= oW {
+											continue
+										}
+										wRow := wBase + kh*kW + kw
+										dBase := (ni*groups*ocg+gi*ocg)*oH*oW + y*oW + xo
+										for oc := range ocg {
+											data[dBase+oc*oH*oW] = add(data[dBase+oc*oH*oW], mul(xv, wc[wRow+oc*kH*kW]))
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if bc != nil {
+				for ni := range n {
+					for oc := range groups * ocg {
+						base := (ni*groups*ocg + oc) * oH * oW
+						for k := range oH * oW {
+							data[base+k] = add(data[base+k], bc[oc])
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, groups * ocg, oH, oW})
+		},
+		func(gd, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gdC := gd.contiguousInto().impl.data
+			gx := make([]T, len(xc))
+			gw := make([]T, len(wc))
+			var gb []T
+			if bc != nil {
+				gb = make([]T, len(bc))
+			}
+			add, mul := arith[T]().add, arith[T]().mul
+			for ni := range n {
+				for gi := range groups {
+					for i := range inH {
+						for j := range inW {
+							for ic := range icg {
+								xIdx := (ni*inC+gi*icg+ic)*inH*inW + i*inW + j
+								wBase := ((gi*icg + ic) * ocg) * kH * kW
+								for kh := range kH {
+									y := i*sH - pH + kh*dH
+									if y < 0 || y >= oH {
+										continue
+									}
+									for kw := range kW {
+										xo := j*sW - pW + kw*dW
+										if xo < 0 || xo >= oW {
+											continue
+										}
+										wRow := wBase + kh*kW + kw
+										gBase := (ni*groups*ocg+gi*ocg)*oH*oW + y*oW + xo
+										for oc := range ocg {
+											gv := gdC[gBase+oc*oH*oW]
+											wv := wc[wRow+oc*kH*kW]
+											gx[xIdx] = add(gx[xIdx], mul(gv, wv))
+											gw[wRow+oc*kH*kW] = add(gw[wRow+oc*kH*kW], mul(gv, xc[xIdx]))
+										}
+									}
+								}
+							}
+						}
+					}
+					if gb != nil {
+						for oc := range ocg {
+							off := (ni*groups*ocg + gi*ocg + oc) * oH * oW
+							for k := range oH * oW {
+								gb[gi*ocg+oc] = add(gb[gi*ocg+oc], gdC[off+k])
+							}
+						}
+					}
+				}
+			}
+			gxt, err := tensorFrom(gx, xs)
+			if err != nil {
+				return nil, err
+			}
+			gwt, err := tensorFrom(gw, ws)
+			if err != nil {
+				return nil, err
+			}
+			gouts := []*Tensor[T]{gxt, gwt}
+			if gb != nil {
+				gbt, err := tensorFrom(gb, []int{groups * ocg})
+				if err != nil {
+					return nil, err
+				}
+				gouts = append(gouts, gbt)
+			}
+			return gouts, nil
+		})
+}
+
+// ConvTranspose2d is the method form of ConvTranspose2d.
+func (x *Tensor[T]) ConvTranspose2d(w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
+	return ConvTranspose2d(x, w, b, strides, paddings, outputPaddings, dilations, groups)
+}
+
+// ConvTranspose3d computes the strided transposed 3-D convolution
+// (aten::conv_transpose3d / slow_conv_transpose3d, F.conv_transpose3d):
+// ConvTranspose2d generalized to (D,H,W) with groups support（ConvTranspose1d
+// W63 先例 + ConvTranspose3d 模块态尺寸公式）.
+func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
+	xs, ws := x.impl.sizes, w.impl.sizes
+	if len(xs) != 5 || len(ws) != 5 {
+		return nil, fmt.Errorf("%w: conv_transpose3d expects 5-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)
+	}
+	if groups <= 0 || ws[0]%groups != 0 {
+		return nil, fmt.Errorf("%w: Given groups=%d, expected weight to be divisible by %d at dimension 0, but got weight of size %v instead", ErrShapeMismatch, groups, groups, ws)
+	}
+	icg, ocg := ws[0]/groups, ws[1]
+	inC := icg * groups
+	if xs[1] != inC {
+		return nil, fmt.Errorf("%w: Given groups=%d, weight of size %v, expected input%v to have %d channels, but got %d channels instead", ErrShapeMismatch, groups, ws, xs, inC, xs[1])
+	}
+	if len(strides) != 3 || len(paddings) != 3 || len(outputPaddings) != 3 || len(dilations) != 3 {
+		return nil, fmt.Errorf("%w: conv_transpose3d stride/padding/output_padding/dilation must each have 3 entries", ErrShapeMismatch)
+	}
+	for i := range 3 {
+		if strides[i] < 1 || dilations[i] < 1 || paddings[i] < 0 || outputPaddings[i] < 0 {
+			return nil, fmt.Errorf("%w: conv_transpose3d stride %v padding %v output_padding %v dilation %v", ErrShapeMismatch, strides, paddings, outputPaddings, dilations)
+		}
+	}
+	if b != nil && !shapeEq(b.impl.sizes, []int{ws[1] * groups}) {
+		return nil, fmt.Errorf("%w: conv_transpose3d bias expects [%d], got %v", ErrShapeMismatch, ws[1]*groups, b.impl.sizes)
+	}
+	kD, kH, kW := ws[2], ws[3], ws[4]
+	n, inD, inH, inW := xs[0], xs[2], xs[3], xs[4]
+	sD, sH, sW := strides[0], strides[1], strides[2]
+	pD, pH, pW := paddings[0], paddings[1], paddings[2]
+	opD, opH, opW := outputPaddings[0], outputPaddings[1], outputPaddings[2]
+	dD, dH, dW := dilations[0], dilations[1], dilations[2]
+	oD := (inD-1)*sD - 2*pD + dD*(kD-1) + opD + 1
+	oH := (inH-1)*sH - 2*pH + dH*(kH-1) + opH + 1
+	oW := (inW-1)*sW - 2*pW + dW*(kW-1) + opW + 1
+	if oD <= 0 || oH <= 0 || oW <= 0 {
+		return nil, fmt.Errorf("%w: conv_transpose3d output size %dx%dx%d too small (input %v weight %v)", ErrShapeMismatch, oD, oH, oW, xs, ws)
+	}
+	xc := x.contiguousInto().impl.data
+	wc := w.contiguousInto().impl.data
+	var bc []T
+	if b != nil {
+		bc = b.contiguousInto().impl.data
+	}
+	inputs := []*Tensor[T]{x, w}
+	if b != nil {
+		inputs = append(inputs, b)
+	}
+	return record("ConvTranspose3d", inputs,
+		func() (*Tensor[T], error) {
+			opp := oD * oH * oW
+			data := make([]T, n*groups*ocg*opp)
+			add, mul := arith[T]().add, arith[T]().mul
+			for ni := range n {
+				for gi := range groups {
+					for i := range inD {
+						for j := range inH {
+							for k := range inW {
+								for ic := range icg {
+									xv := xc[(ni*inC+gi*icg+ic)*inD*inH*inW+i*inH*inW+j*inW+k]
+									wBase := ((gi*icg + ic) * ocg) * kD * kH * kW
+									for kd := range kD {
+										z := i*sD - pD + kd*dD
+										if z < 0 || z >= oD {
+											continue
+										}
+										for kh := range kH {
+											y := j*sH - pH + kh*dH
+											if y < 0 || y >= oH {
+												continue
+											}
+											for kw := range kW {
+												xo := k*sW - pW + kw*dW
+												if xo < 0 || xo >= oW {
+													continue
+												}
+												wTap := kd*kH*kW + kh*kW + kw
+												dBase := (ni*groups*ocg+gi*ocg)*opp + z*oH*oW + y*oW + xo
+												for oc := range ocg {
+													data[dBase+oc*opp] = add(data[dBase+oc*opp], mul(xv, wc[wBase+oc*kD*kH*kW+wTap]))
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if bc != nil {
+				for ni := range n {
+					for oc := range groups * ocg {
+						base := (ni*groups*ocg + oc) * opp
+						for k := range opp {
+							data[base+k] = add(data[base+k], bc[oc])
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, groups * ocg, oD, oH, oW})
+		},
+		func(gd, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gdC := gd.contiguousInto().impl.data
+			gx := make([]T, len(xc))
+			gw := make([]T, len(wc))
+			var gb []T
+			if bc != nil {
+				gb = make([]T, len(bc))
+			}
+			add, mul := arith[T]().add, arith[T]().mul
+			opp := oD * oH * oW
+			for ni := range n {
+				for gi := range groups {
+					for i := range inD {
+						for j := range inH {
+							for k := range inW {
+								for ic := range icg {
+									xIdx := (ni*inC+gi*icg+ic)*inD*inH*inW + i*inH*inW + j*inW + k
+									wBase := ((gi*icg + ic) * ocg) * kD * kH * kW
+									for kd := range kD {
+										z := i*sD - pD + kd*dD
+										if z < 0 || z >= oD {
+											continue
+										}
+										for kh := range kH {
+											y := j*sH - pH + kh*dH
+											if y < 0 || y >= oH {
+												continue
+											}
+											for kw := range kW {
+												xo := k*sW - pW + kw*dW
+												if xo < 0 || xo >= oW {
+													continue
+												}
+												wTap := kd*kH*kW + kh*kW + kw
+												gBase := (ni*groups*ocg+gi*ocg)*opp + z*oH*oW + y*oW + xo
+												for oc := range ocg {
+													gv := gdC[gBase+oc*opp]
+													wv := wc[wBase+oc*kD*kH*kW+wTap]
+													gx[xIdx] = add(gx[xIdx], mul(gv, wv))
+													gw[wBase+oc*kD*kH*kW+wTap] = add(gw[wBase+oc*kD*kH*kW+wTap], mul(gv, xc[xIdx]))
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+					if gb != nil {
+						for oc := range ocg {
+							off := (ni*groups*ocg + gi*ocg + oc) * opp
+							for k := range opp {
+								gb[gi*ocg+oc] = add(gb[gi*ocg+oc], gdC[off+k])
+							}
+						}
+					}
+				}
+			}
+			gxt, err := tensorFrom(gx, xs)
+			if err != nil {
+				return nil, err
+			}
+			gwt, err := tensorFrom(gw, ws)
+			if err != nil {
+				return nil, err
+			}
+			gouts := []*Tensor[T]{gxt, gwt}
+			if gb != nil {
+				gbt, err := tensorFrom(gb, []int{groups * ocg})
+				if err != nil {
+					return nil, err
+				}
+				gouts = append(gouts, gbt)
+			}
+			return gouts, nil
+		})
+}
+
+// ConvTranspose3d is the method form of ConvTranspose3d.
+func (x *Tensor[T]) ConvTranspose3d(w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
+	return ConvTranspose3d(x, w, b, strides, paddings, outputPaddings, dilations, groups)
+}
