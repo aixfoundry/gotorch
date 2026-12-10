@@ -316,6 +316,28 @@ func (t *Tensor[T]) Softsign() (*Tensor[T], error) {
 // Softsign is the function form of (*Tensor[T]).Softsign.
 func Softsign[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Softsign() }
 
+// Tanhshrink returns x − tanh(x) elementwise (aten::tanhshrink; torch
+// tanhshrink is x−tanh, not tanh−x — torch 2.12.1 probe). Backward:
+// g·tanh²(x) = g·(1−sech²(x)).
+func (t *Tensor[T]) Tanhshrink() (*Tensor[T], error) {
+	return record("Tanhshrink", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, floatFn1[T](func(x float64) float64 { return x - math.Tanh(x) }))
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
+				return floatKernel2(gv, x, func(gf, xf float64) float64 {
+					th := math.Tanh(xf)
+					return gf * th * th
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Tanhshrink is the function form of (*Tensor[T]).Tanhshrink.
+func Tanhshrink[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Tanhshrink() }
+
 // erfDeriv is d/dx erf(x) = 2/√π·e^{−x²}.
 func erfDeriv(x float64) float64 { return 2 / math.SqrtPi * math.Exp(-x*x) }
 
