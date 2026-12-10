@@ -36,6 +36,7 @@ autocast 与 torch.compile 均 N/A）。
 | `gotorch`（根） | `torch` 顶层 | `Tensor[T]`/DType/autograd 引擎 + 顶层算子（激活/conv/pool/loss/linalg/creation…） |
 | `gotorch/fft` | `torch.fft` | Fft/Ifft/Rfft/Hfft 系 + Stft/Istft + Out 形态 |
 | `gotorch/special` | `torch.special` | 多项式/Bessel/Gamma 深件 + torch.special 名 wrapper |
+| `gotorch/linalg` | `torch.linalg` | 分解（Cholesky/Svd/Eig/Ldl/Geqrf）/求解（Solve/Inv/Tensorinv）/范数（LinalgNorm/Vecdot）+ Out 形态 |
 | `gotorch/nn` | `torch.nn` | 泛型 `Module[T]` 与全部层 |
 | `gotorch/nn/initx` | `torch.nn.init` | Kaiming/Xavier/Orthogonal… 初始化族 |
 | `gotorch/data` | `torch.utils.data` | DataLoader/TensorDataset |
@@ -50,6 +51,7 @@ import (
 
 y, err := fft.Fft[float64, complex128](x, 0, "backward") // torch.fft.fft(t, dim, norm)
 v, err := special.Zeta(a, b)                             // torch.special.zeta(a, b)
+d, err := linalg.Svd(m, true)                            // torch.linalg.svd
 ```
 
 ## 与 torch 的已知差异（divergence）
