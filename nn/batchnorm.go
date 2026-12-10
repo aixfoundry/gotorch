@@ -88,8 +88,14 @@ func (b *BatchNorm2d[T]) RunningVar() *gotorch.Tensor[T]  { return b.runningVar 
 // per-channel statistics over N·(spatial product).
 func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	shape := x.Shape()
+	// torch BatchNorm1d 也接受 rank-2 非批输入 [C,L]：折叠为 [1,C,L] 计算后还原。
+	unbatched := len(shape) == 2
+	if unbatched {
+		x, _ = x.Reshape(1, shape[0], shape[1])
+		shape = x.Shape()
+	}
 	if len(shape) < 3 || len(shape) > 5 || shape[1] != b.numFeatures {
-		return nil, fmt.Errorf("nn: batchnorm expects [N,C,L]/[N,C,H,W]/[N,C,D,H,W] with C=%d, got %v", b.numFeatures, shape)
+		return nil, fmt.Errorf("nn: batchnorm expects [C,L]/[N,C,L]/[N,C,H,W]/[N,C,D,H,W] with C=%d, got %v", b.numFeatures, shape)
 	}
 	per := prodTail(shape) // spatial elements per (n,c) cell
 	c := shape[1]
@@ -97,7 +103,14 @@ func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], erro
 		numFeatures: b.numFeatures, training: b.Training,
 		runningMean: b.runningMean, runningVar: b.runningVar, tracked: b.numBatchesTracked,
 		weight: b.weight, bias: b.bias}
-	return m.forward(x, shape, "nn.BatchNorm2d")
+	out, err := m.forward(x, shape, "nn.BatchNorm2d")
+	if err != nil {
+		return nil, err
+	}
+	if unbatched {
+		return out.Reshape(shape[1], shape[2])
+	}
+	return out, nil
 }
 
 // prodTail multiplies shape[2:] — the spatial length of the per-(n,c) plane.

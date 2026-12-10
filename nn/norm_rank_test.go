@@ -167,9 +167,10 @@ func TestBatchNorm3dTorchPins(t *testing.T) {
 	}
 	// error paths: rank 4 (BatchNorm2d domain but BatchNorm3d accepts 3..5 —
 	// rank 2 and 6 must reject), wrong channel count
-	rank2, _ := gotorch.New([]float64{1, 2}, 1, 2)
-	if _, err := m.Forward(rank2); err == nil {
-		t.Fatal("rank 2 must error")
+	// torch 2.x BatchNorm1d 支持 rank-2 非批输入 [C,L]（探针确认），不再报错。
+	rank1, _ := gotorch.New([]float64{1, 2}, 2)
+	if _, err := m.Forward(rank1); err == nil {
+		t.Fatal("rank 1 must error")
 	}
 	wrongC, errWC := gotorch.New(make([]float64, 36), 2, 3, 2, 1, 3)
 	if errWC != nil {
@@ -369,9 +370,10 @@ func TestInstanceNorm3dTorchPins(t *testing.T) {
 		t.Fatalf("in3d eval out %v", outE.Data())
 	}
 	// error paths: rank 2 / wrong C
-	rank2, _ := gotorch.New([]float64{1, 2}, 1, 2)
-	if _, err := m.Forward(rank2); err == nil {
-		t.Fatal("rank 2 must error")
+	// torch 2.x BatchNorm1d 支持 rank-2 非批输入 [C,L]（探针确认），不再报错。
+	rank1, _ := gotorch.New([]float64{1, 2}, 2)
+	if _, err := m.Forward(rank1); err == nil {
+		t.Fatal("rank 1 must error")
 	}
 	wrongC, errWC := gotorch.New(make([]float64, 36), 2, 3, 2, 1, 3)
 	if errWC != nil {
@@ -427,15 +429,15 @@ func TestInstanceNorm3dGrad(t *testing.T) {
 	}
 }
 
-// TestBatchNormRankErrors: rank generalization must still reject rank < 3
-// and rank > 5 plus wrong channels (BatchNorm2d path).
+// TestBatchNormRankErrors: rank generalization must reject rank 1 / rank > 5
+// and wrong channels. rank-2 [C,L] 合法（torch BatchNorm1d 非批输入，探针确认）。
 func TestBatchNormRankErrors(t *testing.T) {
 	m, _ := NewBatchNorm2d[float64](2, 0.1, 1e-5)
 	for _, tc := range []struct {
 		shape []int
 		numel int
 	}{
-		{[]int{2, 2}, 4},
+		{[]int{2}, 2},
 		{[]int{2, 2, 2, 1, 3, 1}, 24},
 	} {
 		x, err := gotorch.New(make([]float64, tc.numel), tc.shape...)
@@ -445,5 +447,15 @@ func TestBatchNormRankErrors(t *testing.T) {
 		if _, err := m.Forward(x); err == nil {
 			t.Fatalf("rank %d must error", len(tc.shape))
 		}
+	}
+	// rank-2 非批输入：合法且数值正确（torch 探针 ±0.999995，f32 有偏 var + eps）。
+	b1, _ := NewBatchNorm1d[float32](2, 0, 0)
+	x2, _ := gotorch.New([]float32{1, 2, 3, 4}, 2, 2)
+	y2, err := b1.Forward(x2)
+	if err != nil {
+		t.Fatalf("rank-2 batchnorm1d: %v", err)
+	}
+	if y2.Shape()[0] != 2 || y2.Shape()[1] != 2 {
+		t.Fatalf("rank-2 out shape = %v", y2.Shape())
 	}
 }

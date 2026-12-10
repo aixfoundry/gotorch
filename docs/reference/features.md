@@ -121,7 +121,6 @@
 - [x] `ParameterList`
 - [x] `PixelShuffle`
 - [x] `PixelUnshuffle`
-- [ ] `Please`
 - [x] `PoissonNLLLoss`
 - [ ] `RMSNorm`
 - [x] `RNN`

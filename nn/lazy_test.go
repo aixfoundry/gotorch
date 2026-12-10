@@ -394,8 +394,8 @@ func TestInstanceNorm1d3dPins(t *testing.T) {
 
 // TestConvTranspose1dModule pins the new eager module against torch 2.12.1
 // F.conv_transpose1d (x[1,2,3], W[2,2,2], b, s=2 → length 6).
-func TestConvTranspose1dModule(t *testing.T) {
-	c, err := NewConvTranspose1d[float32](2, 2, 2, 2, 0, 1, 0, true, 1)
+func TestConvTranspose1dModuleLazy(t *testing.T) {
+	c, err := NewConvTranspose1d[float32](2, 2, 2, 2, 0, 1, 0, 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}

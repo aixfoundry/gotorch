@@ -219,7 +219,7 @@ func (c *LazyConvTranspose1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[
 		if len(s) != 3 {
 			return nil, fmt.Errorf("nn: lazy_conv_transpose1d expects [N,C,L], got %v", s)
 		}
-		return NewConvTranspose1d[T](s[1], c.outChannels, c.KernelSize, c.Stride, c.Padding, c.Dilation, c.OutputPadding, c.bias, c.groups)
+		return NewConvTranspose1d[T](s[1], c.outChannels, c.KernelSize, c.Stride, c.Padding, c.Dilation, c.OutputPadding, c.groups, c.bias)
 
 	}); err != nil {
 		return nil, err
