@@ -665,7 +665,8 @@ func LuFactorEx[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[int64], *Tensor[int6
 }
 
 // LuP returns (P, L, U) with A = P·L·U (aten::linalg.lu). P is the identity
-// with the ipiv swaps applied in order (probe-pinned). No backward (LU
+// with the ipiv swaps applied in order then transposed, i.e. A = P·L·U
+// (P·A = L·U before transpose; probe-pinned vs torch 2.12.1). No backward (LU
 // family derivative deferred; report).
 func (t *Tensor[T]) LuP() (*Tensor[T], *Tensor[T], *Tensor[T], error) {
 	const op = "lu"
@@ -696,8 +697,13 @@ func (t *Tensor[T]) LuP() (*Tensor[T], *Tensor[T], *Tensor[T], error) {
 				}
 			}
 		}
+		// torch A = P·L·U 的 P 是正序 swap 行列式的转置（正序版 P·A = L·U）。
+		for i := range n {
+			for j := range n {
+				pP[b*n*n+i*n+j] = fromFloat64[T](id[j*n+i])
+			}
+		}
 		for i := range n * n {
-			pP[b*n*n+i] = fromFloat64[T](id[i])
 			pL[b*n*n+i] = zeroTyped[T]()
 			pU[b*n*n+i] = zeroTyped[T]()
 		}

@@ -256,6 +256,19 @@ func TestLinalgLuPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	linCheck(t, "lu_P", p.Data(), []float64{0, 1, 0, 1, 0, 0, 0, 0, 1}, 0)
+	// 回归：A = P·L·U（LuP 正序 swap 未转置的历史 bug 防线）。
+	pl1, err := MatMul(p, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plu, err := MatMul(pl1, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linCheck(t, "lu_P·L·U==A", plu.Data(), []float64{
+		pinM33[0][0], pinM33[0][1], pinM33[0][2],
+		pinM33[1][0], pinM33[1][1], pinM33[1][2],
+		pinM33[2][0], pinM33[2][1], pinM33[2][2]}, tolFact)
 	linCheck(t, "lu_L", l.Data(), []float64{1, 0, 0, -0.895496070385, 1, 0, 0.803673267365, -0.971905171871, 1}, tolFact)
 	linCheck(t, "lu_U", u.Data(), []float64{-0.860538005829, -0.554245233536, -0.187767982483, 0, -0.760359883308, -0.436716258526, 0, 0, -0.157424598932}, tolFact)
 	// ex：奇异 info。
