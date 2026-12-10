@@ -10,7 +10,7 @@
 - [x] `AdaptiveAvgPool3d`
 - [ ] `AdaptiveLogSoftmaxWithLoss`
 - [x] `AdaptiveMaxPool1d`
-- [ ] `AdaptiveMaxPool2d`
+- [x] `AdaptiveMaxPool2d`
 - [x] `AdaptiveMaxPool3d`
 - [x] `AlphaDropout`
 - [x] `AvgPool1d`
@@ -18,9 +18,9 @@
 - [x] `AvgPool3d`
 - [x] `BCELoss`
 - [x] `BCEWithLogitsLoss`
-- [ ] `BatchNorm1d`
+- [x] `BatchNorm1d`
 - [x] `BatchNorm2d`
-- [ ] `BatchNorm3d`
+- [x] `BatchNorm3d`
 - [x] `Bilinear`
 - [x] `CELU`
 - [x] `CTCLoss`
@@ -31,29 +31,29 @@
 - [x] `ConstantPad1d`
 - [x] `ConstantPad2d`
 - [x] `ConstantPad3d`
-- [ ] `Container`
+- [x] `Container`
 - [x] `Conv1d`
 - [x] `Conv2d`
 - [x] `Conv3d`
-- [ ] `ConvTranspose1d`
+- [x] `ConvTranspose1d`
 - [x] `ConvTranspose2d`
 - [x] `ConvTranspose3d`
 - [x] `CosineEmbeddingLoss`
 - [x] `CosineSimilarity`
 - [x] `CrossEntropyLoss`
-- [ ] `CrossMapLRN2d`
+- [x] `CrossMapLRN2d`
 - [x] `Dropout`
 - [x] `Dropout1d`
 - [x] `Dropout2d`
 - [x] `Dropout3d`
-- [ ] `ELU`
+- [x] `ELU`
 - [x] `Embedding`
 - [x] `EmbeddingBag`
 - [x] `FeatureAlphaDropout`
 - [x] `Flatten`
 - [x] `Fold`
 - [x] `FractionalMaxPool2d`
-- [ ] `FractionalMaxPool3d`
+- [x] `FractionalMaxPool3d`
 - [x] `GELU`
 - [x] `GLU`
 - [x] `GRU`
@@ -61,51 +61,51 @@
 - [x] `GaussianNLLLoss`
 - [x] `GroupNorm`
 - [x] `Hardshrink`
-- [ ] `Hardsigmoid`
-- [ ] `Hardswish`
-- [ ] `Hardtanh`
+- [x] `Hardsigmoid`
+- [x] `Hardswish`
+- [x] `Hardtanh`
 - [x] `HingeEmbeddingLoss`
 - [x] `HuberLoss`
-- [ ] `Identity`
-- [ ] `InstanceNorm1d`
+- [x] `Identity`
+- [x] `InstanceNorm1d`
 - [x] `InstanceNorm2d`
-- [ ] `InstanceNorm3d`
+- [x] `InstanceNorm3d`
 - [x] `KLDivLoss`
 - [x] `L1Loss`
 - [x] `LPPool1d`
 - [x] `LPPool2d`
-- [ ] `LPPool3d`
+- [x] `LPPool3d`
 - [x] `LSTM`
 - [x] `LSTMCell`
 - [x] `LayerNorm`
-- [ ] `LazyBatchNorm1d`
-- [ ] `LazyBatchNorm2d`
-- [ ] `LazyBatchNorm3d`
-- [ ] `LazyConv1d`
-- [ ] `LazyConv2d`
-- [ ] `LazyConv3d`
-- [ ] `LazyConvTranspose1d`
-- [ ] `LazyConvTranspose2d`
-- [ ] `LazyConvTranspose3d`
-- [ ] `LazyInstanceNorm1d`
-- [ ] `LazyInstanceNorm2d`
-- [ ] `LazyInstanceNorm3d`
-- [ ] `LazyLinear`
-- [ ] `LeakyReLU`
+- [x] `LazyBatchNorm1d`
+- [x] `LazyBatchNorm2d`
+- [x] `LazyBatchNorm3d`
+- [x] `LazyConv1d`
+- [x] `LazyConv2d`
+- [x] `LazyConv3d`
+- [x] `LazyConvTranspose1d`
+- [x] `LazyConvTranspose2d`
+- [x] `LazyConvTranspose3d`
+- [x] `LazyInstanceNorm1d`
+- [x] `LazyInstanceNorm2d`
+- [x] `LazyInstanceNorm3d`
+- [x] `LazyLinear`
+- [x] `LeakyReLU`
 - [x] `Linear`
-- [ ] `LinearCrossEntropyLoss`
+- [x] `LinearCrossEntropyLoss`
 - [x] `LocalResponseNorm`
-- [ ] `LogSigmoid`
+- [x] `LogSigmoid`
 - [x] `LogSoftmax`
 - [x] `MSELoss`
 - [x] `MarginRankingLoss`
 - [x] `MaxPool1d`
 - [x] `MaxPool2d`
 - [x] `MaxPool3d`
-- [ ] `MaxUnpool1d`
+- [x] `MaxUnpool1d`
 - [x] `MaxUnpool2d`
 - [x] `MaxUnpool3d`
-- [ ] `Mish`
+- [x] `Mish`
 - [x] `Module`
 - [x] `ModuleDict`
 - [x] `ModuleList`
@@ -122,17 +122,17 @@
 - [x] `PixelShuffle`
 - [x] `PixelUnshuffle`
 - [x] `PoissonNLLLoss`
-- [ ] `RMSNorm`
+- [x] `RMSNorm`
 - [x] `RNN`
-- [ ] `RNNBase`
+- [x] `RNNBase`
 - [x] `RNNCell`
 - [x] `RNNCellBase`
-- [ ] `RReLU`
+- [x] `RReLU`
 - [x] `ReLU`
 - [x] `ReLU6`
 - [x] `ReflectionPad1d`
 - [x] `ReflectionPad2d`
-- [ ] `ReflectionPad3d`
+- [x] `ReflectionPad3d`
 - [x] `ReplicationPad1d`
 - [x] `ReplicationPad2d`
 - [x] `ReplicationPad3d`
@@ -143,14 +143,14 @@
 - [x] `SmoothL1Loss`
 - [x] `SoftMarginLoss`
 - [x] `Softmax`
-- [ ] `Softmax2d`
+- [x] `Softmax2d`
 - [x] `Softmin`
-- [ ] `Softplus`
+- [x] `Softplus`
 - [x] `Softshrink`
-- [ ] `Softsign`
-- [ ] `SyncBatchNorm`
+- [x] `Softsign`
+- [x] `SyncBatchNorm`
 - [x] `Tanh`
-- [ ] `Tanhshrink`
+- [x] `Tanhshrink`
 - [x] `Threshold`
 - [x] `Transformer`
 - [x] `TransformerDecoder`
@@ -171,97 +171,97 @@
 
 ## nn.functional 函数（92）
 
-- [ ] `F.adaptive_avg_pool2d`
-- [ ] `F.adaptive_avg_pool3d`
-- [ ] `F.adaptive_max_pool1d_with_indices`
-- [ ] `F.adaptive_max_pool2d_with_indices`
-- [ ] `F.adaptive_max_pool3d_with_indices`
-- [ ] `F.affine_grid`
-- [ ] `F.alpha_dropout`
+- [x] `F.adaptive_avg_pool2d`
+- [x] `F.adaptive_avg_pool3d`
+- [x] `F.adaptive_max_pool1d_with_indices`
+- [x] `F.adaptive_max_pool2d_with_indices`
+- [x] `F.adaptive_max_pool3d_with_indices`
+- [x] `F.affine_grid`
+- [x] `F.alpha_dropout`
 - [ ] `F.assert_int_or_pair`
-- [ ] `F.batch_norm`
-- [ ] `F.binary_cross_entropy`
-- [ ] `F.binary_cross_entropy_with_logits`
-- [ ] `F.celu`
-- [ ] `F.cosine_embedding_loss`
-- [ ] `F.cross_entropy`
-- [ ] `F.ctc_loss`
-- [ ] `F.dropout`
-- [ ] `F.dropout1d`
-- [ ] `F.dropout2d`
-- [ ] `F.dropout3d`
-- [ ] `F.elu`
-- [ ] `F.embedding`
-- [ ] `F.embedding_bag`
-- [ ] `F.feature_alpha_dropout`
-- [ ] `F.fold`
-- [ ] `F.fractional_max_pool2d_with_indices`
-- [ ] `F.fractional_max_pool3d_with_indices`
-- [ ] `F.gaussian_nll_loss`
-- [ ] `F.glu`
-- [ ] `F.grid_sample`
-- [ ] `F.group_norm`
+- [x] `F.batch_norm`
+- [x] `F.binary_cross_entropy`
+- [x] `F.binary_cross_entropy_with_logits`
+- [x] `F.celu`
+- [x] `F.cosine_embedding_loss`
+- [x] `F.cross_entropy`
+- [x] `F.ctc_loss`
+- [x] `F.dropout`
+- [x] `F.dropout1d`
+- [x] `F.dropout2d`
+- [x] `F.dropout3d`
+- [x] `F.elu`
+- [x] `F.embedding`
+- [x] `F.embedding_bag`
+- [x] `F.feature_alpha_dropout`
+- [x] `F.fold`
+- [x] `F.fractional_max_pool2d_with_indices`
+- [x] `F.fractional_max_pool3d_with_indices`
+- [x] `F.gaussian_nll_loss`
+- [x] `F.glu`
+- [x] `F.grid_sample`
+- [x] `F.group_norm`
 - [ ] `F.grouped_mm`
-- [ ] `F.gumbel_softmax`
-- [ ] `F.hardsigmoid`
-- [ ] `F.hardswish`
-- [ ] `F.hardtanh`
-- [ ] `F.hinge_embedding_loss`
-- [ ] `F.huber_loss`
-- [ ] `F.instance_norm`
-- [ ] `F.interpolate`
-- [ ] `F.kl_div`
-- [ ] `F.l1_loss`
-- [ ] `F.layer_norm`
-- [ ] `F.leaky_relu`
+- [x] `F.gumbel_softmax`
+- [x] `F.hardsigmoid`
+- [x] `F.hardswish`
+- [x] `F.hardtanh`
+- [x] `F.hinge_embedding_loss`
+- [x] `F.huber_loss`
+- [x] `F.instance_norm`
+- [x] `F.interpolate`
+- [x] `F.kl_div`
+- [x] `F.l1_loss`
+- [x] `F.layer_norm`
+- [x] `F.leaky_relu`
 - [ ] `F.linear_cross_entropy`
-- [ ] `F.local_response_norm`
-- [ ] `F.log_softmax`
-- [ ] `F.lp_pool1d`
-- [ ] `F.lp_pool2d`
-- [ ] `F.lp_pool3d`
-- [ ] `F.margin_ranking_loss`
+- [x] `F.local_response_norm`
+- [x] `F.log_softmax`
+- [x] `F.lp_pool1d`
+- [x] `F.lp_pool2d`
+- [x] `F.lp_pool3d`
+- [x] `F.margin_ranking_loss`
 - [ ] `F.max_pool1d_with_indices`
 - [ ] `F.max_pool2d_with_indices`
 - [ ] `F.max_pool3d_with_indices`
 - [ ] `F.max_unpool1d`
 - [ ] `F.max_unpool2d`
 - [ ] `F.max_unpool3d`
-- [ ] `F.mish`
-- [ ] `F.mse_loss`
-- [ ] `F.multi_head_attention_forward`
+- [x] `F.mish`
+- [x] `F.mse_loss`
+- [x] `F.multi_head_attention_forward`
 - [ ] `F.multi_margin_loss`
-- [ ] `F.multilabel_margin_loss`
+- [x] `F.multilabel_margin_loss`
 - [ ] `F.multilabel_soft_margin_loss`
-- [ ] `F.nll_loss`
-- [ ] `F.normalize`
-- [ ] `F.pad`
-- [ ] `F.poisson_nll_loss`
+- [x] `F.nll_loss`
+- [x] `F.normalize`
+- [x] `F.pad`
+- [x] `F.poisson_nll_loss`
 - [ ] `F.quantize_tensor`
 - [ ] `F.quantize_tensor_dual`
-- [ ] `F.relu`
-- [ ] `F.relu6`
-- [ ] `F.rms_norm`
-- [ ] `F.rrelu`
+- [x] `F.relu`
+- [x] `F.relu6`
+- [x] `F.rms_norm`
+- [x] `F.rrelu`
 - [ ] `F.scaled_addmm`
 - [ ] `F.scaled_addmm_`
 - [ ] `F.scaled_grouped_mm`
 - [ ] `F.scaled_mm`
-- [ ] `F.selu`
-- [ ] `F.sigmoid`
-- [ ] `F.silu`
-- [ ] `F.smooth_l1_loss`
-- [ ] `F.soft_margin_loss`
+- [x] `F.selu`
+- [x] `F.sigmoid`
+- [x] `F.silu`
+- [x] `F.smooth_l1_loss`
+- [x] `F.soft_margin_loss`
 - [ ] `F.softmax`
-- [ ] `F.softmin`
-- [ ] `F.softsign`
-- [ ] `F.tanh`
+- [x] `F.softmin`
+- [x] `F.softsign`
+- [x] `F.tanh`
 - [ ] `F.tanhshrink`
-- [ ] `F.triplet_margin_loss`
-- [ ] `F.triplet_margin_with_distance_loss`
+- [x] `F.triplet_margin_loss`
+- [x] `F.triplet_margin_with_distance_loss`
 - [ ] `F.unfold`
-- [ ] `F.upsample`
-- [ ] `F.upsample_bilinear`
+- [x] `F.upsample`
+- [x] `F.upsample_bilinear`
 - [ ] `F.upsample_nearest`
 
 

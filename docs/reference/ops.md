@@ -110,7 +110,7 @@
 - [x] `aten::bartlett_window`
 - [x] `aten::bartlett_window.periodic`
 - [x] `aten::binary_cross_entropy`
-- [ ] `aten::binary_cross_entropy.out`
+- [x] `aten::binary_cross_entropy.out`
 - [ ] `aten::binary_cross_entropy_backward`
 - [ ] `aten::binary_cross_entropy_backward.grad_input`
 - [x] `aten::binary_cross_entropy_with_logits`
@@ -535,7 +535,7 @@
 - [x] `aten::nansum`
 - [x] `aten::nansum.out`
 - [x] `aten::native_batch_norm`
-- [ ] `aten::native_batch_norm.out`
+- [x] `aten::native_batch_norm.out`
 - [ ] `aten::native_batch_norm_backward`
 - [x] `aten::native_channel_shuffle`
 - [x] `aten::native_dropout`
@@ -691,9 +691,9 @@
 - [x] `aten::slow_conv_dilated2d`
 - [x] `aten::slow_conv_dilated3d`
 - [x] `aten::slow_conv_transpose2d`
-- [ ] `aten::slow_conv_transpose2d.out`
+- [x] `aten::slow_conv_transpose2d.out`
 - [x] `aten::slow_conv_transpose3d`
-- [ ] `aten::slow_conv_transpose3d.out`
+- [x] `aten::slow_conv_transpose3d.out`
 - [x] `aten::smm`
 - [x] `aten::sqrt`
 - [x] `aten::sqrt.out`
@@ -907,7 +907,7 @@
 - [ ] `aten::unfold_backward`
 - [x] `aten::unfold_copy`
 - [x] `aten::upsample_bicubic2d`
-- [ ] `aten::upsample_bicubic2d.out`
+- [x] `aten::upsample_bicubic2d.out`
 - [x] `aten::upsample_bicubic2d.vec`
 - [ ] `aten::upsample_bicubic2d_backward`
 - [ ] `aten::upsample_bicubic2d_backward.grad_input`
@@ -1112,7 +1112,7 @@
 - [x] `aten::amin`
 - [x] `aten::amin.out`
 - [x] `aten::aminmax`
-- [ ] `aten::aminmax.out`
+- [x] `aten::aminmax.out`
 - [x] `aten::any`
 - [ ] `aten::any.all_out`
 - [x] `aten::any.dim`
@@ -1128,10 +1128,10 @@
 - [x] `aten::bucketize.Tensor`
 - [x] `aten::bucketize.Tensor_out`
 - [x] `aten::cummax`
-- [ ] `aten::cummax.out`
+- [x] `aten::cummax.out`
 - [ ] `aten::cummaxmin_backward`
 - [x] `aten::cummin`
-- [ ] `aten::cummin.out`
+- [x] `aten::cummin.out`
 - [x] `aten::cumsum`
 - [x] `aten::cumsum.out`
 - [x] `aten::cumsum_`
@@ -1741,7 +1741,7 @@
 - [ ] `aten::mse_loss_backward`
 - [ ] `aten::mse_loss_backward.grad_input`
 - [x] `aten::multi_margin_loss`
-- [ ] `aten::multi_margin_loss.out`
+- [x] `aten::multi_margin_loss.out`
 - [ ] `aten::multi_margin_loss_backward`
 - [ ] `aten::multi_margin_loss_backward.grad_input`
 - [x] `aten::multilabel_margin_loss`
@@ -1769,7 +1769,7 @@
 - [ ] `aten::smooth_l1_loss_backward`
 - [ ] `aten::smooth_l1_loss_backward.grad_input`
 - [x] `aten::soft_margin_loss`
-- [ ] `aten::soft_margin_loss.out`
+- [x] `aten::soft_margin_loss.out`
 - [ ] `aten::soft_margin_loss_backward`
 - [ ] `aten::soft_margin_loss_backward.grad_input`
 - [x] `aten::triplet_margin_loss`
