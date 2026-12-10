@@ -645,6 +645,92 @@ type lpSaved struct {
 	v    any
 }
 
+// LPPool3d is 3-D L_p norm pooling over [N,C,D,H,W] (aten::lp_pool3d),
+// with the same norm convention as LPPool1d/2d (p=1 signed window sum,
+// p=2 window ‖·‖₂). stride=nil means stride=kernel.
+func LPPool3d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T], error) {
+	if err := lpGeometry(x, p, kernel, stride, 5, "lp_pool3d"); err != nil {
+		return nil, err
+	}
+	var keep []lpSaved
+	var saved *Tensor[T]
+	st := stride
+	if len(st) == 0 {
+		st = kernel
+	}
+	out, err := record("LPPool3d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			o, k, ferr := lpForward3d(x, p, kernel, st)
+			keep, saved = k, o
+			return o, ferr
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return []*Tensor[T]{lpBackward(g, saved, x.impl.sizes, p, keep)}, nil
+		})
+	return out, err
+}
+
+// LPPool3d is the method form of LPPool3d.
+func (x *Tensor[T]) LPPool3d(p float64, kernel, stride []int) (*Tensor[T], error) {
+	return LPPool3d(x, p, kernel, stride)
+}
+
+// lpForward3d is lpForward for rank-5 inputs: three spatial axes (D,H,W),
+// per-plane flat indices keep the (D·H·W) row-major composition.
+func lpForward3d[T DType](x *Tensor[T], p float64, kernel, stride []int) (*Tensor[T], []lpSaved, error) {
+	outSizes := lpOutSizes(x.impl.sizes, kernel, stride)
+	h, w := x.impl.sizes[3], x.impl.sizes[4]
+	perPlane := product(x.impl.sizes[2:])
+	planeStride := x.impl.strides[0]
+	cStride := x.impl.strides[1]
+	sd, sh, sw := x.impl.strides[2], x.impl.strides[3], x.impl.strides[4]
+	data := make([]T, product(outSizes))
+	keep := make([]lpSaved, 0, 2*len(data))
+	mul, add := arith[T]().mul, arith[T]().add
+	on := 0
+	for ni := range x.impl.sizes[0] {
+		for ci := range x.impl.sizes[1] {
+			base := x.impl.offset + ni*planeStride + ci*cStride
+			for od := range outSizes[2] {
+				for oh := range outSizes[3] {
+					for ow := range outSizes[4] {
+						var sum2 T
+						var sgn T
+						for i := range kernel[0] {
+							for j := range kernel[1] {
+								for k := range kernel[2] {
+									id := od*stride[0] + i
+									ih := oh*stride[1] + j
+									iw := ow*stride[2] + k
+									v := x.impl.data[base+id*sd+ih*sh+iw*sw]
+									if v == zeroTyped[T]() {
+										continue
+									}
+									keep = append(keep, lpSaved{out: on, flat: (ni*x.impl.sizes[1]+ci)*perPlane + id*h*w + ih*w + iw, v: v})
+									if p == 1 {
+										// ATen LP_POOL_P1: signed window sum -Σwᵢ
+										sgn = add(sgn, v)
+									} else {
+										sum2 = add(sum2, mul(v, v))
+									}
+								}
+							}
+						}
+						if p == 1 {
+							data[on] = sgn
+						} else {
+							data[on] = fnSqrt(sum2)
+						}
+						on++
+					}
+				}
+			}
+		}
+	}
+	out, err := tensorFrom(data, outSizes)
+	return out, keep, err
+}
+
 // MaxUnpool1d inverse of max_pool1d: scatters input back onto the flat
 // positions recorded in indices (aten::max_unpool1d). outputSize is the
 // spatial length of the reconstructed [N,C,L] output; uncovered positions

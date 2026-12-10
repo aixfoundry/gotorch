@@ -294,3 +294,60 @@ func NewAdaptiveMaxPool1d[T gotorch.DType](outputSize int) (*AdaptiveMaxPool1d[T
 func (m *AdaptiveMaxPool1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return gotorch.AdaptiveMaxPool1d(x, m.OutputSize)
 }
+
+// MaxUnpool1d is the inverse of MaxPool1d (root MaxUnpool1d): Forward
+// scatters a pooled tensor through Indices (set via SetIndices, normally the
+// MaxPool1dWithIndices output of the paired pooling stage); OutputSize gives
+// the length of the reconstruction.
+type MaxUnpool1d[T gotorch.DType] struct {
+	Module[T]
+	OutputSize int
+	Indices    *gotorch.Tensor[int64]
+}
+
+// NewMaxUnpool1d builds the unpooling module.
+func NewMaxUnpool1d[T gotorch.DType](outputSize int) (*MaxUnpool1d[T], error) {
+	if outputSize <= 0 {
+		return nil, fmt.Errorf("nn: maxunpool1d output %d", outputSize)
+	}
+	return &MaxUnpool1d[T]{OutputSize: outputSize}, nil
+}
+
+// SetIndices stores the indices used by Forward (chainable wiring helper).
+func (m *MaxUnpool1d[T]) SetIndices(idx *gotorch.Tensor[int64]) *MaxUnpool1d[T] {
+	m.Indices = idx
+	return m
+}
+
+// Forward unpools x [N,C,L'] with the stored Indices.
+func (m *MaxUnpool1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	if m.Indices == nil {
+		return nil, fmt.Errorf("nn: maxunpool1d Forward without indices (call SetIndices)")
+	}
+	return gotorch.MaxUnpool1d(x, m.Indices, []int{m.OutputSize})
+}
+
+// Unpool scatters a pooled tensor through explicit indices (the
+// MaxPool1dWithIndices second result), overriding the stored ones.
+func (m *MaxUnpool1d[T]) Unpool(x *gotorch.Tensor[T], indices *gotorch.Tensor[int64]) (*gotorch.Tensor[T], error) {
+	return gotorch.MaxUnpool1d(x, indices, []int{m.OutputSize})
+}
+
+// AdaptiveMaxPool2d pools to a fixed (oH,oW) (root AdaptiveMaxPool2d).
+type AdaptiveMaxPool2d[T gotorch.DType] struct {
+	Module[T]
+	OutputSize [2]int
+}
+
+// NewAdaptiveMaxPool2d builds the adaptive pooling module.
+func NewAdaptiveMaxPool2d[T gotorch.DType](outputSize [2]int) (*AdaptiveMaxPool2d[T], error) {
+	if outputSize[0] <= 0 || outputSize[1] <= 0 {
+		return nil, fmt.Errorf("nn: adaptivemaxpool2d output %v", outputSize)
+	}
+	return &AdaptiveMaxPool2d[T]{OutputSize: outputSize}, nil
+}
+
+// Forward pools x [N,C,H,W] to OutputSize.
+func (m *AdaptiveMaxPool2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.AdaptiveMaxPool2d(x, m.OutputSize[0], m.OutputSize[1])
+}

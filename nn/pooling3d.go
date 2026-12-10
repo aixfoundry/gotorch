@@ -159,3 +159,27 @@ func nz3(s [3]int) []int {
 	}
 	return s[:]
 }
+
+// LPPool3d is 3-D L_p pooling (root LPPool3d; NormType 1 or 2).
+type LPPool3d[T gotorch.DType] struct {
+	Module[T]
+	KernelSize [3]int
+	Stride     [3]int // zero stride means stride=kernel
+	NormType   float64
+}
+
+// NewLPPool3d builds the module; normType must be 1 or 2.
+func NewLPPool3d[T gotorch.DType](kernel, stride [3]int, normType float64) (*LPPool3d[T], error) {
+	if kernel[0] <= 0 || kernel[1] <= 0 || kernel[2] <= 0 {
+		return nil, fmt.Errorf("nn: lppool3d kernel %v", kernel)
+	}
+	if normType != 1 && normType != 2 {
+		return nil, fmt.Errorf("nn: lppool3d norm_type %v, want 1 or 2", normType)
+	}
+	return &LPPool3d[T]{KernelSize: kernel, Stride: stride, NormType: normType}, nil
+}
+
+// Forward pools x [N,C,D,H,W].
+func (m *LPPool3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.LPPool3d(x, m.NormType, m.KernelSize[:], nz3(m.Stride))
+}

@@ -8,6 +8,8 @@ import (
 )
 
 // InstanceNorm2d normalizes [N,C,H,W] per sample per channel over (H,W)
+// — rank-generic: 1d=[N,C,L] over L, 3d=[N,C,D,H,W] over D·H·W share the
+// same constructor, buffers and Forward path
 // (torch/nn/modules/instancenorm.py). Train uses per-(N,C) batch statistics
 // and, with trackRunningStats, updates the running buffers; eval normalizes
 // with the running statistics.
@@ -75,21 +77,24 @@ func (m *InstanceNorm2d[T]) RunningMean() *gotorch.Tensor[T] { return m.runningM
 func (m *InstanceNorm2d[T]) RunningVar() *gotorch.Tensor[T]  { return m.runningVar }
 
 // Forward: train → per-(N,C) statistics (+ running update when tracking);
-// eval → running statistics. One Custom node carries γ/β gradients.
+// eval → running statistics. One Custom node carries γ/β gradients. Rank
+// generic: [N,C,L] / [N,C,H,W] / [N,C,D,H,W] share the per-channel plane
+// length product(shape[2:]).
 func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	shape := x.Shape()
-	if len(shape) != 4 || shape[1] != m.numFeatures {
-		return nil, fmt.Errorf("nn: instancenorm expects [N,C,H,W] with C=%d, got %v", m.numFeatures, shape)
+	if len(shape) < 3 || len(shape) > 5 || shape[1] != m.numFeatures {
+		return nil, fmt.Errorf("nn: instancenorm expects [N,C,L]/[N,C,H,W]/[N,C,D,H,W] with C=%d, got %v", m.numFeatures, shape)
 	}
+	hw := prodTail(shape)
 	if !m.Training {
 		if m.runningMean == nil {
 			// torch errors on eval without tracked stats.
 			return nil, fmt.Errorf("nn: instancenorm eval requires track_running_stats")
 		}
 		saved := struct{ invstd []float64 }{}
-		return gotorch.Custom("nn.InstanceNorm2d.eval", []*gotorch.Tensor[T]{x, m.weight, m.bias},
+		return gotorch.Custom("nn.InstanceNorm.eval", []*gotorch.Tensor[T]{x, m.weight, m.bias},
 			func() (*gotorch.Tensor[T], error) {
-				c, hw := shape[1], shape[2]*shape[3]
+				c := shape[1]
 				in := x.Data()
 				out := make([]T, len(in))
 				rm, rv := m.runningMean.Data(), m.runningVar.Data()
@@ -120,7 +125,7 @@ func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 			func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 				// dx = g·invstd·γ; γ/β grads like affine norms.
 				invstd := saved.invstd
-				c, hw := shape[1], shape[2]*shape[3]
+				c := shape[1]
 				gd := g.Data()
 				gx := make([]T, len(gd))
 				gw := make([]T, c)
@@ -152,4 +157,24 @@ func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 			})
 	}
 	return gotorch.InstanceNorm(x, m.weight, m.bias, m.runningMean, m.runningVar, m.momentum, m.eps)
+}
+
+// InstanceNorm1d is the 1-D form of InstanceNorm2d ([N,C,L] over L);
+// the same constructor, buffers and Forward path
+// (torch/nn/modules/instancenorm.py InstanceNorm1d).
+type InstanceNorm1d[T gotorch.DType] = InstanceNorm2d[T]
+
+// NewInstanceNorm1d builds a C-channel 1-D instance norm.
+func NewInstanceNorm1d[T gotorch.DType](numFeatures int, momentum, eps float64, affine, trackRunningStats bool) (*InstanceNorm2d[T], error) {
+	return NewInstanceNorm2d[T](numFeatures, momentum, eps, affine, trackRunningStats)
+}
+
+// InstanceNorm3d is the 3-D form of InstanceNorm2d ([N,C,D,H,W] over D·H·W);
+// the same constructor, buffers and Forward path
+// (torch/nn/modules/instancenorm.py InstanceNorm3d).
+type InstanceNorm3d[T gotorch.DType] = InstanceNorm2d[T]
+
+// NewInstanceNorm3d builds a C-channel 3-D instance norm.
+func NewInstanceNorm3d[T gotorch.DType](numFeatures int, momentum, eps float64, affine, trackRunningStats bool) (*InstanceNorm2d[T], error) {
+	return NewInstanceNorm2d[T](numFeatures, momentum, eps, affine, trackRunningStats)
 }
