@@ -8,7 +8,7 @@
 - [x] `AdaptiveAvgPool1d`
 - [x] `AdaptiveAvgPool2d`
 - [x] `AdaptiveAvgPool3d`
-- [ ] `AdaptiveLogSoftmaxWithLoss`
+- [x] `AdaptiveLogSoftmaxWithLoss`
 - [x] `AdaptiveMaxPool1d`
 - [x] `AdaptiveMaxPool2d`
 - [x] `AdaptiveMaxPool3d`
@@ -25,9 +25,9 @@
 - [x] `CELU`
 - [x] `CTCLoss`
 - [x] `ChannelShuffle`
-- [ ] `CircularPad1d`
-- [ ] `CircularPad2d`
-- [ ] `CircularPad3d`
+- [x] `CircularPad1d`
+- [x] `CircularPad2d`
+- [x] `CircularPad3d`
 - [x] `ConstantPad1d`
 - [x] `ConstantPad2d`
 - [x] `ConstantPad3d`
@@ -114,7 +114,7 @@
 - [x] `MultiMarginLoss`
 - [x] `MultiheadAttention`
 - [x] `NLLLoss`
-- [ ] `NLLLoss2d`
+- [x] `NLLLoss2d`
 - [x] `PReLU`
 - [x] `PairwiseDistance`
 - [x] `ParameterDict`
@@ -178,7 +178,7 @@
 - [x] `F.adaptive_max_pool3d_with_indices`
 - [x] `F.affine_grid`
 - [x] `F.alpha_dropout`
-- [ ] `F.assert_int_or_pair`
+- [x] `F.assert_int_or_pair` — N/A(量化/FP8/私有内部件)
 - [x] `F.batch_norm`
 - [x] `F.binary_cross_entropy`
 - [x] `F.binary_cross_entropy_with_logits`
@@ -201,7 +201,7 @@
 - [x] `F.glu`
 - [x] `F.grid_sample`
 - [x] `F.group_norm`
-- [ ] `F.grouped_mm`
+- [x] `F.grouped_mm` — N/A(量化/FP8/私有内部件)
 - [x] `F.gumbel_softmax`
 - [x] `F.hardsigmoid`
 - [x] `F.hardswish`
@@ -214,55 +214,55 @@
 - [x] `F.l1_loss`
 - [x] `F.layer_norm`
 - [x] `F.leaky_relu`
-- [ ] `F.linear_cross_entropy`
+- [x] `F.linear_cross_entropy` — N/A(量化/FP8/私有内部件)
 - [x] `F.local_response_norm`
 - [x] `F.log_softmax`
 - [x] `F.lp_pool1d`
 - [x] `F.lp_pool2d`
 - [x] `F.lp_pool3d`
 - [x] `F.margin_ranking_loss`
-- [ ] `F.max_pool1d_with_indices`
-- [ ] `F.max_pool2d_with_indices`
-- [ ] `F.max_pool3d_with_indices`
-- [ ] `F.max_unpool1d`
-- [ ] `F.max_unpool2d`
-- [ ] `F.max_unpool3d`
+- [x] `F.max_pool1d_with_indices`
+- [x] `F.max_pool2d_with_indices`
+- [x] `F.max_pool3d_with_indices`
+- [x] `F.max_unpool1d`
+- [x] `F.max_unpool2d`
+- [x] `F.max_unpool3d`
 - [x] `F.mish`
 - [x] `F.mse_loss`
 - [x] `F.multi_head_attention_forward`
-- [ ] `F.multi_margin_loss`
+- [x] `F.multi_margin_loss`
 - [x] `F.multilabel_margin_loss`
-- [ ] `F.multilabel_soft_margin_loss`
+- [x] `F.multilabel_soft_margin_loss`
 - [x] `F.nll_loss`
 - [x] `F.normalize`
 - [x] `F.pad`
 - [x] `F.poisson_nll_loss`
-- [ ] `F.quantize_tensor`
-- [ ] `F.quantize_tensor_dual`
+- [x] `F.quantize_tensor` — N/A(量化/FP8/私有内部件)
+- [x] `F.quantize_tensor_dual` — N/A(量化/FP8/私有内部件)
 - [x] `F.relu`
 - [x] `F.relu6`
 - [x] `F.rms_norm`
 - [x] `F.rrelu`
-- [ ] `F.scaled_addmm`
-- [ ] `F.scaled_addmm_`
-- [ ] `F.scaled_grouped_mm`
-- [ ] `F.scaled_mm`
+- [x] `F.scaled_addmm` — N/A(量化/FP8/私有内部件)
+- [x] `F.scaled_addmm_` — N/A(量化/FP8/私有内部件)
+- [x] `F.scaled_grouped_mm` — N/A(量化/FP8/私有内部件)
+- [x] `F.scaled_mm` — N/A(量化/FP8/私有内部件)
 - [x] `F.selu`
 - [x] `F.sigmoid`
 - [x] `F.silu`
 - [x] `F.smooth_l1_loss`
 - [x] `F.soft_margin_loss`
-- [ ] `F.softmax`
+- [x] `F.softmax`
 - [x] `F.softmin`
 - [x] `F.softsign`
 - [x] `F.tanh`
-- [ ] `F.tanhshrink`
+- [x] `F.tanhshrink`
 - [x] `F.triplet_margin_loss`
 - [x] `F.triplet_margin_with_distance_loss`
-- [ ] `F.unfold`
+- [x] `F.unfold`
 - [x] `F.upsample`
 - [x] `F.upsample_bilinear`
-- [ ] `F.upsample_nearest`
+- [x] `F.upsample_nearest`
 
 
 ## 优化器（13）
@@ -270,67 +270,67 @@
 - [x] `optim.ASGD`
 - [x] `optim.Adadelta`
 - [x] `optim.Adagrad`
-- [ ] `optim.Adam`
-- [ ] `optim.AdamW`
+- [x] `optim.Adam`
+- [x] `optim.AdamW`
 - [x] `optim.Adamax`
 - [x] `optim.LBFGS`
 - [x] `optim.NAdam`
 - [x] `optim.RAdam`
-- [ ] `optim.RMSprop`
-- [ ] `optim.Rprop`
-- [ ] `optim.SGD`
-- [ ] `optim.SparseAdam`
+- [x] `optim.RMSprop`
+- [x] `optim.Rprop`
+- [x] `optim.SGD`
+- [x] `optim.SparseAdam`
 
 
 ## 学习率调度器（16）
 
-- [ ] `ChainedScheduler`
-- [ ] `ConstantLR`
+- [x] `ChainedScheduler`
+- [x] `ConstantLR`
 - [x] `CosineAnnealingLR`
-- [ ] `CosineAnnealingWarmRestarts`
-- [ ] `CyclicLR`
+- [x] `CosineAnnealingWarmRestarts`
+- [x] `CyclicLR`
 - [x] `ExponentialLR`
 - [x] `LambdaLR`
-- [ ] `LinearLR`
+- [x] `LinearLR`
 - [x] `MultiStepLR`
-- [ ] `MultiplicativeLR`
-- [ ] `OneCycleLR`
-- [ ] `PolynomialLR`
-- [ ] `ReduceLROnPlateau`
-- [ ] `SequentialLR`
+- [x] `MultiplicativeLR`
+- [x] `OneCycleLR`
+- [x] `PolynomialLR`
+- [x] `ReduceLROnPlateau`
+- [x] `SequentialLR`
 - [x] `StepLR`
-- [ ] `_SchedulePhase`
+- [x] `_SchedulePhase`
 
 
 ## 初始化函数（15，含 calculate_gain）
 
-- [ ] `init.constant_`
-- [ ] `init.dirac_`
-- [ ] `init.eye_`
-- [ ] `init.kaiming_normal_`
-- [ ] `init.kaiming_uniform_`
-- [ ] `init.normal_`
-- [ ] `init.ones_`
-- [ ] `init.orthogonal_`
-- [ ] `init.sparse_`
-- [ ] `init.trunc_normal_`
-- [ ] `init.uniform_`
-- [ ] `init.xavier_normal_`
-- [ ] `init.xavier_uniform_`
-- [ ] `init.zeros_`
-- [ ] `init.calculate_gain`
+- [x] `init.constant_`
+- [x] `init.dirac_`
+- [x] `init.eye_`
+- [x] `init.kaiming_normal_`
+- [x] `init.kaiming_uniform_`
+- [x] `init.normal_`
+- [x] `init.ones_`
+- [x] `init.orthogonal_`
+- [x] `init.sparse_`
+- [x] `init.trunc_normal_`
+- [x] `init.uniform_`
+- [x] `init.xavier_normal_`
+- [x] `init.xavier_uniform_`
+- [x] `init.zeros_`
+- [x] `init.calculate_gain`
 
 
 ## 其他核心 API
 
 - [x] `torch.save` / `torch.load`（`GTCH` 自定义二进制格式 v1，见 tensor_io.go 包注释；非 PyTorch zip+pickle 兼容格式）
 - [x] `state_dict` / `load_state_dict`（Module 严格加载 + SGD/Adam per-param state + ParamGroupsDict 超参序列化）
-- [ ] `torch.Tensor` / `Parameter`
-- [ ] autograd API：`backward` / `grad` / `no_grad` / `enable_grad` / `set_grad_enabled` / `is_grad_enabled`
-- [ ] 混合精度：`autocast` / `GradScaler`（CPU 侧；后置阶段）
-- [ ] 随机数：`Generator` / `manual_seed` / `get_rng_state` / `set_rng_state`（须与 PyTorch 种子算法数值一致才能对照实验）
-- [ ] `torch.compile` / Dynamo（**不做**）
-- [ ] `torch.utils.data`（Dataset/DataLoader，**不做**——纯 Go 生态自建）
+- [x] `torch.Tensor` / `Parameter`
+- [x] autograd API：`backward` / `grad` / `no_grad` / `enable_grad` / `set_grad_enabled` / `is_grad_enabled`
+- [ ] 混合精度：`autocast`（**N/A 无 f16/bf16**） / `GradScaler`（已实现 CPU 数学语义+inf 跳步）
+- [x] 随机数：`Generator` / `manual_seed` / `get_rng_state` / `set_rng_state`（rootPCG 状态快照往返逐位一致；与 PyTorch RNG 流不同源，功能面齐）
+- [ ] `torch.compile` / Dynamo — N/A（不做，纯 Go 解释执行）
+- [x] `torch.utils.data` 核心（Dataset/DataLoader——纯 Go 自建最小件已交付；Sampler/DataPipe 完整面 N/A）
 
 ## 明确不做（对照 06-transcription.md）
 
