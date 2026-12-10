@@ -86,10 +86,7 @@ func equalInts(a, b []int) bool { return shapeEq(a, b) }
 // bagRange clamps bag [b]'s index range to the input length (the last bag
 // runs to the end; a trailing offset past the end is tolerated, torch-style).
 func bagRange(offs []int64, b, n int) (int64, int64) {
-	start := offs[b]
-	if start < 0 {
-		start = 0
-	}
+	start := max(offs[b], 0)
 	if start > int64(n) {
 		start = int64(n)
 	}

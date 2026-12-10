@@ -2,6 +2,7 @@ package nn
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
@@ -338,13 +339,7 @@ func TestRNNTwoLayerBidirectionalShapes(t *testing.T) {
 			t.Fatalf("%s: %d params, want %d (%v)", tc.name, len(got), len(tc.wantParams), got)
 		}
 		for _, want := range tc.wantParams {
-			found := false
-			for _, name := range got {
-				if name == want {
-					found = true
-					break
-				}
-			}
+			found := slices.Contains(got, want)
 			if !found {
 				t.Fatalf("%s: missing param %s (got %v)", tc.name, want, got)
 			}

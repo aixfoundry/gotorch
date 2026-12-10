@@ -3,6 +3,7 @@ package nn
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/aixfoundry/gotorch"
@@ -1320,7 +1321,7 @@ func runSeqPacked[T gotorch.DType](ps *PackedSequence[T], c *rnnCommon[T], kind 
 					}
 				}
 			} else {
-				for ti := len(ps.BatchSizes) - 1; ti >= 0; ti-- {
+				for ti := range slices.Backward(ps.BatchSizes) {
 					if terr := run(ti); terr != nil {
 						return nil, nil, nil, terr
 					}

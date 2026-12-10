@@ -42,7 +42,7 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 		}
 		for i := range numel {
 			ch := (i % perBatch) / channel // channel of flat i
-			for d := 0; d < size; d++ {
+			for d := range size {
 				p := ch - padL + d
 				if p < 0 || p >= c {
 					continue
@@ -72,7 +72,7 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 			for j := range numel {
 				ch := (j % perBatch) / channel
 				s := 0.0
-				for d := 0; d < size; d++ {
+				for d := range size {
 					i := ch - padL + d
 					if i < 0 || i >= c {
 						continue

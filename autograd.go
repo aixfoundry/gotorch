@@ -134,12 +134,7 @@ func Custom[T DType](name string, inputs []*Tensor[T], forward func() (*Tensor[T
 
 // anyRequiresGrad reports whether any input participates in the graph.
 func anyRequiresGrad[T DType](inputs []*Tensor[T]) bool {
-	for _, in := range inputs {
-		if requiresGradOf(in) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(inputs, requiresGradOf)
 }
 
 // newAccumNode builds the AccumulateGrad node: applying it adds the incoming

@@ -116,7 +116,7 @@ func PackPaddedSequence[T gotorch.DType](x *gotorch.Tensor[T], lengths []int64, 
 	// _pack_padded_sequence counts rows with length > t).
 	tmax := int(lengths[order[0]])
 	bs := make([]int64, 0, tmax)
-	for step := 0; step < tmax; step++ {
+	for step := range tmax {
 		cnt := int64(0)
 		for _, l := range lengths {
 			if int(l) > step {

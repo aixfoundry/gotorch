@@ -421,12 +421,12 @@ func Ormqr[T gotorch.DType](input, tau, other *gotorch.Tensor[T], left, transpos
 // lane slot of a [.., 1, ..]-shaped output (row-major over kept dims).
 func vecLaneOrdinal(idx []int, sizes []int, d int) int {
 	dst, m := 0, 1
-	for i := len(sizes) - 1; i >= 0; i-- {
+	for i, size := range slices.Backward(sizes) {
 		if i == d {
 			continue
 		}
 		dst += idx[i] * m
-		m *= sizes[i]
+		m *= size
 	}
 	return dst
 }

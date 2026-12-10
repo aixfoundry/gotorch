@@ -7,6 +7,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 // ---------------------------------------------------------------------------
@@ -405,14 +406,14 @@ func expandRankDims[T DType](g *Tensor[T], src, dropped []int) (*Tensor[T], erro
 
 // joinInts renders sizes like torch's brace notation for error parity.
 func joinInts(xs []int) string {
-	out := ""
+	var out strings.Builder
 	for i, x := range xs {
 		if i > 0 {
-			out += ", "
+			out.WriteString(", ")
 		}
-		out += fmt.Sprint(x)
+		out.WriteString(fmt.Sprint(x))
 	}
-	return out
+	return out.String()
 }
 
 // SumToSize is the method form of SumToSize.

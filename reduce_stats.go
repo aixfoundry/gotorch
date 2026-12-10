@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	slices0 "slices"
 	"sort"
 )
 
@@ -682,11 +683,11 @@ func laneOffset(lane int, sizes []int, d int) []int {
 // laneOrdinal is the inverse of laneOffset for a full coordinate idx.
 func laneOrdinal(idx []int, sizes []int, d int) int {
 	lane := 0
-	for i := len(sizes) - 1; i >= 0; i-- {
+	for i, size := range slices.Backward(sizes) {
 		if i == d {
 			continue
 		}
-		lane = lane*sizes[i] + idx[i]
+		lane = lane*size + idx[i]
 	}
 	return lane
 }
@@ -797,22 +798,22 @@ func quantileImpl[T DType](t *Tensor[T], qs []float64, dim int, nan bool) (*Tens
 		if single {
 			// 折掉 d 后，d 之后的轴位前移。
 			mul := 1
-			for i := len(sizes) - 1; i >= 0; i-- {
+			for i, size := range slices.Backward(sizes) {
 				if i == d {
 					continue
 				}
 				of += off[i] * mul
-				mul *= sizes[i]
+				mul *= size
 			}
 			return of
 		}
 		mul := 1
-		for i := len(sizes) - 1; i >= 0; i-- {
+		for i, size := range slices.Backward(sizes) {
 			if i == d {
 				continue
 			}
 			of += off[i] * mul
-			mul *= sizes[i]
+			mul *= size
 		}
 		return of
 	}
@@ -897,9 +898,9 @@ func laneFlat[T DType](t *Tensor[T], lane, j int, sizes []int, d int) int {
 	off[d] = j
 	f := 0
 	mul := 1
-	for i := len(sizes) - 1; i >= 0; i-- {
+	for i, size := range slices.Backward(sizes) {
 		f += off[i] * mul
-		mul *= sizes[i]
+		mul *= size
 	}
 	return f
 }
@@ -1421,10 +1422,9 @@ func Histogram[T DType](t *Tensor[T], edges *Tensor[float64]) (*Tensor[float64],
 		}
 		// torch 约定：值 == 内部边归上一段（右开变右闭），末边右闭。
 		// bin = (≤x 的边数) − 1，钳到 [0, bins-1]。
-		i := sort.SearchFloat64s(e, math.Nextafter(x, math.Inf(1))) - 1 // 第一个 >x 的边之前的段
-		if i < 0 {
-			i = 0
-		}
+		i := max(
+			// 第一个 >x 的边之前的段
+			sort.SearchFloat64s(e, math.Nextafter(x, math.Inf(1)))-1, 0)
 		if i >= len(hist) {
 			i = len(hist) - 1
 		}
@@ -2023,12 +2023,12 @@ func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts 
 			// 非 d 轴行主序 flat e → 坐标（跳过 d 轴）。
 			rem := e
 			flat := 0
-			for j := len(outSizes) - 1; j >= 0; j-- {
+			for j, outSize := range slices0.Backward(outSizes) {
 				if j == dd {
 					continue
 				}
-				flat += (rem % outSizes[j]) * strides[j]
-				rem /= outSizes[j]
+				flat += (rem % outSize) * strides[j]
+				rem /= outSize
 			}
 			scatter[flat+slot*strides[dd]] = slices[src][e]
 		}
@@ -2159,12 +2159,12 @@ func (t *Tensor[T]) UniqueDimConsecutive(dim int, returnInverse, returnCounts bo
 		for e := range other {
 			rem := e
 			flat := 0
-			for j := len(outSizes) - 1; j >= 0; j-- {
+			for j, outSize := range slices0.Backward(outSizes) {
 				if j == dd {
 					continue
 				}
-				flat += (rem % outSizes[j]) * strides[j]
-				rem /= outSizes[j]
+				flat += (rem % outSize) * strides[j]
+				rem /= outSize
 			}
 			scatter[flat+k*strides[dd]] = r[e]
 		}

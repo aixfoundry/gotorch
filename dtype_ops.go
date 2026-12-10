@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // dtype_ops.go：跨 dtype/复数域算子（torch.complex/real/imag/angle/conj/
@@ -124,13 +125,13 @@ func broadcastFlat(srcSizes, shape []int, flat int) int {
 	off := n - len(srcSizes)
 	mul := 1
 	out := 0
-	for i := len(srcSizes) - 1; i >= 0; i-- {
+	for i, srcSize := range slices.Backward(srcSizes) {
 		d := idx[i+off]
-		if srcSizes[i] == 1 {
+		if srcSize == 1 {
 			d = 0
 		}
 		out += d * mul
-		mul *= srcSizes[i]
+		mul *= srcSize
 	}
 	return out
 }

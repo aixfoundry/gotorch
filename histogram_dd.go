@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -100,10 +101,7 @@ func histddBinOf(x float64, e []float64) int {
 		return -1
 	}
 	// sort.SearchFloat64s(e, nextafter(x)) − 1 = 第一个 >x 的边之前的段。
-	i := sort.SearchFloat64s(e, math.Nextafter(x, math.Inf(1))) - 1
-	if i < 0 {
-		i = 0
-	}
+	i := max(sort.SearchFloat64s(e, math.Nextafter(x, math.Inf(1)))-1, 0)
 	if i >= len(e)-1 {
 		i = len(e) - 2
 	}
@@ -277,9 +275,9 @@ func Histogramdd[T DType](x *Tensor[T], bins []any, ranges [][]float64, weight *
 func histBinWidth(sp *histddSpec, b int) float64 {
 	width := 1.0
 	rem := b
-	for j := len(sp.bins) - 1; j >= 0; j-- {
-		bi := rem % sp.bins[j]
-		rem /= sp.bins[j]
+	for j, v := range slices.Backward(sp.bins) {
+		bi := rem % v
+		rem /= v
 		width *= sp.edges[j][bi+1] - sp.edges[j][bi]
 	}
 	return width

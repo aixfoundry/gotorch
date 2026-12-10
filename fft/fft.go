@@ -5,6 +5,7 @@ import (
 	gotorch "github.com/aixfoundry/gotorch"
 	"math"
 	"math/cmplx"
+	"slices"
 )
 
 // fft.go：FFT 族（torch.fft 全家桶）。复数方案：DType 纳入 ~complex64 /
@@ -382,8 +383,8 @@ func fftND[T gotorch.DType](t *gotorch.Tensor[T], dims []int, norm, name string,
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			// 共轭伴随：沿逆序 dims 做对应 adjoint 核（fft↔ifft_un）。
 			cur := g.Contiguous()
-			for i := len(ds) - 1; i >= 0; i-- {
-				cur = fftRows(cur, ds[i], !forward)
+			for _, d := range slices.Backward(ds) {
+				cur = fftRows(cur, d, !forward)
 			}
 			// 伴随 kernel（torch 探针钉定）：fft adjoint = F^H·g =
 			// n·ifft_un(g)；ifft adjoint = Fp^H·g/n = fft_un(g)。
@@ -412,7 +413,7 @@ func fftRows[T gotorch.DType](t *gotorch.Tensor[T], dim int, forward bool) *goto
 	n := len(t.Impl.Sizes)
 	size := t.Impl.Sizes[dim]
 	outer := 1
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		outer *= t.Impl.Sizes[i]
 	}
 	inner := 1
@@ -423,7 +424,7 @@ func fftRows[T gotorch.DType](t *gotorch.Tensor[T], dim int, forward bool) *goto
 	row := make([]complex128, size)
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
-			for k := 0; k < size; k++ {
+			for k := range size {
 				row[k] = gotorch.CmplxVal(t.Impl.Data[(o*size+k)*inner+c])
 			}
 			var res []complex128
@@ -507,9 +508,9 @@ func halfSpec[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tensor[T]
 	}
 	outer := t.Impl.Numel / (t.Impl.Sizes[dim] * inner)
 	srcSize := t.Impl.Sizes[dim]
-	for o := 0; o < outer; o++ {
+	for o := range outer {
 		for c := 0; c < inner; c++ {
-			for k := 0; k < m; k++ {
+			for k := range m {
 				v := gotorch.FlatValue(t, (o*srcSize+k)*inner+c)
 				out.Impl.Data[(o*m+k)*inner+c] = v
 			}
@@ -577,8 +578,8 @@ func Irfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s
 			// adjoint，one-sided 权重投影 w=[1,2,…,2,1]，norm 因子取逆；
 			// 复谱梯度直写复数叶子 .grad（sink 终端节点）。
 			cur := promoteComplex(g)
-			for i := len(ds) - 1; i >= 0; i-- {
-				cur = fftRows(cur, ds[i], true)
+			for _, d := range slices.Backward(ds) {
+				cur = fftRows(cur, d, true)
 			}
 			cur = oneSidedAdjoint(cur, last)
 			// torch pin: grad = w·fft_un(g)·(1/prod)（backward norm 因子）。
@@ -626,7 +627,7 @@ func Irfft2[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s
 func resizeDim[T gotorch.DType](t *gotorch.Tensor[T], d, want int) (*gotorch.Tensor[T], error) {
 	n := len(t.Impl.Sizes)
 	outer, inner := 1, 1
-	for i := 0; i < d; i++ {
+	for i := range d {
 		outer *= t.Impl.Sizes[i]
 	}
 	for i := d + 1; i < n; i++ {
@@ -679,7 +680,7 @@ func oneSidedAdjoint[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Te
 		subtract = append(subtract, size/2)
 	}
 	for _, k := range subtract {
-		for o := 0; o < outer; o++ {
+		for o := range outer {
 			for c := 0; c < inner; c++ {
 				idx := (o*size+k)*inner + c
 				v := gotorch.CmplxVal(t.Impl.Data[idx])
@@ -705,9 +706,9 @@ func hermExtendDim[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tens
 		inner *= t.Impl.Sizes[i]
 	}
 	data := make([]T, outer*full*inner)
-	for o := 0; o < outer; o++ {
+	for o := range outer {
 		for c := 0; c < inner; c++ {
-			for k := 0; k < size; k++ {
+			for k := range size {
 				v := gotorch.CmplxVal(t.Impl.Data[(o*size+k)*inner+c])
 				if k == size-1 {
 					// Nyquist 项取实部（torch irfft 假定 herm 谱 Nyquist 为实）。
@@ -792,8 +793,8 @@ func Hfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s 
 			// hfft backward（torch 2.12.1 探针钉定）：grad = w·n·ifft_un(g)[:m]，
 			// w=[1,2,…,2,1]（端点 1 内部 2）；norm 取逆（伴随缩 1/s）。
 			cur := promoteComplex(g)
-			for i := len(ds) - 1; i >= 0; i-- {
-				cur = fftRows(cur, ds[i], false)
+			for _, d := range slices.Backward(ds) {
+				cur = fftRows(cur, d, false)
 			}
 			// torch pin（探针17 全 norm 钉定，ifft_norm 基准）：backward = w·ifft_un、
 			// ortho/forward = w·ifft_un·fwdScale（√n / n 缩放随 norm 正向因子）。
@@ -1034,12 +1035,12 @@ func fftTruncAdjoint[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Te
 	}
 	data := make([]T, outer*full*inner)
 	row := make([]complex128, m)
-	for o := 0; o < outer; o++ {
+	for o := range outer {
 		for c := 0; c < inner; c++ {
-			for k := 0; k < m; k++ {
+			for k := range m {
 				row[k] = gotorch.CmplxVal(t.Impl.Data[(o*m+k)*inner+c])
 			}
-			for j := 0; j < full; j++ {
+			for j := range full {
 				var s complex128
 				for k, g := range row {
 					s += g * cmplx.Exp(complex(0, -2*math.Pi*float64(j*k)/float64(full)))

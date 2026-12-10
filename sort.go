@@ -102,12 +102,12 @@ func sortForward[T DType](t *Tensor[T], k, d int, descending bool, outSizes []in
 			}
 			od = append(od, i)
 		}
-		for i := len(od) - 1; i >= 0; i-- {
-			outLane[od[i]]++
-			if outLane[od[i]] < outSizes[od[i]] {
+		for _, o := range slices.Backward(od) {
+			outLane[o]++
+			if outLane[o] < outSizes[o] {
 				break
 			}
-			outLane[od[i]] = 0
+			outLane[o] = 0
 		}
 	}
 	sd := t.Impl.Strides[d]

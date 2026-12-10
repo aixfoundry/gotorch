@@ -113,10 +113,7 @@ func diagExtract[T DType](t *Tensor[T], k int) (*Tensor[T], error) {
 	} else {
 		rowOff = -k
 	}
-	n := min(rows-rowOff, cols-colOff)
-	if n < 0 {
-		n = 0
-	}
+	n := max(min(rows-rowOff, cols-colOff), 0)
 	data := make([]T, n)
 	for i := range n {
 		off := t.Impl.Offset + (i+rowOff)*t.Impl.Strides[0] + (i+colOff)*t.Impl.Strides[1]
@@ -136,10 +133,7 @@ func diagScatter[T DType](v *Tensor[T], rows, cols, k int) (*Tensor[T], error) {
 	} else {
 		rowOff = -k
 	}
-	n := min(rows-rowOff, cols-colOff)
-	if n < 0 {
-		n = 0
-	}
+	n := max(min(rows-rowOff, cols-colOff), 0)
 	if n != v.Impl.Numel {
 		return nil, fmt.Errorf("%w: diag grad has %d elements, want %d", ErrShapeMismatch, v.Impl.Numel, n)
 	}

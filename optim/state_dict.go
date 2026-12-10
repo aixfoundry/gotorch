@@ -156,15 +156,15 @@ func flatParams[T gotorch.Float](groups []ParamGroup[T]) []*gotorch.Tensor[T] {
 
 // splitStateName splits "12.exp_avg" into 12 and "exp_avg".
 func splitStateName(name string) (int, string, error) {
-	i := strings.IndexByte(name, '.')
-	if i < 0 {
+	before, after, ok := strings.Cut(name, ".")
+	if !ok {
 		return 0, "", fmt.Errorf("optim: malformed state name %q", name)
 	}
-	idx, err := strconv.Atoi(name[:i])
+	idx, err := strconv.Atoi(before)
 	if err != nil || idx < 0 {
 		return 0, "", fmt.Errorf("optim: malformed state name %q", name)
 	}
-	return idx, name[i+1:], nil
+	return idx, after, nil
 }
 
 // storedTensor type-checks a T-typed state tensor against the param shape and

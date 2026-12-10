@@ -1691,10 +1691,7 @@ func (t *Tensor[T]) Svd(fullMatrices bool) (*Tensor[T], *Tensor[T], *Tensor[T], 
 			for b, base := range aBases {
 				am := matToF64(t, base, m, n)
 				um, _, vm := svdThin(am, m, n)
-				nn := n
-				if m < n {
-					nn = m
-				}
+				nn := min(m, n)
 				for j := range nn {
 					gj := asFloat64(flatValue(gc, gc.Impl.Offset+b*nn+j))
 					if gj == 0 {
@@ -3804,12 +3801,12 @@ func (t *Tensor[T]) Cdist(x2 *Tensor[T], p float64) (*Tensor[T], error) { return
 func cdistBatchFlat(srcSizes, bShape, idx []int) int {
 	flat := 0
 	mul := 1
-	for i := len(bShape) - 1; i >= 0; i-- {
+	for i, b := range slices.Backward(bShape) {
 		j := i + len(srcSizes) - len(bShape)
 		if j >= 0 && srcSizes[j] != 1 {
 			flat += idx[i] * mul
 		}
-		mul *= bShape[i]
+		mul *= b
 	}
 	return flat
 }
@@ -3960,10 +3957,7 @@ func (t *Tensor[T]) Diagonal(offset, dim1, dim2 int) (*Tensor[T], error) {
 	} else {
 		rowOff = -offset
 	}
-	diagLen := min(t.Impl.Sizes[d1]-rowOff, t.Impl.Sizes[d2]-colOff)
-	if diagLen < 0 {
-		diagLen = 0
-	}
+	diagLen := max(min(t.Impl.Sizes[d1]-rowOff, t.Impl.Sizes[d2]-colOff), 0)
 	kept := make([]int, 0, n-2)
 	for i := range n {
 		if i != d1 && i != d2 {

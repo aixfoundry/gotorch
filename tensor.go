@@ -199,10 +199,7 @@ func (t *Tensor[T]) Data() []T {
 	if t.Impl.Contig && t.Impl.Offset == 0 {
 		return t.Impl.Data
 	}
-	end := t.Impl.Offset + t.Impl.Numel
-	if end > len(t.Impl.Data) {
-		end = len(t.Impl.Data)
-	}
+	end := min(t.Impl.Offset+t.Impl.Numel, len(t.Impl.Data))
 	return t.Impl.Data[t.Impl.Offset:end]
 }
 

@@ -95,10 +95,7 @@ func Bincount(x *Tensor[int64], minlength int) (*Tensor[int64], error) {
 			maxV = v
 		}
 	}
-	n := int64(minlength)
-	if maxV+1 > n {
-		n = maxV + 1
-	}
+	n := max(maxV+1, int64(minlength))
 	data := make([]int64, n)
 	for v, c := range hist {
 		data[v] = int64(c)

@@ -116,7 +116,7 @@ func TestW58FeatureDropoutInplace(t *testing.T) {
 	}
 	// 每个平面 (n,c) 内部值必须一致，且 ∈ {0, 2}（scale=1/(1−0.5)）。
 	plane := 4
-	for pi := 0; pi < 6; pi++ {
+	for pi := range 6 {
 		v0 := y.Data()[pi*plane]
 		if v0 != 0 && v0 != 2 {
 			t.Fatalf("plane %d head value %v invalid", pi, v0)
@@ -155,14 +155,14 @@ func TestW58FeatureAlphaDropoutInplace(t *testing.T) {
 	scale, shift := 0.8672579238579332, 0.3811813960698242
 	dropVal := scale*ap + shift
 	plane := 2
-	for pi := 0; pi < 4; pi++ {
+	for pi := range 4 {
 		v0 := y.Data()[pi*plane]
 		isDrop := math.Abs(v0-dropVal) < 1e-12
 		isKeep := math.Abs(v0-scale*in[pi*plane]-shift) < 1e-12
 		if !isDrop && !isKeep {
 			t.Fatalf("plane %d value %v neither kept nor dropped", pi, v0)
 		}
-		for j := 0; j < plane; j++ {
+		for j := range plane {
 			v := y.Data()[pi*plane+j]
 			if isDrop && math.Abs(v-dropVal) > 1e-12 {
 				t.Fatalf("drop plane %d mixed: %v", pi, v)
@@ -260,7 +260,7 @@ func TestW58FunctionalDropout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fd train: %v", err)
 	}
-	for pi := 0; pi < 4; pi++ {
+	for pi := range 4 {
 		v0 := fyo.Data()[pi*2]
 		if v0 != 0 && v0 != 2 {
 			t.Fatalf("fd plane %d value %v", pi, v0)

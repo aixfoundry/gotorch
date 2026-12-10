@@ -251,10 +251,7 @@ func DiagonalBackward[T DType](gradOutput *Tensor[T], inputSizes []int, offset, 
 	} else {
 		rowOff = -offset
 	}
-	diagLen := min(inputSizes[d1]-rowOff, inputSizes[d2]-colOff)
-	if diagLen < 0 {
-		diagLen = 0
-	}
+	diagLen := max(min(inputSizes[d1]-rowOff, inputSizes[d2]-colOff), 0)
 	kept := make([]int, 0, n-2)
 	for i := range n {
 		if i != d1 && i != d2 {

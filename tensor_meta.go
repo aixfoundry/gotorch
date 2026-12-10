@@ -285,10 +285,7 @@ func (t *Tensor[T]) DiagonalScatter(src *Tensor[T], offset, dim1, dim2 int) (*Te
 	} else {
 		rowOff = -offset
 	}
-	diagLen := min(t.Impl.Sizes[d1]-rowOff, t.Impl.Sizes[d2]-colOff)
-	if diagLen < 0 {
-		diagLen = 0
-	}
+	diagLen := max(min(t.Impl.Sizes[d1]-rowOff, t.Impl.Sizes[d2]-colOff), 0)
 	kept := make([]int, 0, n-2)
 	for i := range n {
 		if i != d1 && i != d2 {

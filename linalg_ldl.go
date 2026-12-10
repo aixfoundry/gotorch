@@ -50,7 +50,7 @@ func ldlKernel(m []float64, n int) (ld []float64, info int) {
 // (its Bunch–Kaufman pivoting). D>0 ∀k is exactly positive semidefinite for
 // the no-pivot path.
 func ldlIsIndefinite(m []float64, n int) bool {
-	for i := 0; i < n; i++ {
+	for i := range n {
 		d := m[i*n+i]
 		if d < 0 {
 			return true

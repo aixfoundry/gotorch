@@ -3,6 +3,7 @@ package nn
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/aixfoundry/gotorch"
 )
@@ -1364,12 +1365,7 @@ func logsigmoid(x float64) float64 { return -math.Log1p(math.Exp(-x)) }
 // contains64 reports membership in a small label list (linear scan; rows
 // hold at most C labels).
 func contains64(list []int64, v int64) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, v)
 }
 
 // lastDim returns the trailing dim size (losses reduce over it).

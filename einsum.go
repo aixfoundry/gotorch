@@ -105,7 +105,7 @@ func parseEinsum(equation string, nOperands int) ([]einsumTerm, []int, error) {
 	lhs, rhsStr, explicit := strings.Cut(equation, "->")
 	seen := [26]int{}
 	terms := make([]einsumTerm, 0, nOperands)
-	for _, part := range strings.Split(lhs, ",") {
+	for part := range strings.SplitSeq(lhs, ",") {
 		term, err := parseEinsumTerm(part, &seen)
 		if err != nil {
 			return nil, nil, err
@@ -149,7 +149,7 @@ func parseEinsum(equation string, nOperands int) ([]einsumTerm, []int, error) {
 				break
 			}
 		}
-		for c := 0; c < 26; c++ {
+		for c := range 26 {
 			if seen[c] == 1 {
 				rhs = append(rhs, c)
 			}
