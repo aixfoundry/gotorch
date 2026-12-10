@@ -48,8 +48,8 @@ import (
     "github.com/aixfoundry/gotorch/special"
 )
 
-y, err := fft.Fft(x, 0, "backward") // torch.fft.fft(t, dim, norm)
-v, err := special.Zeta(x)           // torch.special.zeta
+y, err := fft.Fft[float64, complex128](x, 0, "backward") // torch.fft.fft(t, dim, norm)
+v, err := special.Zeta(a, b)                             // torch.special.zeta(a, b)
 ```
 
 ## 与 torch 的已知差异（divergence）
