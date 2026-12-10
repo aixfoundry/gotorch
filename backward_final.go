@@ -915,3 +915,32 @@ func LinearBackward[T DType](self, gradOutput, weight *Tensor[T], outputMask [3]
 	}
 	return gx, gw2, gb, nil
 }
+
+// SoftshrinkBackward computes the gradient of softshrink: |x| > lambd passes
+// grad, else 0 (aten::softshrink_backward).
+func SoftshrinkBackward[T DType](grad, self *Tensor[T], lambd T) (*Tensor[T], error) {
+	return record("SoftshrinkBackward", []*Tensor[T]{grad},
+		func() (*Tensor[T], error) {
+			out := make([]T, self.impl.numel)
+			for i := range self.impl.numel {
+				v := asFloat64(self.impl.data[self.impl.offset+i])
+				if math.Abs(v) > asFloat64(lambd) {
+					out[i] = grad.impl.data[grad.impl.offset+i]
+				}
+			}
+			return tensorFrom(out, self.impl.sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			z := make([]T, self.impl.numel)
+			z2, err := tensorFrom(z, self.impl.sizes)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{z2}, nil
+		})
+}
+
+// SoftshrinkBackward is the method form of SoftshrinkBackward.
+func (g *Tensor[T]) SoftshrinkBackward(self *Tensor[T], lambd T) (*Tensor[T], error) {
+	return SoftshrinkBackward(g, self, lambd)
+}

@@ -339,3 +339,47 @@ func TestConv1dGradPins(t *testing.T) {
 	convCheck(t, "C1GW", w.Grad().Data(), []float64{0.063703, -1.242292, 2.006486, -1.661692, -1.328282, -0.970974, 0.063703, -1.242292, 2.006486, -1.661692, -1.328282, -0.970974, 0.063703, -1.242292, 2.006486, -1.661692, -1.328282, -0.970974})
 	convCheck(t, "C1GB", b.Grad().Data(), []float64{3, 3, 3})
 }
+
+// TestConvNDBatchGradOc2: B>1 && oc>1 时 convND 前向图 backward 与 torch 逐位一致
+// （W83 曾误报串批 bug——本回归测试防线）。
+func TestConvNDBatchGradOc2(t *testing.T) {
+	x, _ := tensorFrom(fromFloat64s[float64](func() []float64 {
+		v := make([]float64, 16)
+		for i := range v {
+			v[i] = float64(i)
+		}
+		return v
+	}()), []int{2, 2, 4})
+	w, _ := tensorFrom(fromFloat64s[float64](make([]float64, 18)), []int{3, 2, 3})
+	for i := range 18 {
+		w.impl.data[i] = 1
+	}
+	if err := x.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	y, err := Conv1d(x, w, nil, 1, 1, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := Ones[float64](y.Shape()...)
+	if err := y.Backward(seed); err != nil {
+		t.Fatal(err)
+	}
+	gw := w.impl.grad.impl.data
+	gx := x.impl.grad.impl.data
+	wantGW := []float64{30, 44, 36, 54, 76, 60, 30, 44, 36, 54, 76, 60, 30, 44, 36, 54, 76, 60}
+	wantGX := []float64{6, 9, 9, 6, 6, 9, 9, 6, 6, 9, 9, 6, 6, 9, 9, 6}
+	for i := range wantGW {
+		if gw[i] != wantGW[i] {
+			t.Fatalf("gw[%d]=%v want %v", i, gw[i], wantGW[i])
+		}
+	}
+	for i := range wantGX {
+		if gx[i] != wantGX[i] {
+			t.Fatalf("gx[%d]=%v want %v", i, gx[i], wantGX[i])
+		}
+	}
+}
