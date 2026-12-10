@@ -1,6 +1,9 @@
-package gotorch
+package fft
 
 import (
+	"fmt"
+	gotorch "github.com/aixfoundry/gotorch"
+	"math"
 	"math/cmplx"
 	"testing"
 )
@@ -16,7 +19,7 @@ func TestFftFD(t *testing.T) {
 		{0.7, -0.3}, {1.2, 0.5}, {-0.6, 1.1}, {0.2, -0.8},
 		{1.4, 0.1}, {-0.9, 0.6}, {0.3, -0.4}, {0.8, 0.9},
 	}, 8)
-	x, err := New([]float64{0.31, -0.77, 1.2, 0.05, -1.6, 0.9, 0.4, -0.2}, 8)
+	x, err := gotorch.New([]float64{0.31, -0.77, 1.2, 0.05, -1.6, 0.9, 0.4, -0.2}, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +45,7 @@ func TestRfftFD(t *testing.T) {
 	seed5 := fftT(t, cpxPin{
 		{0.5, -0.2}, {1.0, -0.4}, {1.5, -0.6}, {2.0, -0.8}, {2.5, -1.0},
 	}, 5)
-	x, err := New([]float64{0.4, -1.1, 0.7, 2.3, -0.5, 0.15, -0.9, 1.3}, 8)
+	x, err := gotorch.New([]float64{0.4, -1.1, 0.7, 2.3, -0.5, 0.15, -0.9, 1.3}, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +67,7 @@ func TestRfftFD(t *testing.T) {
 
 // TestIrfftFD: irfft（复叶 → 实输出）FD 全元素（Wirtinger 实部）。
 func TestIrfftFD(t *testing.T) {
-	z, err := New([]complex128{
+	z, err := gotorch.New([]complex128{
 		complex(1.1, -0.5), complex(0.4, 0.8), complex(-0.7, 0.3),
 		complex(0.9, -1.2), complex(0.2, 0.6),
 	}, 5)
@@ -90,7 +93,7 @@ func TestIrfftFD(t *testing.T) {
 
 // TestIfftFD: 复叶 IFFT 的全元素 FD。
 func TestIfftFD(t *testing.T) {
-	z, err := New([]complex128{
+	z, err := gotorch.New([]complex128{
 		complex(-0.6, 0.8), complex(-0.3, 0.6), complex(0.0, 0.4),
 		complex(0.3, 0.2), complex(0.6, 0.0),
 	}, 5)
@@ -118,7 +121,7 @@ func TestIfftFD(t *testing.T) {
 
 // TestHfftFD: hfft（复叶 → 实输出）FD 全元素。
 func TestHfftFD(t *testing.T) {
-	z, err := New([]complex128{
+	z, err := gotorch.New([]complex128{
 		complex(-0.5, -0.2), complex(0.4, -0.6), complex(-0.8, 0.9),
 		complex(1.1, 0.5), complex(-0.3, -0.7),
 	}, 5)
@@ -144,8 +147,8 @@ func TestHfftFD(t *testing.T) {
 
 // TestFftShiftFD: fftshift 梯度（Roll 互逆，走既有 runFDAll 图链）。
 func TestFftShiftFD(t *testing.T) {
-	leaves := []*Tensor[float64]{fdLeafT([]float64{0.4, -1.1, 0.7, 2.3, -0.5}, 5)}
-	runFDAll(t, "FftShift", leaves, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+	leaves := []*gotorch.Tensor[float64]{fdLeafT([]float64{0.4, -1.1, 0.7, 2.3, -0.5}, 5)}
+	runFDAll(t, "FftShift", leaves, func(ls []*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
 		sh, err := FftShift[float64](ls[0], nil)
 		if err != nil {
 			return nil, err
@@ -161,7 +164,7 @@ func TestFft2FD(t *testing.T) {
 		{0.5, -0.1}, {0.9, 0.4}, {-0.2, -0.6}, {0.8, 0.7}, {1.3, -0.9},
 		{-0.5, 0.1}, {0.4, 0.6}, {-0.8, -0.3}, {0.2, 1.1}, {0.6, -0.7},
 	}, 3, 5)
-	x, err := New([]float64{
+	x, err := gotorch.New([]float64{
 		0.4, -1.1, 0.7, 2.3, -0.5,
 		0.15, -0.9, 1.3, 0.6, -0.2,
 		1.1, 0.35, -1.5, 0.8, 0.45,
@@ -188,7 +191,7 @@ func TestFft2FD(t *testing.T) {
 // cplxContraction: Re(Σₖ conj(seed)ₖ·zₖ)。torch complex autograd 返回
 // Wirtinger ∂L/∂z*（adjoint 核乘 seed），普通实微分 FD 须对 seed 取共轭
 // 才与 analytic 逐元素一致（Re(Fᵀ s̄) = Re(conj(Fᴴ s)) = Re(Fᴴ s)）。
-func cplxContraction(z, seed *Tensor[complex128]) float64 {
+func cplxContraction(z, seed *gotorch.Tensor[complex128]) float64 {
 	zc, sc := z.Contiguous(), seed.Contiguous()
 	total := complex(0, 0)
 	for i := range zc.Impl.Numel {
@@ -198,7 +201,7 @@ func cplxContraction(z, seed *Tensor[complex128]) float64 {
 }
 
 // realDot: Σₖ seedₖ·zₖ（实 z）。
-func realDot(z, seed *Tensor[float64]) float64 {
+func realDot(z, seed *gotorch.Tensor[float64]) float64 {
 	zc, sc := z.Contiguous(), seed.Contiguous()
 	total := 0.0
 	for i := range zc.Impl.Numel {
@@ -208,7 +211,7 @@ func realDot(z, seed *Tensor[float64]) float64 {
 }
 
 // fdCheckRealLeaf: real 叶子的全元素 FD（解析梯度已写入 .grad）。
-func fdCheckRealLeaf(t *testing.T, name string, x *Tensor[float64], loss func() float64) {
+func fdCheckRealLeaf(t *testing.T, name string, x *gotorch.Tensor[float64], loss func() float64) {
 	t.Helper()
 	ana := x.Grad()
 	if ana == nil {
@@ -232,7 +235,7 @@ func fdCheckRealLeaf(t *testing.T, name string, x *Tensor[float64], loss func() 
 }
 
 // fdCheckCpxLeaf: 复叶子的全元素 FD（实部 Wirtinger；解析梯度已写入 .grad）。
-func fdCheckCpxLeaf(t *testing.T, name string, z *Tensor[complex128], loss func() float64) {
+func fdCheckCpxLeaf(t *testing.T, name string, z *gotorch.Tensor[complex128], loss func() float64) {
 	t.Helper()
 	ana := z.Grad()
 	if ana == nil {
@@ -273,4 +276,81 @@ func absF64(v float64) float64 {
 		return -v
 	}
 	return v
+}
+
+// ---- 以下为 root autograd_fd_test.go 的测试 helper 副本：测试文件不能跨
+// 包共享（root 无法 import 本包），迁移后按使用面在两侧各留一份 ----
+
+const (
+	fdEps = 1e-6 // perturbation for central differences
+	fdTol = 1e-5 // max allowed relative error (spec, hardcoded)
+)
+
+// checkGrad numerically verifies d(loss)/dx for one leaf.
+func checkGrad(t *testing.T, name string, loss func() (float64, error), x *gotorch.Tensor[float64]) {
+	t.Helper()
+	ana := x.Grad()
+	if ana == nil {
+		t.Fatalf("%s: no analytic grad", name)
+	}
+	for i := range x.Impl.Numel {
+		saved := x.Impl.Data[x.Impl.Offset+i]
+		x.Impl.Data[x.Impl.Offset+i] = saved + fdEps
+		lp, err := loss()
+		if err != nil {
+			t.Fatalf("%s: loss(+eps) at %d: %v", name, i, err)
+		}
+		x.Impl.Data[x.Impl.Offset+i] = saved - fdEps
+		lm, err := loss()
+		if err != nil {
+			t.Fatalf("%s: loss(-eps) at %d: %v", name, i, err)
+		}
+		x.Impl.Data[x.Impl.Offset+i] = saved
+		num := (lp - lm) / (2 * fdEps)
+		want := ana.Impl.Data[ana.Impl.Offset+i]
+		if denom := math.Max(math.Abs(num), math.Abs(want)); denom > 1e-8 {
+			if rel := math.Abs(num-want) / denom; rel > fdTol {
+				t.Fatalf("%s: d/dx[%d] analytic %v vs numeric %v (rel %v)", name, i, want, num, rel)
+			}
+		} else if math.Abs(num-want) > fdTol {
+			t.Fatalf("%s: d/dx[%d] analytic %v vs numeric %v (abs)", name, i, want, num)
+		}
+	}
+}
+
+// fdLeafT builds a requires-grad leaf.
+func fdLeafT(data []float64, size ...int) *gotorch.Tensor[float64] {
+	x, _ := gotorch.New(append([]float64{}, data...), size...)
+	_ = x.SetRequiresGrad(true)
+	return x
+}
+
+// runFDAll is runFD generalized to every leaf (multi-input ops such as AddMM
+// and Dot need more than the first two checked).
+func runFDAll(t *testing.T, name string, leaves []*gotorch.Tensor[float64], expr func([]*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error)) {
+	t.Helper()
+	loss, err := expr(leaves)
+	if err != nil {
+		t.Fatalf("%s: forward: %v", name, err)
+	}
+	loss, err = loss.Sum()
+	if err != nil {
+		t.Fatalf("%s: sum wrap: %v", name, err)
+	}
+	if err := loss.Backward(nil); err != nil {
+		t.Fatalf("%s: backward: %v", name, err)
+	}
+	for i := range leaves {
+		checkGrad(t, fmt.Sprintf("%s[%d]", name, i), func() (float64, error) {
+			l, err := expr(leaves)
+			if err != nil {
+				return 0, err
+			}
+			s, err := l.Sum()
+			if err != nil {
+				return 0, err
+			}
+			return s.Item()
+		}, leaves[i])
+	}
 }

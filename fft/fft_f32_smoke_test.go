@@ -1,9 +1,11 @@
-package gotorch
+package fft
+
+import gotorch "github.com/aixfoundry/gotorch"
 
 import "testing"
 
 func TestFftF32Smoke(t *testing.T) {
-	x, _ := New([]float32{1, 2, 3, 4}, 4)
+	x, _ := gotorch.New([]float32{1, 2, 3, 4}, 4)
 	f, err := Fft[float32, complex64](x, -1, "")
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +26,7 @@ func TestFftF32Smoke(t *testing.T) {
 		t.Fatalf("f32 roundtrip[0] = %v", g0)
 	}
 	// complex64 leaf fft
-	z, _ := New([]complex64{1, 0, 0, 0}, 4)
+	z, _ := gotorch.New([]complex64{1, 0, 0, 0}, 4)
 	fz, err := Fft[complex64, complex64](z, -1, "")
 	if err != nil {
 		t.Fatal(err)

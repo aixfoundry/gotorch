@@ -1,7 +1,8 @@
-package gotorch
+package fft
 
 import (
 	"fmt"
+	gotorch "github.com/aixfoundry/gotorch"
 	"math"
 	"math/cmplx"
 )
@@ -25,21 +26,21 @@ import (
 
 // StftOpts collects the torch.stft keyword arguments.
 type StftOpts struct {
-	HopLength     int              // default nFft/4
-	WinLength     int              // default nFft; must be ≤ nFft
-	Window        *Tensor[float64] // 1-D, len ≤ nFft (torch: float window)
-	Center        bool             // pad nFft/2 both sides (padMode)
-	PadMode       string           // "constant" | "reflect" (default reflect)
-	Normalized    bool             // scale forward by 1/√nFft
-	Onesided      bool             // output nFft/2+1 freq bins
-	ReturnComplex bool             // true → complex output; requires !Onesided
+	HopLength     int                      // default nFft/4
+	WinLength     int                      // default nFft; must be ≤ nFft
+	Window        *gotorch.Tensor[float64] // 1-D, len ≤ nFft (torch: float window)
+	Center        bool                     // pad nFft/2 both sides (padMode)
+	PadMode       string                   // "constant" | "reflect" (default reflect)
+	Normalized    bool                     // scale forward by 1/√nFft
+	Onesided      bool                     // output nFft/2+1 freq bins
+	ReturnComplex bool                     // true → complex output; requires !Onesided
 }
 
 // IstftOpts collects the torch.istft keyword arguments.
 type IstftOpts struct {
-	HopLength     int              // default nFft/4
-	WinLength     int              // default nFft
-	Window        *Tensor[float64] // 1-D, len ≤ nFft
+	HopLength     int                      // default nFft/4
+	WinLength     int                      // default nFft
+	Window        *gotorch.Tensor[float64] // 1-D, len ≤ nFft
 	Center        bool
 	Normalized    bool
 	Onesided      bool // input has nFft/2+1 freq bins
@@ -50,7 +51,7 @@ type IstftOpts struct {
 // stftWindow resolves the analysis window: nil → rectangular ones(winLen);
 // otherwise validate 1-D float64 of length winLen (torch raises for
 // non-1-D/longer windows). winLen ≤ 0 resolves to nFft first.
-func stftWindow(winLen, nFft int, window *Tensor[float64]) ([]float64, int, error) {
+func stftWindow(winLen, nFft int, window *gotorch.Tensor[float64]) ([]float64, int, error) {
 	if winLen <= 0 {
 		winLen = nFft
 	}
@@ -65,10 +66,10 @@ func stftWindow(winLen, nFft int, window *Tensor[float64]) ([]float64, int, erro
 		return w, winLen, nil
 	}
 	if len(window.Impl.Sizes) != 1 {
-		return nil, 0, fmt.Errorf("%w: stft window must be 1-D, got %v", ErrShapeMismatch, window.Impl.Sizes)
+		return nil, 0, fmt.Errorf("%w: stft window must be 1-D, got %v", gotorch.ErrShapeMismatch, window.Impl.Sizes)
 	}
 	if window.Impl.Sizes[0] != winLen {
-		return nil, 0, fmt.Errorf("%w: stft window len %d does not match win_length %d", ErrShapeMismatch, window.Impl.Sizes[0], winLen)
+		return nil, 0, fmt.Errorf("%w: stft window len %d does not match win_length %d", gotorch.ErrShapeMismatch, window.Impl.Sizes[0], winLen)
 	}
 	w := make([]float64, window.Impl.Sizes[0])
 	for i := range window.Impl.Numel {
@@ -81,10 +82,10 @@ func stftWindow(winLen, nFft int, window *Tensor[float64]) ([]float64, int, erro
 // hop_length must be positive; hop 0 raises — torch has no zero-hop default).
 func stftCheckArgs(op string, nFft, hop int) error {
 	if nFft <= 0 {
-		return fmt.Errorf("%w: %s n_fft must be positive, got %d", ErrDimInvalid, op, nFft)
+		return fmt.Errorf("%w: %s n_fft must be positive, got %d", gotorch.ErrDimInvalid, op, nFft)
 	}
 	if hop <= 0 {
-		return fmt.Errorf("%w: %s hop_length must be positive, got %d", ErrDimInvalid, op, hop)
+		return fmt.Errorf("%w: %s hop_length must be positive, got %d", gotorch.ErrDimInvalid, op, hop)
 	}
 	return nil
 }
@@ -96,7 +97,7 @@ func stftCheckArgs(op string, nFft, hop int) error {
 //
 // 逐帧沿最后一维按 hop 步长直接循环取窗（fold 思路，无中间 unfold 视图），
 // 每帧与窗逐点相乘后走 Rfft/Fft 内核堆叠频轴 [.., freq, time]。
-func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error) {
+func Stft[T, C gotorch.DType](x *gotorch.Tensor[T], nFft int, opts StftOpts) (*gotorch.Tensor[C], error) {
 	hop := opts.HopLength
 	if hop == 0 {
 		// torch: hop_length=None 默认 n_fft//4（显式 0 是错误，torch raise）。
@@ -112,7 +113,7 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 	// batch shape: last dim is time; leading dims (0 or 1 extra) are batch.
 	nd := len(x.Impl.Sizes)
 	if nd < 1 {
-		return nil, fmt.Errorf("%w: stft expects at least 1-D input", ErrShapeMismatch)
+		return nil, fmt.Errorf("%w: stft expects at least 1-D input", gotorch.ErrShapeMismatch)
 	}
 	batch := x.Impl.Sizes[:nd-1]
 	L := x.Impl.Sizes[nd-1]
@@ -125,28 +126,28 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 		case "", "reflect":
 			pad := nFft / 2
 			if pad >= L {
-				return nil, fmt.Errorf("%w: stft center padding %d >= input length %d", ErrShapeMismatch, pad, L)
+				return nil, fmt.Errorf("%w: stft center padding %d >= input length %d", gotorch.ErrShapeMismatch, pad, L)
 			}
-			r, err := reflectReplicatePad[T](x, nil, []int{pad, pad}, true)
+			r, err := gotorch.ReflectReplicatePad[T](x, nil, []int{pad, pad}, true)
 			if err != nil {
 				return nil, err
 			}
 			padded = r
 		case "constant":
 			pad := nFft / 2
-			z := zeroTyped[T]()
-			p, err := ConstantPadNd(x, []int{pad, pad}, z)
+			z := gotorch.ZeroTyped[T]()
+			p, err := gotorch.ConstantPadNd(x, []int{pad, pad}, z)
 			if err != nil {
 				return nil, err
 			}
 			padded = p
 		default:
-			return nil, fmt.Errorf("%w: stft unknown pad_mode %q", ErrDimInvalid, opts.PadMode)
+			return nil, fmt.Errorf("%w: stft unknown pad_mode %q", gotorch.ErrDimInvalid, opts.PadMode)
 		}
 	}
 	Lp := padded.Impl.Sizes[nd-1]
 	if Lp < nFft {
-		return nil, fmt.Errorf("%w: stft input length %d < n_fft %d", ErrShapeMismatch, Lp, nFft)
+		return nil, fmt.Errorf("%w: stft input length %d < n_fft %d", gotorch.ErrShapeMismatch, Lp, nFft)
 	}
 	frames := 1 + (Lp-nFft)/hop
 	freq := nFft
@@ -156,7 +157,7 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 
 	// flat time-ordered view of padded (row-major last-dim time).
 	src := padded.Contiguous()
-	batchNumel := product(batch)
+	batchNumel := gotorch.Product(batch)
 	outSizes := append(append([]int(nil), batch...), freq, frames)
 
 	// Work in complex128 kernel space; convert to C at the end.
@@ -180,8 +181,8 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 		for f := range frames {
 			start := base + f*hop
 			for k := range nFft {
-				v := flatValue(src, start+k)
-				frame[k] = asFloat64(v) * wfull[k]
+				v := gotorch.FlatValue(src, start+k)
+				frame[k] = gotorch.AsFloat64(v) * wfull[k]
 			}
 			spec := dftReal(frame, opts.Onesided)
 			off := b * freq * frames
@@ -192,11 +193,11 @@ func Stft[T, C DType](x *Tensor[T], nFft int, opts StftOpts) (*Tensor[C], error)
 	}
 
 	// Assemble output in torch layout [B, F, T] row-major.
-	outC := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: kout}}
+	outC := &gotorch.Tensor[complex128]{Impl: &gotorch.TensorImpl[complex128]{Data: kout}}
 	if err := outC.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 		return nil, err
 	}
-	return convertOut[complex128, C](outC)
+	return gotorch.ConvertOut[complex128, C](outC)
 }
 
 // dftReal runs the forward real FFT over one frame (freq onesided flag
@@ -219,7 +220,7 @@ func dftReal(frame []float64, onesided bool) []complex128 {
 // Istft inverts a Stft spectrogram (aten::istft), Griffin–Lim overlap-add:
 // per-frame Irfft → divide by window → accumulate with window² weights →
 // normalize → center-trim → length crop/pad. spec is [B?, F, T] complex.
-func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], error) {
+func Istft[T, C gotorch.DType](spec *gotorch.Tensor[T], nFft int, opts IstftOpts) (*gotorch.Tensor[C], error) {
 	hop := opts.HopLength
 	if hop <= 0 {
 		hop = nFft / 4
@@ -233,7 +234,7 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 	}
 	nd := len(spec.Impl.Sizes)
 	if nd < 2 {
-		return nil, fmt.Errorf("%w: istft expects [F, T] or [B, F, T], got %v", ErrShapeMismatch, spec.Impl.Sizes)
+		return nil, fmt.Errorf("%w: istft expects [F, T] or [B, F, T], got %v", gotorch.ErrShapeMismatch, spec.Impl.Sizes)
 	}
 	freq := spec.Impl.Sizes[nd-2]
 	frames := spec.Impl.Sizes[nd-1]
@@ -242,13 +243,13 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 		wantFreq = nFft/2 + 1
 	}
 	if freq != wantFreq {
-		return nil, fmt.Errorf("%w: istft freq dim %d does not match n_fft %d (onesided=%v wants %d)", ErrShapeMismatch, freq, nFft, opts.Onesided, wantFreq)
+		return nil, fmt.Errorf("%w: istft freq dim %d does not match n_fft %d (onesided=%v wants %d)", gotorch.ErrShapeMismatch, freq, nFft, opts.Onesided, wantFreq)
 	}
 	if opts.ReturnComplex && opts.Onesided {
 		return nil, fmt.Errorf("istft: cannot have onesided output when input is onesided (torch: Cannot have onesided output if window or input is complex)")
 	}
 	batch := spec.Impl.Sizes[:nd-2]
-	batchNumel := product(batch)
+	batchNumel := gotorch.Product(batch)
 
 	sc := spec.Contiguous()
 	left := (nFft - len(win)) / 2
@@ -296,14 +297,14 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 			// assemble full spectrum with Hermitian symmetry for onesided.
 			if opts.Onesided {
 				for k := range freq {
-					frame[k] = complex128(cmplxVal(flatValue(sc, off+k*frames)))
+					frame[k] = complex128(gotorch.CmplxVal(gotorch.FlatValue(sc, off+k*frames)))
 				}
 				for k := freq; k < nFft; k++ {
 					frame[k] = cmplx.Conj(frame[nFft-k])
 				}
 			} else {
 				for k := range nFft {
-					frame[k] = complex128(cmplxVal(flatValue(sc, off+k*frames)))
+					frame[k] = complex128(gotorch.CmplxVal(gotorch.FlatValue(sc, off+k*frames)))
 				}
 			}
 			ts := fftKernel(frame, true) // unscaled inverse
@@ -341,18 +342,18 @@ func Istft[T, C DType](spec *Tensor[T], nFft int, opts IstftOpts) (*Tensor[C], e
 		dst := flat[b*length : (b+1)*length]
 		copy(dst, src) // longer → crop, shorter → zero-pad
 	}
-	r := &Tensor[float64]{Impl: &TensorImpl[float64]{Data: flat}}
+	r := &gotorch.Tensor[float64]{Impl: &gotorch.TensorImpl[float64]{Data: flat}}
 	if err := r.Impl.SetSizesAndStrides(outSizes, nil); err != nil {
 		return nil, err
 	}
 	if !opts.ReturnComplex {
-		return convertOut[float64, C](r)
+		return gotorch.ConvertOut[float64, C](r)
 	}
 	// complex output: lift real signal into complex dtype C.
-	cc := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: make([]complex128, len(flat))}}
+	cc := &gotorch.Tensor[complex128]{Impl: &gotorch.TensorImpl[complex128]{Data: make([]complex128, len(flat))}}
 	_ = cc.Impl.SetSizesAndStrides(outSizes, nil)
 	for i, v := range flat {
 		cc.Impl.Data[i] = complex(v, 0)
 	}
-	return convertOut[complex128, C](cc)
+	return gotorch.ConvertOut[complex128, C](cc)
 }

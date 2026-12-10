@@ -411,3 +411,62 @@ func runFDAll(t *testing.T, name string, leaves []*Tensor[float64], expr func([]
 		}, leaves[i])
 	}
 }
+
+// ---- 以下为原 fft_fd_test.go 的跨域共享 helper 副本（fft 域迁 gotorch/fft
+// 后，root 的 linalg/ops_math 测试仍引用，这里留一份；fft 侧同名各自维护）----
+
+// realDot: Σₖ seedₖ·zₖ（实 z）。
+func realDot(z, seed *Tensor[float64]) float64 {
+	zc, sc := z.Contiguous(), seed.Contiguous()
+	total := 0.0
+	for i := range zc.Impl.Numel {
+		total += sc.Impl.Data[i] * zc.Impl.Data[i]
+	}
+	return total
+}
+
+// fdCheckRealLeaf: real 叶子的全元素 FD（解析梯度已写入 .grad）。
+func fdCheckRealLeaf(t *testing.T, name string, x *Tensor[float64], loss func() float64) {
+	t.Helper()
+	ana := x.Grad()
+	if ana == nil {
+		t.Fatalf("%s: no analytic grad", name)
+	}
+	for i := range x.Impl.Numel {
+		saved := x.Impl.Data[x.Impl.Offset+i]
+		x.Impl.Data[x.Impl.Offset+i] = saved + fdEps
+		lp := loss()
+		x.Impl.Data[x.Impl.Offset+i] = saved - fdEps
+		lm := loss()
+		x.Impl.Data[x.Impl.Offset+i] = saved
+		num := (lp - lm) / (2 * fdEps)
+		want := ana.Impl.Data[ana.Impl.Offset+i]
+		if denom := maxAbs(num, want); denom > 1e-8 {
+			if rel := absF64(num-want) / denom; rel > fdTol {
+				t.Fatalf("%s: d/dx[%d] analytic %v vs numeric %v (rel %v)", name, i, want, num, rel)
+			}
+		}
+	}
+}
+
+// maxAbs returns the larger magnitude of a, b.
+func maxAbs(a, b float64) float64 {
+	if a < 0 {
+		a = -a
+	}
+	if b < 0 {
+		b = -b
+	}
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// absF64 is math.Abs for floats without the import.
+func absF64(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

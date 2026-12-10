@@ -547,3 +547,7 @@ func TestDtypeOpsF32Promote(t *testing.T) {
 		t.Fatalf("c64 cast %v", c64.Impl.Data[0])
 	}
 }
+
+// cpxPin 是 [re, im] 对的切片（原 fft_test.go 定义；fft 域迁 gotorch/fft 后
+// root 测试仍用此惯例，这里留一份别名副本）。
+type cpxPin = [][2]float64

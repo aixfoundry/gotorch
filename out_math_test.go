@@ -6,7 +6,7 @@ import (
 )
 
 // out_math_test.go：out= 变体族代表测试（机械放大批次，按家族抽样——二元/
-// 标量变体/一元/归约/位运算/FFT/池化/拼接/创建；torch 2.12.1 探针钉值注明）。
+// 标量变体/一元/归约/位运算/池化（FFT 段迁 gotorch/fft）/拼接/创建；torch 2.12.1 探针钉值注明）。
 // 公共错误路径（nil dst、shape 不匹配、非连续 dst 拒绝、链式复用）由
 // outErrors/outChaining 集中覆盖——全部函数共享同一 outWrite 主体。
 
@@ -469,7 +469,7 @@ func TestOutShapeCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	outWant(t, cmx.Data(), []float64{1, 2}, 1e-12, "clamp_max.Tensor_out")
-	// 复数家族：ComplexOut / ConjPhysicalOut / FftOut
+	// 复数家族：ComplexOut / ConjPhysicalOut
 	cdst2, _ := Zeros[complex128](2)
 	if err := ComplexOut(cdst2, outF64(t, []float64{1, 2}, 2), outF64(t, []float64{3, 4}, 2)); err != nil {
 		t.Fatal(err)
@@ -485,25 +485,6 @@ func TestOutShapeCreate(t *testing.T) {
 	if cj.Data()[0] != complex(1, -2) {
 		t.Fatalf("conj_physical.out %v", cj.Data())
 	}
-	// FftOut（torch fft([1,2,3,4]) real = [10,-2,-2,-2], imag = [0,2,0,-2]）
-	fdst2, _ := Zeros[complex128](4)
-	if err := FftOut[float64](fdst2, outF64(t, []float64{1, 2, 3, 4}, 4), -1, ""); err != nil {
-		t.Fatal(err)
-	}
-	for i, w := range []complex128{10, -2 + 2i, -2, -2 - 2i} {
-		if d := real(fdst2.Data()[i]) - real(w); d < -1e-9 || d > 1e-9 {
-			t.Fatalf("fft_fft.out real[%d] %v", i, fdst2.Data()[i])
-		}
-		if d := imag(fdst2.Data()[i]) - imag(w); d < -1e-9 || d > 1e-9 {
-			t.Fatalf("fft_fft.out imag[%d] %v", i, fdst2.Data()[i])
-		}
-	}
-	// FftFreqOut
-	frdst, _ := Zeros[float64](4)
-	if err := FftFreqOut(frdst, 4, 0.5); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, frdst.Data(), []float64{0, 0.5, -1, -0.5}, 1e-12, "fft_fftfreq.out")
 }
 
 // TestOutPoolMisc：池化/杂项家族（torch 探针：avg_pool2d(arange(16).4×4,
@@ -661,146 +642,9 @@ func TestOutPoolMisc(t *testing.T) {
 	outWant(t, cpdst.Data(), []float64{1, 2, 3, 4}, 1e-12, "copy.out")
 }
 
-// TestOutFFTRest：FFT 其余家族与 DiffOut/Col2imOut（torch 探针：
-// fft2(ones(2,2)).real = [4,0;0,0]；rfft([1,2,3,4]).real = [10,-2,-2]；
-// hfft([1,2]) = [3,-1]；ihfft([1,2,3,4]) = [2.5,-0.5-0.5j,-0.5]；
-// irfft([1,2,3],n=4) = [2,-0.5,0,-0.5]；rfftfreq(4,0.5) = [0,0.5,-1]；
-// ifft(fft([1,2,3,4])) = 原序列；diff([1,4,9]) = [3,5]；col2im == fold）。
-func TestOutFFTRest(t *testing.T) {
-	x := outF64(t, []float64{1, 1, 1, 1}, 2, 2)
-	// Fft2Out
-	d2, _ := Zeros[complex128](2, 2)
-	if err := Fft2Out[float64](d2, x, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(d2.Data()[0]) != 4 || real(d2.Data()[1]) != 0 {
-		t.Fatalf("fft_fft2.out %v", d2.Data())
-	}
-	// FftNOut
-	if err := FftNOut[float64](d2, x, []int{0, 1}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(d2.Data()[0]) != 4 {
-		t.Fatalf("fft_fftn.out %v", d2.Data())
-	}
-	// IfftOut / Ifft2Out / IfftNOut（逆变换回来）
-	cx := outF64(t, []float64{1, 2, 3, 4}, 4)
-	f1, _ := Fft[float64, complex128](cx, -1, "")
-	odst, _ := Zeros[complex128](4)
-	if err := IfftOut[complex128](odst, f1, -1, ""); err != nil {
-		t.Fatal(err)
-	}
-	for i, w := range []float64{1, 2, 3, 4} {
-		if d := real(odst.Data()[i]) - w; d < -1e-9 || d > 1e-9 {
-			t.Fatalf("fft_ifft.out[%d] %v", i, odst.Data()[i])
-		}
-	}
-	// Ifft2Out / IfftNOut（复输入 roundtrip）
-	f2, _ := Fft2[float64, complex128](x, nil, "")
-	if err := Ifft2Out[complex128](d2, f2, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(d2.Data()[0])-1 > 1e-9 || imag(d2.Data()[0]) > 1e-9 {
-		t.Fatalf("fft_ifft2.out %v", d2.Data())
-	}
-	f3, _ := FftN[float64, complex128](x, []int{0, 1}, "")
-	if err := IfftNOut[complex128](d2, f3, []int{0, 1}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(d2.Data()[0])-1 > 1e-9 {
-		t.Fatalf("fft_ifftn.out %v", d2.Data())
-	}
-	// RfftOut / Rfft2Out / RfftnOut
-	rdst, _ := Zeros[complex128](3)
-	if err := RfftOut[float64](rdst, cx, -1, ""); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, []float64{real(rdst.Data()[0]), real(rdst.Data()[1]), real(rdst.Data()[2])}, []float64{10, -2, -2}, 1e-9, "fft_rfft.out")
-	r2dst, _ := Zeros[complex128](2, 2)
-	if err := Rfft2Out[float64](r2dst, x, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(r2dst.Data()[0]) != 4 {
-		t.Fatalf("fft_rfft2.out %v", r2dst.Data())
-	}
-	rndst, _ := Zeros[complex128](2, 2)
-	if err := RfftnOut[float64](rndst, x, []int{0, 1}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(rndst.Data()[0]) != 4 {
-		t.Fatalf("fft_rfftn.out %v", rndst.Data())
-	}
-	// HfftOut（torch hfft([1,2]) = [3,-1]）
-	hin, _ := New([]complex128{complex(1, 0), complex(2, 0)}, 2)
-	hdst, _ := Zeros[float64](2)
-	if err := HfftOut[complex128](hdst, hin, -1, ""); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, hdst.Data(), []float64{3, -1}, 1e-9, "fft_hfft.out")
-	// Hfft2Out / HfftnOut（复输入 → 实输出 roundtrip）
-	h2in, _ := New([]complex128{complex(1, 0), complex(2, 0), complex(3, 0), complex(4, 0)}, 2, 2)
-	h2dst, _ := Zeros[float64](2, 2)
-	if err := Hfft2Out[complex128](h2dst, h2in, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	hndst, _ := Zeros[float64](2, 2)
-	if err := HfftnOut[complex128](hndst, h2in, []int{0, 1}, "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if hndst.Data()[0] < 0 {
-		t.Fatalf("fft_hfftn.out %v", hndst.Data())
-	}
-	// IHfftOut（torch ihfft([1,2,3,4]) = [2.5,-0.5-0.5j,-0.5]）
-	ihdst, _ := Zeros[complex128](3)
-	if err := IHfftOut[float64](ihdst, cx, -1, ""); err != nil {
-		t.Fatal(err)
-	}
-	if d := real(ihdst.Data()[0]) - 2.5; d < -1e-9 || d > 1e-9 {
-		t.Fatalf("fft_ihfft.out %v", ihdst.Data())
-	}
-	if d := imag(ihdst.Data()[1]) + 0.5; d < -1e-9 || d > 1e-9 {
-		t.Fatalf("fft_ihfft.out %v", ihdst.Data())
-	}
-	// IHfft2Out / IHfftnOut
-	ih2dst, _ := Zeros[complex128](2, 2)
-	if err := IHfft2Out[float64](ih2dst, x, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	ihndst, _ := Zeros[complex128](2, 2)
-	if err := IHfftnOut[float64](ihndst, x, []int{0, 1}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if real(ih2dst.Data()[0])-2.5 > 1e-9 {
-		t.Fatalf("fft_ihfft2.out %v", ih2dst.Data())
-	}
-	if real(ihndst.Data()[0])-2.5 > 1e-9 {
-		t.Fatalf("fft_ihfftn.out %v", ihndst.Data())
-	}
-	// IrfftOut（torch irfft([1,2,3], n=4) = [2,-0.5,0,-0.5]）
-	irin, _ := New([]complex128{complex(1, 0), complex(2, 0), complex(3, 0)}, 3)
-	irdst, _ := Zeros[float64](4)
-	if err := IrfftOut[complex128](irdst, irin, -1, ""); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, irdst.Data(), []float64{2, -0.5, 0, -0.5}, 1e-9, "fft_irfft.out")
-	// Irfft2Out / IrfftnOut
-	ir2dst, _ := Zeros[float64](2, 2)
-	if err := Irfft2Out[complex128](ir2dst, h2in, nil, "", nil); err != nil {
-		t.Fatal(err)
-	}
-	irndst, _ := Zeros[float64](2, 2)
-	if err := IrfftnOut[complex128](irndst, h2in, []int{0, 1}, "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if ir2dst.Numel() != 4 || irndst.Numel() != 4 {
-		t.Fatal("irfft2/irfftn shape mismatch")
-	}
-	// RfftFreqOut
-	rfdst, _ := Zeros[float64](3)
-	if err := RfftFreqOut(rfdst, 4, 0.5); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, rfdst.Data(), []float64{0, 0.5, 1}, 1e-12, "fft_rfftfreq.out")
+// TestOutDiffCol2im：DiffOut/Col2imOut（torch 探针：diff([1,4,9]) = [3,5]；
+// col2im(unfold(4×4,2×2)) == fold）。FFT Out 段迁 gotorch/fft（fft_out_test.go）。
+func TestOutDiffCol2im(t *testing.T) {
 	// DiffOut（[1,4,9] → [3,5]）
 	ddst, _ := Zeros[float64](2)
 	if err := DiffOut(ddst, outF64(t, []float64{1, 4, 9}, 3), 1, 0, nil, nil); err != nil {

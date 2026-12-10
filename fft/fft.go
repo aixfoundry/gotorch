@@ -1,7 +1,8 @@
-package gotorch
+package fft
 
 import (
 	"fmt"
+	gotorch "github.com/aixfoundry/gotorch"
 	"math"
 	"math/cmplx"
 )
@@ -18,21 +19,21 @@ import (
 // Backward = adjoint transform (torch: real leaf gets the real part).
 // torch: fft(f32)→complex64、fft(f64)→complex128；实/复输入皆可，输出 complex，
 // 双类型参数显式（Fft[float64, complex128](x, dim, norm)）.
-func Fft[T, C DType](t *Tensor[T], dim int, norm string) (*Tensor[C], error) {
+func Fft[T, C gotorch.DType](t *gotorch.Tensor[T], dim int, norm string) (*gotorch.Tensor[C], error) {
 	out, err := fftND(promoteComplex(t), []int{dim}, norm, "Fft", true)
 	if err != nil {
 		return nil, err
 	}
-	return convertOut[complex128, C](out)
+	return gotorch.ConvertOut[complex128, C](out)
 }
 
 // Ifft returns the inverse 1-D DFT along dim (aten::fft_ifft).
-func Ifft[T, C DType](t *Tensor[T], dim int, norm string) (*Tensor[C], error) {
+func Ifft[T, C gotorch.DType](t *gotorch.Tensor[T], dim int, norm string) (*gotorch.Tensor[C], error) {
 	out, err := fftND(promoteComplex(t), []int{dim}, norm, "Ifft", false)
 	if err != nil {
 		return nil, err
 	}
-	return convertOut[complex128, C](out)
+	return gotorch.ConvertOut[complex128, C](out)
 }
 
 // checkNorm validates the norm string (torch: invalid normalization mode).
@@ -41,7 +42,7 @@ func checkNorm(norm string) error {
 	case "", "backward", "forward", "ortho":
 		return nil
 	default:
-		return fmt.Errorf("%w: invalid normalization mode %q", ErrDimInvalid, norm)
+		return fmt.Errorf("%w: invalid normalization mode %q", gotorch.ErrDimInvalid, norm)
 	}
 }
 
@@ -137,41 +138,9 @@ func dftDirect(out, row []complex128, inverse bool) {
 	}
 }
 
-// cmplxVal converts a scalar to complex128 (complex pass-through, real promote).
-func CmplxVal[T DType](v T) complex128 {
-	switch x := any(v).(type) {
-	case complex128:
-		return x
-	case complex64:
-		return complex128(x)
-	case float64:
-		return complex(x, 0)
-	case float32:
-		return complex(float64(x), 0)
-	default:
-		return 0
-	}
-}
-
-// fromCmplx converts complex128 back to T (real types drop the imag part).
-func FromCmplx[T DType](c complex128) T {
-	switch any(zeroTyped[T]()).(type) {
-	case complex128:
-		return any(c).(T)
-	case complex64:
-		return any(complex64(c)).(T)
-	case float64:
-		return any(real(c)).(T)
-	case float32:
-		return any(float32(real(c))).(T)
-	default:
-		return zeroTyped[T]()
-	}
-}
-
 // scaleCmplx multiplies a scalar by a real factor.
-func scaleCmplx[T DType](v T, s float64) T {
-	return fromCmplx[T](cmplxVal(v) * complex(s, 0))
+func scaleCmplx[T gotorch.DType](v T, s float64) T {
+	return gotorch.FromCmplx[T](gotorch.CmplxVal(v) * complex(s, 0))
 }
 
 // scaleVec scales a complex row.
@@ -185,27 +154,17 @@ func scaleVec(v []complex128, s float64) []complex128 {
 	return v
 }
 
-// isRealType reports whether T is a real (non-complex) dtype.
-func IsRealType[T DType]() bool {
-	switch any(zeroTyped[T]()).(type) {
-	case complex128, complex64:
-		return false
-	default:
-		return true
-	}
-}
-
 // realOf projects to the real part for real-typed tensors (no-op on complex).
-func realOf[T DType](t *Tensor[T]) *Tensor[T] {
-	if !isRealType[T]() {
+func realOf[T gotorch.DType](t *gotorch.Tensor[T]) *gotorch.Tensor[T] {
+	if !gotorch.IsRealType[T]() {
 		return t
 	}
 	data := make([]T, t.Impl.Numel)
 	for i, v := range t.Impl.Data {
-		c := cmplxVal(v)
-		data[i] = fromCmplx[T](complex(real(c), 0))
+		c := gotorch.CmplxVal(v)
+		data[i] = gotorch.FromCmplx[T](complex(real(c), 0))
 	}
-	return contigLike(t, data)
+	return gotorch.ContigLike(t, data)
 }
 
 // ---- one-sided 实输入族（Rfft/Irfft/Hfft/IHfft）----
@@ -214,7 +173,7 @@ func realOf[T DType](t *Tensor[T]) *Tensor[T] {
 // m = n/2 + 1 (aten::fft_rfft). Values equal Fft's first m bins. 实输入→复
 // 输出跨越 dtype，双类型参数 C 需显式给出（torch: rfft(f32)→complex64、
 // rfft(f64)→complex128，调用处 Rfft[float64, complex128](x, dim, norm)）。
-func Rfft[T, C DType](x *Tensor[T], dim int, norm string) (*Tensor[C], error) {
+func Rfft[T, C gotorch.DType](x *gotorch.Tensor[T], dim int, norm string) (*gotorch.Tensor[C], error) {
 	return Rfftn[T, C](x, []int{dim}, norm)
 }
 
@@ -222,14 +181,14 @@ func Rfft[T, C DType](x *Tensor[T], dim int, norm string) (*Tensor[C], error) {
 // to n = 2*(m-1) by Hermitian symmetry, then inverted with a real result
 // (aten::fft_irfft; norm 对照 aten irfft 文档，backward 默认). 复输入→实输出
 // 双类型参数显式（Irfft[complex128, float64](c, dim, norm)）。
-func Irfft[T, C DType](x *Tensor[T], dim int, norm string) (*Tensor[C], error) {
+func Irfft[T, C gotorch.DType](x *gotorch.Tensor[T], dim int, norm string) (*gotorch.Tensor[C], error) {
 	return Irfftn[T, C](x, []int{dim}, norm, nil)
 }
 
 // Hfft returns the inverse of IHfft: Hermitian-extend the input to n=2*(m-1)
 // and apply the forward transform with a real result (aten::fft_hfft).
 // 复输入→实输出，双类型参数显式（Hfft[complex128, float64](c, dim, norm)）。
-func Hfft[T, C DType](x *Tensor[T], dim int, norm string) (*Tensor[C], error) {
+func Hfft[T, C gotorch.DType](x *gotorch.Tensor[T], dim int, norm string) (*gotorch.Tensor[C], error) {
 	out, err := Hfftn[T, C](x, []int{dim}, norm, nil)
 	if err != nil {
 		return nil, err
@@ -239,41 +198,41 @@ func Hfft[T, C DType](x *Tensor[T], dim int, norm string) (*Tensor[C], error) {
 
 // IHfft returns conj(Rfft(x))/n along dim (aten::fft_ihfft). 实输入→复输出，
 // 双类型参数显式（IHfft[float64, complex128](x, dim, norm)）。
-func IHfft[T, C DType](x *Tensor[T], dim int, norm string) (*Tensor[C], error) {
+func IHfft[T, C gotorch.DType](x *gotorch.Tensor[T], dim int, norm string) (*gotorch.Tensor[C], error) {
 	return IHfftn[T, C](x, []int{dim}, norm)
 }
 
 // promoteComplex reinterprets a real tensor as complex (f32→c64→? 本实现统一
 // c128 内核精度；torch 会在 f32 用 c64，输出前统一，见 convertOut). 经
 // Custom 记录恒等节点，保证 real 叶子的梯度沿图回传（输出侧由内核取实部）.
-func promoteComplex[T DType](x *Tensor[T]) *Tensor[complex128] {
+func promoteComplex[T gotorch.DType](x *gotorch.Tensor[T]) *gotorch.Tensor[complex128] {
 	// complex 输入：零拷贝重解释（impl 类型切换），梯度沿原 gradFn 续传。
-	if c, ok := any(x).(*Tensor[complex128]); ok {
+	if c, ok := any(x).(*gotorch.Tensor[complex128]); ok {
 		return c
 	}
 	leaf := x
-	if !requiresGradOf(leaf) {
+	if !gotorch.RequiresGradOf(leaf) {
 		// 无梯度需求：纯数据重解释，零图开销。
-		out := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: make([]complex128, x.Impl.Numel)}}
+		out := &gotorch.Tensor[complex128]{Impl: &gotorch.TensorImpl[complex128]{Data: make([]complex128, x.Impl.Numel)}}
 		_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
 		for i := range x.Impl.Numel {
-			out.Impl.Data[i] = cmplxVal(flatValue(x, i))
+			out.Impl.Data[i] = gotorch.CmplxVal(gotorch.FlatValue(x, i))
 		}
 		return out
 	}
 	// real 叶子：record 失败不可能（合法 sizes）。
-	out, _ := record("PromoteComplex", []*Tensor[complex128]{promotedLeaf(leaf)},
-		func() (*Tensor[complex128], error) {
-			out := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: make([]complex128, x.Impl.Numel)}}
+	out, _ := gotorch.Record("PromoteComplex", []*gotorch.Tensor[complex128]{promotedLeaf(leaf)},
+		func() (*gotorch.Tensor[complex128], error) {
+			out := &gotorch.Tensor[complex128]{Impl: &gotorch.TensorImpl[complex128]{Data: make([]complex128, x.Impl.Numel)}}
 			_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
 			for i := range x.Impl.Numel {
-				out.Impl.Data[i] = cmplxVal(flatValue(x, i))
+				out.Impl.Data[i] = gotorch.CmplxVal(gotorch.FlatValue(x, i))
 			}
 			return out, nil
 		},
-		func(g, _ *Tensor[complex128]) ([]*Tensor[complex128], error) {
+		func(g, _ *gotorch.Tensor[complex128]) ([]*gotorch.Tensor[complex128], error) {
 			// 恒等直通：梯度继续沿 RealSink 边回传 real 叶子。
-			return []*Tensor[complex128]{g}, nil
+			return []*gotorch.Tensor[complex128]{g}, nil
 		})
 	return out
 }
@@ -281,11 +240,11 @@ func promoteComplex[T DType](x *Tensor[T]) *Tensor[complex128] {
 // promotedLeaf marks the (non-recording) source tensor for promoteComplex:
 // Go 泛型下 real 叶子无法进入 []*Tensor[complex128] 槽位，这里透传 nil 槽
 // 并以闭包捕获 real 叶子，backward 直接把实部梯度写回其 AccumulateGrad。
-func promotedLeaf[T DType](x *Tensor[T]) *Tensor[complex128] {
-	if !requiresGradOf(x) {
+func promotedLeaf[T gotorch.DType](x *gotorch.Tensor[T]) *gotorch.Tensor[complex128] {
+	if !gotorch.RequiresGradOf(x) {
 		return nil
 	}
-	out := &Tensor[complex128]{Impl: &TensorImpl[complex128]{Data: nil}}
+	out := &gotorch.Tensor[complex128]{Impl: &gotorch.TensorImpl[complex128]{Data: nil}}
 	_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
 	out.Impl.RequiresGrad = true
 	out.Impl.GradFn = newRealSinkNode(x)
@@ -294,22 +253,22 @@ func promotedLeaf[T DType](x *Tensor[T]) *Tensor[complex128] {
 
 // newRealSinkNode builds a node whose Apply forwards the real part of the
 // gradient into the real leaf's accumulation (promoteComplex 的梯度汇).
-func newRealSinkNode[T DType](leaf *Tensor[T]) *Node[complex128] {
-	return &Node[complex128]{
+func newRealSinkNode[T gotorch.DType](leaf *gotorch.Tensor[T]) *gotorch.Node[complex128] {
+	return &gotorch.Node[complex128]{
 		Name: "RealSink",
 		Leaf: nil,
-		Apply: func(g *Tensor[complex128]) ([]*Tensor[complex128], error) {
+		Apply: func(g *gotorch.Tensor[complex128]) ([]*gotorch.Tensor[complex128], error) {
 			gc := g.Contiguous()
 			// 写入 real 叶子 .grad（等价 AccumulateGrad 的 setToNone/累加）。
-			gt := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, gc.Impl.Numel)}}
+			gt := &gotorch.Tensor[T]{Impl: &gotorch.TensorImpl[T]{Data: make([]T, gc.Impl.Numel)}}
 			_ = gt.Impl.SetSizesAndStrides(gc.Impl.Sizes, nil)
 			for i, v := range gc.Impl.Data {
-				gt.Impl.Data[i] = fromCmplx[T](complex(real(v), 0))
+				gt.Impl.Data[i] = gotorch.FromCmplx[T](complex(real(v), 0))
 			}
 			if leaf.Impl.Grad == nil {
 				leaf.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, leaf.Impl.Grad, gt, arith[T]().add)
+				sum, err := gotorch.BinaryOp(nil, leaf.Impl.Grad, gt, gotorch.Arith[T]().Add())
 				if err != nil {
 					return nil, err
 				}
@@ -320,48 +279,30 @@ func newRealSinkNode[T DType](leaf *Tensor[T]) *Node[complex128] {
 	}
 }
 
-// convertOut maps any input dtype to the requested output dtype C via the
-// complex128 kernel value（real→real 直拷、complex→real 落实部，torch 同）.
-// C == complex128（any 相等判定）时返回原张量保图；跨 dtype 是数据变换，
-// 图上梯度由各算子自身的图节点（fftND/promote/内核）回传.
-func ConvertOut[In, C DType](x *Tensor[In]) (*Tensor[C], error) {
-	var zeroIn In
-	var zeroC C
-	if any(zeroIn) == any(zeroC) {
-		return any(x).(*Tensor[C]), nil
-	}
-	out := &Tensor[C]{Impl: &TensorImpl[C]{Data: make([]C, x.Impl.Numel)}}
-	_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
-	for i := range x.Impl.Numel {
-		out.Impl.Data[i] = fromCmplx[C](cmplxVal(flatValue(x, i)))
-	}
-	return out, nil
-}
-
 // ---- N-D 族 ----
 
 // FftN applies Fft along each dim in dims (aten::fft_fftn; dims 空为全体维，
 // norm 缩放按 dims 长度乘积——torch 2.12.1 逐维组合等价性探针确认).
-func FftN[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func FftN[T, C gotorch.DType](t *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	out, err := fftND(promoteComplex(t), dims, norm, "FftN", true)
 	if err != nil {
 		return nil, err
 	}
-	return convertOut[complex128, C](out)
+	return gotorch.ConvertOut[complex128, C](out)
 }
 
 // IfftN applies Ifft along each dim in dims (aten::fft_ifftn).
-func IfftN[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func IfftN[T, C gotorch.DType](t *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	out, err := fftND(promoteComplex(t), dims, norm, "IfftN", false)
 	if err != nil {
 		return nil, err
 	}
-	return convertOut[complex128, C](out)
+	return gotorch.ConvertOut[complex128, C](out)
 }
 
 // Fft2 is FftN over the last two dims by default (aten::fft_fft2); dims 显式
 // 给定时按指定两维.
-func Fft2[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func Fft2[T, C gotorch.DType](t *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	ds, err := defaultDims2(t, dims)
 	if err != nil {
 		return nil, err
@@ -370,11 +311,11 @@ func Fft2[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error)
 	if err2 != nil {
 		return nil, err2
 	}
-	return convertOut[complex128, C](out)
+	return gotorch.ConvertOut[complex128, C](out)
 }
 
 // Ifft2 is IfftN over the last two dims by default (aten::fft_ifft2).
-func Ifft2[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func Ifft2[T, C gotorch.DType](t *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	ds, err := defaultDims2(t, dims)
 	if err != nil {
 		return nil, err
@@ -383,15 +324,15 @@ func Ifft2[T, C DType](t *Tensor[T], dims []int, norm string) (*Tensor[C], error
 	if err2 != nil {
 		return nil, err2
 	}
-	return convertOut[complex128, C](out)
+	return gotorch.ConvertOut[complex128, C](out)
 }
 
 // defaultDims2 resolves nil dims to the last two.
-func defaultDims2[T DType](t *Tensor[T], dims []int) ([]int, error) {
+func defaultDims2[T gotorch.DType](t *gotorch.Tensor[T], dims []int) ([]int, error) {
 	if len(dims) == 0 {
 		n := len(t.Impl.Sizes)
 		if n < 2 {
-			return nil, fmt.Errorf("%w: fft2 of rank %d", ErrDimInvalid, n)
+			return nil, fmt.Errorf("%w: fft2 of rank %d", gotorch.ErrDimInvalid, n)
 		}
 		return []int{n - 2, n - 1}, nil
 	}
@@ -401,7 +342,7 @@ func defaultDims2[T DType](t *Tensor[T], dims []int) ([]int, error) {
 // fftND validates dims (越界/重复错误，torch: dimension out of range /
 // FFT dims must be unique), then chains 1-D transforms as one record 节点，
 // backward 沿同一 dims 串共轭伴随，norm 因子按长度乘积取逆。
-func fftND[T DType](t *Tensor[T], dims []int, norm, name string, forward bool) (*Tensor[T], error) {
+func fftND[T gotorch.DType](t *gotorch.Tensor[T], dims []int, norm, name string, forward bool) (*gotorch.Tensor[T], error) {
 	n := len(t.Impl.Sizes)
 	if len(dims) == 0 {
 		for i := range n {
@@ -412,12 +353,12 @@ func fftND[T DType](t *Tensor[T], dims []int, norm, name string, forward bool) (
 	var ds []int
 	prod := 1
 	for _, d := range dims {
-		j := normDim(d, n)
+		j := gotorch.NormDim(d, n)
 		if j < 0 {
-			return nil, fmt.Errorf("%w: %s dim %d of rank %d", ErrDimInvalid, name, d, n)
+			return nil, fmt.Errorf("%w: %s dim %d of rank %d", gotorch.ErrDimInvalid, name, d, n)
 		}
 		if seen[j] {
-			return nil, fmt.Errorf("%w: %s dims must be unique", ErrShapeMismatch, name)
+			return nil, fmt.Errorf("%w: %s dims must be unique", gotorch.ErrShapeMismatch, name)
 		}
 		seen[j] = true
 		ds = append(ds, j)
@@ -427,18 +368,18 @@ func fftND[T DType](t *Tensor[T], dims []int, norm, name string, forward bool) (
 		return nil, err
 	}
 	if t.Impl.Numel == 0 || prod == 0 {
-		return nil, fmt.Errorf("%w: %s of zero-length dim", ErrShapeMismatch, name)
+		return nil, fmt.Errorf("%w: %s of zero-length dim", gotorch.ErrShapeMismatch, name)
 	}
 	fwdScale, bwdScale := normFactors(norm, prod)
-	return record(name, []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
+	return gotorch.Record(name, []*gotorch.Tensor[T]{t},
+		func() (*gotorch.Tensor[T], error) {
 			cur := t.Contiguous()
 			for _, d := range ds {
 				cur = fftRows(cur, d, forward)
 			}
 			return scaleAll(cur, pickScale(forward, fwdScale, bwdScale)), nil
 		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			// 共轭伴随：沿逆序 dims 做对应 adjoint 核（fft↔ifft_un）。
 			cur := g.Contiguous()
 			for i := len(ds) - 1; i >= 0; i-- {
@@ -453,7 +394,7 @@ func fftND[T DType](t *Tensor[T], dims []int, norm, name string, forward bool) (
 			} else {
 				cur = scaleAll(cur, bwdScale)
 			}
-			return []*Tensor[T]{realOf(cur)}, nil
+			return []*gotorch.Tensor[T]{realOf(cur)}, nil
 		})
 }
 
@@ -467,7 +408,7 @@ func pickScale(forward bool, fwdScale, bwdScale float64) float64 {
 
 // fftRows transforms every row along dim (contiguous input) in place into a
 // fresh tensor; norm 缩放留给调用方.
-func fftRows[T DType](t *Tensor[T], dim int, forward bool) *Tensor[T] {
+func fftRows[T gotorch.DType](t *gotorch.Tensor[T], dim int, forward bool) *gotorch.Tensor[T] {
 	n := len(t.Impl.Sizes)
 	size := t.Impl.Sizes[dim]
 	outer := 1
@@ -478,12 +419,12 @@ func fftRows[T DType](t *Tensor[T], dim int, forward bool) *Tensor[T] {
 	for i := dim + 1; i < n; i++ {
 		inner *= t.Impl.Sizes[i]
 	}
-	out := contigLike(t, make([]T, t.Impl.Numel))
+	out := gotorch.ContigLike(t, make([]T, t.Impl.Numel))
 	row := make([]complex128, size)
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < size; k++ {
-				row[k] = cmplxVal(t.Impl.Data[(o*size+k)*inner+c])
+				row[k] = gotorch.CmplxVal(t.Impl.Data[(o*size+k)*inner+c])
 			}
 			var res []complex128
 			if forward {
@@ -492,7 +433,7 @@ func fftRows[T DType](t *Tensor[T], dim int, forward bool) *Tensor[T] {
 				res = fftKernel(row, true)
 			}
 			for k, v := range res {
-				out.Impl.Data[(o*size+k)*inner+c] = fromCmplx[T](v)
+				out.Impl.Data[(o*size+k)*inner+c] = gotorch.FromCmplx[T](v)
 			}
 		}
 	}
@@ -500,7 +441,7 @@ func fftRows[T DType](t *Tensor[T], dim int, forward bool) *Tensor[T] {
 }
 
 // scaleAll multiplies every element by a real factor (no-op when 1).
-func scaleAll[T DType](t *Tensor[T], s float64) *Tensor[T] {
+func scaleAll[T gotorch.DType](t *gotorch.Tensor[T], s float64) *gotorch.Tensor[T] {
 	if s == 1 {
 		return t
 	}
@@ -508,13 +449,13 @@ func scaleAll[T DType](t *Tensor[T], s float64) *Tensor[T] {
 	for i, v := range t.Impl.Data {
 		data[i] = scaleCmplx(v, s)
 	}
-	return contigLike(t, data)
+	return gotorch.ContigLike(t, data)
 }
 
 // Rfftn is the N-D one-sided forward: full FFT over dims, then halve the
 // LAST dim in dims (torch 2.12.1 探针: rfftn 单边维取 dims 列表末位).
 // 实输入→复输出，双类型参数显式（Rfftn[float64, complex128](x, dims, norm)）.
-func Rfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func Rfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	full, err := fftND(promoteComplex(x), dims, norm, "Rfftn", true)
 	if err != nil {
 		return nil, err
@@ -526,25 +467,25 @@ func Rfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 			ds = append(ds, i)
 		}
 	}
-	last := normDim(ds[len(ds)-1], n)
+	last := gotorch.NormDim(ds[len(ds)-1], n)
 	if last < 0 {
-		return nil, fmt.Errorf("%w: Rfftn dim %d of rank %d", ErrDimInvalid, ds[len(ds)-1], n)
+		return nil, fmt.Errorf("%w: Rfftn dim %d of rank %d", gotorch.ErrDimInvalid, ds[len(ds)-1], n)
 	}
 	// Narrow 保图（backward scatter 免费获得），替代裸 halfSpec 拷贝。
 	half, err := narrowLast(full, last, full.Impl.Sizes[last]/2+1)
 	if err != nil {
 		return nil, err
 	}
-	return convertOut[complex128, C](half)
+	return gotorch.ConvertOut[complex128, C](half)
 }
 
 // narrowLast narrows dim to [0, m) as a graph-tracked view (aten::narrow).
-func narrowLast[T DType](t *Tensor[T], dim, m int) (*Tensor[T], error) {
+func narrowLast[T gotorch.DType](t *gotorch.Tensor[T], dim, m int) (*gotorch.Tensor[T], error) {
 	return t.Narrow(dim, 0, m)
 }
 
 // Rfft2 is Rfftn over the last two dims by default (aten::fft_rfft2).
-func Rfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func Rfft2[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	ds, err := defaultDims2(x, dims)
 	if err != nil {
 		return nil, err
@@ -554,11 +495,11 @@ func Rfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 
 // halfSpec narrows the last-half of dim to size m = n/2+1 as a contiguous
 // copy (后续 kernel 按连续布局读行，视图与存储间隙会错位).
-func halfSpec[T DType](t *Tensor[T], dim int) *Tensor[T] {
+func halfSpec[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tensor[T] {
 	m := t.Impl.Sizes[dim]/2 + 1
 	sizes := append([]int(nil), t.Impl.Sizes...)
 	sizes[dim] = m
-	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(sizes))}}
+	out := &gotorch.Tensor[T]{Impl: &gotorch.TensorImpl[T]{Data: make([]T, gotorch.Product(sizes))}}
 	_ = out.Impl.SetSizesAndStrides(sizes, nil)
 	inner := 1
 	for i := dim + 1; i < len(sizes); i++ {
@@ -569,7 +510,7 @@ func halfSpec[T DType](t *Tensor[T], dim int) *Tensor[T] {
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < m; k++ {
-				v := flatValue(t, (o*srcSize+k)*inner+c)
+				v := gotorch.FlatValue(t, (o*srcSize+k)*inner+c)
 				out.Impl.Data[(o*m+k)*inner+c] = v
 			}
 		}
@@ -581,7 +522,7 @@ func halfSpec[T DType](t *Tensor[T], dim int) *Tensor[T] {
 // extension + inverse along dims, real output n=2*(m-1)（s[0] 覆盖 last dim
 // 重建长度，torch irfftn n 语义）. 复输入→实输出双类型参数显式
 // （Irfftn[complex128, float64](c, dims, norm, nil)）.
-func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[C], error) {
+func Irfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s []int) (*gotorch.Tensor[C], error) {
 	n := len(x.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
@@ -589,14 +530,14 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 			ds = append(ds, i)
 		}
 	}
-	last := normDim(ds[len(ds)-1], n)
+	last := gotorch.NormDim(ds[len(ds)-1], n)
 	if last < 0 {
-		return nil, fmt.Errorf("%w: Irfftn dim %d of rank %d", ErrDimInvalid, ds[len(ds)-1], n)
+		return nil, fmt.Errorf("%w: Irfftn dim %d of rank %d", gotorch.ErrDimInvalid, ds[len(ds)-1], n)
 	}
 	for i, d := range ds {
-		j := normDim(d, n)
+		j := gotorch.NormDim(d, n)
 		if j < 0 {
-			return nil, fmt.Errorf("%w: Irfftn dim %d of rank %d", ErrDimInvalid, d, n)
+			return nil, fmt.Errorf("%w: Irfftn dim %d of rank %d", gotorch.ErrDimInvalid, d, n)
 		}
 		ds[i] = j
 	}
@@ -613,7 +554,7 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 	sink, _ := complexSink[T, C](x)
 	prod := irfftProd(x.Impl.Sizes, ds, last)
 	fwdScale, bwdScale := normFactors(norm, prod)
-	forward := func() (*Tensor[C], error) {
+	forward := func() (*gotorch.Tensor[C], error) {
 		cur := promoteComplex(x).Contiguous()
 		// torch irfftn 顺序（探针验证）：先非单边维 ifft（共轭核保持
 		// herm 对称），最后单边维 Hermitian 补全后 ifft。
@@ -623,15 +564,15 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 		cur = hermExtendDim(cur, last)
 		cur = fftRows(cur, last, false)
 		cur = scaleAll(cur, bwdScale)
-		return convertOut[complex128, C](cur)
+		return gotorch.ConvertOut[complex128, C](cur)
 	}
 	if sink == nil {
 		// 无梯度需求：纯前向，零图开销。
 		return forward()
 	}
-	return record("Irfftn", []*Tensor[C]{sink},
+	return gotorch.Record("Irfftn", []*gotorch.Tensor[C]{sink},
 		forward,
-		func(g, _ *Tensor[C]) ([]*Tensor[C], error) {
+		func(g, _ *gotorch.Tensor[C]) ([]*gotorch.Tensor[C], error) {
 			// 伴随（torch 2.12.1 探针钉定）：C 域梯度 → 复谱域做逆链
 			// adjoint，one-sided 权重投影 w=[1,2,…,2,1]，norm 因子取逆；
 			// 复谱梯度直写复数叶子 .grad（sink 终端节点）。
@@ -642,20 +583,20 @@ func Irfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 			cur = oneSidedAdjoint(cur, last)
 			// torch pin: grad = w·fft_un(g)·(1/prod)（backward norm 因子）。
 			cur = scaleAll(cur, fwdScale*bwdScale)
-			gt, err := convertOut[complex128, T](cur)
+			gt, err := gotorch.ConvertOut[complex128, T](cur)
 			if err != nil {
 				return nil, err
 			}
 			if x.Impl.Grad == nil {
 				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[T]().add)
+				sum, err := gotorch.BinaryOp(nil, x.Impl.Grad, gt, gotorch.Arith[T]().Add())
 				if err != nil {
 					return nil, err
 				}
 				x.Impl.Grad = sum
 			}
-			return []*Tensor[C]{nil}, nil
+			return []*gotorch.Tensor[C]{nil}, nil
 		})
 }
 
@@ -673,7 +614,7 @@ func irfftProd(sizes []int, ds []int, last int) int {
 }
 
 // Irfft2 is Irfftn over the last two dims by default (aten::fft_irfft2).
-func Irfft2[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[C], error) {
+func Irfft2[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s []int) (*gotorch.Tensor[C], error) {
 	ds, err := defaultDims2(x, dims)
 	if err != nil {
 		return nil, err
@@ -682,7 +623,7 @@ func Irfft2[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor
 }
 
 // resizeDim truncates or zero-pads dim (contiguous tensor) along d.
-func resizeDim[T DType](t *Tensor[T], d, want int) (*Tensor[T], error) {
+func resizeDim[T gotorch.DType](t *gotorch.Tensor[T], d, want int) (*gotorch.Tensor[T], error) {
 	n := len(t.Impl.Sizes)
 	outer, inner := 1, 1
 	for i := 0; i < d; i++ {
@@ -692,7 +633,7 @@ func resizeDim[T DType](t *Tensor[T], d, want int) (*Tensor[T], error) {
 		inner *= t.Impl.Sizes[i]
 	}
 	size := t.Impl.Sizes[d]
-	out, err := Zeros[T](replacedSize(t.Impl.Sizes, d, want)...)
+	out, err := gotorch.Zeros[T](replacedSize(t.Impl.Sizes, d, want)...)
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +660,7 @@ func replacedSize(sizes []int, d, want int) []int {
 
 // oneSidedAdjoint projects the gradient onto the one-sided spectrum with
 // Hermitian pair weights（端点 1，内部 2），对照 torch irfft backward 探针.
-func oneSidedAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
+func oneSidedAdjoint[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tensor[T] {
 	// fftRows(forward) 已含 1/n 与全长度求和；伴随需只对 one-sided 部分求和
 	// 并把共轭对计权 ×2。等价实现：取前 m 项 ×2 再扣端点。
 	n := len(t.Impl.Sizes)
@@ -741,8 +682,8 @@ func oneSidedAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 		for o := 0; o < outer; o++ {
 			for c := 0; c < inner; c++ {
 				idx := (o*size+k)*inner + c
-				v := cmplxVal(t.Impl.Data[idx])
-				out.Impl.Data[idx] = fromCmplx[T](cmplxVal(out.Impl.Data[idx]) - v)
+				v := gotorch.CmplxVal(t.Impl.Data[idx])
+				out.Impl.Data[idx] = gotorch.FromCmplx[T](gotorch.CmplxVal(out.Impl.Data[idx]) - v)
 			}
 		}
 	}
@@ -751,7 +692,7 @@ func oneSidedAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 
 // hermExtendDim extends the one-sided dim of a contiguous tensor in place to
 // full length n = 2*(m-1)（偶 n Nyquist 原值保留）.
-func hermExtendDim[T DType](t *Tensor[T], dim int) *Tensor[T] {
+func hermExtendDim[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tensor[T] {
 	n := len(t.Impl.Sizes)
 	size := t.Impl.Sizes[dim]
 	full := 2 * (size - 1)
@@ -767,21 +708,21 @@ func hermExtendDim[T DType](t *Tensor[T], dim int) *Tensor[T] {
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < size; k++ {
-				v := cmplxVal(t.Impl.Data[(o*size+k)*inner+c])
+				v := gotorch.CmplxVal(t.Impl.Data[(o*size+k)*inner+c])
 				if k == size-1 {
 					// Nyquist 项取实部（torch irfft 假定 herm 谱 Nyquist 为实）。
 					v = complex(real(v), 0)
 				}
-				data[(o*full+k)*inner+c] = fromCmplx[T](v)
+				data[(o*full+k)*inner+c] = gotorch.FromCmplx[T](v)
 			}
 			for k := size; k < full; k++ {
 				src := full - k // 1..m-1
-				v := cmplxVal(t.Impl.Data[(o*size+src)*inner+c])
-				data[(o*full+k)*inner+c] = fromCmplx[T](cmplx.Conj(v))
+				v := gotorch.CmplxVal(t.Impl.Data[(o*size+src)*inner+c])
+				data[(o*full+k)*inner+c] = gotorch.FromCmplx[T](cmplx.Conj(v))
 			}
 		}
 	}
-	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	out := &gotorch.Tensor[T]{Impl: &gotorch.TensorImpl[T]{Data: data}}
 	_ = out.Impl.SetSizesAndStrides(replacedSize(t.Impl.Sizes, dim, full), nil)
 	return out
 }
@@ -790,7 +731,7 @@ func hermExtendDim[T DType](t *Tensor[T], dim int) *Tensor[T] {
 // extension (n=2*(m-1)，s[0] 覆盖 last dim 重建长度) + FORWARD chain over
 // dims, real output. 复输入→实输出，双类型参数显式
 // （Hfftn[complex128, float64](c, dims, norm, nil)）.
-func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[C], error) {
+func Hfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s []int) (*gotorch.Tensor[C], error) {
 	n := len(x.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
@@ -799,9 +740,9 @@ func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[
 		}
 	}
 	for i, d := range ds {
-		j := normDim(d, n)
+		j := gotorch.NormDim(d, n)
 		if j < 0 {
-			return nil, fmt.Errorf("%w: Hfftn dim %d of rank %d", ErrDimInvalid, d, n)
+			return nil, fmt.Errorf("%w: Hfftn dim %d of rank %d", gotorch.ErrDimInvalid, d, n)
 		}
 		ds[i] = j
 	}
@@ -833,21 +774,21 @@ func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[
 	// C 域图（同 Irfftn 的 sink 模式）：输出 real dtype，梯度经 kernel
 	// 闭包直写复数叶子 .grad。
 	sink, hasSink := complexSink[T, C](x)
-	forward := func() (*Tensor[C], error) {
+	forward := func() (*gotorch.Tensor[C], error) {
 		cur := in.Contiguous()
 		cur = hermExtendDim(cur, last)
 		for _, d := range ds {
 			cur = fftRows(cur, d, true)
 		}
 		cur = scaleAll(cur, fwdScale)
-		return convertOut[complex128, C](realOf(cur))
+		return gotorch.ConvertOut[complex128, C](realOf(cur))
 	}
 	if !hasSink {
 		return forward()
 	}
-	return record("Hfftn", []*Tensor[C]{sink},
+	return gotorch.Record("Hfftn", []*gotorch.Tensor[C]{sink},
 		forward,
-		func(g, _ *Tensor[C]) ([]*Tensor[C], error) {
+		func(g, _ *gotorch.Tensor[C]) ([]*gotorch.Tensor[C], error) {
 			// hfft backward（torch 2.12.1 探针钉定）：grad = w·n·ifft_un(g)[:m]，
 			// w=[1,2,…,2,1]（端点 1 内部 2）；norm 取逆（伴随缩 1/s）。
 			cur := promoteComplex(g)
@@ -858,25 +799,25 @@ func Hfftn[T, C DType](x *Tensor[T], dims []int, norm string, s []int) (*Tensor[
 			// ortho/forward = w·ifft_un·fwdScale（√n / n 缩放随 norm 正向因子）。
 			cur = oneSidedAdjointTrunc(cur, last)
 			cur = scaleAll(cur, fwdScale)
-			gt, err := convertOut[complex128, T](cur)
+			gt, err := gotorch.ConvertOut[complex128, T](cur)
 			if err != nil {
 				return nil, err
 			}
 			if x.Impl.Grad == nil {
 				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[T]().add)
+				sum, err := gotorch.BinaryOp(nil, x.Impl.Grad, gt, gotorch.Arith[T]().Add())
 				if err != nil {
 					return nil, err
 				}
 				x.Impl.Grad = sum
 			}
-			return []*Tensor[C]{nil}, nil
+			return []*gotorch.Tensor[C]{nil}, nil
 		})
 }
 
 // Hfft2 is Hfftn over the last two dims by default (aten::fft_hfft2).
-func Hfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func Hfft2[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	ds, err := defaultDims2(x, dims)
 	if err != nil {
 		return nil, err
@@ -887,7 +828,7 @@ func Hfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error
 // IHfftn is the N-D conj-Rfft (aten::fft_ihfftn): full forward chain then
 // conj + halve the last dim（输出 one-sided）. 实输入→复输出，双类型参数显式
 // （IHfftn[float64, complex128](x, dims, norm)）.
-func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func IHfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	n := len(x.Impl.Sizes)
 	ds := append([]int(nil), dims...)
 	if len(ds) == 0 {
@@ -895,16 +836,16 @@ func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], erro
 			ds = append(ds, i)
 		}
 	}
-	last := normDim(ds[len(ds)-1], n)
+	last := gotorch.NormDim(ds[len(ds)-1], n)
 	if last < 0 {
-		return nil, fmt.Errorf("%w: IHfftn dim %d of rank %d", ErrDimInvalid, ds[len(ds)-1], n)
+		return nil, fmt.Errorf("%w: IHfftn dim %d of rank %d", gotorch.ErrDimInvalid, ds[len(ds)-1], n)
 	}
 	ds[len(ds)-1] = last
 	prod := 1
 	for i, d := range ds {
-		j := normDim(d, n)
+		j := gotorch.NormDim(d, n)
 		if j < 0 {
-			return nil, fmt.Errorf("%w: IHfftn dim %d of rank %d", ErrDimInvalid, d, n)
+			return nil, fmt.Errorf("%w: IHfftn dim %d of rank %d", gotorch.ErrDimInvalid, d, n)
 		}
 		ds[i] = j
 		prod *= x.Impl.Sizes[j]
@@ -915,21 +856,21 @@ func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], erro
 	_, bwdScale := normFactors(norm, prod)
 	// C 域图（sink 模式）：real 叶子直接接图（record T=C=float 域）。
 	sink, hasSink := complexSink[T, C](x)
-	forward := func() (*Tensor[C], error) {
+	forward := func() (*gotorch.Tensor[C], error) {
 		cur := promoteComplex(x).Contiguous()
 		for _, d := range ds {
 			cur = fftRows(cur, d, true)
 		}
 		cur = conjAll(cur)
 		cur = scaleAll(cur, bwdScale)
-		return convertOut[complex128, C](halfSpec(cur, last))
+		return gotorch.ConvertOut[complex128, C](halfSpec(cur, last))
 	}
 	if !hasSink {
 		return forward()
 	}
-	return record("IHfftn", []*Tensor[C]{sink},
+	return gotorch.Record("IHfftn", []*gotorch.Tensor[C]{sink},
 		forward,
-		func(g, _ *Tensor[C]) ([]*Tensor[C], error) {
+		func(g, _ *gotorch.Tensor[C]) ([]*gotorch.Tensor[C], error) {
 			// ihfft backward（torch 2.12.1 探针34/钉值）：
 			// grad = Re(Σₖ gₖ·e^{-2πijk/n})·{backward:1, ortho:√n, forward:n}。
 			// 截断核（m×n 矩阵）非方阵 → 1-D 沿 last dim 直接矩阵乘实现。
@@ -942,25 +883,25 @@ func IHfftn[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], erro
 			// {bw:1, ortho:√n, fwd:n} = ·1/fwdScale… 实测 backward 钉值 = Σ·bwdScale
 			//（1/n）；ortho/forward 的 n·/√n 因子由 bwdScale 覆盖（b: 1/n,1/√n,1）。
 			cur = scaleAll(cur, bwdScale)
-			gt, err := convertOut[complex128, T](realOf(cur))
+			gt, err := gotorch.ConvertOut[complex128, T](realOf(cur))
 			if err != nil {
 				return nil, err
 			}
 			if x.Impl.Grad == nil {
 				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[T]().add)
+				sum, err := gotorch.BinaryOp(nil, x.Impl.Grad, gt, gotorch.Arith[T]().Add())
 				if err != nil {
 					return nil, err
 				}
 				x.Impl.Grad = sum
 			}
-			return []*Tensor[C]{nil}, nil
+			return []*gotorch.Tensor[C]{nil}, nil
 		})
 }
 
 // IHfft2 is IHfftn over the last two dims by default (aten::fft_ihfft2).
-func IHfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], error) {
+func IHfft2[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (*gotorch.Tensor[C], error) {
 	ds, err := defaultDims2(x, dims)
 	if err != nil {
 		return nil, err
@@ -969,20 +910,20 @@ func IHfft2[T, C DType](x *Tensor[T], dims []int, norm string) (*Tensor[C], erro
 }
 
 // conjAll conjugates every element.
-func conjAll[T DType](t *Tensor[T]) *Tensor[T] {
-	if isRealType[T]() {
+func conjAll[T gotorch.DType](t *gotorch.Tensor[T]) *gotorch.Tensor[T] {
+	if gotorch.IsRealType[T]() {
 		return t
 	}
 	data := make([]T, t.Impl.Numel)
 	for i, v := range t.Impl.Data {
-		data[i] = fromCmplx[T](cmplx.Conj(cmplxVal(v)))
+		data[i] = gotorch.FromCmplx[T](cmplx.Conj(gotorch.CmplxVal(v)))
 	}
-	return contigLike(t, data)
+	return gotorch.ContigLike(t, data)
 }
 
 // oneSidedAdjointTrunc is oneSidedAdjoint for hfft backward：梯度已做全长度
 // ifft，需要窄化到 one-sided m 并计权（端点 1，内部 2）.
-func oneSidedAdjointTrunc[T DType](t *Tensor[T], dim int) *Tensor[T] {
+func oneSidedAdjointTrunc[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tensor[T] {
 	return oneSidedAdjoint(t, dim)
 }
 
@@ -990,9 +931,9 @@ func oneSidedAdjointTrunc[T DType](t *Tensor[T], dim int) *Tensor[T] {
 
 // FftFreq returns the DFT sample frequencies [0, 1, ..., n/2-1, -n/2, ...]
 // scaled by 1/(n*d) (aten::fft_fftfreq). Index bookkeeping: no gradient.
-func FftFreq[T Float](n int, d float64) (*Tensor[T], error) {
+func FftFreq[T gotorch.Float](n int, d float64) (*gotorch.Tensor[T], error) {
 	if n == 0 {
-		return nil, fmt.Errorf("%w: fftfreq of n 0", ErrShapeMismatch)
+		return nil, fmt.Errorf("%w: fftfreq of n 0", gotorch.ErrShapeMismatch)
 	}
 	if d == 0 {
 		d = 1
@@ -1001,19 +942,19 @@ func FftFreq[T Float](n int, d float64) (*Tensor[T], error) {
 	data := make([]T, n)
 	for i := range n {
 		if i < (n+1)/2 {
-			data[i] = fromFloat64[T](float64(i) * val)
+			data[i] = gotorch.FromFloat64[T](float64(i) * val)
 		} else {
-			data[i] = fromFloat64[T](float64(i-n) * val)
+			data[i] = gotorch.FromFloat64[T](float64(i-n) * val)
 		}
 	}
-	return tensorFrom(data, []int{n})
+	return gotorch.TensorFrom(data, []int{n})
 }
 
 // RfftFreq returns the one-sided frequencies [0, 1/(n*d), ..., (n/2)/(n*d)]
 // (aten::fft_rfftfreq).
-func RfftFreq[T Float](n int, d float64) (*Tensor[T], error) {
+func RfftFreq[T gotorch.Float](n int, d float64) (*gotorch.Tensor[T], error) {
 	if n == 0 {
-		return nil, fmt.Errorf("%w: rfftfreq of n 0", ErrShapeMismatch)
+		return nil, fmt.Errorf("%w: rfftfreq of n 0", gotorch.ErrShapeMismatch)
 	}
 	if d == 0 {
 		d = 1
@@ -1022,60 +963,29 @@ func RfftFreq[T Float](n int, d float64) (*Tensor[T], error) {
 	val := 1.0 / (float64(n) * d)
 	data := make([]T, m)
 	for i := range data {
-		data[i] = fromFloat64[T](float64(i) * val)
+		data[i] = gotorch.FromFloat64[T](float64(i) * val)
 	}
-	return tensorFrom(data, []int{m})
-}
-
-// FftShift rolls the zero-frequency bin to the center of each dim
-// (aten::fft_fftshift; dims 空为全体). Backward = IfftShift（Roll 互逆免费）.
-func (t *Tensor[T]) FftShift(dims []int) (*Tensor[T], error) {
-	return fftShiftLike(t, dims, 1, "FftShift")
+	return gotorch.TensorFrom(data, []int{m})
 }
 
 // FftShift is the function form of (*Tensor[T]).FftShift.
-func FftShift[T DType](t *Tensor[T], dims []int) (*Tensor[T], error) {
+func FftShift[T gotorch.DType](t *gotorch.Tensor[T], dims []int) (*gotorch.Tensor[T], error) {
 	return t.FftShift(dims)
 }
 
-// IfftShift is the inverse of FftShift (aten::fft_ifftshift).
-func (t *Tensor[T]) IfftShift(dims []int) (*Tensor[T], error) {
-	return fftShiftLike(t, dims, -1, "IfftShift")
-}
-
 // IfftShift is the function form of (*Tensor[T]).IfftShift.
-func IfftShift[T DType](t *Tensor[T], dims []int) (*Tensor[T], error) {
+func IfftShift[T gotorch.DType](t *gotorch.Tensor[T], dims []int) (*gotorch.Tensor[T], error) {
 	return t.IfftShift(dims)
-}
-
-// fftShiftLike shifts each dim by +n/2 (or -n/2 when dir<0), 组合 Roll 的
-// backward（shift 取反）免费获得梯度.
-func fftShiftLike[T DType](t *Tensor[T], dims []int, dir int, name string) (*Tensor[T], error) {
-	n := len(t.Impl.Sizes)
-	if len(dims) == 0 {
-		for i := range n {
-			dims = append(dims, i)
-		}
-	}
-	shifts := make([]int, len(dims))
-	for i, d := range dims {
-		j := normDim(d, n)
-		if j < 0 {
-			return nil, fmt.Errorf("%w: %s dim %d of rank %d", ErrDimInvalid, name, d, n)
-		}
-		shifts[i] = dir * (t.Impl.Sizes[j] / 2)
-	}
-	return t.Roll(shifts, dims)
 }
 
 // complexSink 把复数叶子包装成 C 域伪输入，供输出为 real dtype 的算子
 // （Irfft/Hfft 家族）接入同型 autograd 图：record 的 T=C，sink 节点的
 // Apply 在 backward 时把 C 域梯度转换后累加进复数叶子（复谱梯度）。
-func complexSink[In, C DType](x *Tensor[In]) (*Tensor[C], bool) {
-	if !requiresGradOf(x) {
+func complexSink[In, C gotorch.DType](x *gotorch.Tensor[In]) (*gotorch.Tensor[C], bool) {
+	if !gotorch.RequiresGradOf(x) {
 		return nil, false
 	}
-	out := &Tensor[C]{Impl: &TensorImpl[C]{Data: make([]C, x.Impl.Numel)}}
+	out := &gotorch.Tensor[C]{Impl: &gotorch.TensorImpl[C]{Data: make([]C, x.Impl.Numel)}}
 	_ = out.Impl.SetSizesAndStrides(x.Impl.Sizes, nil)
 	out.Impl.RequiresGrad = true
 	out.Impl.GradFn = newComplexSinkNode[In, C](x)
@@ -1085,21 +995,21 @@ func complexSink[In, C DType](x *Tensor[In]) (*Tensor[C], bool) {
 // newComplexSinkNode builds the sink: Apply converts the C-domain gradient
 // (取复谱投影，见各算子 backward 探针公式) 并累加进复数叶子的 .grad.
 // 梯度换算由调用方节点闭包完成——sink 只存「已就绪」的复谱梯度缓冲.
-func newComplexSinkNode[In, C DType](x *Tensor[In]) *Node[C] {
-	return &Node[C]{
+func newComplexSinkNode[In, C gotorch.DType](x *gotorch.Tensor[In]) *gotorch.Node[C] {
+	return &gotorch.Node[C]{
 		Name: "ComplexSink",
 		Leaf: nil,
-		Apply: func(g *Tensor[C]) ([]*Tensor[C], error) {
+		Apply: func(g *gotorch.Tensor[C]) ([]*gotorch.Tensor[C], error) {
 			gc := g.Contiguous()
-			gt := &Tensor[In]{Impl: &TensorImpl[In]{Data: make([]In, gc.Impl.Numel)}}
+			gt := &gotorch.Tensor[In]{Impl: &gotorch.TensorImpl[In]{Data: make([]In, gc.Impl.Numel)}}
 			_ = gt.Impl.SetSizesAndStrides(gc.Impl.Sizes, nil)
 			for i := range gc.Impl.Numel {
-				gt.Impl.Data[i] = fromCmplx[In](cmplxVal(flatValue(gc, i)))
+				gt.Impl.Data[i] = gotorch.FromCmplx[In](gotorch.CmplxVal(gotorch.FlatValue(gc, i)))
 			}
 			if x.Impl.Grad == nil {
 				x.Impl.Grad = gt
 			} else {
-				sum, err := binaryOp(nil, x.Impl.Grad, gt, arith[In]().add)
+				sum, err := gotorch.BinaryOp(nil, x.Impl.Grad, gt, gotorch.Arith[In]().Add())
 				if err != nil {
 					return nil, err
 				}
@@ -1113,7 +1023,7 @@ func newComplexSinkNode[In, C DType](x *Tensor[In]) *Node[C] {
 // fftTruncAdjoint computes the truncated-kernel adjoint along dim:
 // out[j] = Σₖ gₖ·e^{+2πijk/n}（j=0..n-1, k=0..m-1），即 ihfft backward 核
 // （conj 与 realOf 由调用方组合；这里给 e^{-} 核伴随 = e^{+} 和）.
-func fftTruncAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
+func fftTruncAdjoint[T gotorch.DType](t *gotorch.Tensor[T], dim int) *gotorch.Tensor[T] {
 	n := len(t.Impl.Sizes)
 	m := t.Impl.Sizes[dim]
 	full := 2 * (m - 1)
@@ -1127,42 +1037,18 @@ func fftTruncAdjoint[T DType](t *Tensor[T], dim int) *Tensor[T] {
 	for o := 0; o < outer; o++ {
 		for c := 0; c < inner; c++ {
 			for k := 0; k < m; k++ {
-				row[k] = cmplxVal(t.Impl.Data[(o*m+k)*inner+c])
+				row[k] = gotorch.CmplxVal(t.Impl.Data[(o*m+k)*inner+c])
 			}
 			for j := 0; j < full; j++ {
 				var s complex128
 				for k, g := range row {
 					s += g * cmplx.Exp(complex(0, -2*math.Pi*float64(j*k)/float64(full)))
 				}
-				data[(o*full+j)*inner+c] = fromCmplx[T](s)
+				data[(o*full+j)*inner+c] = gotorch.FromCmplx[T](s)
 			}
 		}
 	}
-	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	out := &gotorch.Tensor[T]{Impl: &gotorch.TensorImpl[T]{Data: data}}
 	_ = out.Impl.SetSizesAndStrides(replacedSize(t.Impl.Sizes, dim, full), nil)
 	return out
-}
-
-// cmplxVal is the package-internal spelling of CmplxVal (extension packages
-// call the exported form); thin shell keeps in-package call sites unchanged.
-func cmplxVal[T DType](v T) complex128 {
-	return CmplxVal[T](v)
-}
-
-// fromCmplx is the package-internal spelling of FromCmplx (extension packages
-// call the exported form); thin shell keeps in-package call sites unchanged.
-func fromCmplx[T DType](c complex128) T {
-	return FromCmplx[T](c)
-}
-
-// isRealType is the package-internal spelling of IsRealType (extension packages
-// call the exported form); thin shell keeps in-package call sites unchanged.
-func isRealType[T DType]() bool {
-	return IsRealType[T]()
-}
-
-// convertOut is the package-internal spelling of ConvertOut (extension packages
-// call the exported form); thin shell keeps in-package call sites unchanged.
-func convertOut[In, C DType](x *Tensor[In]) (*Tensor[C], error) {
-	return ConvertOut[In, C](x)
 }

@@ -1,6 +1,7 @@
-package gotorch
+package fft
 
 import (
+	gotorch "github.com/aixfoundry/gotorch"
 	"math"
 	"testing"
 )
@@ -452,7 +453,7 @@ var x16Pin = []float64{-0.10826890205946911, -0.7781322383053463, 0.397273997160
 var w8Pin = []float64{0.0, 0.1464466094067262, 0.49999999999999994, 0.8535533905932737, 1.0, 0.8535533905932738, 0.5000000000000001, 0.14644660940672632}
 
 // box8 是长度 8 矩形窗（torch istft 非中心 + 零边窗违反 NOLA，矩形窗可用）。
-func box8(t *testing.T) *Tensor[float64] {
+func box8(t *testing.T) *gotorch.Tensor[float64] {
 	return f64T(t, []float64{1, 1, 1, 1, 1, 1, 1, 1}, 8)
 }
 
@@ -460,7 +461,7 @@ func box8(t *testing.T) *Tensor[float64] {
 // 容差 1e-9）。β=0 → 矩形窗一致性断言。
 func TestKaiserWindowPins(t *testing.T) {
 	for _, p := range kaiserPins {
-		w, err := KaiserWindow[float64](p.n, p.beta, p.periodic)
+		w, err := gotorch.KaiserWindow[float64](p.n, p.beta, p.periodic)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -474,7 +475,7 @@ func TestKaiserWindowPins(t *testing.T) {
 		}
 	}
 	// β=0 → 矩形窗：与 windowApply 全 1 序列一致。
-	w0, err := KaiserWindow[float64](8, 0, false)
+	w0, err := gotorch.KaiserWindow[float64](8, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,15 +485,15 @@ func TestKaiserWindowPins(t *testing.T) {
 		}
 	}
 	// periodic 语义：8 点 periodic 窗 = 9 点对称窗截尾。
-	wp, _ := KaiserWindow[float64](8, 5, true)
-	ws, _ := KaiserWindow[float64](9, 5, false)
+	wp, _ := gotorch.KaiserWindow[float64](8, 5, true)
+	ws, _ := gotorch.KaiserWindow[float64](9, 5, false)
 	for i := range wp.Impl.Numel {
 		if wp.Impl.Data[i] != ws.Impl.Data[i] {
 			t.Fatalf("periodic[%d] = %v, want symmetric[%d] = %v", i, wp.Impl.Data[i], i, ws.Impl.Data[i])
 		}
 	}
 	// f32 dtype selector：对照 β=5 f64 钉值（kaiserPins[5]，容差 f32 舍入 1e-6）。
-	w32, err := KaiserWindow[float32](8, 5, false)
+	w32, err := gotorch.KaiserWindow[float32](8, 5, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,4 +771,15 @@ func TestStftDualForm(t *testing.T) {
 			t.Fatalf("stft not deterministic at %d", i)
 		}
 	}
+}
+
+// f64T builds a plain float64 tensor.
+// （root einsum_test.go 的测试 helper 副本：测试文件不能跨包共享，迁移后两侧各留一份）
+func f64T(t *testing.T, data []float64, size ...int) *gotorch.Tensor[float64] {
+	t.Helper()
+	x, err := gotorch.New(append([]float64{}, data...), size...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
 }
