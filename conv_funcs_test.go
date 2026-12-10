@@ -7,6 +7,7 @@ package gotorch
 import (
 	"errors"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -382,4 +383,302 @@ func TestConvNDBatchGradOc2(t *testing.T) {
 			t.Fatalf("gx[%d]=%v want %v", i, gx[i], wantGX[i])
 		}
 	}
+}
+
+// TestConvTranspose1d: torch 2.12.1 pins for the forward and all three
+// gradients (F.conv_transpose1d autograd), groups, bias, stride/pad/op/dil.
+func TestConvTranspose1d(t *testing.T) {
+	t.Run("torchPinned", func(t *testing.T) {
+		// torch: F.conv_transpose1d(arange(3).view(1,1,3), ones(1,1,2))
+		x, _ := New([]float64{0, 1, 2}, 1, 1, 3)
+		w, _ := New([]float64{1, 1}, 1, 1, 2)
+		y, err := ConvTranspose1d(x, w, nil, 1, 0, 1, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "simple", y.Data(), []float64{0, 1, 3, 2}, 1e-12)
+		// stride 2, pad 1, op 1: [0,1,1,2,2]
+		y2, err := ConvTranspose1d(x, w, nil, 2, 1, 1, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "s2p1op1", y2.Data(), []float64{0, 1, 1, 2, 2}, 1e-12)
+		// dilation 2: taps at y=i*1+{0,2} → [0,1,2,1,2]
+		y3, err := ConvTranspose1d(x, w, nil, 1, 0, 2, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "dil2", y3.Data(), []float64{0, 1, 2, 1, 2}, 1e-12)
+		// in=2, out=3, k=2, stride 2, pad 1, op 1 (torch pin [14,18,22,...])
+		x4, _ := New([]float64{0, 1, 2, 3}, 1, 2, 2)
+		w4, _ := New([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 3, 2)
+		y4, err := ConvTranspose1d(x4, w4, nil, 2, 1, 1, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "full", y4.Data(),
+			[]float64{14, 18, 22, 18, 26, 30, 22, 34, 38}, 1e-12)
+		// groups=2: torch pin [0,0,1,0,2,3,8,22,15,12,32,21]
+		wg2, _ := New([]float64{0, 1, 2, 3, 4, 5, 6, 7}, 2, 2, 2)
+		y5, err := ConvTranspose1d(x4, wg2, nil, 1, 0, 1, 0, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "groups2", y5.Data(),
+			[]float64{0, 0, 1, 0, 2, 3, 8, 22, 15, 12, 32, 21}, 1e-12)
+		// bias [1,-1,0.5] (torch pin [13,33,23,15,43,29,20.5,56.5,38.5])
+		b, _ := New([]float64{1, -1, 0.5}, 3)
+		y6, err := ConvTranspose1d(x4, w4, b, 1, 0, 1, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "bias", y6.Data(),
+			[]float64{13, 33, 23, 15, 43, 29, 20.5, 56.5, 38.5}, 1e-12)
+	})
+
+	t.Run("gradientsMatchTorch", func(t *testing.T) {
+		// torch autograd pins: x=[0,1,2,3] in=2 L=2, w=arange(12) [2,3,2],
+		// b=[1,-1,0.5], stride 2 pad 1 op 1, upstream ones.
+		xt := moreF64(t, []float64{0, 1, 2, 3}, 1, 2, 2)
+		wt := moreF64(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 3, 2)
+		bt := moreF64(t, []float64{1, -1, 0.5}, 3)
+		y, err := ConvTranspose1d(xt, wt, bt, 2, 1, 1, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := y.Backward(OnesValue(y)); err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "gx", xt.Grad().Data(), []float64{9, 15, 27, 51}, 1e-12)
+		moreCheck(t, "gw", wt.Grad().Data(),
+			[]float64{1, 1, 1, 1, 1, 1, 3, 5, 3, 5, 3, 5}, 1e-12)
+		moreCheck(t, "gb", bt.Grad().Data(), []float64{3, 3, 3}, 1e-12)
+	})
+
+	t.Run("fd", func(t *testing.T) {
+		xt := fdLeaf64([]float64{0.5, -1, 2, 0.25, -0.5, 1.5}, 1, 2, 3)
+		wt := fdLeaf64([]float64{0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7, -0.8, 0.9, -1, 1.1, -1.2}, 2, 3, 2)
+		runFDAll(t, "convT1d", []*Tensor[float64]{xt, wt}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ConvTranspose1d(ls[0], ls[1], nil, 2, 1, 1, 1, 1)
+		})
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		x, _ := New([]float64{0, 1, 2}, 1, 1, 3)
+		w, _ := New([]float64{1, 1}, 1, 1, 2)
+		if _, err := ConvTranspose1d(x, w, nil, 0, 0, 1, 0, 1); err == nil {
+			t.Fatal("stride 0 must error")
+		}
+		wg, _ := New(make([]float64, 6), 3, 2, 1)
+		if _, err := ConvTranspose1d(x, wg, nil, 1, 0, 1, 0, 2); err == nil {
+			t.Fatal("groups not dividing inC must error")
+		}
+		badB, _ := New([]float64{1, 2}, 2)
+		if _, err := ConvTranspose1d(x, w, badB, 1, 0, 1, 0, 1); err == nil {
+			t.Fatal("bias size mismatch must error")
+		}
+	})
+
+	t.Run("dualForm", func(t *testing.T) {
+		x, _ := New([]float64{0, 1, 2}, 1, 1, 3)
+		w, _ := New([]float64{1, 1}, 1, 1, 2)
+		yf, err := ConvTranspose1d(x, w, nil, 1, 0, 1, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ym, err := x.ConvTranspose1d(w, nil, 1, 0, 1, 0, 1)
+		if err != nil || !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatalf("dual form mismatch err=%v", err)
+		}
+	})
+}
+
+// TestFoldIm2col: torch pins for Fold (col2im, overlapping windows sum),
+// Im2col, round-trip, gradients, and error paths.
+func TestFoldIm2col(t *testing.T) {
+	t.Run("foldTorchPinned", func(t *testing.T) {
+		inp, _ := New(func() []float64 {
+			d := make([]float64, 72)
+			for i := range d {
+				d[i] = float64(i)
+			}
+			return d
+		}(), 1, 8, 9)
+		y, err := Fold(inp, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{
+			0, 10, 12, 11, 21, 62, 66, 43, 27, 74, 78, 49, 24, 58, 60, 35,
+			36, 82, 84, 47, 93, 206, 210, 115, 99, 218, 222, 121, 60, 130, 132, 71}
+		moreCheck(t, "fold", y.Data(), want, 1e-9)
+		if !slices.Equal(y.Shape(), []int{1, 2, 4, 4}) {
+			t.Fatalf("shape %v", y.Shape())
+		}
+	})
+
+	t.Run("foldStridePaddingDilation", func(t *testing.T) {
+		inp, _ := New(func() []float64 {
+			d := make([]float64, 144)
+			for i := range d {
+				d[i] = float64(i)
+			}
+			return d
+		}(), 2, 6, 12)
+		y, err := Fold(inp, []int{6, 7}, []int{2, 3}, []int{2, 2}, []int{1, 1}, []int{2, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{
+			0, 0, 0, 0, 0, 0, 0, 64, 130, 66, 134, 68, 138, 70,
+			0, 0, 0, 0, 0, 0, 0, 72, 146, 74, 150, 76, 154, 78,
+			0, 0, 0, 0, 0, 0, 0, 56, 113, 57, 115, 58, 117, 59,
+			0, 0, 0, 0, 0, 0, 0, 208, 418, 210, 422, 212, 426, 214,
+			0, 0, 0, 0, 0, 0, 0, 216, 434, 218, 438, 220, 442, 222,
+			0, 0, 0, 0, 0, 0, 0, 128, 257, 129, 259, 130, 261, 131}
+		moreCheck(t, "fold3", y.Data(), want, 1e-9)
+	})
+
+	t.Run("foldGradSum", func(t *testing.T) {
+		// 重叠窗口求和语义的反向：uniform 上游 → 每个 block 权重 1（torch pin）。
+		inp := moreF64(t, func() []float64 {
+			d := make([]float64, 72)
+			for i := range d {
+				d[i] = float64(i)
+			}
+			return d
+		}(), 1, 8, 9)
+		y, err := Fold(inp, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ones, _ := New(func() []float64 {
+			d := make([]float64, 32)
+			for i := range d {
+				d[i] = 1
+			}
+			return d
+		}(), 1, 2, 4, 4)
+		if err := y.Backward(ones); err != nil {
+			t.Fatal(err)
+		}
+		g := inp.Grad().Data()
+		for i := range g {
+			if g[i] != 1 {
+				t.Fatalf("fold grad[%d]=%v want 1 (sum semantics)", i, g[i])
+			}
+		}
+	})
+
+	t.Run("im2colTorchPinned", func(t *testing.T) {
+		x, _ := New([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 1, 4, 4)
+		u, err := Im2col(x, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "im2col", u.Data(), []float64{
+			1, 2, 3, 5, 6, 7, 9, 10, 11, 2, 3, 4, 6, 7, 8, 10, 11, 12,
+			5, 6, 7, 9, 10, 11, 13, 14, 15, 6, 7, 8, 10, 11, 12, 14, 15, 16}, 1e-12)
+	})
+
+	t.Run("im2colGradTorchPinned", func(t *testing.T) {
+		x := moreF64(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 1, 4, 4)
+		u, err := Im2col(x, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ones, _ := New(func() []float64 {
+			d := make([]float64, 36)
+			for i := range d {
+				d[i] = 1
+			}
+			return d
+		}(), 1, 4, 9)
+		if err := u.Backward(ones); err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "im2col gx", x.Grad().Data(), []float64{
+			1, 2, 2, 1, 2, 4, 4, 2, 2, 4, 4, 2, 1, 2, 2, 1}, 1e-12)
+	})
+
+	t.Run("foldIm2colRoundTrip", func(t *testing.T) {
+		x, _ := New([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 1, 4, 4)
+		u, err := Im2col(x, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := Fold(u, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 4×4 图 2×2 kernel stride 1：内部 2×2 重叠求和，torch col2im 语义。
+		moreCheck(t, "roundtrip", f.Data(), []float64{
+			1, 4, 6, 4, 10, 24, 28, 16, 18, 40, 44, 24, 13, 28, 30, 16}, 1e-12)
+	})
+
+	t.Run("col2imAlias", func(t *testing.T) {
+		inp, _ := New(func() []float64 {
+			d := make([]float64, 72)
+			for i := range d {
+				d[i] = float64(i)
+			}
+			return d
+		}(), 1, 8, 9)
+		yf, err := Fold(inp, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		yc, err := Col2im(inp, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil || !slices.Equal(yf.Data(), yc.Data()) {
+			t.Fatalf("col2im alias mismatch err=%v", err)
+		}
+		ym, err := inp.Col2im([]int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil || !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatalf("col2im method mismatch err=%v", err)
+		}
+		if _, err := inp.Im2col(nil, nil, nil, nil); err == nil {
+			t.Fatal("im2col expects 4-D input")
+		}
+	})
+
+	t.Run("foldErrorPaths", func(t *testing.T) {
+		badL, _ := New(make([]float64, 56), 1, 8, 7)
+		if _, err := Fold(badL, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1}); err == nil {
+			t.Fatal("L mismatch should error")
+		}
+		badC, _ := New(make([]float64, 63), 1, 7, 9)
+		if _, err := Fold(badC, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1}); err == nil {
+			t.Fatal("C divisibility should error")
+		}
+	})
+
+	t.Run("foldFD", func(t *testing.T) {
+		runFD(t, "fold", []*Tensor[float64]{moreF64(t, func() []float64 {
+			d := make([]float64, 72)
+			for i := range d {
+				d[i] = float64(i) * 0.25
+			}
+			return d
+		}(), 1, 8, 9)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return Fold(ls[0], []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		})
+	})
+
+	t.Run("dualFormFold", func(t *testing.T) {
+		inp, _ := New(func() []float64 {
+			d := make([]float64, 72)
+			for i := range d {
+				d[i] = float64(i)
+			}
+			return d
+		}(), 1, 8, 9)
+		yf, err := Fold(inp, []int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ym, err := inp.Fold([]int{4, 4}, []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1})
+		if err != nil || !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatalf("dual form mismatch err=%v", err)
+		}
+	})
 }

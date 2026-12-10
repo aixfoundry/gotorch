@@ -245,3 +245,79 @@ func TestFPadPins(t *testing.T) {
 		}
 	})
 }
+
+// TestPadSequencePins: torch.nn.utils.rnn.pad_sequence pins.
+func TestPadSequencePins(t *testing.T) {
+	t.Run("timeMajor", func(t *testing.T) {
+		// torch: pad_sequence([arange(3), arange(2), arange(5)]) [T,B]
+		a, _ := New([]float64{0, 1, 2}, 3)
+		b, _ := New([]float64{0, 1}, 2)
+		c, _ := New([]float64{0, 1, 2, 3, 4}, 5)
+		y, err := PadSequence([]*Tensor[float64]{a, b, c}, false, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !eqInts(y.Shape(), []int{5, 3}) {
+			t.Fatalf("shape %v", y.Shape())
+		}
+		want := []float64{0, 0, 0, 1, 1, 1, 2, 0, 2, 0, 0, 3, 0, 0, 4}
+		if !approxF64(y.Data(), want, 1e-12) {
+			t.Fatalf("timeMajor %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("batchFirstValue", func(t *testing.T) {
+		// torch: pad_sequence([...], batch_first=True, padding_value=-1)
+		a, _ := New([]float64{0, 1, 2}, 3)
+		b, _ := New([]float64{0, 1}, 2)
+		c, _ := New([]float64{0, 1, 2, 3, 4}, 5)
+		y, err := PadSequence([]*Tensor[float64]{a, b, c}, true, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !eqInts(y.Shape(), []int{3, 5}) {
+			t.Fatalf("shape %v", y.Shape())
+		}
+		want := []float64{0, 1, 2, -1, -1, 0, 1, -1, -1, -1, 0, 1, 2, 3, 4}
+		if !approxF64(y.Data(), want, 1e-12) {
+			t.Fatalf("batchFirst %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("trailingDims", func(t *testing.T) {
+		// torch: pad_sequence([arange(4).view(2,2), arange(2).view(1,2)], True)
+		a, _ := New([]float64{0, 1, 2, 3}, 2, 2)
+		b, _ := New([]float64{0, 1}, 1, 2)
+		y, err := PadSequence([]*Tensor[float64]{a, b}, true, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !eqInts(y.Shape(), []int{2, 2, 2}) {
+			t.Fatalf("shape %v", y.Shape())
+		}
+		want := []float64{0, 1, 2, 3, 0, 1, 0, 0}
+		if !approxF64(y.Data(), want, 1e-12) {
+			t.Fatalf("trailing %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("fd", func(t *testing.T) {
+		a := fdLeaf64([]float64{0.3, -1.1}, 2)
+		b := fdLeaf64([]float64{2.2}, 1)
+		runFDAll(t, "padSequenceFD", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return PadSequence([]*Tensor[float64]{ls[0], ls[1]}, true, 0.5)
+		})
+	})
+	t.Run("errors", func(t *testing.T) {
+		if _, err := PadSequence([]*Tensor[float64]{}, true, 0); err == nil {
+			t.Error("empty list must error")
+		}
+		a, _ := New([]float64{0, 1}, 2)
+		b, _ := New([]float64{0, 1}, 2, 1)
+		if _, err := PadSequence([]*Tensor[float64]{a, b}, true, 0); err == nil {
+			t.Error("rank mismatch must error")
+		}
+		c, _ := New([]float64{0, 1, 2, 3}, 2, 2)
+		e, _ := New([]float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		if _, err := PadSequence([]*Tensor[float64]{c, e}, true, 0); err == nil {
+			t.Error("trailing dim mismatch must error")
+		}
+	})
+}

@@ -972,3 +972,23 @@ func TensorSplitSections[T DType](t *Tensor[T], sections, dim int) ([]*Tensor[T]
 func (t *Tensor[T]) TensorSplitSections(sections, dim int) ([]*Tensor[T], error) {
 	return TensorSplitSections(t, sections, dim)
 }
+
+// Tile repeats t per dim with repeats right-padded by 1 to the tensor rank
+// (aten::tile — numpy-style alias of repeat). Longer repeats prepend that
+// many new leading dims, same as Repeat.
+func (t *Tensor[T]) Tile(repeats ...int) (*Tensor[T], error) {
+	rank := len(t.impl.sizes)
+	if len(repeats) < rank {
+		padded := make([]int, 0, rank)
+		for range rank - len(repeats) {
+			padded = append(padded, 1)
+		}
+		repeats = append(padded, repeats...)
+	}
+	return t.Repeat(repeats...)
+}
+
+// Tile is the function form of (*Tensor[T]).Tile.
+func Tile[T DType](t *Tensor[T], repeats ...int) (*Tensor[T], error) {
+	return t.Tile(repeats...)
+}

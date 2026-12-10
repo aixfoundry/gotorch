@@ -42,3 +42,73 @@ func broadcastImpls[T DType](shape []int, t *Tensor[T]) *tensorImpl[T] {
 func broadcastIndex[T DType](impl *tensorImpl[T], shape []int, flat int) int {
 	return revMapOffset(shape, impl.strides, flat) + impl.offset
 }
+
+// BroadcastTensors / BroadcastShapes (aten::broadcast_tensors / _shapes).
+// Pinned: 0-D scalars participate (broadcast to [1,2,3] with [2,3] inputs);
+// empty list returns empty; incompatible dims error.
+
+// BroadcastShapes returns the common broadcast shape of the given shapes
+// (aten::broadcast_shapes). Pure []int64 utility.
+func BroadcastShapes(shapes [][]int64) ([]int64, error) {
+	if len(shapes) == 0 {
+		return nil, nil
+	}
+	out := append([]int64(nil), shapes[0]...)
+	for _, s := range shapes[1:] {
+		b, err := broadcastShapesI64(out, s)
+		if err != nil {
+			return nil, err
+		}
+		out = b
+	}
+	return out, nil
+}
+
+// broadcastShapesI64 folds one []int64 shape into acc under the broadcast
+// rule (same rule as broadcastShapes' []int kernel).
+func broadcastShapesI64(a, b []int64) ([]int64, error) {
+	n := max(len(a), len(b))
+	out := make([]int64, n)
+	for i := range out {
+		da, db := int64(1), int64(1)
+		if j := i - (n - len(a)); j >= 0 {
+			da = a[j]
+		}
+		if j := i - (n - len(b)); j >= 0 {
+			db = b[j]
+		}
+		switch {
+		case da == db, db == 1:
+			out[i] = da
+		case da == 1:
+			out[i] = db
+		default:
+			return nil, fmt.Errorf("%w: cannot broadcast %v with %v", ErrShapeMismatch, a, b)
+		}
+	}
+	return out, nil
+}
+
+// BroadcastTensors broadcasts the given tensors to a common shape and
+// returns the broadcast views (aten::broadcast_tensors). All inputs must
+// share the same dtype (compile-time T). Not differentiable (views over
+// inputs; torch also treats it as non-differentiable in practice).
+func BroadcastTensors[T DType](tensors ...*Tensor[T]) ([]*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, nil
+	}
+	shape := tensors[0].impl.sizes
+	for _, t := range tensors[1:] {
+		s, err := broadcastShapes(shape, t.impl.sizes)
+		if err != nil {
+			return nil, err
+		}
+		shape = s
+	}
+	out := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		res := broadcastImpls(shape, t)
+		out[i] = &Tensor[T]{impl: res}
+	}
+	return out, nil
+}

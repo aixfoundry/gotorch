@@ -1283,3 +1283,65 @@ func TestLogDetPinned(t *testing.T) {
 		checkGrad(t, "logdet FD", loss, x)
 	})
 }
+
+func TestStdForward(t *testing.T) {
+	x, _ := New([]float64{1, 2, 3, 4}, 4)
+	sb, err := x.Std(nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := sb.Item(); math.Abs(v-math.Sqrt(1.25)) > 1e-12 {
+		t.Fatalf("std biased %v", v)
+	}
+	su, _ := x.Std(nil, true)
+	if v, _ := su.Item(); math.Abs(v-math.Sqrt(5.0/3.0)) > 1e-12 {
+		t.Fatalf("std unbiased %v", v)
+	}
+	y, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+	s0, _ := y.Std([]int{0}, false)
+	if !approxF(s0.Data(), []float64{1, 1}, 1e-12) {
+		t.Fatalf("std dim0 %v", s0.Data())
+	}
+}
+
+func TestStdZeroGrad(t *testing.T) {
+	x := fdLeafT([]float64{2, 2, 2}, 3)
+	s, err := x.Std(nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(x.Grad().Data(), []float64{0, 0, 0}, 0) {
+		t.Fatalf("std zero grad %v", x.Grad().Data())
+	}
+}
+
+func TestFDStd(t *testing.T) {
+	data := []float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6}
+	t.Run("allBiased", func(t *testing.T) {
+		a := fdLeafT(data, 2, 3)
+		runFDAll(t, "stdAllBiased", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Std(nil, false)
+		})
+	})
+	t.Run("allUnbiased", func(t *testing.T) {
+		a := fdLeafT(data, 2, 3)
+		runFDAll(t, "stdAllUnbiased", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Std(nil, true)
+		})
+	})
+	t.Run("dim0Unbiased", func(t *testing.T) {
+		a := fdLeafT(data, 2, 3)
+		runFDAll(t, "stdDim0", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Std([]int{0}, true)
+		})
+	})
+	t.Run("dim1Biased", func(t *testing.T) {
+		a := fdLeafT(data, 2, 3)
+		runFDAll(t, "stdDim1", []*Tensor[float64]{a}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return ls[0].Std([]int{1}, false)
+		})
+	})
+}

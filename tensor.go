@@ -323,3 +323,202 @@ func normDim(dim, n int) int {
 	}
 	return dim
 }
+
+// Set_ replaces t's contents, shape and (within T) dtype with source's by
+// content copy (aten::set_.source). torch set_ swaps the underlying Storage
+// (probe: self_.data_ptr == src.data_ptr after set_, pre-existing views of
+// self keep the old storage) — this repo has no storage object to swap, so
+// the semantic 裁量 is a logical content copy: t keeps its data slice (views
+// of t keep seeing it) while data/shape/dtype-of-source overwrite the
+// logical tensor. torch also rejects dtype-crossing set_ ("Could not set
+// tensor of type long int to a tensor of type float"): T fixes the dtype at
+// compile time, so Set_ only accepts a source of the same T. Graph-safe like
+// the in-place family: a grad-tracked t is rejected (no version counter to
+// keep saved tensors coherent through a shape/data change).
+func (t *Tensor[T]) Set_(source *Tensor[T]) (*Tensor[T], error) {
+	if err := inplaceGuard("set_", t); err != nil {
+		return nil, err
+	}
+	// Logical copy through writeFlat keeps non-contiguous t coherent.
+	if t.impl.numel == source.impl.numel {
+		i := 0
+		for v := range source.iterSeq() {
+			t.writeFlat(i, v)
+			i++
+		}
+	} else {
+		data := make([]T, source.impl.numel)
+		copy(data, source.impl.data)
+		if err := t.impl.setSizesAndStrides(append([]int(nil), source.impl.sizes...), nil); err != nil {
+			return nil, err
+		}
+		t.impl.data = data
+		t.impl.offset = 0
+	}
+	return t, nil
+}
+
+// Resize_ resizes t in place to the given sizes (aten::resize_), returning
+// self. Shrinking keeps the leading elements (probe: arange(6).resize_(2) →
+// [0,1]); growing zero-fills the new tail (arange(2).resize_(4) →
+// [0,1,0,0]); same-size is a no-op shape-wise. Negative sizes error (torch:
+// integer multiplication overflow probe). Graph-safe like Set_ (torch:
+// "cannot resize variables that require grad").
+func (t *Tensor[T]) Resize_(sizes ...int) (*Tensor[T], error) {
+	if err := inplaceGuard("resize_", t); err != nil {
+		return nil, err
+	}
+	for _, s := range sizes {
+		if s < 0 {
+			return nil, fmt.Errorf("%w: resize_ negative size %d", ErrShapeMismatch, s)
+		}
+	}
+	n := product(sizes)
+	switch {
+	case n < t.impl.numel: // shrink: keep the leading logical elements
+		data := make([]T, n)
+		i := 0
+		for v := range t.iterSeq() {
+			if i == n {
+				break
+			}
+			data[i] = v
+			i++
+		}
+		t.impl.data = data
+		t.impl.offset = 0
+	case n > t.impl.numel: // grow: contig copy + zero-filled tail
+		data := make([]T, n)
+		copy(data, t.impl.data[t.impl.offset:t.impl.offset+t.impl.numel])
+		t.impl.data = data
+		t.impl.offset = 0
+	}
+	if err := t.impl.setSizesAndStrides(sizes, nil); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// ChunkCat concatenates per-tensor chunks along dim (aten::_chunk_cat,
+// "chunk then cat" fused op). Probe-pinned semantics (torch 2.12.1): t is
+// chunked into num_chunks along dim (ceil split like Chunk); per chunk j the
+// tensors' j-th chunks are Cat-ed along dim; the output stacks those cats
+// along dim as well — shapes:
+//   - dim == 0: cat of chunk-j slices stays 2-D-less; output is
+//     (num_chunks, max_numel) where row j is the flattened chunk-j cat,
+//     zero-padded to the max chunk numel (torch pads uneven chunks with
+//     zeros: A(2,2)+C(3,2) nc=2 dim=0 → (2,6) with a zero tail).
+//   - dim > 0: output is sizes[:dim] + (num_chunks, max_width) where the
+//     [j] slice is row k of the chunk-j cat, zero-padded to max_width.
+//
+// num_chunks must be positive ("_chunk_cat expects positive num_chunks"),
+// the list non-empty ("_chunk_cat expects a non-empty input tensor list"),
+// and dims before dim must match across tensors ("_chunk_cat expects same
+// sizes of 0,...,dim-1 dimensions"). Backward: torch has no derivative for
+// _chunk_cat (probe: "derivative for aten::_chunk_cat is not implemented")
+// — no graph here either.
+func ChunkCat[T DType](tensors []*Tensor[T], numChunks, dim int) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: _chunk_cat expects a non-empty input tensor list", ErrShapeMismatch)
+	}
+	if numChunks <= 0 {
+		return nil, fmt.Errorf("%w: _chunk_cat expects positive num_chunks", ErrShapeMismatch)
+	}
+	rank := len(tensors[0].impl.sizes)
+	d := normDim(dim, rank)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: _chunk_cat dim %d of rank %d", ErrDimInvalid, dim, rank)
+	}
+	for _, t := range tensors {
+		if len(t.impl.sizes) != rank {
+			return nil, fmt.Errorf("%w: _chunk_cat rank %d vs %d", ErrShapeMismatch, len(t.impl.sizes), rank)
+		}
+		for i := range d {
+			if t.impl.sizes[i] != tensors[0].impl.sizes[i] {
+				return nil, fmt.Errorf("%w: _chunk_cat expects same sizes of 0,...,%d dimensions for all tensors", ErrShapeMismatch, d-1)
+			}
+		}
+	}
+	// Per chunk j: cat the j-th chunk of every tensor along d. torch chunks
+	// EACH tensor by its own ceil(size_d/num_chunks) (probe: A(2,2)+C(3,2)
+	// nc=2 → A0=(1,2) cat C0=(2,2)); per-chunk widths may differ per tensor.
+	type chunkCat struct {
+		cat   *Tensor[T] // cat of the j-th chunks (nil for an empty chunk)
+		valid bool       // any tensor contributed to chunk j
+	}
+	chunks := make([]chunkCat, numChunks)
+	width := 0
+	maxNumel := 0
+	for j := range numChunks {
+		var parts []*Tensor[T]
+		for _, t := range tensors {
+			ts := t.impl.sizes[d]
+			tChunk := (ts + numChunks - 1) / numChunks
+			start := j * tChunk
+			if start >= ts {
+				continue // empty chunk for this tensor
+			}
+			c, err := t.Narrow(d, start, min(tChunk, ts-start))
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, c)
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		cat, err := Cat(parts, d)
+		if err != nil {
+			return nil, err
+		}
+		chunks[j] = chunkCat{cat: cat, valid: true}
+		if d == 0 {
+			maxNumel = max(maxNumel, cat.impl.numel)
+		} else {
+			width = max(width, cat.impl.sizes[d])
+		}
+	}
+	// Assemble: dim==0 → (nc, maxNumel) flat-padded rows; dim>0 →
+	// sizes[:d] + (nc, width) padded rows.
+	rowLen := width
+	if d == 0 {
+		rowLen = maxNumel
+	}
+	outSizes := append([]int(nil), tensors[0].impl.sizes[:d]...)
+	outSizes = append(outSizes, numChunks, rowLen)
+	data := make([]T, product(outSizes))
+	// stride between consecutive (prefix-lane) rows of the output's tail.
+	laneStride := numChunks * rowLen
+	for j := range numChunks {
+		if !chunks[j].valid {
+			continue // zeros stay
+		}
+		cat := chunks[j].cat
+		// source lanes: for d==0 one lane (whole cat); else cat.sizes[:d].
+		srcLanes := product(cat.impl.sizes[:d])
+		inner := cat.impl.sizes[d]
+		trailing := 1
+		for _, s := range cat.impl.sizes[d+1:] {
+			trailing *= s
+		}
+		if d == 0 {
+			// flat row: no dim decomposition — the whole cat is the row.
+			srcLanes, inner, trailing = 1, cat.impl.numel, 1
+		}
+		for lane := range srcLanes {
+			for i := range inner {
+				for tr := range trailing {
+					src := lane*inner*trailing + i*trailing + tr
+					dst := lane*laneStride + j*rowLen + i*trailing + tr
+					data[dst] = cat.impl.data[cat.impl.offset+src]
+				}
+			}
+		}
+	}
+	return tensorFrom(data, outSizes)
+}
+
+// ChunkCat is the method form of ChunkCat.
+func (t *Tensor[T]) ChunkCat(others []*Tensor[T], numChunks, dim int) (*Tensor[T], error) {
+	return ChunkCat(append([]*Tensor[T]{t}, others...), numChunks, dim)
+}

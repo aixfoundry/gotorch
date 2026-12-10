@@ -726,3 +726,126 @@ func IndexReduceInplace[T DType](t *Tensor[T], dim int, index *Tensor[int64], sr
 func (t *Tensor[T]) IndexReduceInplace(dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
 	return IndexReduceInplace(t, dim, index, src, reduce, includeSelf)
 }
+
+// IndexPut (aten::index_put / index_put_; grep confirmed the op did not
+// exist before this lane). indices is a full list of advanced indices (one
+// per dim, 1-D or scalar int64 tensors); values broadcast against the
+// indexed region. accumulate=false overwrites (last write wins in torch's
+// serial order), accumulate=true adds. Backward (pinned on torch 2.12.1):
+// grad to base sums over the region it keeps (view region is overwritten
+// when accumulate=false); grad to values broadcasts down. With duplicate
+// indices and accumulate=false torch's gradient is UNDEFINED — tests here
+// only use duplicate-free indices (documented limitation).
+
+// IndexPut writes values into x at the given advanced indices (aten::index_put).
+// Each index tensor selects one dimension; index tensors must be 1-D (a 0-D
+// tensor is treated as [1]). accumulate=true adds, false overwrites.
+func (x *Tensor[T]) IndexPut(indices []*Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	if len(indices) == 0 {
+		return nil, fmt.Errorf("%w: index_put requires at least one index tensor", ErrShapeMismatch)
+	}
+	if len(indices) > len(x.impl.sizes) {
+		return nil, fmt.Errorf("%w: index_put %d indices for rank %d", ErrShapeMismatch, len(indices), len(x.impl.sizes))
+	}
+	inds := make([]int64, len(indices))
+	// torch: 索引区域形状 = 各 index 张量的广播形（probe: 两个 [2] 索引 ->
+	// region [2]，values [2] 直接匹配）；本实现要求所有 index 等长。
+	indLen := int64(-1)
+	for i, ind := range indices {
+		switch len(ind.impl.sizes) {
+		case 0:
+			inds[i] = 1
+		case 1:
+			inds[i] = int64(ind.impl.sizes[0])
+		default:
+			return nil, fmt.Errorf("%w: index_put index %d must be 0-D or 1-D, got %v", ErrShapeMismatch, i, ind.impl.sizes)
+		}
+		if i > 0 && inds[i] != indLen {
+			return nil, fmt.Errorf("%w: index_put index tensors must broadcast to one shape, got %d vs %d", ErrShapeMismatch, inds[i], indLen)
+		}
+		indLen = inds[i]
+		d := normDim(i, len(x.impl.sizes))
+		if int64(x.impl.sizes[d]) < inds[i] {
+			return nil, fmt.Errorf("%w: index_put index %d length %d exceeds dim %d size %d", ErrShapeMismatch, i, inds[i], d, x.impl.sizes[d])
+		}
+	}
+	regSizes := []int{int(indLen)}
+	// torch pin: values 须能广播到"索引区域形状"——即 len(indices)==1 时为
+	// [len(index)]，多维时 region 是 len(indices) 维但 torch 实际只允许
+	// values 形状（右对齐）与 indices 长度逐维匹配或广播自 1（probe:
+	// [2,2] values 对 [2] region 报 shape mismatch）。这里钉 torch 规则：
+	// values 右对齐 region 后，每个非 1 维须等于 region 维。
+	for i := range regSizes {
+		j := len(regSizes) - 1 - i
+		vd := 1
+		if k := len(values.impl.sizes) - 1 - i; k >= 0 {
+			vd = values.impl.sizes[k]
+		}
+		if vd != regSizes[j] && vd != 1 {
+			return nil, fmt.Errorf("%w: index_put: value tensor of shape %v cannot be broadcast to indexing result of shape %v", ErrShapeMismatch, values.impl.sizes, regSizes)
+		}
+	}
+	return record("IndexPut", []*Tensor[T]{x, values},
+		func() (*Tensor[T], error) {
+			out := x.Clone()
+			n := product(regSizes)
+			vs := broadcastImpls(regSizes, values)
+			add := arith[T]().add
+			iis := make([][]int64, len(indices))
+			for d := range indices {
+				iis[d] = indexInts(indices[d])
+			}
+			for i := range n {
+				// region flat（长度 indLen）-> 每个 index 张量取第 i 个元素
+				// 作为对应维的索引。
+				off := 0
+				for d := range indices {
+					iv := iis[d][i]
+					off += int(iv) * x.impl.strides[d]
+				}
+				val := vs.data[vs.offset+broadcastIndex(vs, regSizes, i)]
+				p := out.impl.offset + off
+				if accumulate {
+					out.impl.data[p] = add(out.impl.data[p], val)
+				} else {
+					out.impl.data[p] = val
+				}
+			}
+			return out, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// grad to x：accumulate=true 时 y=x+scatter(values)，恒透传 g；
+			// false 时被写单元的 grad 置 0（覆盖），其余透传——torch pin
+			//（duplicate-free 场景；重复索引语义 torch 未定义）。
+			gx := g.Clone()
+			var zero T
+			if !accumulate {
+				iis := make([][]int64, len(indices))
+				for d := range indices {
+					iis[d] = indexInts(indices[d])
+				}
+				for i := range product(regSizes) {
+					off := 0
+					for d := range indices {
+						off += int(iis[d][i]) * x.impl.strides[d]
+					}
+					gx.impl.data[gx.impl.offset+off] = zero
+				}
+			}
+			gv := broadcastImpls(regSizes, g)
+			gvd := make([]T, product(regSizes))
+			for i := range gvd {
+				gvd[i] = flatValue(&Tensor[T]{impl: gv}, i)
+			}
+			gvalues, err := sumToShape(&Tensor[T]{impl: contigImpl(gvd, regSizes)}, values.impl.sizes)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gx, gvalues}, nil
+		})
+}
+
+// IndexPut is the function form of (*Tensor[T]).IndexPut.
+func IndexPut[T DType](x *Tensor[T], indices []*Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
+	return x.IndexPut(indices, values, accumulate)
+}

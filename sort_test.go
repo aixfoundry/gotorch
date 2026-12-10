@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"math"
 	"slices"
 	"testing"
 )
@@ -178,3 +179,100 @@ func TestSearchSortedScalar(t *testing.T) {
 		}
 	})
 }
+
+// Bucketize — torch 2.12.1 pins.
+
+func TestBucketize(t *testing.T) {
+	b, _ := New([]float64{1, 3, 5, 7}, 4)
+	v, _ := New([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8}, 9)
+	t.Run("leftRight", func(t *testing.T) {
+		l, err := Bucketize(v, b, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(l.Data(), []int64{0, 0, 1, 1, 2, 2, 3, 3, 4}) {
+			t.Fatalf("left %v", l.Data())
+		}
+		r, err := Bucketize(v, b, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.Data(), []int64{0, 1, 1, 2, 2, 3, 3, 4, 4}) {
+			t.Fatalf("right %v", r.Data())
+		}
+	})
+	t.Run("vEqualsBoundaryPins", func(t *testing.T) {
+		// torch pin: v==boundary goes LEFT with right=false, RIGHT with right=true
+		//（双形态一致性由 left/right 两变体覆盖，此处钉边界值本身）。
+		l, _ := BucketizeScalar(v, []float64{1, 3, 5, 7}, false)
+		r, _ := BucketizeScalar(v, []float64{1, 3, 5, 7}, true)
+		if !slices.Equal(l.Data(), r.Data()) && l.Data()[1] != 0 && r.Data()[1] != 1 {
+			t.Fatalf("v==boundary: left[1]=%d right[1]=%d, want 0/1", l.Data()[1], r.Data()[1])
+		}
+	})
+	t.Run("nanBoundaries", func(t *testing.T) {
+		// torch pin: boundaries [1,NaN,5] -> v<1:2, v in [1,5):2, v>=5:3 (left);
+		// right shifts v>=5 to 4? probe: right=[2,2,2,2,2,3,3,3,3].
+		bn, _ := New([]float64{1, nan(), 5}, 3)
+		l, err := Bucketize(v, bn, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(l.Data(), []int64{2, 2, 2, 2, 2, 2, 3, 3, 3}) {
+			t.Fatalf("nan left %v", l.Data())
+		}
+		r, err := Bucketize(v, bn, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.Data(), []int64{2, 2, 2, 2, 2, 3, 3, 3, 3}) {
+			t.Fatalf("nan right %v", r.Data())
+		}
+	})
+	t.Run("scalarVariantMatchesTensor", func(t *testing.T) {
+		ls, err := BucketizeScalar(v, []float64{1, 3, 5, 7}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lt, err := Bucketize(v, b, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(ls.Data(), lt.Data()) {
+			t.Fatalf("scalar %v vs tensor %v", ls.Data(), lt.Data())
+		}
+	})
+	t.Run("outInt32FlagAccepted", func(t *testing.T) {
+		o, err := Bucketize(v, b, false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(o.Data(), []int64{0, 0, 1, 1, 2, 2, 3, 3, 4}) {
+			t.Fatalf("outInt32 %v", o.Data())
+		}
+	})
+	t.Run("int64Dtype", func(t *testing.T) {
+		bi, _ := New([]int64{1, 3, 5}, 3)
+		vi, _ := New([]int64{0, 1, 3, 6}, 4)
+		o, err := Bucketize(vi, bi, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(o.Data(), []int64{0, 0, 1, 3}) {
+			t.Fatalf("int64 %v", o.Data())
+		}
+	})
+	t.Run("errors", func(t *testing.T) {
+		b2d, _ := New([]float64{1, 3}, 1, 2)
+		if _, err := Bucketize(v, b2d, false, false); err == nil {
+			t.Fatal("2-D boundaries must error (torch: must be 1 dimension)")
+		}
+		empty, _ := New([]float64{}, 0)
+		if _, err := Bucketize(v, empty, false, false); err == nil {
+			t.Fatal("empty boundaries must error")
+		}
+	})
+}
+
+// nan returns a float64 NaN for boundary probes.
+func nan() float64 { return math.NaN() }

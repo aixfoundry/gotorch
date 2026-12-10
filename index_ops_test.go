@@ -241,3 +241,143 @@ func TestTakeAlongDim(t *testing.T) {
 		t.Fatal("out-of-range index must error")
 	}
 }
+
+// IndexPut — torch 2.12.1 钉值：覆盖/累加，重复索引梯度未定义（此处只用
+// 无重复场景，见实现注释）。
+
+func TestIndexPut(t *testing.T) {
+	t.Run("overwrite", func(t *testing.T) {
+		// torch pin: zeros(3).index_put([0,2,2],[1,2,3]) -> [1,0,3]（重复索引
+		// 后写胜出）；无重复场景 zeros(3).index_put([0,2],[5,6]) -> [5,0,6]。
+		x := mustZeros(3)
+		idx := []*Tensor[int64]{int64T(t, []int64{0, 2}, 2)}
+		v, _ := New([]float64{5, 6}, 2)
+		y, err := IndexPut(x, idx, v, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !appx(y.Data(), []float64{5, 0, 6}, 0) {
+			t.Fatalf("overwrite %v", y.Data())
+		}
+		if !appx(x.Data(), []float64{0, 0, 0}, 0) {
+			t.Fatal("index_put must not modify base")
+		}
+	})
+	t.Run("accumulate", func(t *testing.T) {
+		// torch pin: zeros(3).index_put([0,2,2],[1,2,3],accumulate=true) -> [1,0,5].
+		x := mustZeros(3)
+		idx := []*Tensor[int64]{int64T(t, []int64{0, 2, 2}, 3)}
+		v, _ := New([]float64{1, 2, 3}, 3)
+		y, err := IndexPut(x, idx, v, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !appx(y.Data(), []float64{1, 0, 5}, 0) {
+			t.Fatalf("accumulate %v", y.Data())
+		}
+	})
+	t.Run("twoIndices2d", func(t *testing.T) {
+		// torch pin: zeros(2,3).index_put([[0,1],[2,0]],[1,2]) -> [[0,0,1],[2,0,0]].
+		x := mustZeros(2, 3)
+		idx := []*Tensor[int64]{int64T(t, []int64{0, 1}, 2), int64T(t, []int64{2, 0}, 2)}
+		v, _ := New([]float64{1, 2}, 2)
+		y, err := IndexPut(x, idx, v, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []float64{0, 0, 1, 2, 0, 0}
+		if !appx(y.Data(), want, 0) {
+			t.Fatalf("2d %v", y.Data())
+		}
+	})
+	t.Run("scalarValuesBroadcast", func(t *testing.T) {
+		// torch pin: values 0-D 广播到 region。
+		x := mustZeros(3)
+		idx := []*Tensor[int64]{int64T(t, []int64{0, 2}, 2)}
+		v, _ := New([]float64{7})
+		y, err := IndexPut(x, idx, v, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !appx(y.Data(), []float64{7, 0, 7}, 0) {
+			t.Fatalf("scalar v %v", y.Data())
+		}
+	})
+	t.Run("backwardOverwrite", func(t *testing.T) {
+		// torch pin（无重复索引）: grad_x 在被写位置为 0，其余 1；grad_v = 1。
+		a := fdLeafT([]float64{1, 2, 3, 4}, 4)
+		idx := []*Tensor[int64]{int64T(t, []int64{1, 3}, 2)}
+		v := fdLeafT([]float64{5, 6}, 2)
+		y, err := IndexPut(a, idx, v, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := y.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		if !appx(a.Grad().Data(), []float64{1, 0, 1, 0}, 0) {
+			t.Fatalf("grad_x %v", a.Grad().Data())
+		}
+		if !appx(v.Grad().Data(), []float64{1, 1}, 0) {
+			t.Fatalf("grad_v %v", v.Grad().Data())
+		}
+	})
+	t.Run("backwardAccumulate", func(t *testing.T) {
+		// torch pin: accumulate=true 恒 scatter-add，重复索引也累加。
+		a := fdLeafT([]float64{1, 2, 3}, 3)
+		idx := []*Tensor[int64]{int64T(t, []int64{0, 2, 2}, 3)}
+		v := fdLeafT([]float64{1, 2, 3}, 3)
+		y, err := IndexPut(a, idx, v, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := y.Sum()
+		if err := s.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		if !appx(a.Grad().Data(), []float64{1, 1, 1}, 0) {
+			t.Fatalf("grad_x %v", a.Grad().Data())
+		}
+		if !appx(v.Grad().Data(), []float64{1, 1, 1}, 0) {
+			t.Fatalf("grad_v %v", v.Grad().Data())
+		}
+	})
+	t.Run("fdOverwrite", func(t *testing.T) {
+		a := fdLeafT([]float64{0.5, -1, 2, 3.5}, 4)
+		idx := []*Tensor[int64]{int64T(t, []int64{0, 3}, 2)}
+		b := fdLeafT([]float64{1.5, -2}, 2)
+		runFDAll(t, "IndexPut", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return IndexPut(ls[0], idx, ls[1], false)
+		})
+	})
+	t.Run("errors", func(t *testing.T) {
+		x := mustZeros(3)
+		v, _ := New([]float64{1, 2})
+		if _, err := IndexPut(x, nil, v, false); err == nil {
+			t.Fatal("empty indices must error")
+		}
+		badIdx := []*Tensor[int64]{int64T(t, []int64{0, 1, 2, 3}, 4)}
+		if _, err := IndexPut(x, badIdx, v, false); err == nil {
+			t.Fatal("index out of dim range must error")
+		}
+		badVals := []*Tensor[int64]{int64T(t, []int64{0, 2}, 2)}
+		v3, _ := New([]float64{1, 2, 3}, 3)
+		if _, err := IndexPut(x, badVals, v3, false); err == nil {
+			t.Fatal("values shape mismatch must error")
+		}
+		i2d := []*Tensor[int64]{int64T(t, []int64{0, 1, 1, 0}, 2, 2)}
+		if _, err := IndexPut(x, i2d, v, false); err == nil {
+			t.Fatal("2-D index tensor must error")
+		}
+	})
+}
+
+// mustZeros builds a zero tensor of the given shape (test helper).
+func mustZeros(size ...int) *Tensor[float64] {
+	x, err := Zeros[float64](size...)
+	if err != nil {
+		panic(err)
+	}
+	return x
+}

@@ -2183,3 +2183,73 @@ func (t *Tensor[T]) UniqueDimConsecutive(dim int, returnInverse, returnCounts bo
 func UniqueDimConsecutive[T DType](t *Tensor[T], dim int, returnInverse, returnCounts bool) (*Tensor[T], *Tensor[int64], *Tensor[int64], error) {
 	return t.UniqueDimConsecutive(dim, returnInverse, returnCounts)
 }
+
+// Std returns the standard deviation over dims (aten::std.correction):
+// sqrt(Var). unbiased divides by N-1, otherwise N. Backward chains the
+// variance gradient through 1/(2·std), taking 0 where std is 0.
+func (t *Tensor[T]) Std(dims []int, unbiased bool) (*Tensor[T], error) {
+	sizes := t.impl.sizes
+	drop, err := reduceMask(sizes, dims)
+	if err != nil {
+		return nil, err
+	}
+	n := 1
+	keepShape := make([]int, len(sizes))
+	outShape := make([]int, 0, len(sizes))
+	for i := range sizes {
+		if drop[i] {
+			keepShape[i] = 1
+			n *= sizes[i]
+		} else {
+			keepShape[i] = sizes[i]
+			outShape = append(outShape, sizes[i])
+		}
+	}
+	if n == 0 {
+		return nil, fmt.Errorf("%w: std of empty reduction", ErrShapeMismatch)
+	}
+	corr := 0
+	if unbiased {
+		corr = 1
+	}
+	denom := float64(n - corr)
+	var stdVals, meanVals []float64
+	return record("Std", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			mk, out, err := varForward(t, drop, n, denom, keepShape, outShape)
+			if err != nil {
+				return nil, err
+			}
+			meanVals = logicalFloats(mk)
+			vs := logicalFloats(out)
+			stdVals = make([]float64, len(vs))
+			data := make([]T, len(vs))
+			for i := range vs {
+				stdVals[i] = math.Sqrt(vs[i])
+				data[i] = fromFloat64[T](stdVals[i])
+			}
+			return tensorFrom(data, outShape)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			data := make([]T, t.impl.numel)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range t.iterSeq() {
+				of := outIndex(idx, sizes, drop)
+				var dx float64
+				if stdVals[of] != 0 {
+					dx = asFloat64(flatValue(g, of)) * (asFloat64(v) - meanVals[of]) / (stdVals[of] * denom)
+				}
+				data[i] = fromFloat64[T](dx)
+				increment(idx, sizes)
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Std is the function form of (*Tensor[T]).Std.
+func Std[T DType](t *Tensor[T], dims []int, unbiased bool) (*Tensor[T], error) {
+	return t.Std(dims, unbiased)
+}

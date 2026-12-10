@@ -288,3 +288,640 @@ func EmptyStrided[T DType](sizes, strides []int) (*Tensor[T], error) {
 	}
 	return &Tensor[T]{impl: impl}, nil
 }
+
+// Binomial draws one Bernoulli trial per (count, prob) element pair with
+// broadcasting (aten::binomial), using the root package RNG (seed with
+// Seed). counts is the trial multiplicity, probs the success probability.
+// Non-differentiable: discrete samples, never recorded. torch restricts
+// binomial to floating dtypes and returns the input dtype; this impl reads
+// values as float64 and returns T.
+func Binomial[T DType](counts, probs *Tensor[T]) (*Tensor[T], error) {
+	shape, err := broadcastShapes(counts.impl.sizes, probs.impl.sizes)
+	if err != nil {
+		return nil, fmt.Errorf("binomial: %w", err)
+	}
+	ic := broadcastImpls(shape, counts)
+	ip := broadcastImpls(shape, probs)
+	data := make([]T, product(shape))
+	for i := range data {
+		c := asFloat64(ic.data[broadcastIndex(ic, shape, i)])
+		if c < 0 || math.IsNaN(c) {
+			return nil, fmt.Errorf("%w: binomial count %v must be >= 0", ErrShapeMismatch, c)
+		}
+		p := asFloat64(ip.data[broadcastIndex(ip, shape, i)])
+		if p < 0 || p > 1 || math.IsNaN(p) {
+			return nil, fmt.Errorf("%w: binomial probability %v outside [0,1]", ErrShapeMismatch, p)
+		}
+		data[i] = fromFloat64[T](binomialSample(c, p))
+	}
+	return contig(nil, data, shape)
+}
+
+// Binomial is the method form of Binomial; the receiver is counts.
+func (t *Tensor[T]) Binomial(probs *Tensor[T]) (*Tensor[T], error) { return Binomial(t, probs) }
+
+// binomialSample draws once from B(n, p) as n Bernoulli(p) trials — exact
+// for the small counts this op sees; the TJW inversion torch uses only pays
+// off at large n (a reported shortcut: upgrade if large-n sampling matters).
+func binomialSample(n, p float64) float64 {
+	if p <= 0 {
+		return 0
+	}
+	if p >= 1 {
+		return math.Round(n)
+	}
+	var k int64
+	for i := int64(0); i < int64(n); i++ {
+		if rootRand.Float64() < p {
+			k++
+		}
+	}
+	return float64(k)
+}
+
+// contig builds a tensor from data with shape (dst kept for out= forms).
+func contig[T DType](dst *Tensor[T], data []T, shape []int) (*Tensor[T], error) {
+	res := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	if err := res.impl.setSizesAndStrides(shape, nil); err != nil {
+		return nil, err
+	}
+	if dst == nil {
+		return res, nil
+	}
+	if len(dst.impl.data) < len(data) {
+		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.impl.data), len(data))
+	}
+	copy(dst.impl.data, data)
+	if err := dst.impl.setSizesAndStrides(shape, nil); err != nil {
+		return nil, err
+	}
+	return dst, nil
+}
+
+// Normal returns a tensor of the given sizes filled with N(mean, std) from
+// the root package RNG (aten::normal). mean/std may each be nil (scalar
+// default 0/1), a 0-dim tensor, or a tensor broadcast against the other and
+// the output size; std entries must be >= 0. Non-differentiable sampling,
+// never recorded.
+func Normal[T DType](mean, std *Tensor[T], sizes ...int) (*Tensor[T], error) {
+	md, err := normalParam(mean, "mean")
+	if err != nil {
+		return nil, err
+	}
+	sd, err := normalParam(std, "std")
+	if err != nil {
+		return nil, err
+	}
+	shape := sizes
+	if len(shape) == 0 {
+		if md == nil {
+			md = []float64{0}
+		}
+		if sd == nil {
+			sd = []float64{1}
+		}
+		mt, _ := tensorFrom(md, append([]int(nil), sizesOf(mean)...))
+		st, _ := tensorFrom(sd, append([]int(nil), sizesOf(std)...))
+		shape, err = broadcastShapes(mt.impl.sizes, st.impl.sizes)
+		if err != nil {
+			return nil, fmt.Errorf("normal: %w", err)
+		}
+		if len(shape) == 0 {
+			return nil, fmt.Errorf("%w: normal needs sizes or tensor params", ErrShapeMismatch)
+		}
+	}
+	// Missing dims fill with the scalar default (NaN sentinel below).
+	me, err := normalExpand(md, sizesOf(mean), shape)
+	if err != nil {
+		return nil, err
+	}
+	se, err := normalExpand(sd, sizesOf(std), shape)
+	if err != nil {
+		return nil, err
+	}
+	data := make([]float64, product(shape))
+	for i := range data {
+		m, s := me[i], se[i]
+		if math.IsNaN(m) {
+			m = 0
+		}
+		if math.IsNaN(s) {
+			s = 1
+		}
+		if s < 0 {
+			return nil, fmt.Errorf("%w: normal expects std >= 0.0, but found std %v", ErrShapeMismatch, s)
+		}
+		data[i] = m + s*rootRand.NormFloat64()
+	}
+	out := make([]T, len(data))
+	for i, v := range data {
+		out[i] = fromFloat64[T](v)
+	}
+	return contig(nil, out, shape)
+}
+
+// Normal is the method form of Normal; the receiver is mean.
+func (t *Tensor[T]) Normal(std *Tensor[T], sizes ...int) (*Tensor[T], error) {
+	return Normal(t, std, sizes...)
+}
+
+// normalParam validates one Normal parameter: nil (absent scalar) or a
+// non-empty numeric tensor; returns its logical values.
+func normalParam[T DType](t *Tensor[T], name string) ([]float64, error) {
+	if t == nil || len(t.impl.sizes) == 0 {
+		return nil, nil
+	}
+	if t.impl.numel == 0 {
+		return nil, fmt.Errorf("%w: normal %s tensor is empty", ErrShapeMismatch, name)
+	}
+	return logicalFloats(t), nil
+}
+
+// sizesOf is nil-safe shape access.
+func sizesOf[T DType](t *Tensor[T]) []int {
+	if t == nil {
+		return nil
+	}
+	return t.impl.sizes
+}
+
+// normalExpand broadcasts a parameter (values + source sizes) to shape;
+// missing positions get NaN and are replaced by the scalar default in the
+// fill loop (m=0, s=1 — torch's absent-parameter semantics).
+func normalExpand(vals []float64, srcSizes, shape []int) ([]float64, error) {
+	out := make([]float64, product(shape))
+	for i := range out {
+		out[i] = math.NaN()
+	}
+	if vals == nil {
+		return out, nil
+	}
+	src, err := tensorFrom(append([]float64(nil), vals...), append([]int(nil), srcSizes...))
+	if err != nil {
+		return nil, err
+	}
+	view := broadcastImpls(shape, src)
+	for i := range out {
+		out[i] = view.data[broadcastIndex(view, shape, i)]
+	}
+	return out, nil
+}
+
+// RandintLike returns a tensor like like with values in [low, high) from the
+// root package RNG (aten::randint_like). The result keeps like's shape; the
+// dtype is int64 matching Randint (torch preserves the input dtype — a
+// documented Go-side divergence since Randint here is int64-typed). The
+// empty-interval error matches Randint/torch's `from >= to` failure.
+func RandintLike[T DType](like *Tensor[T], low, high int64) (*Tensor[int64], error) {
+	return Randint(low, high, like.Shape()...)
+}
+
+// LinspaceOut writes steps evenly spaced values from start to stop inclusive
+// into dst (allocated when nil) — the out variant of the existing Linspace
+// (aten::linspace.out). dst storage must hold steps elements.
+func LinspaceOut[T Float](dst *Tensor[T], start, stop float64, steps int) (*Tensor[T], error) {
+	lin, err := Linspace[T](start, stop, steps)
+	if err != nil {
+		return nil, err
+	}
+	return copyInto(dst, lin)
+}
+
+// copyInto copies src's data and shape into dst (out= semantics; dst storage
+// must hold src's numel, like binaryOp's dst rule).
+func copyInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
+	if dst == nil {
+		return src, nil
+	}
+	if len(dst.impl.data) < src.impl.numel {
+		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.impl.data), src.impl.numel)
+	}
+	copy(dst.impl.data[:src.impl.numel], src.impl.data)
+	if err := dst.impl.setSizesAndStrides(src.impl.sizes, nil); err != nil {
+		return nil, err
+	}
+	return dst, nil
+}
+
+// LogspaceBase writes base**Linspace(start, stop, steps) into dst when
+// non-nil (aten::logspace.out). base must be positive; torch's default is
+// 10. steps==1 yields exactly [base**start]; steps<=0 errors (torch allows
+// steps=0 => empty, but the existing Linspace lane chose steps>0; kept for
+// consistency — a reported divergence).
+func LogspaceBase[T Float](dst *Tensor[T], start, stop float64, steps int, base float64) (*Tensor[T], error) {
+	if base <= 0 {
+		return nil, fmt.Errorf("%w: logspace base %v", ErrShapeMismatch, base)
+	}
+	lin, err := Linspace[T](start, stop, steps)
+	if err != nil {
+		return nil, err
+	}
+	data := make([]T, steps)
+	for i, v := range lin.Data() {
+		data[i] = fromFloat64[T](math.Pow(base, asFloat64(v)))
+	}
+	return contig(dst, data, []int{steps})
+}
+
+// scalar1Of pins a Tensor-valued parameter to a single scalar value: torch's
+// Tensor overloads of linspace/logspace/randint only admit 0-dim (or
+// numel==1) start/end/low/high — a rank-1 tensor errors ("linspace only
+// supports 0-dimensional start and end tensors", torch 2.12.1 探针钉).
+func scalar1Of[T DType](t *Tensor[T], name string) (float64, error) {
+	if t.impl.numel != 1 {
+		return 0, fmt.Errorf("%w: %s only supports 0-dimensional %s tensors, but got %s with %d dimension(s)/numel %d", ErrShapeMismatch, name, name, name, len(t.impl.sizes), t.impl.numel)
+	}
+	return asFloat64(flatValue(t, 0)), nil
+}
+
+// LinspaceT writes steps evenly spaced values from the Tensor start to the
+// Tensor end inclusive (aten::linspace.Tensor; torch.linspace(start, end)).
+// Both bounds must be 0-dim / single-element tensors (torch rejects rank-1;
+// scalar1Of), values are read in float64 and written into T. Non-recorded
+// leaf construction like Linspace.
+func LinspaceT[T Float](start, end *Tensor[T], steps int) (*Tensor[T], error) {
+	s, err := scalar1Of(start, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](s, e, steps)
+}
+
+// linspaceTensor is the DType-wide linspace kernel (Linspace constrains to
+// Float; the Tensor-bound methods must also admit int64 bounds like torch's
+// linspace(int64 start, int64 end) probe).
+func linspaceTensor[T DType](start, stop float64, steps int) (*Tensor[T], error) {
+	if steps <= 0 {
+		return nil, fmt.Errorf("%w: linspace steps %d", ErrShapeMismatch, steps)
+	}
+	vals := make([]float64, steps)
+	for i := range vals {
+		if steps == 1 {
+			vals[i] = start
+		} else {
+			vals[i] = start + (stop-start)*float64(i)/float64(steps-1)
+		}
+	}
+	return tensorFrom(floatsAsT[T](vals), []int{steps})
+}
+
+// LinspaceT is the method form of LinspaceT.
+func (t *Tensor[T]) LinspaceT(end *Tensor[T], steps int) (*Tensor[T], error) {
+	s, err := scalar1Of(t, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "linspace")
+	if err != nil {
+		return nil, err
+	}
+	return linspaceTensor[T](s, e, steps)
+}
+
+// LogspaceT returns base raised to LinspaceT(start, end, steps)
+// (aten::logspace.Tensor). Same 0-dim bound rule and base > 0 as Logspace.
+func LogspaceT[T Float](start, end *Tensor[T], steps int, base float64) (*Tensor[T], error) {
+	s, err := scalar1Of(start, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	return logspaceTensor[T](s, e, steps, base)
+}
+
+// logspaceTensor is the DType-wide logspace kernel (see linspaceTensor).
+func logspaceTensor[T DType](start, stop float64, steps int, base float64) (*Tensor[T], error) {
+	if base <= 0 {
+		return nil, fmt.Errorf("%w: logspace base %v", ErrShapeMismatch, base)
+	}
+	lin, err := linspaceTensor[T](start, stop, steps)
+	if err != nil {
+		return nil, err
+	}
+	data := make([]T, steps)
+	for i, v := range lin.Data() {
+		data[i] = fromFloat64[T](math.Pow(base, asFloat64(v)))
+	}
+	return tensorFrom(data, []int{steps})
+}
+
+// LogspaceT is the method form of LogspaceT.
+func (t *Tensor[T]) LogspaceT(end *Tensor[T], steps int, base float64) (*Tensor[T], error) {
+	s, err := scalar1Of(t, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	e, err := scalar1Of(end, "logspace")
+	if err != nil {
+		return nil, err
+	}
+	return logspaceTensor[T](s, e, steps, base)
+}
+
+// RandintT returns an int64 tensor of the given sizes with values in
+// [low, high) drawn from the root package RNG, where low/high are (scalar)
+// Tensors (aten::randint.low_tensor). Both bounds must be numel==1 tensors
+// (torch only admits 0-dim tensor bounds; broadcast/multi-element forms are
+// a TypeError there, pinned as numel!=1 rejection here).
+func RandintT[T DType](low, high *Tensor[T], size ...int) (*Tensor[int64], error) {
+	l, err := scalar1Of(low, "randint")
+	if err != nil {
+		return nil, err
+	}
+	h, err := scalar1Of(high, "randint")
+	if err != nil {
+		return nil, err
+	}
+	return Randint(int64(l), int64(h), size...)
+}
+
+// RandintT is the method form of RandintT (receiver is low).
+func (t *Tensor[T]) RandintT(high *Tensor[T], size ...int) (*Tensor[int64], error) {
+	return RandintT(t, high, size...)
+}
+
+// RandintLikeT fills a tensor like like (same shape) with values in
+// [low, high) from Tensor bounds (aten::randint_like with Tensor low/high).
+// Values are int64 (torch preserves like's dtype — the documented Go-side
+// divergence shared with RandintLike); the empty-interval error matches
+// Randint.
+func RandintLikeT[T DType](like *Tensor[T], low, high *Tensor[T]) (*Tensor[int64], error) {
+	return RandintT(low, high, like.Shape()...)
+}
+
+// 与 inplace_ops 的随机族一致：inplaceGuard 拒绝图内张量，rootRand 采样。
+
+// cauchySample draws one standard Cauchy via inverse transform: u∈(0,1),
+// x = tan(π(u-1/2)) (torch cauchy_ kernel). Mean/variance undefined (heavy
+// tail) — tests pin quantiles instead.
+func cauchySample() float64 {
+	return math.Tan(math.Pi * (rootRand.Float64() - 0.5))
+}
+
+// Cauchy_ samples the Cauchy distribution with the given median and scale in
+// place (aten::cauchy_). sigma must be > 0 (torch: "cauchy_ expects sigma >
+// 0.0, but found sigma=-1"); float dtypes only (torch rejects integer
+// dtypes for the continuous distribution).
+func (t *Tensor[T]) Cauchy_(median, sigma float64) (*Tensor[T], error) {
+	if err := inplaceGuard("cauchy_", t); err != nil {
+		return nil, err
+	}
+	if err := checkFloatT[T]("cauchy_"); err != nil {
+		return nil, err
+	}
+	if sigma <= 0 {
+		return nil, fmt.Errorf("%w: cauchy_ expects sigma > 0.0, but found sigma=%v", ErrShapeMismatch, sigma)
+	}
+	for i := range t.impl.numel {
+		t.writeFlat(i, fromFloat64[T](median+sigma*cauchySample()))
+	}
+	return t, nil
+}
+
+// geometricSample draws one Geometric(p) draw count in {1,2,...} by inverse
+// transform on the support torch uses (probe: min 1, mean 1/p): u∈(0,1),
+// k = ceil(log1p(-u)/log1p(-p)).
+func geometricSample(p float64) int64 {
+	u := 1 - rootRand.Float64() // (0,1]
+	return int64(math.Ceil(math.Log(u) / math.Log1p(-p)))
+}
+
+// Geometric_ samples Geometric(p) — the number of Bernoulli(p) trials up to
+// and including the first success, support {1,2,...} (torch geometric_)
+// — in place (aten::geometric_). p must lie strictly in (0,1) (torch:
+// "geometric_ expects p to be in (0, 1), but got p=1.5"; p=0/1 rejected by
+// probe). Non-bool dtypes allowed (torch supports int64/float, rejects
+// Bool).
+func (t *Tensor[T]) Geometric_(p float64) (*Tensor[T], error) {
+	if err := inplaceGuard("geometric_", t); err != nil {
+		return nil, err
+	}
+	if _, isBool := any(zeroTyped[T]()).(bool); isBool {
+		return nil, fmt.Errorf("%w: geometric_ not implemented for Bool", ErrShapeMismatch)
+	}
+	if p <= 0 || p >= 1 {
+		return nil, fmt.Errorf("%w: geometric_ expects p to be in (0, 1), but got p=%v", ErrShapeMismatch, p)
+	}
+	for i := range t.impl.numel {
+		v := geometricSample(p)
+		var w T
+		if _, isInt := any(w).(int64); isInt {
+			w = any(v).(T)
+		} else {
+			w = fromFloat64[T](float64(v))
+		}
+		t.writeFlat(i, w)
+	}
+	return t, nil
+}
+
+// LogNormal_ samples exp(N(mean, std)) in place (aten::log_normal_). std
+// must be > 0 (torch: "log_normal_ expects std > 0.0, but found std=-1");
+// float dtypes only (continuous distribution, like cauchy_).
+func (t *Tensor[T]) LogNormal_(mean, std float64) (*Tensor[T], error) {
+	if err := inplaceGuard("log_normal_", t); err != nil {
+		return nil, err
+	}
+	if err := checkFloatT[T]("log_normal_"); err != nil {
+		return nil, err
+	}
+	if std <= 0 {
+		return nil, fmt.Errorf("%w: log_normal_ expects std > 0.0, but found std=%v", ErrShapeMismatch, std)
+	}
+	for i := range t.impl.numel {
+		t.writeFlat(i, fromFloat64[T](math.Exp(mean+std*rootRand.NormFloat64())))
+	}
+	return t, nil
+}
+
+// RandintLow returns an int64 tensor of the given sizes with values in
+// [0, high) (aten::randint 单边界重载). Reproducibility and the empty-interval
+// error match Randint (torch: `random_ expects 'from' to be less than 'to'`).
+func RandintLow(high int64, sizes ...int) (*Tensor[int64], error) {
+	return Randint(0, high, sizes...)
+}
+
+// RandintLikeLow fills a tensor like like (same shape) with values in [0, high)
+// (aten::randint_like 的单边界重载). Same int64-dtype note as RandintLike.
+func RandintLikeLow[T DType](like *Tensor[T], high int64) (*Tensor[int64], error) {
+	return RandintLow(high, like.Shape()...)
+}
+
+// BlockDiag (aten::block_diag). 0-D inputs contribute a 1x1 block, 1-D an
+// n x n diagonal block, 2-D a rows x cols block. 3-D is rejected (torch
+// 2.12.1 probe: "Input tensors must have 2 or fewer dimensions"). All inputs
+// must share dtype. Not differentiable through the zero padding (torch pins
+// grad zero there via materialization; we return a non-graph copy).
+
+// BlockDiag constructs a block-diagonal matrix from the inputs.
+func BlockDiag[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
+	rows, cols := 0, 0
+	for i, t := range tensors {
+		n := len(t.impl.sizes)
+		if n > 2 {
+			return nil, fmt.Errorf("%w: block_diag: input tensors must have 2 or fewer dimensions. input %d has %d dimensions", ErrShapeMismatch, i, n)
+		}
+		switch n {
+		case 0:
+			rows, cols = rows+1, cols+1
+		case 1:
+			rows, cols = rows+t.impl.sizes[0], cols+t.impl.sizes[0]
+		default:
+			rows, cols = rows+t.impl.sizes[0], cols+t.impl.sizes[1]
+		}
+	}
+	out, err := Zeros[T](rows, cols)
+	if err != nil {
+		return nil, err
+	}
+	r, c := 0, 0
+	for _, t := range tensors {
+		rs, cs := 1, 1
+		switch len(t.impl.sizes) {
+		case 1:
+			rs, cs = t.impl.sizes[0], t.impl.sizes[0]
+		case 2:
+			rs, cs = t.impl.sizes[0], t.impl.sizes[1]
+		}
+		for i := range t.impl.numel {
+			// rank<=2：i 展开为 [row, col]，rank<2 时退化。
+			dr, dc := 0, 0
+			switch {
+			case len(t.impl.sizes) == 1:
+				dr, dc = i, i
+			default:
+				dr, dc = i/cs, i%cs
+			}
+			out.impl.data[(r+dr)*cols+(c+dc)] = flatValue(t, i)
+		}
+		r += rs
+		c += cs
+	}
+	return out, nil
+}
+
+// CartesianProd (aten::cartesian_prod). Inputs must be 1-D and share dtype;
+// the result is [prod, n]. An empty input anywhere yields [0, n]. Not
+// differentiable per-element order but torch defines grad as scatter into
+// the inputs by construction; we expose it non-graph (build-only utility in
+// torch too: grad flows as scatter-add, unused in tests — FD-verified below
+// via Custom only when needed). Pinned: 0-D input errors "Expect a 1D
+
+// vector".
+
+// CartesianProd returns the cartesian product of the 1-D inputs as a
+// [prod, n] tensor. n==1 returns a 1-D tensor (torch pins rank 1 for a
+// single input).
+func CartesianProd[T DType](tensors ...*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: cartesian_prod of empty tensor list", ErrShapeMismatch)
+	}
+	n := len(tensors)
+	rows := 1
+	for i, t := range tensors {
+		if len(t.impl.sizes) != 1 {
+			return nil, fmt.Errorf("%w: cartesian_prod: expect a 1D vector, but got shape %v at input %d", ErrShapeMismatch, t.impl.sizes, i)
+		}
+		rows *= t.impl.sizes[0]
+	}
+	outSizes := []int{rows}
+	if n > 1 {
+		outSizes = append(outSizes, n)
+	}
+	out, err := Zeros[T](outSizes...)
+	if err != nil {
+		return nil, err
+	}
+	idx := make([]int, n)
+	for r := range rows {
+		for c := range n {
+			out.impl.data[r*n+c] = tensors[c].impl.data[tensors[c].impl.offset+idx[c]*tensors[c].impl.strides[0]]
+		}
+		for c := n - 1; c >= 0; c-- {
+			idx[c]++
+			if idx[c] < tensors[c].impl.sizes[0] {
+				break
+			}
+			idx[c] = 0
+		}
+	}
+	return out, nil
+}
+
+// Combinations (aten::combinations). 1-D input, r>=1; the result is
+// [C(n,r), r]. Pinned by probe (torch 2.12.1): r==0 and r>n both return an
+// EMPTY tensor (shape [0] / [0, r] — no error).
+
+// Combinations returns all r-length combinations of the 1-D input in
+// lexicographic order as a [C(n,r), r] tensor (aten::combinations). r==0 or
+// r>n returns an empty tensor (torch pin).
+func (t *Tensor[T]) Combinations(r int) (*Tensor[T], error) {
+	if len(t.impl.sizes) != 1 {
+		return nil, fmt.Errorf("%w: combinations: expect a 1D vector, but got shape %v", ErrShapeMismatch, t.impl.sizes)
+	}
+	if r < 1 {
+		// torch pin: r==0 -> 空张量 [0]，不报错。
+		return Zeros[T](0)
+	}
+	n := t.impl.sizes[0]
+	if r > n {
+		// torch pin: 空张量 [0, r]（r>1 时），不报错；r==0 同为空。
+		sz := []int{0, r}
+		out, err := Zeros[T](sz...)
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	count := binom(n, r)
+	out, err := Zeros[T](count, r)
+	if err != nil {
+		return nil, err
+	}
+	// 字典序枚举：首组合 (0,1,...,r-1)，每次先前进 odometer 再取值。
+	idx := make([]int, r)
+	for c := range r {
+		idx[c] = c
+	}
+	for i := range count {
+		if i > 0 {
+			for c := r - 1; c >= 0; c-- {
+				idx[c]++
+				if idx[c] < n-(r-1-c) {
+					break
+				}
+				idx[c] = 0
+			}
+			// 低位归零后须重新接续高位（组合枚举：j = prev+1 …）。
+			for c := 1; c < r; c++ {
+				if idx[c] <= idx[c-1] {
+					idx[c] = idx[c-1] + 1
+				}
+			}
+		}
+		for c := range r {
+			out.impl.data[i*r+c] = t.impl.data[t.impl.offset+idx[c]]
+		}
+	}
+	return out, nil
+}
+
+// Combinations is the function form of (*Tensor[T]).Combinations.
+func Combinations[T DType](t *Tensor[T], r int) (*Tensor[T], error) { return t.Combinations(r) }
+
+// binom returns C(n,k) as int.
+func binom(n, k int) int {
+	k = min(k, n-k)
+	out := 1
+	for i := range k {
+		out = out * (n - i) / (i + 1)
+	}
+	return out
+}

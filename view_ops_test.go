@@ -789,3 +789,47 @@ func TestViewOpsDualFormAudit(t *testing.T) {
 		t.Fatal("TCopy dual form mismatch")
 	}
 }
+
+// TestTile: tile = repeat with right-padded repeats (torch pins).
+func TestTile(t *testing.T) {
+	t.Run("torchPinned", func(t *testing.T) {
+		a, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+		y, err := Tile(a, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "tile r2", y.Data(), []float64{1, 2, 1, 2, 3, 4, 3, 4}, 1e-12)
+		if !slices.Equal(y.Shape(), []int{2, 4}) {
+			t.Fatalf("shape %v", y.Shape())
+		}
+		y2, err := Tile(a, 2, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "tile 2x2", y2.Data(), []float64{
+			1, 2, 1, 2, 3, 4, 3, 4, 1, 2, 1, 2, 3, 4, 3, 4}, 1e-12)
+		b, _ := New([]float64{1, 2}, 2)
+		y3, err := Tile(b, 2, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moreCheck(t, "tile rankup", y3.Data(), []float64{1, 2, 1, 2, 1, 2, 1, 2}, 1e-12)
+		if !slices.Equal(y3.Shape(), []int{2, 4}) {
+			t.Fatalf("rankup shape %v", y3.Shape())
+		}
+	})
+
+	t.Run("gradAndDualForm", func(t *testing.T) {
+		runFD(t, "tile", []*Tensor[float64]{moreF64(t, []float64{1, -2, 3, -4}, 2, 2)},
+			func(ls []*Tensor[float64]) (*Tensor[float64], error) { return Tile(ls[0], 1, 2) })
+		a, _ := New([]float64{1, 2, 3, 4}, 2, 2)
+		yf, err := Tile(a, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ym, err := a.Tile(2)
+		if err != nil || !slices.Equal(yf.Data(), ym.Data()) {
+			t.Fatalf("dual form mismatch err=%v", err)
+		}
+	})
+}
