@@ -29,6 +29,29 @@ autocast 与 torch.compile 均 N/A）。
 基准参考：[docs/benchmarks.md](docs/benchmarks.md)。并发：`go test -race
 ./...` 全量通过（零 data race）。
 
+## 包布局（对齐 torch）
+
+| 包 | torch 对应 | 内容 |
+|---|---|---|
+| `gotorch`（根） | `torch` 顶层 | `Tensor[T]`/DType/autograd 引擎 + 顶层算子（激活/conv/pool/loss/linalg/creation…） |
+| `gotorch/fft` | `torch.fft` | Fft/Ifft/Rfft/Hfft 系 + Stft/Istft + Out 形态 |
+| `gotorch/special` | `torch.special` | 多项式/Bessel/Gamma 深件 + torch.special 名 wrapper |
+| `gotorch/nn` | `torch.nn` | 泛型 `Module[T]` 与全部层 |
+| `gotorch/nn/initx` | `torch.nn.init` | Kaiming/Xavier/Orthogonal… 初始化族 |
+| `gotorch/data` | `torch.utils.data` | DataLoader/TensorDataset |
+| `gotorch/optim` | `torch.optim` | 优化器 + 15 调度器 |
+
+```go
+import (
+    "github.com/aixfoundry/gotorch"
+    "github.com/aixfoundry/gotorch/fft"
+    "github.com/aixfoundry/gotorch/special"
+)
+
+y, err := fft.Fft(x, 0, "backward") // torch.fft.fft(t, dim, norm)
+v, err := special.Zeta(x)           // torch.special.zeta
+```
+
 ## 与 torch 的已知差异（divergence）
 
 对齐以 torch 2.12.1 探针钉值为准；以下为**有意保留**的实现差异：
