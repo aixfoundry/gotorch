@@ -5,23 +5,23 @@
 
 ## nn.Module 类（163）
 
-- [ xAdaptiveAvgPool1d
+- [x] `AdaptiveAvgPool1d`
 - [x] `AdaptiveAvgPool2d`
-- [ xAdaptiveAvgPool3d
+- [x] `AdaptiveAvgPool3d`
 - [ ] `AdaptiveLogSoftmaxWithLoss`
-- [ xAdaptiveMaxPool1d
+- [x] `AdaptiveMaxPool1d`
 - [ ] `AdaptiveMaxPool2d`
-- [ xAdaptiveMaxPool3d
-- [ xAlphaDropout
-- [ xAvgPool1d
+- [x] `AdaptiveMaxPool3d`
+- [x] `AlphaDropout`
+- [x] `AvgPool1d`
 - [x] `AvgPool2d`
-- [ xAvgPool3d
+- [x] `AvgPool3d`
 - [x] `BCELoss`
 - [x] `BCEWithLogitsLoss`
 - [ ] `BatchNorm1d`
 - [x] `BatchNorm2d`
 - [ ] `BatchNorm3d`
-- [ ] `Bilinear`
+- [x] `Bilinear`
 - [x] `CELU`
 - [x] `CTCLoss`
 - [x] `ChannelShuffle`
@@ -34,32 +34,32 @@
 - [ ] `Container`
 - [x] `Conv1d`
 - [x] `Conv2d`
-- [ xConv3d
+- [x] `Conv3d`
 - [ ] `ConvTranspose1d`
 - [x] `ConvTranspose2d`
-- [ xConvTranspose3d
+- [x] `ConvTranspose3d`
 - [x] `CosineEmbeddingLoss`
 - [x] `CosineSimilarity`
 - [x] `CrossEntropyLoss`
 - [ ] `CrossMapLRN2d`
 - [x] `Dropout`
-- [ xDropout1d
-- [ xDropout2d
-- [ xDropout3d
+- [x] `Dropout1d`
+- [x] `Dropout2d`
+- [x] `Dropout3d`
 - [ ] `ELU`
 - [x] `Embedding`
-- [ xEmbeddingBag
-- [ xFeatureAlphaDropout
+- [x] `EmbeddingBag`
+- [x] `FeatureAlphaDropout`
 - [x] `Flatten`
-- [ ] `Fold`
-- [ xFractionalMaxPool2d
+- [x] `Fold`
+- [x] `FractionalMaxPool2d`
 - [ ] `FractionalMaxPool3d`
 - [x] `GELU`
 - [x] `GLU`
 - [x] `GRU`
 - [x] `GRUCell`
 - [x] `GaussianNLLLoss`
-- [ xGroupNorm
+- [x] `GroupNorm`
 - [x] `Hardshrink`
 - [ ] `Hardsigmoid`
 - [ ] `Hardswish`
@@ -67,9 +67,9 @@
 - [x] `HingeEmbeddingLoss`
 - [x] `HuberLoss`
 - [ ] `Identity`
-- [ xInstanceNorm1d
-- [ xInstanceNorm2d
-- [ xInstanceNorm3d
+- [ ] `InstanceNorm1d`
+- [x] `InstanceNorm2d`
+- [ ] `InstanceNorm3d`
 - [x] `KLDivLoss`
 - [x] `L1Loss`
 - [x] `LPPool1d`
@@ -94,19 +94,19 @@
 - [ ] `LeakyReLU`
 - [x] `Linear`
 - [ ] `LinearCrossEntropyLoss`
-- [ xLocalResponseNorm
+- [x] `LocalResponseNorm`
 - [ ] `LogSigmoid`
 - [x] `LogSoftmax`
 - [x] `MSELoss`
 - [x] `MarginRankingLoss`
-- [ xMaxPool1d
+- [x] `MaxPool1d`
 - [x] `MaxPool2d`
-- [ xMaxPool3d
-- [x] `MaxUnpool1d`
+- [x] `MaxPool3d`
+- [ ] `MaxUnpool1d`
 - [x] `MaxUnpool2d`
-- [ xMaxUnpool3d
+- [x] `MaxUnpool3d`
 - [ ] `Mish`
-- [ ] `Module`
+- [x] `Module`
 - [x] `ModuleDict`
 - [x] `ModuleList`
 - [x] `MultiLabelMarginLoss`
@@ -127,17 +127,17 @@
 - [x] `RNN`
 - [ ] `RNNBase`
 - [x] `RNNCell`
-- [ ] `RNNCellBase`
+- [x] `RNNCellBase`
 - [ ] `RReLU`
 - [x] `ReLU`
 - [x] `ReLU6`
-- [ xReflectionPad1d
-- [ xReflectionPad2d
+- [x] `ReflectionPad1d`
+- [x] `ReflectionPad2d`
 - [ ] `ReflectionPad3d`
-- [ xReplicationPad1d
-- [ xReplicationPad2d
-- [ xReplicationPad3d
-- [ ] `SELU`
+- [x] `ReplicationPad1d`
+- [x] `ReplicationPad2d`
+- [x] `ReplicationPad3d`
+- [x] `SELU`
 - [x] `Sequential`
 - [x] `SiLU`
 - [x] `Sigmoid`
@@ -145,7 +145,7 @@
 - [x] `SoftMarginLoss`
 - [x] `Softmax`
 - [ ] `Softmax2d`
-- [ ] `Softmin`
+- [x] `Softmin`
 - [ ] `Softplus`
 - [x] `Softshrink`
 - [ ] `Softsign`
@@ -161,8 +161,8 @@
 - [x] `TripletMarginLoss`
 - [x] `TripletMarginWithDistanceLoss`
 - [x] `Unflatten`
-- [ ] `Unfold`
-- [ xUpsample
+- [x] `Unfold`
+- [x] `Upsample`
 - [x] `UpsamplingBilinear2d`
 - [x] `UpsamplingNearest2d`
 - [x] `ZeroPad1d`
