@@ -118,3 +118,330 @@ func allPositiveInt(s []int) bool {
 	}
 	return len(s) > 0
 }
+
+// aaTable precomputes the antialiased interpolation table for one dim.
+// Both mappings use the half-pixel form c=(d+0.5)·scale−0.5 where scale is
+// in/out (alignCorners=false) or (in−1)/(out−1) (true), support =
+// radius·max(scale, 1), taps clipped to [0, in−1] on
+// [⌈c−sup⌉, ⌊c+sup⌋] with kernel((j−c)/sup) renormalized to sum 1. This
+// matches ATen's antialias resize kernel (UpSampleMoreKernel) for
+// bilinear/triangle, verified against torch 2.12.1 on up- and down-sampling.
+func aaTable(in, out int, alignCorners bool, radius float64, kernel func(float64) float64) (idx [][]int, w [][]float64) {
+	scale := float64(in) / float64(out)
+	if alignCorners && out > 1 {
+		scale = float64(in-1) / float64(out-1)
+	}
+	idx = make([][]int, out)
+	w = make([][]float64, out)
+	for d := range out {
+		c := (float64(d)+0.5)*scale - 0.5
+		sup := radius * max(scale, 1.0)
+		lo := max(0, int(math.Ceil(c-sup)))
+		hi := min(in-1, int(math.Floor(c+sup)))
+		js := make([]int, 0, hi-lo+1)
+		ws := make([]float64, 0, hi-lo+1)
+		sum := 0.0
+		for j := lo; j <= hi; j++ {
+			v := kernel((float64(j) - c) / sup)
+			js = append(js, j)
+			ws = append(ws, v)
+			sum += v
+		}
+		if sum <= 0 {
+			j := min(max(0, int(math.Round(c))), in-1)
+			idx[d] = []int{j}
+			w[d] = []float64{1}
+			continue
+		}
+		idx[d] = js
+		w[d] = ws
+		for k := range ws {
+			w[d][k] /= sum
+		}
+	}
+	return idx, w
+}
+
+// triKernel is the triangle (linear) filter of radius 1.
+func triKernel(t float64) float64 {
+	t = math.Abs(t)
+	if t >= 1 {
+		return 0
+	}
+	return 1 - t
+}
+
+// UpsampleBilinear2dAA resizes the last two dims of [N,C,H,W] to (oH,oW) by
+// bilinear interpolation with antialiasing (aten::_upsample_bilinear2d_aa,
+// F.interpolate(mode="bilinear", antialias=True)): the triangle kernel
+// support widens by the scale factor when downsampling, so each output is a
+// normalized weighted average over its support window. Backward scatter-adds
+// with the same normalized weights.
+func UpsampleBilinear2dAA[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	return aaUpsample2d(x, oH, oW, alignCorners, 1, triKernel, "UpsampleBilinear2dAA")
+}
+
+// UpsampleBilinear2dAA is the method form of UpsampleBilinear2dAA.
+func (x *Tensor[T]) UpsampleBilinear2dAA(oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleBilinear2dAA(x, oH, oW, alignCorners)
+}
+
+// aaUpsample2d is the shared antialiased 2D resize: per-dim tables from
+// aaTable, separable weighted sum forward, scatter-add backward.
+func aaUpsample2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool, radius float64, kernel func(float64) float64, opName string) (*Tensor[T], error) {
+	if err := checkUpsampleShape(x, oH, oW); err != nil {
+		return nil, err
+	}
+	src := append([]int(nil), x.impl.sizes...)
+	hIdx, hW := aaTable(src[2], oH, alignCorners, radius, kernel)
+	wIdx, wW := aaTable(src[3], oW, alignCorners, radius, kernel)
+	return record(opName, []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			n, c := src[0], src[1]
+			sh, sw := x.impl.strides[2], x.impl.strides[3]
+			data := make([]T, n*c*oH*oW)
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					for oh := range oH {
+						for ow := range oW {
+							v := 0.0
+							for k, ih := range hIdx[oh] {
+								row := base + ih*sh
+								wv := hW[oh][k]
+								for m, iw := range wIdx[ow] {
+									v += wv * wW[ow][m] * asFloat64(x.impl.data[row+iw*sw])
+								}
+							}
+							data[on] = fromFloat64[T](v)
+							on++
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oH, oW})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.contiguousInto().impl.data
+			add := arith[T]().add
+			data := make([]T, product(src))
+			n, c := src[0], src[1]
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					dstBase := (ni*c + ci) * src[2] * src[3]
+					for oh := range oH {
+						for ow := range oW {
+							r := gg[on]
+							for k, ih := range hIdx[oh] {
+								for m, iw := range wIdx[ow] {
+									addTap(data, dstBase+ih*src[3]+iw, scaleFloat(r, hW[oh][k]*wW[ow][m]), add)
+								}
+							}
+							on++
+						}
+					}
+				}
+			}
+			out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+			_ = out.impl.setSizesAndStrides(src, nil)
+			return []*Tensor[T]{out}, nil
+		})
+}
+
+// UpsampleInterArea2d resizes the last two dims of [N,C,H,W] to (oH,oW) by
+// area interpolation (F.interpolate mode="area"), i.e. adaptive average
+// pooling over the source region of each output cell. Forward and backward
+// reuse the AdaptiveAvgPool2d kernels.
+func UpsampleInterArea2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
+	return AdaptiveAvgPool2d(x, oH, oW)
+}
+
+// UpsampleInterArea2d is the method form of UpsampleInterArea2d.
+func (x *Tensor[T]) UpsampleInterArea2d(oH, oW int) (*Tensor[T], error) {
+	return UpsampleInterArea2d(x, oH, oW)
+}
+
+// resolveVecSizes maps per-dim scale factors to output sizes the way the
+// aten .vec overloads do: size = floor(in·scale) per dim.
+func resolveVecSizes(ins []int, scales []float64) ([]int, error) {
+	if len(scales) != len(ins) {
+		return nil, fmt.Errorf("%w: %d scale factors for %d dims", ErrShapeMismatch, len(scales), len(ins))
+	}
+	out := make([]int, len(ins))
+	for i, s := range scales {
+		if s <= 0 {
+			return nil, fmt.Errorf("%w: scale factor %v", ErrShapeMismatch, s)
+		}
+		out[i] = int(float64(ins[i]) * s)
+		if out[i] <= 0 {
+			return nil, fmt.Errorf("%w: scale %v gives empty dim %d", ErrShapeMismatch, s, i)
+		}
+	}
+	return out, nil
+}
+
+// UpsampleNearest1dVec resizes [N,C,L] by per-dim scale factors given as
+// float64 values (aten::upsample_nearest1d.vec: scale_factors overload that
+// torch's Python API reaches with tensor scales). Output size is
+// floor(in·scale) per dim.
+func UpsampleNearest1dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleNearest1d(x, out[0])
+}
+
+// UpsampleNearest1dVec is the method form of UpsampleNearest1dVec.
+func (x *Tensor[T]) UpsampleNearest1dVec(scales []float64) (*Tensor[T], error) {
+	return UpsampleNearest1dVec(x, scales)
+}
+
+// UpsampleNearestExact1dVec is the .vec form of UpsampleNearestExact1d
+// (aten::_upsample_nearest_exact1d.vec).
+func UpsampleNearestExact1dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleNearestExact1d(x, out[0])
+}
+
+// UpsampleNearestExact1dVec is the method form of UpsampleNearestExact1dVec.
+func (x *Tensor[T]) UpsampleNearestExact1dVec(scales []float64) (*Tensor[T], error) {
+	return UpsampleNearestExact1dVec(x, scales)
+}
+
+// UpsampleLinear1dVec is the .vec form of UpsampleLinear1d
+// (aten::upsample_linear1d.vec).
+func UpsampleLinear1dVec[T DType](x *Tensor[T], scales []float64, alignCorners bool) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,L], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleLinear1d(x, out[0], alignCorners)
+}
+
+// UpsampleLinear1dVec is the method form of UpsampleLinear1dVec.
+func (x *Tensor[T]) UpsampleLinear1dVec(scales []float64, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleLinear1dVec(x, scales, alignCorners)
+}
+
+// UpsampleNearest2dVec is the .vec form of UpsampleNearest2d
+// (aten::upsample_nearest2d.vec).
+func UpsampleNearest2dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleNearest2d(x, out[0], out[1])
+}
+
+// UpsampleNearest2dVec is the method form of UpsampleNearest2dVec.
+func (x *Tensor[T]) UpsampleNearest2dVec(scales []float64) (*Tensor[T], error) {
+	return UpsampleNearest2dVec(x, scales)
+}
+
+// UpsampleNearestExact2dVec is the .vec form of UpsampleNearestExact2d
+// (aten::_upsample_nearest_exact2d.vec).
+func UpsampleNearestExact2dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleNearestExact2d(x, out[0], out[1])
+}
+
+// UpsampleNearestExact2dVec is the method form of UpsampleNearestExact2dVec.
+func (x *Tensor[T]) UpsampleNearestExact2dVec(scales []float64) (*Tensor[T], error) {
+	return UpsampleNearestExact2dVec(x, scales)
+}
+
+// UpsampleBilinear2dVec is the .vec form of UpsampleBilinear2d
+// (aten::upsample_bilinear2d.vec).
+func UpsampleBilinear2dVec[T DType](x *Tensor[T], scales []float64, alignCorners bool) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleBilinear2d(x, out[0], out[1], alignCorners)
+}
+
+// UpsampleBilinear2dVec is the method form of UpsampleBilinear2dVec.
+func (x *Tensor[T]) UpsampleBilinear2dVec(scales []float64, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleBilinear2dVec(x, scales, alignCorners)
+}
+
+// UpsampleNearest3dVec is the .vec form of UpsampleNearest3d
+// (aten::upsample_nearest3d.vec).
+func UpsampleNearest3dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleNearest3d(x, out[0], out[1], out[2])
+}
+
+// UpsampleNearest3dVec is the method form of UpsampleNearest3dVec.
+func (x *Tensor[T]) UpsampleNearest3dVec(scales []float64) (*Tensor[T], error) {
+	return UpsampleNearest3dVec(x, scales)
+}
+
+// UpsampleNearestExact3dVec is the .vec form of UpsampleNearestExact3d
+// (aten::_upsample_nearest_exact3d.vec).
+func UpsampleNearestExact3dVec[T DType](x *Tensor[T], scales []float64) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleNearestExact3d(x, out[0], out[1], out[2])
+}
+
+// UpsampleNearestExact3dVec is the method form of UpsampleNearestExact3dVec.
+func (x *Tensor[T]) UpsampleNearestExact3dVec(scales []float64) (*Tensor[T], error) {
+	return UpsampleNearestExact3dVec(x, scales)
+}
+
+// UpsampleTrilinearVec is the .vec form of UpsampleTrilinear
+// (aten::upsample_trilinear3d.vec).
+func UpsampleTrilinearVec[T DType](x *Tensor[T], scales []float64, alignCorners bool) (*Tensor[T], error) {
+	if len(x.impl.sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample expects [N,C,D,H,W], got %v", ErrShapeMismatch, x.impl.sizes)
+	}
+	out, err := resolveVecSizes(x.impl.sizes[2:], scales)
+	if err != nil {
+		return nil, err
+	}
+	return UpsampleTrilinear(x, out[0], out[1], out[2], alignCorners)
+}
+
+// UpsampleTrilinearVec is the method form of UpsampleTrilinearVec.
+func (x *Tensor[T]) UpsampleTrilinearVec(scales []float64, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleTrilinearVec(x, scales, alignCorners)
+}
