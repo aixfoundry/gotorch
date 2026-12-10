@@ -1852,3 +1852,334 @@ func (t *Tensor[T]) LogDet() (*Tensor[T], error) {
 
 // LogDet is the function form of (*Tensor[T]).LogDet.
 func LogDet[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.LogDet() }
+
+// ---------- W70 追加：MedianDim / UniqueDim / UniqueDimConsecutive ----------
+
+// ---------- 统计 dim 变体 ----------
+
+// MedianDim returns the lower median along dim with the winning index
+// (aten::median.dim). 偶数个取更小的中位（lower median，torch 钉值）；并列
+// 取稳定排序后靠前的原位置。torch CPU 钉值：lane 含 NaN 时值 NaN、index
+// 为第一个 NaN 的位置、梯度落在该位置。可微：梯度散射到 index 位置。
+func (t *Tensor[T]) MedianDim(dim int, keepDim bool) (*Tensor[T], *Tensor[int64], error) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, nil, fmt.Errorf("%w: median dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	sizes := t.impl.sizes
+	laneLen := sizes[d]
+	if laneLen == 0 {
+		return nil, nil, fmt.Errorf("%w: median of empty lane", ErrShapeMismatch)
+	}
+	outSizes := append([]int(nil), sizes...)
+	outSizes[d] = 1
+	outShape := outSizes
+	if !keepDim {
+		outShape = append([]int(nil), sizes[:d]...)
+		outShape = append(outShape, sizes[d+1:]...)
+	}
+	lanes := product(sizes) / laneLen
+	sd := t.impl.strides[d]
+	picks := make([]nanMedianPick[T], lanes)
+	for lane := range lanes {
+		off := laneOffset(lane, sizes, d)
+		base := t.impl.offset
+		for i, c := range off {
+			base += c * t.impl.strides[i]
+		}
+		vals := make([]T, 0, laneLen)
+		poss := make([]int, 0, laneLen)
+		firstNaN := -1
+		for j := range laneLen {
+			v := t.impl.data[base+j*sd]
+			if isNaNT(v) {
+				if firstNaN < 0 {
+					firstNaN = j
+				}
+				continue
+			}
+			vals = append(vals, v)
+			poss = append(poss, j)
+		}
+		switch {
+		case firstNaN >= 0:
+			// torch 钉值：NaN 值 + 第一个 NaN 位置，梯度落在该位置。
+			picks[lane] = nanMedianPick[T]{fromFloat64[T](math.NaN()), firstNaN}
+		default:
+			order := make([]int, len(vals))
+			for i := range order {
+				order[i] = i
+			}
+			sort.SliceStable(order, func(a, b int) bool { return ltAny(any(vals[order[a]]), any(vals[order[b]])) })
+			m := order[(len(vals)-1)/2]
+			picks[lane] = nanMedianPick[T]{vals[m], poss[m]}
+		}
+	}
+	var indices *Tensor[int64]
+	values, err := record("MedianDim", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			vd := make([]T, lanes)
+			ix := make([]int64, lanes)
+			for lane := range lanes {
+				vd[lane] = picks[lane].val
+				ix[lane] = int64(picks[lane].pos)
+			}
+			indices = &Tensor[int64]{impl: &tensorImpl[int64]{data: ix}}
+			// setSizesAndStrides 不会失败：outShape 来自合法源。
+			_ = indices.impl.setSizesAndStrides(outShape, nil)
+			vout := &Tensor[T]{impl: &tensorImpl[T]{data: vd}}
+			_ = vout.impl.setSizesAndStrides(outShape, nil)
+			return vout, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.contiguousInto()
+			data := make([]T, t.impl.numel)
+			idx := make([]int, len(sizes))
+			i := 0
+			for range t.iterSeq() {
+				lane := laneOrdinal(idx, sizes, d)
+				if idx[d] == picks[lane].pos {
+					data[i] = flatValue(gg, lane)
+				}
+				increment(idx, sizes)
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			return []*Tensor[T]{ga}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return values, indices, nil
+}
+
+// MedianDim is the function form of (*Tensor[T]).MedianDim.
+func MedianDim[T DType](t *Tensor[T], dim int, keepDim bool) (*Tensor[T], *Tensor[int64], error) {
+	return t.MedianDim(dim, keepDim)
+}
+
+// MedianDimValues returns only the median values along dim (torch
+// median.dim 的 values-only 形态薄壳).
+func MedianDimValues[T DType](t *Tensor[T], dim int, keepDim bool) (*Tensor[T], error) {
+	v, _, err := t.MedianDim(dim, keepDim)
+	return v, err
+}
+
+// MedianDimValues is the method form of MedianDimValues.
+func (t *Tensor[T]) MedianDimValues(dim int, keepDim bool) (*Tensor[T], error) {
+	return MedianDimValues(t, dim, keepDim)
+}
+
+// UniqueDim returns the deduplicated slices of t along dim
+// (aten::unique.dim). 切片 = 固定 dim 坐标 k、其余维行主序展开的子张量；
+// 输出在 dim 上的尺寸 = 去重后片数，其余维保持；inverse 把每个输入片
+// 位置 k 映射到输出片序号（1-D，长度 = 输入 dim 长度），counts 为每个
+// 输出片的重数（1-D，长度 = 去重数）。torch CPU 钉值：dim 变体恒按
+// 升序排序输出（sorted 标志被 CPU 内核忽略）；片相等比较沿 W38 uniqEq
+// 语义（NaN 不与任何值相等，含自身）。非可微（离散输出）。
+func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
+	slices, ok := uniqueDimSlices(t, dim)
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("%w: unique dim %d of rank %d", ErrDimInvalid, dim, len(t.impl.sizes))
+	}
+	lanes := len(slices)
+	// 字典序升序稳定排序（并列保持首见序）：逐位 uniqEq 相等则继续，
+	// 否则 uniqLess（NaN 末位）。
+	less := func(a, b []T) bool {
+		for i := range a {
+			if !uniqEq(any(a[i]), any(b[i])) {
+				return uniqLess(any(a[i]), any(b[i]))
+			}
+		}
+		return false
+	}
+	order := make([]int, lanes)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool { return less(slices[order[x]], slices[order[y]]) })
+	first := make([]int, 0, lanes)
+	for i, src := range order {
+		if i > 0 && lanesEq(slices[src], slices[order[i-1]]) {
+			continue
+		}
+		first = append(first, i)
+	}
+	sizes := t.impl.sizes
+	dd := normDim(dim, len(sizes))
+	outSizes := append([]int(nil), sizes...)
+	outSizes[dd] = len(first)
+	// 片散射回输出布局：片 k 的元素 e（非 d 轴行主序 flat）落在把 k
+	// 插回第 d 轴后的行主序 flat 上（torch 保持其余维布局，探针钉值
+	// [[1,2],[3,4]] 的列片数据序 [1,2,3,4]）。
+	strides := contigStrides(outSizes)
+	other := product(outSizes) / outSizes[dd]
+	scatter := make([]T, product(outSizes))
+	slot := 0
+	for _, i := range first {
+		src := order[i]
+		for e := range other {
+			// 非 d 轴行主序 flat e → 坐标（跳过 d 轴）。
+			rem := e
+			flat := 0
+			for j := len(outSizes) - 1; j >= 0; j-- {
+				if j == dd {
+					continue
+				}
+				flat += (rem % outSizes[j]) * strides[j]
+				rem /= outSizes[j]
+			}
+			scatter[flat+slot*strides[dd]] = slices[src][e]
+		}
+		slot++
+	}
+	out = &Tensor[T]{impl: contigImpl(scatter, outSizes)}
+	if returnInverse {
+		inv := make([]int64, lanes)
+		g := 0
+		for i := range order {
+			for g+1 < len(first) && first[g+1] <= i {
+				g++
+			}
+			inv[order[i]] = int64(g)
+		}
+		inverse = &Tensor[int64]{impl: contigImpl(inv, []int{lanes})}
+	}
+	if returnCounts {
+		cnt := make([]int64, len(first))
+		for gi, start := range first {
+			end := lanes
+			if gi+1 < len(first) {
+				end = first[gi+1]
+			}
+			cnt[gi] = int64(end - start)
+		}
+		counts = &Tensor[int64]{impl: contigImpl(cnt, []int{len(cnt)})}
+	}
+	_ = sorted // torch CPU dim 变体恒排序（探针钉值）；标志仅保持 API 兼容。
+	return out, inverse, counts, nil
+}
+
+// uniqueDimSlices reads the dim-d slices of t: slice k fixes the d
+// coordinate; elements enumerate the other axes row-major. Returns nil
+// when dim is invalid or a slice is empty.
+func uniqueDimSlices[T DType](t *Tensor[T], dim int) ([][]T, bool) {
+	n := len(t.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, false
+	}
+	sizes := t.impl.sizes
+	lanes := sizes[d]
+	if lanes == 0 {
+		return nil, false
+	}
+	other := product(sizes) / lanes
+	sd := t.impl.strides[d]
+	out := make([][]T, lanes)
+	for k := range lanes {
+		s := make([]T, other)
+		idx := make([]int, n)
+		for e := range other {
+			addr := t.impl.offset + k*sd
+			for i := range n {
+				if i != d {
+					addr += idx[i] * t.impl.strides[i]
+				}
+			}
+			s[e] = t.impl.data[addr]
+			// 非 d 轴行主序自增。
+			for i := n - 1; i >= 0; i-- {
+				if i == d {
+					continue
+				}
+				idx[i]++
+				if idx[i] < sizes[i] {
+					break
+				}
+				idx[i] = 0
+			}
+		}
+		out[k] = s
+	}
+	return out, true
+}
+
+// lanesEq compares two lanes elementwise under the uniqEq rule.
+func lanesEq[T DType](a, b []T) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !uniqEq(any(a[i]), any(b[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// UniqueDim is the function form of (*Tensor[T]).UniqueDim.
+func UniqueDim[T DType](t *Tensor[T], dim int, sorted bool, returnInverse, returnCounts bool) (*Tensor[T], *Tensor[int64], *Tensor[int64], error) {
+	return t.UniqueDim(dim, sorted, returnInverse, returnCounts)
+}
+
+// UniqueDimConsecutive removes adjacent duplicate slices along dim
+// (aten::unique_consecutive.dim). run 语义：切片按 dim 坐标顺序走，与前一
+// 输出片逐元素 uniqEq 不等才开新 run；inverse 映射每个输入片位置到
+// run 号（1-D），counts 为各 run 长度（1-D）。非可微。
+func (t *Tensor[T]) UniqueDimConsecutive(dim int, returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
+	slices, ok := uniqueDimSlices(t, dim)
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("%w: unique_consecutive dim %d of rank %d", ErrDimInvalid, dim, len(t.impl.sizes))
+	}
+	var runs [][]T
+	var inv []int64
+	var cnt []int64
+	for _, s := range slices {
+		if k := len(runs); k == 0 || !lanesEq(s, runs[k-1]) {
+			runs = append(runs, append([]T(nil), s...))
+			cnt = append(cnt, 1)
+		} else {
+			cnt[len(cnt)-1]++
+		}
+		if returnInverse {
+			inv = append(inv, int64(len(runs)-1))
+		}
+	}
+	sizes := t.impl.sizes
+	dd := normDim(dim, len(sizes))
+	outSizes := append([]int(nil), sizes...)
+	outSizes[dd] = len(runs)
+	// 片散射回输出布局（同 UniqueDim：保持其余维行主序）。
+	strides := contigStrides(outSizes)
+	other := product(outSizes) / outSizes[dd]
+	scatter := make([]T, product(outSizes))
+	for k, r := range runs {
+		for e := range other {
+			rem := e
+			flat := 0
+			for j := len(outSizes) - 1; j >= 0; j-- {
+				if j == dd {
+					continue
+				}
+				flat += (rem % outSizes[j]) * strides[j]
+				rem /= outSizes[j]
+			}
+			scatter[flat+k*strides[dd]] = r[e]
+		}
+	}
+	out = &Tensor[T]{impl: contigImpl(scatter, outSizes)}
+	if returnInverse {
+		inverse = &Tensor[int64]{impl: contigImpl(inv, []int{len(inv)})}
+	}
+	if returnCounts {
+		counts = &Tensor[int64]{impl: contigImpl(cnt, []int{len(cnt)})}
+	}
+	return out, inverse, counts, nil
+}
+
+// UniqueDimConsecutive is the function form of (*Tensor[T]).UniqueDimConsecutive.
+func UniqueDimConsecutive[T DType](t *Tensor[T], dim int, returnInverse, returnCounts bool) (*Tensor[T], *Tensor[int64], *Tensor[int64], error) {
+	return t.UniqueDimConsecutive(dim, returnInverse, returnCounts)
+}

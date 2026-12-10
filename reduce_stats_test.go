@@ -126,6 +126,15 @@ func NoGrad2[V1, V2 any](fn func() (V1, V2, error)) (V1, V2, error) {
 	return res.a, res.b, res.err
 }
 
+// NoGrad3 wraps a three-output closure under NoGrad (explicit inference).
+func NoGrad3[V1, V2, V3 any](fn func() (V1, V2, V3, error)) (V1, V2, V3, error) {
+	res := NoGrad(func() noGrad3Res[V1, V2, V3] {
+		a, b, c, err := fn()
+		return noGrad3Res[V1, V2, V3]{a, b, c, err}
+	})
+	return res.a, res.b, res.c, res.err
+}
+
 type noGradRes struct {
 	t   *Tensor[float64]
 	err error
@@ -134,6 +143,13 @@ type noGradRes struct {
 type noGrad2Res[V1, V2 any] struct {
 	a   V1
 	b   V2
+	err error
+}
+
+type noGrad3Res[V1, V2, V3 any] struct {
+	a   V1
+	b   V2
+	c   V3
 	err error
 }
 
