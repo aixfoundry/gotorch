@@ -553,12 +553,14 @@ func splitAtBounds[T DType](t *Tensor[T], dim, dimSize int, bounds []int) ([]*Te
 			b += dimSize
 		}
 		e := min(b, dimSize)
-		part, err := t.Narrow(dim, start, e-start)
+		// torch.tensor_split 负边界折叠后若越过 start，产出空段且 start 不回退。
+		length := max(e-start, 0)
+		part, err := t.Narrow(dim, min(start, dimSize), length)
 		if err != nil {
 			return nil, err
 		}
+		start = max(start, e)
 		out = append(out, part)
-		start = e
 	}
 	part, err := t.Narrow(dim, start, dimSize-start)
 	if err != nil {

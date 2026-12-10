@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"math"
 	"testing"
 )
 
@@ -402,4 +403,65 @@ func TestPadSequencePins(t *testing.T) {
 			t.Error("trailing dim mismatch must error")
 		}
 	})
+}
+
+func TestUpsampleBicubic2dPins(t *testing.T) {
+	in, err := tensorFrom([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{1, 1, 3, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch 2.12.1: F.interpolate(x, (4,4), mode="bicubic")。公式 = ATen cubic
+	// 卷积 a=-0.75。ac=false 逐位一致；ac=true torch CPU 内核坐标/权重有
+	// ~1e-6 级内部精度差（f32 中间量特征，实测），精确数学值更准——沿 acos/SLEEF
+	// 先例放宽 1e-6 并注明。
+	pins := map[bool]struct {
+		want []float64
+		tol  float64
+	}{
+		false: {[]float64{0.712890625, 1.314453125, 2.2548828125, 2.8564453125, 2.517578125, 3.119140625, 4.0595703125, 4.6611328125,
+			5.3388671875, 5.9404296875, 6.880859375, 7.482421875, 7.1435546875, 7.7451171875, 8.685546875, 9.287109375}, 1e-9},
+		true: {[]float64{1.0, 1.574074149131775, 2.4259252548217773, 3.0, 2.722222089767456, 3.2962968349456787, 4.148146629333,
+			4.722222328186, 5.277776241302, 5.851850986481, 6.703699588776, 7.277775764465, 7.0, 7.574075222015, 8.425924301147, 9.0}, 5e-6},
+	}
+	for ac, pin := range pins {
+		y, err := in.UpsampleBicubic2d(4, 4, ac)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, w := range pin.want {
+			if got := asFloat64(y.impl.data[i]); math.Abs(got-w) > pin.tol {
+				t.Fatalf("ac=%v out[%d] = %v want %v", ac, i, got, w)
+			}
+		}
+	}
+	// FD 抽查（leaf 重建模式，AccumulateGrad 语义下每点独立 x）。
+	for i := range 9 {
+		xc, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{1, 1, 3, 3})
+		if err := xc.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		y, err := xc.UpsampleBicubic2d(4, 4, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed, _ := Ones[float64](1, 1, 4, 4)
+		if err := y.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		g := xc.impl.grad.impl.data[i]
+		h := 1e-5
+		xp, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{1, 1, 3, 3})
+		xp.impl.data[i] += h
+		xm, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{1, 1, 3, 3})
+		xm.impl.data[i] -= h
+		yp, _ := xp.UpsampleBicubic2d(4, 4, false)
+		ym, _ := xm.UpsampleBicubic2d(4, 4, false)
+		fd := 0.0
+		for k := range 16 {
+			fd += (yp.impl.data[k] - ym.impl.data[k]) / (2 * h)
+		}
+		if math.Abs(g-fd) > 1e-4 {
+			t.Fatalf("FD grad[%d] = %v want ~%v", i, g, fd)
+		}
+	}
 }

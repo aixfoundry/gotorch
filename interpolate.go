@@ -445,3 +445,122 @@ func UpsampleTrilinearVec[T DType](x *Tensor[T], scales []float64, alignCorners 
 func (x *Tensor[T]) UpsampleTrilinearVec(scales []float64, alignCorners bool) (*Tensor[T], error) {
 	return UpsampleTrilinearVec(x, scales, alignCorners)
 }
+
+// cubicConv1/2 are the a=-0.75 cubic convolution weights of ATen's bicubic
+// upsampling (upsample_cpu kernel).
+func cubicConv1(x, a float64) float64 { return ((a+2)*x-(a+3))*x*x + 1 }
+func cubicConv2(x, a float64) float64 { return ((a*x-5*a)*x+8*a)*x - 4*a }
+
+// bicubicTable returns, for each output index, the 4 clamped source taps and
+// their cubic weights (alignCorners per torch.upsample bicubic).
+func bicubicTable(inN, outN int, alignCorners bool) ([][]int, [][]float64) {
+	idx := make([][]int, outN)
+	wts := make([][]float64, outN)
+	const a = -0.75
+	for o := range outN {
+		var src float64
+		if alignCorners {
+			if outN == 1 {
+				src = 0
+			} else {
+				src = float64(o) * float64(inN-1) / float64(outN-1)
+			}
+		} else {
+			src = (float64(o)+0.5)*float64(inN)/float64(outN) - 0.5
+		}
+		base := int(math.Floor(src))
+		idx[o] = make([]int, 4)
+		wts[o] = make([]float64, 4)
+		for k := range 4 {
+			d := math.Abs(float64(base-1+k) - src)
+			switch {
+			case k == 0:
+				wts[o][k] = cubicConv2(d, a)
+			case k == 1 || k == 2:
+				wts[o][k] = cubicConv1(d, a)
+			default:
+				wts[o][k] = cubicConv2(d, a)
+			}
+			t := min(max(base-1+k, 0), inN-1)
+			idx[o][k] = t
+		}
+	}
+	return idx, wts
+}
+
+// UpsampleBicubic2d resizes [N,C,H,W] with the a=-0.75 cubic convolution
+// kernel (aten::upsample_bicubic2d, F.interpolate mode="bicubic").
+func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	if err := checkUpsampleShape(x, oH, oW); err != nil {
+		return nil, err
+	}
+	src := append([]int(nil), x.impl.sizes...)
+	hIdx, hW := bicubicTable(src[2], oH, alignCorners)
+	wIdx, wW := bicubicTable(src[3], oW, alignCorners)
+	return record("UpsampleBicubic2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			n, c := src[0], src[1]
+			sh, sw := x.impl.strides[2], x.impl.strides[3]
+			data := make([]T, n*c*oH*oW)
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.impl.offset + ni*x.impl.strides[0] + ci*x.impl.strides[1]
+					for oh := range oH {
+						for ow := range oW {
+							v := 0.0
+							for k, ih := range hIdx[oh] {
+								row := base + ih*sh
+								wv := hW[oh][k]
+								for m, iw := range wIdx[ow] {
+									v += wv * wW[ow][m] * asFloat64(x.impl.data[row+iw*sw])
+								}
+							}
+							data[on] = fromFloat64[T](v)
+							on++
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oH, oW})
+		},
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			n, c := src[0], src[1]
+			gx := make([]float64, n*c*src[2]*src[3])
+			gd := g.impl.data
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					for oh := range oH {
+						for ow := range oW {
+							gv := asFloat64(gd[on])
+							on++
+							if gv == 0 {
+								continue
+							}
+							for k, ih := range hIdx[oh] {
+								wv := hW[oh][k]
+								for m, iw := range wIdx[ow] {
+									gx[(ni*c+ci)*src[2]*src[3]+ih*src[3]+iw] += gv * wv * wW[ow][m]
+								}
+							}
+						}
+					}
+				}
+			}
+			gt := make([]T, len(gx))
+			for i, v := range gx {
+				gt[i] = fromFloat64[T](v)
+			}
+			gt2, err := tensorFrom(gt, []int{n, c, src[2], src[3]})
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gt2}, nil
+		})
+}
+
+// UpsampleBicubic2d is the method form of UpsampleBicubic2d.
+func (x *Tensor[T]) UpsampleBicubic2d(oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleBicubic2d(x, oH, oW, alignCorners)
+}

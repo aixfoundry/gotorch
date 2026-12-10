@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"math"
+	"os"
 	"slices"
 	"testing"
 )
@@ -896,5 +897,77 @@ func TestRmsNormEpsDefaultPin(t *testing.T) {
 	}
 	if !approxF(y.Data(), []float64{0.9890793030567286}, 1e-9) {
 		t.Fatalf("rms tiny %v", y.Data())
+	}
+}
+
+func TestMiscFinal2Closures(t *testing.T) {
+	// DivModeOut：trunc 负数商。
+	dst, _ := Zeros[float64](2)
+	a, _ := tensorFrom([]float64{-7, 7}, []int{2})
+	b, _ := tensorFrom([]float64{2, 2}, []int{2})
+	if err := DivModeOut(dst, a, b, "trunc"); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(dst.Data(), []float64{-3, 3}, 1e-12) {
+		t.Fatalf("div.out_mode trunc %v", dst.Data())
+	}
+	// MatrixSqrth：PSD [[4,0],[0,9]] → 对角 2/3（Eigh 路径）。
+	m, _ := tensorFrom([]float64{4, 0, 0, 9}, []int{2, 2})
+	sq, err := MatrixSqrth(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(sq.Data(), []float64{2, 0, 0, 3}, 1e-9) {
+		t.Fatalf("matrix_sqrth %v", sq.Data())
+	}
+	// MaskedScatterInplace：mask 两处写 source 前两值。
+	t6, _ := tensorFrom([]float64{0, 0, 0, 0}, []int{4})
+	mask, _ := tensorFrom([]bool{true, false, true, false}, []int{4})
+	src, _ := tensorFrom([]float64{7, 8}, []int{2})
+	res, err := MaskedScatterInplace(t6, mask, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != t6 || !approxF(t6.Data(), []float64{7, 0, 8, 0}, 0) {
+		t.Fatalf("masked_scatter_ %v", t6.Data())
+	}
+	// Ormqr：Q·other 与 HouseholderProduct 构造一致（正交性断言）。
+	ga, _ := tensorFrom([]float64{4, 1, 2, 3, 8, 7}, []int{3, 2})
+	tau, _ := tensorFrom([]float64{0.5, 0.8}, []int{2})
+	other, _ := tensorFrom([]float64{1, 0, 0, 1, 0, 0}, []int{3, 2})
+	q, err := HouseholderProduct(ga, tau)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftRes, err := Ormqr(ga, tau, other, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := MatMul(q, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(leftRes.Data(), ref.Data(), 1e-12) {
+		t.Fatalf("ormqr left %v want %v", leftRes.Data(), ref.Data())
+	}
+	// FromFile：f64 往返。
+	tmp := t.TempDir() + "/vals.bin"
+	vals := []float64{1.5, -2.25, 3.125}
+	buf := make([]byte, 24)
+	for i, v := range vals {
+		bits := math.Float64bits(v)
+		for k := range 8 {
+			buf[i*8+k] = byte(bits >> (8 * k))
+		}
+	}
+	if err := os.WriteFile(tmp, buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ft, err := FromFile[float64](tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(ft.Data(), vals, 0) {
+		t.Fatalf("from_file %v", ft.Data())
 	}
 }

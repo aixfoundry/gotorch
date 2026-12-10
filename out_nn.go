@@ -7,21 +7,6 @@ package gotorch
 
 import "fmt"
 
-// outInto 是本段 out= 变体的共享写回：nil dst 返回 src；dst 须连续且形状与
-// src 完全一致（torch out= 只接受可写 buffer；resize 语义由 .out_ 系另注）。
-func outInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
-	if dst == nil {
-		return src, nil
-	}
-	if !dst.IsContiguous() {
-		return nil, fmt.Errorf("%w: out= dst must be contiguous", ErrShapeMismatch)
-	}
-	if !shapeEq(dst.impl.sizes, src.impl.sizes) {
-		return nil, fmt.Errorf("%w: out= dst shape %v vs result %v", ErrShapeMismatch, dst.impl.sizes, src.impl.sizes)
-	}
-	return copyInto(dst, src)
-}
-
 // ---------------------------------------------------------------------------
 // 数学/逐元素族
 // ---------------------------------------------------------------------------
@@ -242,16 +227,6 @@ func SlowConv3dOut[T DType](dst *Tensor[T], x, w, b *Tensor[T], strides, padding
 // SmoothL1LossOut writes the Huber-L1 loss into dst (aten::smooth_l1_loss.out).
 func SmoothL1LossOut[T DType](dst *Tensor[T], input, target *Tensor[T], beta float64, reduction Reduction) error {
 	out, err := SmoothL1Loss(input, target, beta, reduction)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SoftmaxOut writes softmax along dim into dst (aten::softmax.int_out).
-func SoftmaxOut[T DType](dst *Tensor[T], t *Tensor[T], dim int) error {
-	out, err := Softmax(t, dim)
 	if err != nil {
 		return err
 	}
@@ -841,16 +816,6 @@ func XlogySSelfOut[T DType](dst *Tensor[T], s T, y *Tensor[T]) error {
 // XlogySOtherOut writes x·ln(s) into dst (aten::special_xlogy.other_scalar_out).
 func XlogySOtherOut[T DType](dst *Tensor[T], x *Tensor[T], s T) error {
 	out, err := XlogySOther(x, s)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// XlogyOut writes x·ln(y) into dst (aten::special_xlogy.out).
-func XlogyOut[T DType](dst *Tensor[T], x, y *Tensor[T]) error {
-	out, err := Xlogy(x, y)
 	if err != nil {
 		return err
 	}

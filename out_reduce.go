@@ -118,17 +118,6 @@ func LogSigmoidOut[T DType](dst, t *Tensor[T]) error {
 	return err
 }
 
-// LogSoftmaxOut writes log softmax along dim into dst
-// (aten::log_softmax.int_out — the .int 标注 dim 的 int 参数类型，归并入主签名).
-func LogSoftmaxOut[T DType](dst, t *Tensor[T], dim int) error {
-	out, err := LogSoftmax(t, dim)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // MishOut writes mish(t) = x·tanh(softplus(x)) into dst (aten::mish.out).
 func MishOut[T DType](dst, t *Tensor[T]) error {
 	out, err := Mish(t)
@@ -409,17 +398,6 @@ func LogAddExpOut[T DType](dst, a, b *Tensor[T]) error {
 // LogAddExp2Out writes log₂(2ᵃ+2ᵇ) into dst (aten::logaddexp2.out).
 func LogAddExp2Out[T DType](dst, a, b *Tensor[T]) error {
 	out, err := LogAddExp2(a, b)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// LogCumSumExpOut writes the running log-sum-exp along dim into dst
-// (aten::logcumsumexp.out).
-func LogCumSumExpOut[T DType](dst, t *Tensor[T], dim int) error {
-	out, err := LogCumSumExp(t, dim)
 	if err != nil {
 		return err
 	}

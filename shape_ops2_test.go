@@ -840,3 +840,26 @@ func TestSqueezeCopyMeshgridIndexingMovedimList(t *testing.T) {
 		}
 	})
 }
+
+func TestTensorSplitNegativeBounds(t *testing.T) {
+	t6, _ := tensorFrom([]float64{0, 1, 2, 3, 4, 5}, []int{6})
+	// torch: tensor_split([3,-3]) → [0..2], [], [3..5]。
+	parts, err := TensorSplitIndices(t6, []int{3, -3}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]float64{{0, 1, 2}, {}, {3, 4, 5}}
+	if len(parts) != len(want) {
+		t.Fatalf("got %d parts want %d", len(parts), len(want))
+	}
+	for i, p := range parts {
+		if p.impl.numel != len(want[i]) {
+			t.Fatalf("part[%d] len = %d want %d", i, p.impl.numel, len(want[i]))
+		}
+		for j := 0; j < p.impl.numel; j++ {
+			if got := float64(logical(p)[j]); got != want[i][j] {
+				t.Fatalf("part[%d][%d] = %v want %v", i, j, got, want[i][j])
+			}
+		}
+	}
+}

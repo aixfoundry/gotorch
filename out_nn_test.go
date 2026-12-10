@@ -549,7 +549,7 @@ func TestOutSpecialFamily(t *testing.T) {
 	// torch xlogy(5, e) = 5·ln e = 5（f64 实测 4.9999995，容差 1e-6）
 	y, _ := New([]float64{math.E}, 1)
 	dx, _ := Zeros[float64](1)
-	if err := XlogyOut(dx, x2, y); err != nil {
+	if _, err := XlogyOut(dx, x2, y); err != nil {
 		t.Fatal(err)
 	}
 	if !approxF(dx.Data(), []float64{5}, 1e-6) {
