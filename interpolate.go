@@ -564,3 +564,139 @@ func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*T
 func (x *Tensor[T]) UpsampleBicubic2d(oH, oW int, alignCorners bool) (*Tensor[T], error) {
 	return UpsampleBicubic2d(x, oH, oW, alignCorners)
 }
+
+// cubicAAKernel is the a=−0.5 Keys cubic filter of radius 2（ATen AA 路径
+// 切到 PIL 系数 −0.5，非 AA 双三次才是 −0.75；探针逐位核对）。
+func cubicAAKernel(t float64) float64 {
+	const a = -0.5
+	t = math.Abs(t)
+	switch {
+	case t <= 1:
+		return ((a+2)*t-(a+3))*t*t + 1
+	case t < 2:
+		return ((a*t-5*a)*t+8*a)*t - 4*a
+	default:
+		return 0
+	}
+}
+
+// cubicAATable builds the antialiased bicubic 1-D weight table for one dim
+// (ATen UpSample AA kernel 探针公式): center = scale·(d+0.5)（AC 换
+// (in−1)/(out−1) 比例），support = 2·max(scale,1)，窗口 [xmin,xmax) 截到
+// 输入内，weights = cubicAA((j−center+0.5)·inv)·inv^ 归一到 Σ=1，
+// inv = 1/scale（downsampling）或 1（upsampling）。
+func cubicAATable(in, out int, alignCorners bool) (idx [][]int, w [][]float64) {
+	scale := float64(in) / float64(out)
+	if alignCorners && out > 1 {
+		scale = float64(in-1) / float64(out-1)
+	}
+	inv := 1.0
+	if scale >= 1 {
+		inv = 1 / scale
+	}
+	idx = make([][]int, out)
+	w = make([][]float64, out)
+	for d := range out {
+		center := scale * (float64(d) + 0.5)
+		sup := 2 * max(scale, 1.0)
+		xmin := max(int(center-sup+0.5), 0)
+		xmax := min(int(center+sup+0.5), in)
+		js := make([]int, 0, xmax-xmin)
+		ws := make([]float64, 0, xmax-xmin)
+		sum := 0.0
+		for j := xmin; j < xmax; j++ {
+			v := cubicAAKernel((float64(j) - center + 0.5) * inv)
+			js = append(js, j)
+			ws = append(ws, v)
+			sum += v
+		}
+		if sum > 0 {
+			for k := range ws {
+				ws[k] /= sum
+			}
+		} else if len(js) > 0 { // 退化窗口：落最近邻
+			j := min(max(0, int(math.Round(center-0.5))), in-1)
+			idx[d] = []int{j}
+			w[d] = []float64{1}
+			continue
+		}
+		idx[d] = js
+		w[d] = ws
+	}
+	return idx, w
+}
+
+// UpsampleBicubic2dAA resizes the last two dims of [N,C,H,W] by bicubic
+// interpolation with antialiasing (aten::_upsample_bicubic2d_aa,
+// F.interpolate(mode="bicubic", antialias=True)): separable a=−0.5 cubic
+// filter, support widened by the scale factor when downsampling, per-tap
+// weights renormalized（cubicAATable 探针公式）. Backward scatter-adds with
+// the same normalized weights.
+func UpsampleBicubic2dAA[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	if err := checkUpsampleShape(x, oH, oW); err != nil {
+		return nil, err
+	}
+	src := append([]int(nil), x.Impl.Sizes...)
+	hIdx, hW := cubicAATable(src[2], oH, alignCorners)
+	wIdx, wW := cubicAATable(src[3], oW, alignCorners)
+	return record("UpsampleBicubic2dAA", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			n, c := src[0], src[1]
+			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
+			data := make([]T, n*c*oH*oW)
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+					for oh := range oH {
+						for ow := range oW {
+							v := 0.0
+							for k, ih := range hIdx[oh] {
+								row := base + ih*sh
+								wv := hW[oh][k]
+								for m, iw := range wIdx[ow] {
+									v += wv * wW[ow][m] * asFloat64(x.Impl.Data[row+iw*sw])
+								}
+							}
+							data[on] = fromFloat64[T](v)
+							on++
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oH, oW})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.ContiguousInto().Impl.Data
+			data := make([]T, product(src))
+			n, c := src[0], src[1]
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					dstBase := (ni*c + ci) * src[2] * src[3]
+					for oh := range oH {
+						for ow := range oW {
+							r := gg[on]
+							on++
+							for k, ih := range hIdx[oh] {
+								for m, iw := range wIdx[ow] {
+									slot := dstBase + ih*src[3] + iw
+									data[slot] = arith[T]().add(data[slot], fromFloat64[T](asFloat64(r)*hW[oh][k]*wW[ow][m]))
+								}
+							}
+						}
+					}
+				}
+			}
+			gt, err := tensorFrom(data, src)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gt}, nil
+		})
+}
+
+// UpsampleBicubic2dAA is the method form of UpsampleBicubic2dAA.
+func (x *Tensor[T]) UpsampleBicubic2dAA(oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	return UpsampleBicubic2dAA(x, oH, oW, alignCorners)
+}

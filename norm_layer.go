@@ -577,3 +577,190 @@ func RmsNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], ep
 func (x *Tensor[T]) RmsNorm(normalizedShape []int, weight *Tensor[T], eps *float64) (*Tensor[T], error) {
 	return RmsNorm(x, normalizedShape, weight, eps)
 }
+
+// BatchNorm is F.batch_norm (aten::native_batch_norm, torch.nn.functional
+// .batch_norm)：input [N,C,*]、running 统计 [C] 可 nil（training 时不落盘）、
+// weight/bias 仿射可 nil。training 用真 batch 统计（归一化用有偏方差）并把
+// 无偏方差按 momentum 混入 running 缓冲（ATen 探针：rv' = (1−m)·rv +
+// m·biased·n/(n−1)，n=1 时不更新）；eval 用 running 统计。前向节点携带
+// x/γ/β 梯度（train 闭式公式，eval gx = g·γ·invstd），saveMean/saveInvstd
+// 与 NativeBatchNormBackward 同口径。
+func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T], training bool, momentum, eps float64) (*Tensor[T], error) {
+	is := input.Impl.Sizes
+	if len(is) < 2 {
+		return nil, fmt.Errorf("%w: batch_norm expects rank ≥ 2 [N,C,*], got %v", ErrShapeMismatch, is)
+	}
+	c := is[1]
+	if weight != nil && weight.Impl.Numel != c {
+		return nil, fmt.Errorf("%w: batch_norm weight %d vs channels %d", ErrShapeMismatch, weight.Impl.Numel, c)
+	}
+	if bias != nil && bias.Impl.Numel != c {
+		return nil, fmt.Errorf("%w: batch_norm bias %d vs channels %d", ErrShapeMismatch, bias.Impl.Numel, c)
+	}
+	if runningMean != nil && !shapeEq(runningMean.Impl.Sizes, []int{c}) {
+		return nil, fmt.Errorf("%w: batch_norm running_mean %v vs [C=%d]", ErrShapeMismatch, runningMean.Impl.Sizes, c)
+	}
+	if runningVar != nil && !shapeEq(runningVar.Impl.Sizes, []int{c}) {
+		return nil, fmt.Errorf("%w: batch_norm running_var %v vs [C=%d]", ErrShapeMismatch, runningVar.Impl.Sizes, c)
+	}
+	if !training && (runningMean == nil || runningVar == nil) {
+		return nil, fmt.Errorf("%w: eval batch_norm needs running_mean/running_var", ErrShapeMismatch)
+	}
+	per := product(is[2:]) // spatial per (n,c) cell
+	saved := struct{ mean, invstd []float64 }{}
+	inputs := []*Tensor[T]{input}
+	if weight != nil {
+		inputs = append(inputs, weight)
+	}
+	if bias != nil {
+		inputs = append(inputs, bias)
+	}
+	return record("BatchNorm", inputs,
+		func() (*Tensor[T], error) {
+			xf := logicalFloats(input)
+			var mean, invstd []float64
+			if training {
+				mCount := input.Impl.Numel / c // N·spatial per channel
+				mean = make([]float64, c)
+				m2 := make([]float64, c)
+				// 两遍：先求真 batch mean（与 torch 一致），再累积中心二阶矩。
+				for i, v := range xf {
+					mean[(i/per)%c] += v
+				}
+				for ch := range c {
+					mean[ch] /= float64(mCount)
+				}
+				for i, v := range xf {
+					d := v - mean[(i/per)%c]
+					m2[(i/per)%c] += d * d
+				}
+				invstd = make([]float64, c)
+				for ch := range c {
+					varr := m2[ch] / float64(mCount)
+					invstd[ch] = 1 / math.Sqrt(varr+eps)
+				}
+				// running = (1−m)·running + m·batch；方差用无偏估计
+				// （ATen 探针 rv' = (1−m)·rv + m·biased·n/(n−1)，n=1 不更新）。
+				if runningMean != nil && runningVar != nil {
+					bn := 1 - momentum
+					rm, rv := runningMean.Impl.Data, runningVar.Impl.Data
+					for ch := range c {
+						bVar := m2[ch] / float64(mCount)
+						if mCount > 1 {
+							bVar *= float64(mCount) / float64(mCount-1)
+						}
+						rm[runningMean.Impl.Offset+ch] = fromFloat64[T](bn*asFloat64(rm[runningMean.Impl.Offset+ch]) + momentum*mean[ch])
+						rv[runningVar.Impl.Offset+ch] = fromFloat64[T](bn*asFloat64(rv[runningVar.Impl.Offset+ch]) + momentum*bVar)
+					}
+				}
+			} else {
+				mean = make([]float64, c)
+				invstd = make([]float64, c)
+				rm, rv := logicalFloats(runningMean), logicalFloats(runningVar)
+				for ch := range c {
+					mean[ch] = rm[ch]
+					invstd[ch] = 1 / math.Sqrt(rv[ch]+eps)
+				}
+			}
+			out := make([]float64, len(xf))
+			w := onesFloat[T](c)
+			if weight != nil {
+				w = logicalFloats(weight)
+			}
+			b := make([]float64, c)
+			if bias != nil {
+				b = logicalFloats(bias)
+			}
+			for i, v := range xf {
+				ch := (i / per) % c
+				out[i] = (v-mean[ch])*invstd[ch]*w[ch] + b[ch]
+			}
+			// save batch statistics for backward
+			saved.mean, saved.invstd = mean, invstd
+			return tensorFrom(floatsAsT[T](out), is)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gf := logicalFloats(g)
+			xf := logicalFloats(input)
+			w := onesFloat[T](c)
+			hasW := weight != nil
+			if hasW {
+				w = logicalFloats(weight)
+			}
+			gx := make([]float64, len(gf))
+			var gw, gb []float64
+			var gwt, gbt *Tensor[T]
+			if hasW {
+				gw = make([]float64, c)
+			}
+			if bias != nil {
+				gb = make([]float64, c)
+			}
+			mean, invstd := saved.mean, saved.invstd
+			// per-channel sums (needed for the batch terms in train mode)
+			sumG := make([]float64, c)
+			sumGXh := make([]float64, c)
+			for i, v := range gf {
+				ch := (i / per) % c
+				xh := (xf[i] - mean[ch]) * invstd[ch]
+				if gb != nil {
+					gb[ch] += v
+				}
+				if gw != nil {
+					gw[ch] += v * xh
+				}
+				sumG[ch] += v
+				sumGXh[ch] += v * xh
+				gx[i] = invstd[ch] * w[ch] * v
+			}
+			if training {
+				// dL/dx = γ·invstd/m · (m·g − Σg − x̂·Σ(g·x̂)), m = N·spatial
+				// (torch native_batch_norm: verified against torch autograd)
+				for i := range gx {
+					ch := (i / per) % c
+					xh := (xf[i] - mean[ch]) * invstd[ch]
+					m := float64(per * is[0]) // N·spatial per channel
+					gx[i] = w[ch] * invstd[ch] / m * (m*gf[i] - sumG[ch] - xh*sumGXh[ch])
+				}
+			}
+			gxt, err := tensorFrom(floatsAsT[T](gx), is)
+			if err != nil {
+				return nil, err
+			}
+			if gw != nil {
+				if gwt, err = tensorFrom(floatsAsT[T](gw), []int{c}); err != nil {
+					return nil, err
+				}
+			}
+			if gb != nil {
+				if gbt, err = tensorFrom(floatsAsT[T](gb), []int{c}); err != nil {
+					return nil, err
+				}
+			}
+			// 槽序与 inputs 一致：x、可选 γ、可选 β；nil 丢弃对应梯度。
+			out := []*Tensor[T]{gxt, nil, nil}
+			idx := 1
+			if hasW {
+				out[idx] = gwt
+				idx++
+			}
+			if bias != nil {
+				out[idx] = gbt
+			}
+			return out, nil
+		})
+}
+
+// onesFloat returns a []float64 of ones (batch_norm's implicit γ=1).
+func onesFloat[T DType](n int) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = 1
+	}
+	return out
+}
+
+// BatchNorm is the method form of BatchNorm.
+func (x *Tensor[T]) BatchNorm(runningMean, runningVar, weight, bias *Tensor[T], training bool, momentum, eps float64) (*Tensor[T], error) {
+	return BatchNorm(x, runningMean, runningVar, weight, bias, training, momentum, eps)
+}

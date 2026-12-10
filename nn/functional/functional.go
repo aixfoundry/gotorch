@@ -427,6 +427,13 @@ func ReflectionPad2d[T gotorch.DType](x *gotorch.Tensor[T], padding []int) (*got
 	return gotorch.ReflectionPad2d(x, padding)
 }
 
+// ReflectionPad3d is F.reflection_pad3d (aten::reflection_pad3d)；padding
+// 6 值 last-dim-first。ZeroPad 无独立函数——F.pad(FPad) mode="zeros" 与
+// ConstantPadNd 同核覆盖（torch zero pad 即 constant 0 填充）。
+func ReflectionPad3d[T gotorch.DType](x *gotorch.Tensor[T], padding []int) (*gotorch.Tensor[T], error) {
+	return gotorch.ReflectionPad3d(x, padding)
+}
+
 // ReplicationPad1d is F.replication_pad1d (aten::replication_pad1d).
 func ReplicationPad1d[T gotorch.DType](x *gotorch.Tensor[T], left, right int) (*gotorch.Tensor[T], error) {
 	return gotorch.ReplicationPad1d(x, left, right)
@@ -457,6 +464,13 @@ func GroupNorm[T gotorch.DType](x *gotorch.Tensor[T], groups int, weight, bias *
 // InstanceNorm is F.instance_norm (aten::instance_norm).
 func InstanceNorm[T gotorch.DType](x, weight, bias, runningMean, runningVar *gotorch.Tensor[T], momentum, eps float64) (*gotorch.Tensor[T], error) {
 	return gotorch.InstanceNorm(x, weight, bias, runningMean, runningVar, momentum, eps)
+}
+
+// BatchNorm is F.batch_norm (torch.nn.functional.batch_norm,
+// aten::native_batch_norm)；weight/bias 与 running 统计均可 nil（eval 需要
+// running 统计）。
+func BatchNorm[T gotorch.DType](x, runningMean, runningVar, weight, bias *gotorch.Tensor[T], training bool, momentum, eps float64) (*gotorch.Tensor[T], error) {
+	return gotorch.BatchNorm(x, runningMean, runningVar, weight, bias, training, momentum, eps)
 }
 
 // LocalResponseNorm is F.local_response_norm (aten::local_response_norm).
@@ -533,6 +547,110 @@ func NllLoss2d[T gotorch.DType](input, target, weight *gotorch.Tensor[T], ignore
 // MultilabelMarginLoss is F.multilabel_margin_loss (aten::multilabel_margin_loss_forward).
 func MultilabelMarginLoss[T gotorch.DType](input, target *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
 	return gotorch.MultilabelMarginLoss(input, target, reduction)
+}
+
+// L1Loss is F.l1_loss (torch.nn.functional.l1_loss, aten::l1_loss).
+func L1Loss[T gotorch.DType](input, target *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.L1Loss(input, target, reduction)
+}
+
+// MseLoss is F.mse_loss (aten::mse_loss)。
+func MseLoss[T gotorch.DType](input, target *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.MseLoss(input, target, reduction)
+}
+
+// HuberLoss is F.huber_loss (aten::huber_loss)。
+func HuberLoss[T gotorch.DType](input, target *gotorch.Tensor[T], delta float64, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.HuberLoss(input, target, delta, reduction)
+}
+
+// BceLoss is F.binary_cross_entropy (aten::binary_cross_entropy)。
+func BceLoss[T gotorch.DType](input, target, weight *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.BceLoss(input, target, weight, reduction)
+}
+
+// BceWithLogitsLoss is F.binary_cross_entropy_with_logits
+// (aten::binary_cross_entropy_with_logits)。
+func BceWithLogitsLoss[T gotorch.DType](input, target *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.BceWithLogitsLoss(input, target, reduction)
+}
+
+// CrossEntropyLoss is F.cross_entropy (aten::cross_entropy_loss)。
+func CrossEntropyLoss[T gotorch.DType](input *gotorch.Tensor[T], target []int64, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.CrossEntropyLoss(input, target, reduction)
+}
+
+// KLDiv is F.kl_div (aten::kl_div)；reduction 沿 torch 字符串形态。
+func KLDiv[T gotorch.DType](input, target *gotorch.Tensor[T], reduction string) (*gotorch.Tensor[T], error) {
+	return gotorch.KLDiv(input, target, reduction)
+}
+
+// PoissonNllLoss is F.poisson_nll_loss (aten::poisson_nll_loss)。
+func PoissonNllLoss[T gotorch.DType](input, target *gotorch.Tensor[T], logInput, full bool, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.PoissonNllLoss(input, target, logInput, full, reduction)
+}
+
+// GaussianNllLoss is F.gaussian_nll_loss (aten::gaussian_nll_loss)。
+func GaussianNllLoss[T gotorch.DType](input, target, varT *gotorch.Tensor[T], full bool, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.GaussianNllLoss(input, target, varT, full, reduction)
+}
+
+// MarginRankingLoss is F.margin_ranking_loss (aten::margin_ranking_loss)。
+func MarginRankingLoss[T gotorch.DType](input1, input2, target *gotorch.Tensor[T], margin float64, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.MarginRankingLoss(input1, input2, target, margin, reduction)
+}
+
+// HingeEmbeddingLoss is F.hinge_embedding_loss (aten::hinge_embedding_loss)。
+func HingeEmbeddingLoss[T gotorch.DType](input, target *gotorch.Tensor[T], margin float64, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.HingeEmbeddingLoss(input, target, margin, reduction)
+}
+
+// SoftMarginLoss is F.soft_margin_loss (aten::soft_margin_loss)。
+func SoftMarginLoss[T gotorch.DType](input, target *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.SoftMarginLoss(input, target, reduction)
+}
+
+// MultiMarginLoss is F.multi_margin_loss (aten::multi_margin_loss)。
+func MultiMarginLoss[T gotorch.DType](input *gotorch.Tensor[T], target []int64, p int, margin float64, weight *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.MultiMarginLoss(input, target, p, margin, weight, reduction)
+}
+
+// MultiLabelSoftMarginLoss is F.multilabel_soft_margin_loss
+// (aten::multilabel_soft_margin_loss)。
+func MultiLabelSoftMarginLoss[T gotorch.DType](input, target, weight *gotorch.Tensor[T], reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.MultiLabelSoftMarginLoss(input, target, weight, reduction)
+}
+
+// CosineEmbeddingLoss is F.cosine_embedding_loss
+// (aten::cosine_embedding_loss)。
+func CosineEmbeddingLoss[T gotorch.DType](input1, input2, target *gotorch.Tensor[T], margin float64, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.CosineEmbeddingLoss(input1, input2, target, margin, reduction)
+}
+
+// TripletMarginLoss is F.triplet_margin_loss (aten::triplet_margin_loss)。
+func TripletMarginLoss[T gotorch.DType](anchor, positive, negative *gotorch.Tensor[T], margin, p float64, swap bool, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.TripletMarginLoss(anchor, positive, negative, margin, p, swap, reduction)
+}
+
+// TripletMarginWithDistanceLoss is F.triplet_margin_with_distance_loss
+// (aten::triplet_margin_with_distance_loss)；distanceFn 可 nil（2-范数默认）。
+func TripletMarginWithDistanceLoss[T gotorch.DType](anchor, positive, negative *gotorch.Tensor[T], distanceFn func(a, b *gotorch.Tensor[T]) (*gotorch.Tensor[T], error), margin float64, swap bool, reduction gotorch.Reduction) (*gotorch.Tensor[T], error) {
+	return gotorch.TripletMarginWithDistanceLoss(anchor, positive, negative, distanceFn, margin, swap, reduction)
+}
+
+// CtcLoss is F.ctc_loss (aten::ctc_loss)；仅 float32 log-probs。
+func CtcLoss(logProbs *gotorch.Tensor[float32], targets *gotorch.Tensor[int64], inputLengths, targetLengths []int64, blank int64, reduction gotorch.Reduction, zeroInfinity bool) (*gotorch.Tensor[float32], error) {
+	return gotorch.CtcLoss(logProbs, targets, inputLengths, targetLengths, blank, reduction, zeroInfinity)
+}
+
+// CosineSimilarity is F.cosine_similarity (aten::cosine_similarity)。
+func CosineSimilarity[T gotorch.DType](x1, x2 *gotorch.Tensor[T], dim int, eps float64) (*gotorch.Tensor[T], error) {
+	return gotorch.CosineSimilarity(x1, x2, dim, eps)
+}
+
+// PairwiseDistance is F.pairwise_distance (aten::pairwise_distance)。
+func PairwiseDistance[T gotorch.DType](x1, x2 *gotorch.Tensor[T], p, eps float64) (*gotorch.Tensor[T], error) {
+	return gotorch.PairwiseDistance(x1, x2, p, eps)
 }
 
 // ------------------------------------------------- 线性 / 嵌入 / 距离
@@ -634,6 +752,11 @@ func UpsampleBilinear2dAA[T gotorch.DType](x *gotorch.Tensor[T], oH, oW int, ali
 // UpsampleBicubic2d is aten::upsample_bicubic2d.
 func UpsampleBicubic2d[T gotorch.DType](x *gotorch.Tensor[T], oH, oW int, alignCorners bool) (*gotorch.Tensor[T], error) {
 	return gotorch.UpsampleBicubic2d(x, oH, oW, alignCorners)
+}
+
+// UpsampleBicubic2dAA is aten::_upsample_bicubic2d_aa 的 antialias=true 形态。
+func UpsampleBicubic2dAA[T gotorch.DType](x *gotorch.Tensor[T], oH, oW int, alignCorners bool) (*gotorch.Tensor[T], error) {
+	return gotorch.UpsampleBicubic2dAA(x, oH, oW, alignCorners)
 }
 
 // UpsampleTrilinear3d is aten::upsample_trilinear3d；root 导出名 UpsampleTrilinear。

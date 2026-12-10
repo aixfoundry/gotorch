@@ -207,3 +207,69 @@ func TestReflectSinglePixel(t *testing.T) {
 		t.Fatal("reflect pad on size-1 dim must error (torch raises)")
 	}
 }
+
+// TestReflectionPad3dPins: torch F.pad reflect 3-D（aten::reflection_pad3d）
+// 前向探针：对称 (1,1,1,1,1,1)、非对称 (1,0,1,1,0,1)、sum 反向散点。
+func TestReflectionPad3dPins(t *testing.T) {
+	// fixture A：arange(8)/4 [1,1,2,2,2]（torch 钉值内嵌）。
+	x8 := make([]float64, 8)
+	for i := range x8 {
+		x8[i] = float64(i) / 4
+	}
+	xa := tF64(x8, 1, 1, 2, 2, 2)
+	sym, err := ReflectionPad3d(xa, []int{1, 1, 1, 1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNear(t, "pad3 sym", logicalFloats(sym), []float64{
+		1.75, 1.5, 1.75, 1.5, 1.25, 1, 1.25, 1,
+		1.75, 1.5, 1.75, 1.5, 1.25, 1, 1.25, 1,
+		0.75, 0.5, 0.75, 0.5, 0.25, 0, 0.25, 0,
+		0.75, 0.5, 0.75, 0.5, 0.25, 0, 0.25, 0,
+		1.75, 1.5, 1.75, 1.5, 1.25, 1, 1.25, 1,
+		1.75, 1.5, 1.75, 1.5, 1.25, 1, 1.25, 1,
+		0.75, 0.5, 0.75, 0.5, 0.25, 0, 0.25, 0,
+		0.75, 0.5, 0.75, 0.5, 0.25, 0, 0.25, 0}, 1e-15)
+	asym, err := ReflectionPad3d(xa, []int{1, 0, 1, 1, 0, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNear(t, "pad3 asym", logicalFloats(asym), []float64{
+		0.75, 0.5, 0.75, 0.25, 0, 0.25, 0.75, 0.5, 0.75,
+		0.25, 0, 0.25, 1.75, 1.5, 1.75, 1.25, 1, 1.25,
+		1.75, 1.5, 1.75, 1.25, 1, 1.25, 0.75, 0.5, 0.75,
+		0.25, 0, 0.25, 0.75, 0.5, 0.75, 0.25, 0, 0.25}, 1e-15)
+	// pad ≥ dim 报错（torch: "Padding size should be less than ..."）。
+	if _, err := ReflectionPad3d(xa, []int{2, 1, 0, 1, 1, 2}); err == nil {
+		t.Fatal("pad >= dim should error")
+	}
+	if _, err := ReflectionPad3d(xa, []int{1, 1, 1}); err == nil {
+		t.Fatal("pad value count != 6 should error")
+	}
+
+	// fixture B：arange(54)/8 [1,2,3,3,3] sum 反向（torch 探针逐位）。
+	xb := make([]float64, 54)
+	for i := range xb {
+		xb[i] = float64(i) / 8
+	}
+	xg := tF64(xb, 1, 2, 3, 3, 3)
+	_ = xg.SetRequiresGrad(true)
+	out, err := ReflectionPad3d(xg, []int{1, 1, 1, 1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := out.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	wantNear(t, "pad3 gx", logicalFloats(xg.Grad()), []float64{
+		1, 3, 1, 3, 9, 3, 1, 3, 1,
+		3, 9, 3, 9, 27, 9, 3, 9, 3,
+		1, 3, 1, 3, 9, 3, 1, 3, 1,
+		1, 3, 1, 3, 9, 3, 1, 3, 1,
+		3, 9, 3, 9, 27, 9, 3, 9, 3,
+		1, 3, 1, 3, 9, 3, 1, 3, 1}, 1e-12)
+}

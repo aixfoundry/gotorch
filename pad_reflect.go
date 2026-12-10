@@ -198,3 +198,21 @@ func rrPadBackward[T DType](g *Tensor[T], src, before, outSizes []int, reflect b
 func reflectReplicatePad[T DType](x *Tensor[T], sizes []int, pad []int, reflect bool) (*Tensor[T], error) {
 	return ReflectReplicatePad(x, sizes, pad, reflect)
 }
+
+// ReflectionPad3d reflects the last three dims; padding is 6 values
+// (left,right, top,bottom, front,back) last-dim-first (aten::reflection_pad3d,
+// F.reflection_pad3d / nn.ReflectionPad3d 前向函数态). Reuses the F.pad
+// reflect kernel (graph-aware; each pad amount must be smaller than the
+// corresponding dim size — validated in the kernel). Out/Backward 变体已
+// 交付（ReflectionPad3dOut / ReflectionPad3dBackward）。
+func ReflectionPad3d[T DType](x *Tensor[T], padding []int) (*Tensor[T], error) {
+	if len(padding) != 6 {
+		return nil, fmt.Errorf("%w: reflection_pad3d padding %v must be 6 values", ErrShapeMismatch, padding)
+	}
+	return FPad(x, padding, "reflect", fromFloat64[T](0))
+}
+
+// ReflectionPad3d is the method form of ReflectionPad3d.
+func (x *Tensor[T]) ReflectionPad3d(padding []int) (*Tensor[T], error) {
+	return ReflectionPad3d(x, padding)
+}
