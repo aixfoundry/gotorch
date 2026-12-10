@@ -1068,3 +1068,167 @@ func TestGridSamplerBackwardPins(t *testing.T) {
 		}
 	})
 }
+
+// ---------------------------------------------------------------------------
+// 二、线性插值上采样 backward
+// ---------------------------------------------------------------------------
+
+// TestUpsampleLinearFamilyBackwardPins：torch aten upsample_*_backward 钉值
+// （非 AA；AA 版在 backward_pool_test.go）。
+func TestUpsampleLinearFamilyBackwardPins(t *testing.T) {
+	t.Run("linear1d", func(t *testing.T) {
+		self := bfLeaf(t, []float64{1, 2, 4}, 1, 1, 3)
+		grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 0.5, -0.5, 2.0}, 1, 1, 8)
+		o, err := UpsampleLinear1dBackward(grad, self, []int{8}, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: aten::upsample_linear1d_backward align_corners=False
+		bfCheck(t, "ul1d acF", o.Data(), []float64{0.859375, 0.765625, 1.625})
+		g5 := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0}, 1, 1, 5)
+		o, _ = UpsampleLinear1dBackward(g5, self, []int{5}, true, nil)
+		bfCheck(t, "ul1d acT", o.Data(), []float64{0.0, 2.125, -0.875})
+		gS := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 0.5, -0.5, 2.0}, 1, 1, 8)
+		o, _ = UpsampleLinear1dBackward(gS, bfLeaf(t, []float64{1, 2, 3, 4}, 1, 1, 4), nil, false, []float64{2.0})
+		// torch: F.interpolate(scale_factor=2, linear) autograd
+		bfCheck(t, "ul1d scales", o.Data(), []float64{0.25, 1.6875, -0.4375, 1.75})
+	})
+	t.Run("bilinear2d", func(t *testing.T) {
+		self := bfLeaf(t, iotaRange(30), 1, 1, 5, 6)
+		grad := bfLeaf(t, iotaRange(12), 1, 1, 3, 4)
+		o, err := UpsampleBilinear2dBackward(grad, self, []int{3, 4}, true, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: aten::upsample_bilinear2d_backward align_corners=True 5x6→3x4
+		bfCheck(t, "ub2d acT", o.Data(), []float64{
+			0.0, 0.33333333333333326, 0.6666666666666667, 1.333333333333333,
+			0.666666666666667, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+			4.0, 1.6666666666666663, 3.333333333333334, 3.999999999999999,
+			2.000000000000001, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+			8.0, 2.999999999999999, 6.000000000000001, 6.666666666666665,
+			3.333333333333335, 11.0,
+		})
+		self2 := bfLeaf(t, []float64{1, 2, 3, 4}, 1, 1, 2, 2)
+		grad2 := bfLeaf(t, iotaRange(30), 1, 1, 5, 6)
+		o, _ = UpsampleBilinear2dBackward(grad2, self2, []int{5, 6}, false, nil, nil)
+		// torch: 2x2→5x6 align_corners=False
+		bfCheck(t, "ub2d acF", o.Data(), []float64{47.933333333333316, 68.76666666666665, 148.73333333333332, 169.5666666666667})
+	})
+	t.Run("trilinear3d", func(t *testing.T) {
+		self := bfLeaf(t, []float64{1, 2, 3, 4}, 1, 1, 1, 2, 2)
+		grad := bfLeaf(t, iotaRange(40), 1, 1, 2, 4, 5)
+		o, err := UpsampleTrilinear3dBackward(grad, self, []int{2, 4, 5}, false, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: aten::upsample_trilinear3d_backward 1x1x2x2→2x4x5
+		bfCheck(t, "ut3d", o.Data(), []float64{140.05, 162.45, 227.54999999999998, 249.95})
+	})
+	t.Run("bicubic2d", func(t *testing.T) {
+		self := bfLeaf(t, iotaRange(30), 1, 1, 5, 6)
+		grad := bfLeaf(t, iotaRange(48), 1, 1, 6, 8)
+		o, err := UpsampleBicubic2dBackward(grad, self, []int{6, 8}, false, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: aten::upsample_bicubic2d_backward 5x6→6x8 a=-0.75
+		bfCheck(t, "ubc2d", o.Data(), []float64{
+			0.9588758680555639, 3.2002427842882044, 5.336314731174056, 7.477618747287341,
+			9.73577287462024, 11.75645277235245, 16.29952437789352, 18.806073224103013,
+			20.793824937608516, 22.934098985460075, 25.338459721318, 27.091907642505795,
+			31.601571542245367, 34.34802020037614, 36.16408906159576, 38.27964387116608,
+			40.804960462782105, 42.269307454427064, 47.64211697048608, 50.69264729817706,
+			52.37947308575662, 54.519747133608185, 57.22503379539204, 58.43450023509834,
+			63.01353624131943, 66.33192274305554, 67.872196621365, 70.01350063747829,
+			72.86745283338757, 73.8111131456163,
+		})
+	})
+	t.Run("errPath", func(t *testing.T) {
+		self := bfLeaf(t, []float64{1, 2, 3, 4, 5, 6}, 1, 2, 3)
+		grad := bfLeaf(t, iotaRange(6), 1, 2, 3)
+		if _, err := UpsampleLinear1dBackward(grad, self, nil, false, nil); err == nil {
+			t.Fatal("no output_size/scales should error")
+		}
+	})
+}
+
+// iotaRange builds 0..n-1.
+func iotaRange(n int) []float64 {
+	d := make([]float64, n)
+	for i := range d {
+		d[i] = float64(i)
+	}
+	return d
+}
+
+// ---------------------------------------------------------------------------
+// 五、LinearBackward（linear_backward 薄壳）
+// ---------------------------------------------------------------------------
+
+// TestLinearBackwardPins：2-D / ND / 1-D 与 outputMask 槽位（autograd 钉值）。
+func TestLinearBackwardPins(t *testing.T) {
+	t.Run("2d", func(t *testing.T) {
+		x := bfLeaf(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		w := bfLeaf(t, iotaRange(12), 4, 3)
+		g := bfLeaf(t, iotaRange(8), 2, 4)
+		gx, gw, gb, err := LinearBackward(x, g, w, [3]bool{true, true, true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: F.linear autograd
+		bfCheck(t, "lin2 gx", gx.Data(), []float64{42.0, 48.0, 54.0, 114.0, 136.0, 158.0})
+		bfCheck(t, "lin2 gw", gw.Data(), []float64{12.0, 16.0, 20.0, 15.0, 21.0, 27.0, 18.0, 26.0, 34.0, 21.0, 31.0, 41.0})
+		if gb == nil || !approxF64(gb.Data(), []float64{4.0, 6.0, 8.0, 10.0}, bfTol) {
+			t.Fatalf("lin2 gb got %v", gb)
+		}
+		gx, gw, gb, _ = LinearBackward(x, g, w, [3]bool{true, false, false})
+		if gw != nil || gb != nil {
+			t.Fatal("masked slots must be nil")
+		}
+		if gx == nil {
+			t.Fatal("gx nil")
+		}
+	})
+	t.Run("nd", func(t *testing.T) {
+		x := bfLeaf(t, iotaRange(12), 2, 2, 3)
+		w := bfLeaf(t, iotaRange(12), 4, 3)
+		g := bfLeaf(t, iotaRange(16), 2, 2, 4)
+		gx, gw, gb, err := LinearBackward(x, g, w, [3]bool{true, true, true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: F.linear ND autograd
+		bfCheck(t, "lin3 gx", gx.Data(), []float64{42.0, 48.0, 54.0, 114.0, 136.0, 158.0, 186.0, 224.0, 262.0, 258.0, 312.0, 366.0})
+		bfCheck(t, "lin3 gw", gw.Data(), []float64{168.0, 192.0, 216.0, 186.0, 214.0, 242.0, 204.0, 236.0, 268.0, 222.0, 258.0, 294.0})
+		bfCheck(t, "lin3 gb", gb.Data(), []float64{24.0, 28.0, 32.0, 36.0})
+	})
+	t.Run("1d", func(t *testing.T) {
+		x := bfLeaf(t, []float64{0, 1, 2}, 3)
+		w := bfLeaf(t, iotaRange(12), 4, 3)
+		g := bfLeaf(t, iotaRange(4), 4)
+		gx, gw, gb, err := LinearBackward(x, g, w, [3]bool{true, true, true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch: F.linear 1-D autograd
+		bfCheck(t, "lin1 gx", gx.Data(), []float64{42.0, 48.0, 54.0})
+		bfCheck(t, "lin1 gw", gw.Data(), []float64{0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 2.0, 4.0, 0.0, 3.0, 6.0})
+		if gb == nil || !slicesEqF64(gb.Data(), []float64{0.0, 1.0, 2.0, 3.0}) {
+			t.Fatalf("lin1 gb got %v", gb)
+		}
+	})
+}
+
+// slicesEqF64 exact float equality helper.
+func slicesEqF64(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

@@ -1170,3 +1170,16 @@ func TestNAReported(t *testing.T) {
 	// CtcLossBackward（nn/loss_ctc.go 内核复用）— 见 TestCtcLossBackwardPins
 	// skip 说明。
 }
+
+// TestEmbeddingBackwardMapPins：EmbeddingBackward == embedding_dense_backward
+// （torch 钉 [0,2,2,1] 例）。
+func TestEmbeddingBackwardMapPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 3)
+	idxT, _ := New([]int64{0, 2, 2, 1}, 4)
+	o, err := EmbeddingBackward(grad, idxT, 3, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: F.embedding autograd + aten::embedding_dense_backward 双钉
+	bfCheck(t, "emb", o.Data(), []float64{0.0, 1.0, 2.0, 9.0, 10.0, 11.0, 9.0, 11.0, 13.0})
+}

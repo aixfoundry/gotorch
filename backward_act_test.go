@@ -387,3 +387,314 @@ func iota64(n int) []float64 {
 	}
 	return out
 }
+
+const bfTol = 1e-12
+
+// bfCheck asserts got ≈ want within bfTol.
+func bfCheck(t *testing.T, name string, got, want []float64) {
+	t.Helper()
+	if !approxF64(got, want, bfTol) {
+		t.Fatalf("%s\n got %v\nwant %v", name, got, want)
+	}
+}
+
+// bfLeaf builds an f64 tensor (default size [len(data)]).
+func bfLeaf(t *testing.T, data []float64, size ...int) *Tensor[float64] {
+	t.Helper()
+	if len(size) == 0 {
+		size = []int{len(data)}
+	}
+	x, err := New(append([]float64{}, data...), size...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// ---------------------------------------------------------------------------
+// 一、逐元素激活 backward
+// ---------------------------------------------------------------------------
+
+// TestGeluBackwardPins：torch aten::gelu_backward 双近似（探针 x=[-1.5,0,.5,2]，
+// g=[1,-2,3,.25]；autograd F.gelu 双路同值）。
+func TestGeluBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25})
+	self := bfLeaf(t, []float64{-1.5, 0.0, 0.5, 2.0})
+	o, err := GeluBackward(grad, self, "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bfCheck(t, "gelu none", o.Data(), []float64{-0.1274691922299796, -1.0, 2.602485373968489, 0.27130795026954924})
+	o, err = GeluBackward(grad, self, "tanh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bfCheck(t, "gelu tanh", o.Data(), []float64{-0.12771079315143308, -1.0, 2.6021097106039273, 0.27152481415590457})
+	// 非法 approximate 报 torch 同文案错。
+	if _, err := GeluBackward(grad, self, "bogus"); err == nil {
+		t.Fatal("bogus approximate should error")
+	}
+}
+
+// TestHardshrinkBackwardPins：边界 |x|=lambd 不传（torch 钉 1.0/0.5 双钉）。
+func TestHardshrinkBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	o, err := HardshrinkBackward(grad, self, 1.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::hardshrink_backward lambd=1.0
+	bfCheck(t, "hardshrink 1.0", o.Data(), []float64{1.0, 0.0, 0.0, 0.0, 0.0, 2.0})
+	o, _ = HardshrinkBackward(grad, self, 0.5)
+	bfCheck(t, "hardshrink 0.5", o.Data(), []float64{1.0, -2.0, 0.0, 0.0, -1.0, 2.0})
+	if _, err := HardshrinkBackward(grad, self, -1.0); err == nil {
+		t.Fatal("negative lambd should error")
+	}
+}
+
+// TestHardsigmoidBackwardPins：|x|<3 → g/6（torch 钉含 f32 精度尾巴）。
+func TestHardsigmoidBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	o, err := HardsigmoidBackward(grad, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::hardsigmoid_backward（f64 探针 σ' = 1/6 带）
+	bfCheck(t, "hsig", o.Data(), []float64{0.16666666666666666, -0.3333333333333333, 0.5, 0.041666666666666664, -0.16666666666666666, 0.3333333333333333})
+}
+
+// TestLeakyReluBackwardPins：x<0 → g·slope（selfIsResult 探针只换散射源
+// 判定，公式同为 slope 分支——torch 钉双形态同值）。
+func TestLeakyReluBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	o, err := LeakyReluBackward(grad, self, 0.2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::leaky_relu_backward slope=0.2
+	bfCheck(t, "leaky 0.2", o.Data(), []float64{0.2, -0.4, 0.6, 0.25, -1.0, 2.0})
+	o, _ = LeakyReluBackward(grad, self, 5.0, false)
+	bfCheck(t, "leaky 5", o.Data(), []float64{5.0, -10.0, 15.0, 0.25, -1.0, 2.0})
+	// self_is_result=true：self 传输出（x<0 支 out/slope，探针钉）
+	out := bfLeaf(t, []float64{-0.4, -0.2, -0.1, 0.1, 0.2, 0.4})
+	o, _ = LeakyReluBackward(grad, out, 0.2, true)
+	bfCheck(t, "leaky isResult", o.Data(), []float64{5.0, -10.0, 15.0, 0.25, -1.0, 2.0})
+	// x=0 落直传支（探针钉 slope 不乘）
+	z, _ := LeakyReluBackward(bfLeaf(t, []float64{1.0}), bfLeaf(t, []float64{0.0}), 0.2, false)
+	bfCheck(t, "leaky x=0", z.Data(), []float64{1.0})
+}
+
+// TestMishBackwardPins：闭式导数（torch 钉 x=0 → 0.6·g）。
+func TestMishBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	o, err := MishBackward(grad, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::mish_backward
+	bfCheck(t, "mish", o.Data(), []float64{-0.1083550924203939, -0.11843351175479003, 0.8685320337405368, 0.2216060938394318, -1.0490362200997922, 2.1386358685589792})
+	z, _ := MishBackward(bfLeaf(t, []float64{1.0}), bfLeaf(t, []float64{0.0}))
+	bfCheck(t, "mish x=0", z.Data(), []float64{0.6})
+}
+
+// TestSigmoidBackwardPins：第二参数吃正向 OUTPUT（探针钉——喂 self 时
+// torch 结果不同），g·out·(1−out)。
+func TestSigmoidBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	out, err := Sigmoid(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := SigmoidBackward(grad, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::sigmoid_backward(grad, sigmoid(x))
+	bfCheck(t, "sigmoid", o.Data(), []float64{0.1049935854035065, -0.3932238664829637, 0.7050111366047835, 0.058750928050398624, -0.19661193324148185, 0.20998717080701323})
+}
+
+// TestSiluBackwardPins：g·σ(x)·(1+x·(1−σ(x))).
+func TestSiluBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	o, err := SiluBackward(grad, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::silu_backward
+	bfCheck(t, "silu", o.Data(), []float64{-0.09078424878489547, -0.1446589762570265, 0.7801164380920445, 0.18499029682566298, -0.9276705118714869, 2.181568497569791})
+}
+
+// TestSoftplusBackwardPins：β·x > threshold → g，否则 g·σ(β·x)（边界钉
+// β·x = threshold 落 σ 支）。
+func TestSoftplusBackwardPins(t *testing.T) {
+	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	o, err := SoftplusBackward(grad, self, 1.0, 20.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch: aten::softplus_backward beta=1 threshold=20
+	bfCheck(t, "sp default", o.Data(), []float64{0.11920292202211755, -0.5378828427399902, 1.1326220063944363, 0.15561483280046365, -0.7310585786300049, 1.7615941559557649})
+	x2 := bfLeaf(t, []float64{-3.0, -0.5, 2.0, 4.9, 5.0, 5.1, 8.0})
+	o, _ = SoftplusBackward(bfLeaf(t, []float64{1, 1, 1, 1, 1, 1, 1}), x2, 2.0, 5.0)
+	// torch: β=2 threshold=5；边界 β·x=5（x=2.5→σ(5)）
+	bfCheck(t, "sp b2t5", o.Data(), []float64{0.0024726231566347748, 0.2689414213699951, 0.9820137900379085, 1.0, 1.0, 1.0, 1.0})
+	e, _ := SoftplusBackward(bfLeaf(t, []float64{1.0}), bfLeaf(t, []float64{2.5}), 2.0, 5.0)
+	bfCheck(t, "sp boundary", e.Data(), []float64{0.9933071490757153})
+}
+
+// bjvpPins returns the shared probe tensors (dim=1 row split).
+func bjvpPins(t *testing.T) (primal, tangent, gradP, gradT, gluOut *Tensor[float64]) {
+	t.Helper()
+	primal = f64T(t, []float64{0.1, -0.2, 0.3, -0.4, 0.5, 0.6, -0.7, 0.8}, 2, 4)
+	tangent = f64T(t, []float64{1, 2, 3, 4, -1, -2, -3, -4}, 2, 4)
+	gradP = f64T(t, []float64{0.5, 0.25, -0.5, 2.0}, 2, 2)
+	gradT = f64T(t, []float64{1, -1, 2, 0.25}, 2, 2)
+	gluOut = f64T(t, []float64{
+		0.0574442516811659, -0.0802624679775096,
+		0.16590611391591695, 0.4139846886765675,
+	}, 2, 2) // torch.nn.functional.glu(x, 1)
+	return
+}
+
+func TestGluJvp(t *testing.T) {
+	primal, tangent, _, _, gluOut := bjvpPins(t)
+	got, err := GluJvp(gluOut, primal, tangent, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// torch.ops.aten.glu_jvp(glu, x, dx, 1)
+	want := []float64{
+		0.6477800103188828, 0.6104160831818727,
+		-0.6643815377714974, -1.8933322339039316,
+	}
+	if !approxF(got.Data(), want, 1e-12) {
+		t.Fatalf("glu_jvp %v want %v", got.Data(), want)
+	}
+	if !slicesEq(got.Shape(), []int{2, 2}) {
+		t.Fatalf("glu_jvp shape %v", got.Shape())
+	}
+
+	// fwad 双向对照：jvp 应等于对 glu 前向做切向传播的解析式
+	// da·σ(b) + glu·(1−σ(b))·db，逐点核对（同公式，独立装配；
+	// (a,b) 配对 = (x[k], x[k+2])）
+	b := []float64{0.3, -0.4, -0.7, 0.8}
+	da := []float64{1, 2, -1, -2}
+	db := []float64{3, 4, -3, -4}
+	for k := range 4 {
+		s := sigmoidStable(b[k])
+		ref := da[k]*s + gluOut.Data()[k]*(1-s)*db[k]
+		if math.Abs(got.Data()[k]-ref) > 1e-12 {
+			t.Fatalf("glu_jvp formula mismatch at %d: %v vs %v", k, got.Data()[k], ref)
+		}
+	}
+
+	// dim=0 行切分钉值（torch.ops.aten.glu_jvp(glu, x, dx, 0)）
+	glu0 := f64T(t, []float64{
+		0.06224593312018546, -0.12913126124515908,
+		0.09954366834955017, -0.275989792451045,
+	}, 1, 4) // glu(x, 0)
+	g0, err := GluJvp(glu0, primal, tangent, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want0 := []float64{
+		0.5989589599816951, 1.3828263086342538,
+		0.7958950975317035, 3.102153438942921,
+	}
+	if !approxF(g0.Data(), want0, 1e-12) {
+		t.Fatalf("glu_jvp dim0 %v want %v", g0.Data(), want0)
+	}
+}
+
+func TestGluJvpErrors(t *testing.T) {
+	primal, tangent, _, _, gluOut := bjvpPins(t)
+	if _, err := GluJvp(gluOut, primal, gluOut, 1); err == nil { // tangent 形状错
+		t.Fatal("glu_jvp accepted glu-shaped tangent")
+	}
+	if _, err := GluJvp(gluOut, primal, tangent, 7); err == nil {
+		t.Fatal("glu_jvp accepted invalid dim")
+	}
+	odd := f64T(t, []float64{1, 2, 3}, 3, 1)
+	if _, err := GluJvp(f64T(t, []float64{1}, 1, 1), odd, odd, 1); err == nil {
+		t.Fatal("glu_jvp accepted odd dim size")
+	}
+	if _, err := GluJvp(f64T(t, []float64{1, 2, 3, 4}, 4), primal, tangent, 1); err == nil {
+		t.Fatal("glu_jvp accepted wrong gradPrimal shape")
+	}
+}
+
+func TestGluBackwardJvp(t *testing.T) {
+	primal, tangent, gradP, gradT, _ := bjvpPins(t)
+	got, err := GluBackwardJvp(gradP, gradT, primal, tangent, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// fwad tangent of aten glu_backward（dual_level 双向对照 err 1e-16）
+	want := []float64{
+		0.9411299843477778, -0.16105159414601886,
+		0.14121555942111105, 0.1586982136934287,
+		0.9961937656033314, -1.538783951880452,
+		0.38850340126991995, -0.4334334489988968,
+	}
+	if !approxF(got.Data(), want, 1e-12) {
+		t.Fatalf("glu_backward_jvp %v want %v", got.Data(), want)
+	}
+	if !slicesEq(got.Shape(), []int{2, 4}) {
+		t.Fatalf("glu_backward_jvp shape %v", got.Shape())
+	}
+
+	// torch autograd/fwad 双向对照：切向 = 对反向公式
+	// [go·σ(b), go·a·σ(b)(1−σ(b))] 做切向传播，逐点核对（fwad 源，
+	// torch dual_level 对照 err 1e-16）。布局：每行 plane 先 a-half 后 b-half；
+	// (a,b) 配对 = (x[i], x[i+half])，dim=1 half=2 时 k↔(x[k], x[k+2])。
+	dgot := gradT.Data()
+	gotd := gradP.Data()
+	a := []float64{0.1, -0.2, 0.5, 0.6}
+	b := []float64{0.3, -0.4, -0.7, 0.8}
+	da := []float64{1, 2, -1, -2}
+	db := []float64{3, 4, -3, -4}
+	for k := range 4 {
+		s := sigmoidStable(b[k])
+		ss := s * (1 - s)
+		refA := dgot[k]*s + gotd[k]*ss*db[k]
+		refB := dgot[k]*a[k]*ss + gotd[k]*(ss*(da[k]+a[k]*(1-2*s)*db[k]))
+		// 布局：每行 plane [a-half | b-half]，行内偏移 k%2，行距 2*half
+		r, c := 4*(k/2), k%2
+		if math.Abs(got.Data()[r+c]-refA) > 1e-12 || math.Abs(got.Data()[r+2+c]-refB) > 1e-12 {
+			t.Fatalf("glu_backward_jvp formula mismatch at %d", k)
+		}
+	}
+
+	// 零切向退化：tangent=0 且 gradTangent=0 → 结果全零
+	z := f64T(t, make([]float64, 8), 2, 4)
+	zt := f64T(t, make([]float64, 4), 2, 2)
+	gz, err := GluBackwardJvp(gradP, zt, primal, z, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range gz.Data() {
+		if v != 0 {
+			t.Fatalf("glu_backward_jvp zero tangent nonzero: %v", gz.Data())
+		}
+	}
+}
+
+func TestGluBackwardJvpErrors(t *testing.T) {
+	primal, tangent, gradP, _, _ := bjvpPins(t)
+	if _, err := GluBackwardJvp(gradP, f64T(t, []float64{1, 2}, 1, 2), primal, tangent, 1); err == nil {
+		t.Fatal("glu_backward_jvp accepted mismatched gradTangent")
+	}
+	if _, err := GluBackwardJvp(gradP, gradP, primal, gradP, 1); err == nil {
+		t.Fatal("glu_backward_jvp accepted glu-shaped tangent")
+	}
+	if _, err := GluBackwardJvp(gradP, gradP, primal, tangent, -9); err == nil {
+		t.Fatal("glu_backward_jvp accepted invalid dim")
+	}
+}

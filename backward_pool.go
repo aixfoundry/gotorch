@@ -1080,3 +1080,316 @@ func gridPaddingMode(paddingMode int) (string, error) {
 		return "", fmt.Errorf("%w: grid_sampler padding_mode %d", ErrDimInvalid, paddingMode)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// 线性插值上采样 backward（非 AA；同前向 bilinearTable/cornerTable/bicubicTable
+// 权重散射——权重和恒为 1，正向 weight = 反向 scatter weight）
+// ---------------------------------------------------------------------------
+
+// linBackwardOut resolves output_size vs scales for a linear backward.
+func linBackwardOut(srcDims []int, outputSize []int, scales []float64, name string) ([]int, error) {
+	if len(outputSize) == 0 {
+		if len(scales) == 0 {
+			return nil, fmt.Errorf("%w: %s needs output_size or scales", ErrShapeMismatch, name)
+		}
+		return resolveVecSizes(srcDims, scales)
+	}
+	if len(outputSize) != len(srcDims) {
+		return nil, fmt.Errorf("%w: %s output_size %v for %d spatial dims", ErrShapeMismatch, name, outputSize, len(srcDims))
+	}
+	return outputSize, nil
+}
+
+// UpsampleLinear1dBackward scatter-adds grad onto [N,C,L] with the same
+// two-tap table as UpsampleLinear1d (aten::upsample_linear1d_backward).
+func UpsampleLinear1dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scales []float64) (*Tensor[T], error) {
+	src := self.impl.sizes
+	if len(src) != 3 || len(grad.impl.sizes) != 3 {
+		return nil, fmt.Errorf("%w: upsample_linear1d_backward expects [N,C,L], got %v and %v", ErrShapeMismatch, grad.impl.sizes, src)
+	}
+	out, err := linBackwardOut(src[2:], outputSize, scales, "upsample_linear1d_backward")
+	if err != nil {
+		return nil, err
+	}
+	if grad.impl.sizes[2] != out[0] {
+		return nil, fmt.Errorf("%w: upsample_linear1d_backward grad %v for output %v", ErrShapeMismatch, grad.impl.sizes, out)
+	}
+	i0, i1, w0, w1 := linearTable(src[2], out[0], alignCorners)
+	return linScatter1d(grad, src, out[0], i0, i1, w0, w1), nil
+}
+
+// UpsampleLinear1dBackward is the method form (receiver self).
+func (x *Tensor[T]) UpsampleLinear1dBackward(grad *Tensor[T], outputSize []int, alignCorners bool, scales []float64) (*Tensor[T], error) {
+	return UpsampleLinear1dBackward(grad, x, outputSize, alignCorners, scales)
+}
+
+// linScatter1d scatter-adds the two-tap weights per output position.
+func linScatter1d[T DType](grad *Tensor[T], src []int, oL int, i0, i1 []int, w0, w1 []float64) *Tensor[T] {
+	gg := grad.contiguousInto().impl.data
+	add := arith[T]().add
+	data := make([]T, product(src))
+	on := 0
+	for ni := range src[0] {
+		for ci := range src[1] {
+			dstBase := (ni*src[1] + ci) * src[2]
+			for ol := range oL {
+				r := gg[on]
+				data[dstBase+i0[ol]] = add(data[dstBase+i0[ol]], scaleFloat(r, w0[ol]))
+				data[dstBase+i1[ol]] = add(data[dstBase+i1[ol]], scaleFloat(r, w1[ol]))
+				on++
+			}
+		}
+	}
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = out.impl.setSizesAndStrides(src, nil)
+	return out
+}
+
+// UpsampleBilinear2dBackward scatter-adds grad onto [N,C,H,W] with the four
+// taps of the bilinear tables (aten::upsample_bilinear2d_backward).
+func UpsampleBilinear2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scalesH, scalesW []float64) (*Tensor[T], error) {
+	return linBicubic2dBackward(grad, self, outputSize, alignCorners, scalesH, scalesW, false, "upsample_bilinear2d_backward")
+}
+
+// UpsampleBilinear2dBackward is the method form (receiver self).
+func (x *Tensor[T]) UpsampleBilinear2dBackward(grad *Tensor[T], outputSize []int, alignCorners bool, scalesH, scalesW []float64) (*Tensor[T], error) {
+	return UpsampleBilinear2dBackward(grad, x, outputSize, alignCorners, scalesH, scalesW)
+}
+
+// UpsampleBicubic2dBackward scatter-adds grad onto [N,C,H,W] with the a=−0.75
+// cubic convolution 4-tap tables (aten::upsample_bicubic2d_backward；非 AA，
+// torch 探针钉同前向 bicubicTable 权重).
+func UpsampleBicubic2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scalesH, scalesW []float64) (*Tensor[T], error) {
+	return linBicubic2dBackward(grad, self, outputSize, alignCorners, scalesH, scalesW, true, "upsample_bicubic2d_backward")
+}
+
+// UpsampleBicubic2dBackward is the method form (receiver self).
+func (x *Tensor[T]) UpsampleBicubic2dBackward(grad *Tensor[T], outputSize []int, alignCorners bool, scalesH, scalesW []float64) (*Tensor[T], error) {
+	return UpsampleBicubic2dBackward(grad, x, outputSize, alignCorners, scalesH, scalesW)
+}
+
+// linBicubic2dBackward is the shared 2-D linear/cubic backward body.
+func linBicubic2dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scalesH, scalesW []float64, cubic bool, name string) (*Tensor[T], error) {
+	src := self.impl.sizes
+	if len(src) != 4 || len(grad.impl.sizes) != 4 {
+		return nil, fmt.Errorf("%w: %s expects [N,C,H,W], got %v and %v", ErrShapeMismatch, name, grad.impl.sizes, src)
+	}
+	var scales []float64
+	if len(outputSize) == 0 {
+		scales = append(append(scales, scalesH...), scalesW...)
+	}
+	out, err := linBackwardOut(src[2:], outputSize, scales, name)
+	if err != nil {
+		return nil, err
+	}
+	if grad.impl.sizes[2] != out[0] || grad.impl.sizes[3] != out[1] {
+		return nil, fmt.Errorf("%w: %s grad %v for output %v", ErrShapeMismatch, name, grad.impl.sizes, out)
+	}
+	var hIdx, wIdx [][]int
+	var hW, wW [][]float64
+	if cubic {
+		hIdx, hW = bicubicTable(src[2], out[0], alignCorners)
+		wIdx, wW = bicubicTable(src[3], out[1], alignCorners)
+	} else {
+		h0, h1, hw0, hw1 := linearTable(src[2], out[0], alignCorners)
+		w0, w1, ww0, ww1 := linearTable(src[3], out[1], alignCorners)
+		hIdx = [][]int{h0, h1}
+		hW = [][]float64{hw0, hw1}
+		wIdx = [][]int{w0, w1}
+		wW = [][]float64{ww0, ww1}
+	}
+	gg := grad.contiguousInto().impl.data
+	add := arith[T]().add
+	data := make([]T, product(src))
+	on := 0
+	for ni := range src[0] {
+		for ci := range src[1] {
+			for oh := range out[0] {
+				for ow := range out[1] {
+					gv := gg[on]
+					on++
+					if cubic {
+						for k, ih := range hIdx[oh] {
+							wv := hW[oh][k]
+							for m, iw := range wIdx[ow] {
+								dst := (ni*src[1]+ci)*src[2]*src[3] + ih*src[3] + iw
+								data[dst] = add(data[dst], scaleFloat(gv, wv*wW[ow][m]))
+							}
+						}
+						continue
+					}
+					r0 := scaleFloat(gv, hW[0][oh]*wW[0][ow])
+					r1 := scaleFloat(gv, hW[0][oh]*wW[1][ow])
+					r2 := scaleFloat(gv, hW[1][oh]*wW[0][ow])
+					r3 := scaleFloat(gv, hW[1][oh]*wW[1][ow])
+					dst := (ni*src[1]+ci)*src[2]*src[3] + hIdx[0][oh]*src[3]
+					data[dst+wIdx[0][ow]] = add(data[dst+wIdx[0][ow]], r0)
+					data[dst+wIdx[1][ow]] = add(data[dst+wIdx[1][ow]], r1)
+					dst1 := (ni*src[1]+ci)*src[2]*src[3] + hIdx[1][oh]*src[3]
+					data[dst1+wIdx[0][ow]] = add(data[dst1+wIdx[0][ow]], r2)
+					data[dst1+wIdx[1][ow]] = add(data[dst1+wIdx[1][ow]], r3)
+				}
+			}
+		}
+	}
+	outT := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = outT.impl.setSizesAndStrides(src, nil)
+	return outT, nil
+}
+
+// UpsampleTrilinear3dBackward scatter-adds grad onto [N,C,D,H,W] with the
+// eight taps of the trilinear tables (aten::upsample_trilinear3d_backward).
+func UpsampleTrilinear3dBackward[T DType](grad, self *Tensor[T], outputSize []int, alignCorners bool, scalesD, scalesH, scalesW []float64) (*Tensor[T], error) {
+	src := self.impl.sizes
+	if len(src) != 5 || len(grad.impl.sizes) != 5 {
+		return nil, fmt.Errorf("%w: upsample_trilinear3d_backward expects [N,C,D,H,W], got %v and %v", ErrShapeMismatch, grad.impl.sizes, src)
+	}
+	var scales []float64
+	if len(outputSize) == 0 {
+		scales = append(append(append(scales, scalesD...), scalesH...), scalesW...)
+	}
+	out, err := linBackwardOut(src[2:], outputSize, scales, "upsample_trilinear3d_backward")
+	if err != nil {
+		return nil, err
+	}
+	if grad.impl.sizes[2] != out[0] || grad.impl.sizes[3] != out[1] || grad.impl.sizes[4] != out[2] {
+		return nil, fmt.Errorf("%w: upsample_trilinear3d_backward grad %v for output %v", ErrShapeMismatch, grad.impl.sizes, out)
+	}
+	d0, d1, dw0, dw1 := linearTable(src[2], out[0], alignCorners)
+	h0, h1, hw0, hw1 := linearTable(src[3], out[1], alignCorners)
+	w0, w1, ww0, ww1 := linearTable(src[4], out[2], alignCorners)
+	gg := grad.contiguousInto().impl.data
+	add := arith[T]().add
+	data := make([]T, product(src))
+	on := 0
+	for ni := range src[0] {
+		for ci := range src[1] {
+			for od := range out[0] {
+				for oh := range out[1] {
+					for ow := range out[2] {
+						r := gg[on]
+						on++
+						// eight taps: one per input corner of the cell
+						for k := range 8 {
+							dd, hd, wd := d0[od], h0[oh], w0[ow]
+							wgt := 1.0
+							if k&1 != 0 {
+								wd = w1[ow]
+								wgt *= ww1[ow]
+							} else {
+								wgt *= ww0[ow]
+							}
+							if k&2 != 0 {
+								hd = h1[oh]
+								wgt *= hw1[oh]
+							} else {
+								wgt *= hw0[oh]
+							}
+							if k&4 != 0 {
+								dd = d1[od]
+								wgt *= dw1[od]
+							} else {
+								wgt *= dw0[od]
+							}
+							dst := ((ni*src[1]+ci)*src[2]+dd)*src[3]*src[4] + hd*src[4] + wd
+							data[dst] = add(data[dst], scaleFloat(r, wgt))
+						}
+					}
+				}
+			}
+		}
+	}
+	outT := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	_ = outT.impl.setSizesAndStrides(src, nil)
+	return outT, nil
+}
+
+// UpsampleTrilinear3dBackward is the method form (receiver self).
+func (x *Tensor[T]) UpsampleTrilinear3dBackward(grad *Tensor[T], outputSize []int, alignCorners bool, scalesD, scalesH, scalesW []float64) (*Tensor[T], error) {
+	return UpsampleTrilinear3dBackward(grad, x, outputSize, alignCorners, scalesD, scalesH, scalesW)
+}
+
+// ---------------------------------------------------------------------------
+// linear_backward：aten 只有 Meta 内核（探针：CPU 报 NotImplementedError），
+// 按 derivatives.yaml linear 公式组合 matmul 梯度薄壳落地
+// ---------------------------------------------------------------------------
+
+// fold2 collapses all but the last dim into one batch dim.
+func fold2[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	s := t.impl.sizes
+	return t.Reshape(product(s[:len(s)-1]), s[len(s)-1])
+}
+
+// LinearBackward computes (dInput, dWeight, dBias) for y = x\u00b7W\u1d40 (+b):
+// dInput = g\u00b7W\uff08\u524d\u5bfc\u6279\u6298\u53e0 matmul \u540e\u8fd8\u539f\uff09\u3001dWeight = g\u1d40\u00b7x \u7684 2-D \u6298\u53e0
+// \uff081-D \u8f93\u5165\u9000\u5316\u4e3a\u5916\u79ef g\u1d40\u00b7x\uff09\u3001dBias = g \u6cbf\u524d\u5bfc\u6279\u7ef4\u6c42\u548c\u5230 [outFeatures]
+// \uff081-D \u8f93\u5165\u6052\u7b49\uff09\u3002outputMask=false \u7684\u69fd\u8fd4\u56de nil\uff08\u63a2\u9488\u9489 aten \u5f62\u6001\uff09\u3002
+func LinearBackward[T DType](self, gradOutput, weight *Tensor[T], outputMask [3]bool) (*Tensor[T], *Tensor[T], *Tensor[T], error) {
+	sw := weight.impl.sizes
+	if len(sw) != 2 {
+		return nil, nil, nil, fmt.Errorf("%w: linear_backward weight must be 2-D, got %v", ErrShapeMismatch, sw)
+	}
+	sx := self.impl.sizes
+	sg := gradOutput.impl.sizes
+	if len(sx) < 1 || len(sx) != len(sg) || sg[len(sg)-1] != sw[0] {
+		return nil, nil, nil, fmt.Errorf("%w: linear_backward self %v grad %v weight %v", ErrShapeMismatch, sx, sg, sw)
+	}
+	oneD := len(sx) == 1
+	var gx, gw2, gb *Tensor[T]
+	var err error
+	if outputMask[0] {
+		if oneD {
+			gx, err = MatMul(gradOutput, weight)
+		} else {
+			var g2, gx2 *Tensor[T]
+			if g2, err = fold2(gradOutput); err == nil {
+				if gx2, err = MatMul(g2, weight); err == nil {
+					if len(sx) > 2 {
+						gx, err = gx2.Reshape(append([]int(nil), sx...)...)
+					} else {
+						gx = gx2
+					}
+				}
+			}
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if outputMask[1] {
+		if oneD {
+			var gt, xu *Tensor[T]
+			if gt, err = gradOutput.Unsqueeze(1); err == nil {
+				if xu, err = self.Unsqueeze(0); err == nil {
+					gw2, err = MatMul(gt, xu)
+				}
+			}
+		} else {
+			var g2, x2, gt *Tensor[T]
+			if g2, err = fold2(gradOutput); err == nil {
+				if x2, err = fold2(self); err == nil {
+					if gt, err = g2.Transpose(0, 1); err == nil {
+						gw2, err = MatMul(gt, x2)
+					}
+				}
+			}
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if outputMask[2] {
+		if oneD {
+			gb = gradOutput.Clone()
+		} else {
+			var g2 *Tensor[T]
+			if g2, err = fold2(gradOutput); err == nil {
+				gb, err = g2.Sum(0)
+			}
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return gx, gw2, gb, nil
+}

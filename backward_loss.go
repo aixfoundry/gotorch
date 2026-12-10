@@ -1277,3 +1277,14 @@ func invCmplxN(a []complex128, n int) []complex128 {
 	}
 	return out
 }
+
+// EmbeddingBackward maps to the dense embedding gradient (aten::
+// embedding_dense_backward 的具名映射；稀疏变体 N/A——见报告).
+func EmbeddingBackward[T DType](gradOut *Tensor[T], indices *Tensor[int64], numWeights, paddingIdx int) (*Tensor[T], error) {
+	return EmbeddingDenseBackward(gradOut, indices, numWeights, paddingIdx)
+}
+
+// EmbeddingBackward is the method form (receiver gradOut).
+func (gradOut *Tensor[T]) EmbeddingBackward(indices *Tensor[int64], numWeights, paddingIdx int) (*Tensor[T], error) {
+	return EmbeddingBackward(gradOut, indices, numWeights, paddingIdx)
+}

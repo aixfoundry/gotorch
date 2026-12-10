@@ -486,3 +486,317 @@ func affineGridBackward5d[T DType](grad *Tensor[T], n, d, h, w int, alignCorners
 func (grad *Tensor[T]) AffineGridGeneratorBackward(size []int, alignCorners bool) (*Tensor[T], error) {
 	return AffineGridGeneratorBackward(grad, size, alignCorners)
 }
+
+// GeluBackward is the explicit GELU backward formula (aten::gelu_backward,
+// 探针钉 approximate 默认 "none"=精确 erf；"tanh" 为 tanh 逼近；其余值报
+// torch 同文案错).
+func GeluBackward[T DType](grad, self *Tensor[T], approximate string) (*Tensor[T], error) {
+	switch approximate {
+	case "none", "tanh":
+	default:
+		return nil, fmt.Errorf("%w: gelu_backward approximate %q: approximate argument must be either none or tanh.", ErrDimInvalid, approximate)
+	}
+	tanh := approximate == "tanh"
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			if tanh {
+				const c = math.Sqrt2 / math.SqrtPi
+				inner := c * (xf + 0.044715*xf*xf*xf)
+				t := math.Tanh(inner)
+				return gf * (0.5*(1+t) + xf*0.5*c*(1+3*0.044715*xf*xf)*(1-t*t))
+			}
+			cdf := 0.5 * (1 + math.Erf(xf/math.Sqrt2))
+			pdf := math.Exp(-xf*xf/2) / math.Sqrt(2*math.Pi)
+			return gf * (cdf + xf*pdf)
+		})
+	})
+}
+
+// GeluBackward is the method form of GeluBackward (receiver grad).
+func (grad *Tensor[T]) GeluBackward(self *Tensor[T], approximate string) (*Tensor[T], error) {
+	return GeluBackward(grad, self, approximate)
+}
+
+// HardshrinkBackward is grad where |x| > lambd, 0 otherwise
+// (aten::hardshrink_backward；边界 |x| = lambd 不传).
+func HardshrinkBackward[T DType](grad, self *Tensor[T], lambd T) (*Tensor[T], error) {
+	l := asFloat64(lambd)
+	if l < 0 {
+		return nil, fmt.Errorf("%w: hardshrink_backward lambd %v must be >= 0", ErrDimInvalid, l)
+	}
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			if math.Abs(xf) > l {
+				return gf
+			}
+			return 0
+		})
+	})
+}
+
+// HardshrinkBackward is the method form of HardshrinkBackward (receiver grad).
+func (grad *Tensor[T]) HardshrinkBackward(self *Tensor[T], lambd T) (*Tensor[T], error) {
+	return HardshrinkBackward(grad, self, lambd)
+}
+
+// HardsigmoidBackward is grad/6 for |x| < 3, 0 otherwise
+// (aten::hardsigmoid_backward；边界排除).
+func HardsigmoidBackward[T DType](grad, self *Tensor[T]) (*Tensor[T], error) {
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			if xf > -3 && xf < 3 {
+				return gf / 6
+			}
+			return 0
+		})
+	})
+}
+
+// HardsigmoidBackward is the method form of HardsigmoidBackward.
+func (grad *Tensor[T]) HardsigmoidBackward(self *Tensor[T]) (*Tensor[T], error) {
+	return HardsigmoidBackward(grad, self)
+}
+
+// LeakyReluBackward is grad·slope below 0, grad otherwise
+// (aten::leaky_relu_backward)。selfIsResult=true 时 self 是正向输出（x<0 支
+// 等价 out/slope；x=0 落直传支——探针钉斜率不乘）。
+func LeakyReluBackward[T DType](grad, self *Tensor[T], negativeSlope float64, selfIsResult bool) (*Tensor[T], error) {
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			neg := xf < 0
+			if selfIsResult && neg {
+				return gf / negativeSlope
+			}
+			if neg {
+				return gf * negativeSlope
+			}
+			return gf
+		})
+	})
+}
+
+// LeakyReluBackward is the method form of LeakyReluBackward (receiver grad).
+func (grad *Tensor[T]) LeakyReluBackward(self *Tensor[T], negativeSlope float64, selfIsResult bool) (*Tensor[T], error) {
+	return LeakyReluBackward(grad, self, negativeSlope, selfIsResult)
+}
+
+// MishBackward is the closed form of d/dx x·tanh(softplus(x))
+// (aten::mish_backward): g·(tanh(sp) + x·σ(x)·(1−tanh²(sp))).
+func MishBackward[T DType](grad, self *Tensor[T]) (*Tensor[T], error) {
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			sp := softplusStable(xf)
+			t := math.Tanh(sp)
+			return gf * (t + xf*sigmoidStable(xf)*(1-t*t))
+		})
+	})
+}
+
+// MishBackward is the method form of MishBackward (receiver grad).
+func (grad *Tensor[T]) MishBackward(self *Tensor[T]) (*Tensor[T], error) {
+	return MishBackward(grad, self)
+}
+
+// SigmoidBackward is grad·out·(1−out) evaluated on the saved forward OUTPUT
+// (aten::sigmoid_backward；探针钉第二参数吃 output 而非 self).
+func SigmoidBackward[T DType](grad, output *Tensor[T]) (*Tensor[T], error) {
+	return binaryOp(nil, grad, output, func(gv, o T) T {
+		return floatKernel2(gv, o, func(gf, of float64) float64 {
+			return gf * of * (1 - of)
+		})
+	})
+}
+
+// SigmoidBackward is the method form of SigmoidBackward (receiver grad).
+func (grad *Tensor[T]) SigmoidBackward(output *Tensor[T]) (*Tensor[T], error) {
+	return SigmoidBackward(grad, output)
+}
+
+// SiluBackward is g·σ(x)·(1 + x·(1−σ(x))) (aten::silu_backward).
+func SiluBackward[T DType](grad, self *Tensor[T]) (*Tensor[T], error) {
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			s := sigmoidStable(xf)
+			return gf * s * (1 + xf*(1-s))
+		})
+	})
+}
+
+// SiluBackward is the method form of SiluBackward (receiver grad).
+func (grad *Tensor[T]) SiluBackward(self *Tensor[T]) (*Tensor[T], error) {
+	return SiluBackward(grad, self)
+}
+
+// SoftplusBackward is g·σ(β·x) below the linear region β·x > threshold → g
+// (aten::softplus_backward；边界 β·x = threshold 落 σ 支——探针钉).
+func SoftplusBackward[T DType](grad, self *Tensor[T], beta, threshold float64) (*Tensor[T], error) {
+	return binaryOp(nil, grad, self, func(gv, x T) T {
+		return floatKernel2(gv, x, func(gf, xf float64) float64 {
+			if beta*xf > threshold {
+				return gf
+			}
+			return gf * sigmoidF(beta*xf)
+		})
+	})
+}
+
+// SoftplusBackward is the method form of SoftplusBackward (receiver grad).
+func (grad *Tensor[T]) SoftplusBackward(self *Tensor[T], beta, threshold float64) (*Tensor[T], error) {
+	return SoftplusBackward(grad, self, beta, threshold)
+}
+
+// SoftshrinkBackward computes the gradient of softshrink: |x| > lambd passes
+// grad, else 0 (aten::softshrink_backward).
+func SoftshrinkBackward[T DType](grad, self *Tensor[T], lambd T) (*Tensor[T], error) {
+	return record("SoftshrinkBackward", []*Tensor[T]{grad},
+		func() (*Tensor[T], error) {
+			out := make([]T, self.impl.numel)
+			for i := range self.impl.numel {
+				v := asFloat64(self.impl.data[self.impl.offset+i])
+				if math.Abs(v) > asFloat64(lambd) {
+					out[i] = grad.impl.data[grad.impl.offset+i]
+				}
+			}
+			return tensorFrom(out, self.impl.sizes)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			z := make([]T, self.impl.numel)
+			z2, err := tensorFrom(z, self.impl.sizes)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{z2}, nil
+		})
+}
+
+// SoftshrinkBackward is the method form of SoftshrinkBackward.
+func (g *Tensor[T]) SoftshrinkBackward(self *Tensor[T], lambd T) (*Tensor[T], error) {
+	return SoftshrinkBackward(g, self, lambd)
+}
+
+// gluJvpCheck validates dim/tangent for the glu jvp pair: dim must halve an
+// even axis of primal, tangent must match primal's shape. Returns
+// (dim, half, inner, outer): inner/outer are the flattened strides around
+// the split axis (row-major): outer·inner·2·half = numel.
+func gluJvpCheck[T DType](primal, tangent *Tensor[T], dim int) (int, int, int, int, error) {
+	n := len(primal.impl.sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return 0, 0, 0, 0, fmt.Errorf("%w: glu dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	size := primal.impl.sizes[d]
+	if size%2 != 0 {
+		return 0, 0, 0, 0, fmt.Errorf("%w: glu dim %d has odd size %d (halving needs even)", ErrShapeMismatch, dim, size)
+	}
+	if !equalInts(tangent.impl.sizes, primal.impl.sizes) {
+		return 0, 0, 0, 0, fmt.Errorf("%w: tangent %v must match primal %v", ErrShapeMismatch, tangent.impl.sizes, primal.impl.sizes)
+	}
+	half := size / 2
+	inner := product(primal.impl.sizes[d:]) / size
+	outer := product(primal.impl.sizes) / (inner * size)
+	return d, half, inner, outer, nil
+}
+
+// GluJvp returns the forward-mode tangent of glu: d(a·σ(b)) =
+// da·σ(b) + glu·(1−σ(b))·db, where gradPrimal is the saved forward glu
+// output, primal the glu input and tangent its tangent
+// (aten::glu_jvp；探针钉 torch.ops.aten.glu_jvp，f64 误差 ≤1e-16).
+func GluJvp[T DType](gradPrimal, primal, tangent *Tensor[T], dim int) (*Tensor[T], error) {
+	d, half, inner, outer, err := gluJvpCheck(primal, tangent, dim)
+	if err != nil {
+		return nil, err
+	}
+	outSizes := append([]int(nil), primal.impl.sizes...)
+	outSizes[d] = half
+	glu := gradPrimal.contiguousInto().impl.data
+	if !equalInts(gradPrimal.impl.sizes, outSizes) {
+		return nil, fmt.Errorf("%w: glu_jvp gradPrimal %v must be glu-output shaped %v", ErrShapeMismatch, gradPrimal.impl.sizes, outSizes)
+	}
+	p := primal.contiguousInto().impl.data
+	dx := tangent.contiguousInto().impl.data
+	add, mul, sub := arith[T]().add, arith[T]().mul, arith[T]().sub
+	one := oneTyped[T]()
+	data := make([]T, product(outSizes))
+	on := 0
+	for o := range outer {
+		obase := o * inner * 2 * half
+		for i := range inner {
+			for j := range half {
+				// 展平位置：obase + j·inner + i（j 沿 dim 轴），配对
+				// (a_j, b_j) = (j, j+half)；glu 行主序输出位置逐个推进。
+				bOff := obase + (j+half)*inner + i
+				s := sigmoidStable(asFloat64(p[bOff]))
+				sig := fromFloat64[T](s)
+				// da·σ(b) + glu·(1−σ(b))·db
+				v := mul(dx[obase+j*inner+i], sig)
+				data[on] = add(v, mul(glu[on], mul(mul(sub(one, sig), dx[bOff]), one)))
+				on++
+			}
+		}
+	}
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	if err := out.impl.setSizesAndStrides(outSizes, nil); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GluBackwardJvp returns the forward-mode tangent of the glu backward
+// d[go·σ(b), go·a·σ(b)·(1−σ(b))] along (gradTangent for gradPrimal, tangent
+// for primal): first half dgo·σ(b) + go·σ(1−σ)·db, second half
+// dgo·a·σ(1−σ) + go·da·σ(1−σ) + go·a·σ(1−σ)(1−2σ)·db. Pinned against torch
+// fwad (dual_level around aten glu_backward, err 1e-16). Note: aten's raw
+// glu_backward_jvp kernel deviates from this mathematical rule (reads only
+// grad_x[:half], ignores grad_glu — it encodes derivatives.yaml's glu_jvp
+// backward, not a general tangent rule).
+func GluBackwardJvp[T DType](gradPrimal, gradTangent, primal, tangent *Tensor[T], dim int) (*Tensor[T], error) {
+	if !equalInts(gradPrimal.impl.sizes, gradTangent.impl.sizes) {
+		return nil, fmt.Errorf("%w: glu_backward_jvp gradTangent %v must match gradPrimal %v", ErrShapeMismatch, gradTangent.impl.sizes, gradPrimal.impl.sizes)
+	}
+	_, half, inner, outer, err := gluJvpCheck(primal, tangent, dim)
+	if err != nil {
+		return nil, err
+	}
+	g := gradPrimal.contiguousInto().impl.data
+	dg := gradTangent.contiguousInto().impl.data
+	p := primal.contiguousInto().impl.data
+	dx := tangent.contiguousInto().impl.data
+	add, mul := arith[T]().add, arith[T]().mul
+	data := make([]T, product(primal.impl.sizes))
+	on := 0
+	for o := range outer {
+		obase := o * inner * 2 * half
+		for i := range inner {
+			for j := range half {
+				aOff := obase + j*inner + i
+				bOff := aOff + half*inner
+				a := asFloat64(p[aOff])
+				s := sigmoidStable(asFloat64(p[bOff]))
+				da, db := asFloat64(dx[aOff]), asFloat64(dx[bOff])
+				ss := s * (1 - s) // σ(1−σ)
+				// dgo·σ(b) + go·σ(1−σ)·db
+				data[aOff] = mul(dg[on], fromFloat64[T](s))
+				data[aOff] = add(data[aOff], mul(g[on], fromFloat64[T](ss*db)))
+				// dgo·a·σ(1−σ) + go·[da·σ(1−σ) + a·σ(1−σ)(1−2σ)·db]
+				data[bOff] = mul(dg[on], fromFloat64[T](a*ss))
+				data[bOff] = add(data[bOff], mul(g[on], fromFloat64[T](ss*(da+a*(1-2*s)*db))))
+				on++
+			}
+		}
+	}
+	out := &Tensor[T]{impl: &tensorImpl[T]{data: data}}
+	if err := out.impl.setSizesAndStrides(primal.impl.sizes, nil); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GluJvp is the method form of GluJvp (receiver = saved forward output).
+func (t *Tensor[T]) GluJvp(primal, tangent *Tensor[T], dim int) (*Tensor[T], error) {
+	return GluJvp(t, primal, tangent, dim)
+}
+
+// GluBackwardJvp is the method form of GluBackwardJvp (receiver = gradPrimal).
+func (t *Tensor[T]) GluBackwardJvp(gradTangent, primal, tangent *Tensor[T], dim int) (*Tensor[T], error) {
+	return GluBackwardJvp(t, gradTangent, primal, tangent, dim)
+}
