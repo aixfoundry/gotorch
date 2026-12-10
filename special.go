@@ -198,9 +198,6 @@ func (t *Tensor[T]) I0e() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// I0e is the function form of (*Tensor[T]).I0e.
-func I0e[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I0e() }
-
 // I1e returns exp(−|t|)·I1(t) elementwise. Forward-only: the backward is
 // (I0+I2)/2 scaled — trigamma-level scope, not in this batch.
 func (t *Tensor[T]) I1e() (*Tensor[T], error) {
@@ -208,9 +205,6 @@ func (t *Tensor[T]) I1e() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, fnI1e[T]) },
 		zeroGradOf[T])
 }
-
-// I1e is the function form of (*Tensor[T]).I1e.
-func I1e[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I1e() }
 
 // fnI1 computes I1(x) (modified Bessel of the first kind, order 1; scipy
 // special.i1 / torch.nn.functional 没有, torch.special.i1e 的未缩放形),
@@ -408,106 +402,6 @@ func (t *Tensor[T]) Erfinv() (*Tensor[T], error) {
 // Erfinv is the function form of (*Tensor[T]).Erfinv.
 func Erfinv[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfinv() }
 
-// IndexFill fills x's dim-d slices at index with a scalar value
-// (aten::index_fill_.Scalar). index is 1-D with in-range entries; duplicate
-// indices write the same value, so the result is unambiguous. Backward
-// zeroes the gradient at index positions and passes g elsewhere
-// (derivatives.yaml index_fill: self: grad.masked_fill(index, 0)).
-func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
-	n := len(t.Impl.Sizes)
-	d := normDim(dim, n)
-	if d < 0 {
-		return nil, fmt.Errorf("%w: index_fill dim %d of rank %d", ErrDimInvalid, dim, n)
-	}
-	if len(index.Impl.Sizes) != 1 {
-		return nil, fmt.Errorf("%w: index_fill index rank %d", ErrShapeMismatch, len(index.Impl.Sizes))
-	}
-	size := t.Impl.Sizes[d]
-	for _, iv := range indexInts(index) {
-		if iv < 0 || int(iv) >= size {
-			return nil, fmt.Errorf("%w: index_fill index %d out of range %d", ErrDimInvalid, iv, size)
-		}
-	}
-	ind := indexInts(index)
-	xs := t.Impl.Sizes
-	strides := contigStrides(xs)
-	inBases := laneBases(t.Impl.Offset, xs, t.Impl.Strides, d)
-	outBases := laneBases(0, xs, strides, d)
-	sd := t.Impl.Strides[d]
-	return record("IndexFill", []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
-			data := make([]T, t.Impl.Numel)
-			for lane, base := range inBases {
-				for j := range xs[d] {
-					data[outBases[lane]+j*strides[d]] = t.Impl.Data[base+j*sd]
-				}
-				for _, iv := range ind {
-					data[outBases[lane]+int(iv)*strides[d]] = value
-				}
-			}
-			return contigLike(t, data), nil
-		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			data := make([]T, t.Impl.Numel)
-			masked := make([]bool, size)
-			for _, iv := range ind {
-				masked[iv] = true
-			}
-			gc := g.ContiguousInto()
-			for lane := range outBases {
-				for j := range xs[d] {
-					if !masked[j] {
-						data[outBases[lane]+j*strides[d]] = gc.Impl.Data[outBases[lane]+j*strides[d]]
-					}
-				}
-			}
-			return []*Tensor[T]{contigLike(t, data)}, nil
-		})
-}
-
-// IndexFill is the function form of (*Tensor[T]).IndexFill.
-func IndexFill[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
-	return t.IndexFill(dim, index, value)
-}
-
-// MaskedFill replaces elements where mask is true with value
-// (aten::masked_fill.Scalar), broadcasting mask against t's shape. Backward
-// is zero at broadcast-masked positions and the incoming gradient elsewhere.
-func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) {
-	shape, err := broadcastShapes(mask.Impl.Sizes, t.Impl.Sizes)
-	if err != nil {
-		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
-	}
-	if !slices.Equal(shape, t.Impl.Sizes) {
-		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
-	}
-	return record("MaskedFill", []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
-			mc := broadcastImpls(shape, mask)
-			tc := broadcastImpls(shape, t)
-			data := make([]T, product(shape))
-			for i := range data {
-				if mc.Data[broadcastIndex(mc, shape, i)] {
-					data[i] = value
-				} else {
-					data[i] = tc.Data[broadcastIndex(tc, shape, i)]
-				}
-			}
-			return tensorFrom(data, shape)
-		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 广播掩码回传：mask 为 true 的位置梯度置零（复用 Where 的
-			// maskedGrad，want=false 保留其余梯度）。
-			ga, err := tensorFrom(maskedGrad(g, mask, t.Impl.Sizes, false).Impl.Data, t.Impl.Sizes)
-			return []*Tensor[T]{ga}, err
-		})
-}
-
-// MaskedFill is the function form of (*Tensor[T]).MaskedFill.
-func MaskedFill[T DType](t *Tensor[T], mask *Tensor[bool], value T) (*Tensor[T], error) {
-	return t.MaskedFill(mask, value)
-}
-
 // special batch14：Polygamma（n≥1；n=1 复用 trigamma，n=2/3 递推+渐近式）
 // 与 Ndtri（正态分位数，Acklam 有理近似 + Halley 校正）。两者
 // forward-only（zeroGradOf），与 Trigamma/I0 同批惯例。
@@ -582,9 +476,6 @@ func (t *Tensor[T]) Ndtri() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, ndtriKernel) }) },
 		zeroGradOf[T])
 }
-
-// Ndtri is the function form of (*Tensor[T]).Ndtri.
-func Ndtri[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Ndtri() }
 
 // Acklam 系数：Peter Acklam 的正态分位数分段有理近似（相对误差 <1.15e-9，
 // 经一次 Halley 校正收敛到 f64 机器精度；系数取自其公开发布的
@@ -715,9 +606,6 @@ func (t *Tensor[T]) Zeta(q *Tensor[T]) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// Zeta is the function form of (*Tensor[T]).Zeta.
-func Zeta[T DType](t, q *Tensor[T]) (*Tensor[T], error) { return t.Zeta(q) }
-
 // Entr returns −x·ln(x) elementwise (aten::special_entr,
 // torch.special.entr): x > 0 正常，x = 0 → 0，x < 0 → −Inf（torch 2.12.1
 // 实测 entr(−0.5)=−inf；x=+Inf → −Inf 由 −x·ln x 自然得出），NaN → NaN。
@@ -755,9 +643,6 @@ func (t *Tensor[T]) Entr() (*Tensor[T], error) {
 			return []*Tensor[T]{gm}, err
 		})
 }
-
-// Entr is the function form of (*Tensor[T]).Entr.
-func Entr[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Entr() }
 
 // MulGamma returns multigammaln(t, p) elementwise (aten::special_multigammaln,
 // torch.special.multigammaln)：torch 内核公式（aten/src/ATen/native/
@@ -799,9 +684,6 @@ func (t *Tensor[T]) MulGamma(p int) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
-
-// MulGamma is the function form of (*Tensor[T]).MulGamma.
-func MulGamma[T DType](p int, t *Tensor[T]) (*Tensor[T], error) { return t.MulGamma(p) }
 
 // torch.special 长尾函数族（float32/float64，f64 内核写回 T 沿 special.go
 // 先例）。分域边界与系数取自 Cephes（netlib cephes double，moshier）：
@@ -898,11 +780,6 @@ func (t *Tensor[T]) ChebyshevPolynomialT(n int64) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// ChebyshevPolynomialT is the function form of (*Tensor[T]).ChebyshevPolynomialT.
-func ChebyshevPolynomialT[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ChebyshevPolynomialT(n)
-}
-
 // ChebyshevPolynomialU returns U_n(t). Forward-only.
 func (t *Tensor[T]) ChebyshevPolynomialU(n int64) (*Tensor[T], error) {
 	if err := polyErrN[T](n, "chebyshev_polynomial_u"); err != nil {
@@ -911,11 +788,6 @@ func (t *Tensor[T]) ChebyshevPolynomialU(n int64) (*Tensor[T], error) {
 	return record("ChebyshevPolynomialU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return polyForward(t, n, chebyshevU) },
 		zeroGradOf[T])
-}
-
-// ChebyshevPolynomialU is the function form of (*Tensor[T]).ChebyshevPolynomialU.
-func ChebyshevPolynomialU[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ChebyshevPolynomialU(n)
 }
 
 // ChebyshevPolynomialV returns V_n(t). Forward-only.
@@ -928,11 +800,6 @@ func (t *Tensor[T]) ChebyshevPolynomialV(n int64) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// ChebyshevPolynomialV is the function form of (*Tensor[T]).ChebyshevPolynomialV.
-func ChebyshevPolynomialV[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ChebyshevPolynomialV(n)
-}
-
 // ChebyshevPolynomialW returns W_n(t). Forward-only.
 func (t *Tensor[T]) ChebyshevPolynomialW(n int64) (*Tensor[T], error) {
 	if err := polyErrN[T](n, "chebyshev_polynomial_w"); err != nil {
@@ -941,11 +808,6 @@ func (t *Tensor[T]) ChebyshevPolynomialW(n int64) (*Tensor[T], error) {
 	return record("ChebyshevPolynomialW", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return polyForward(t, n, chebyshevW) },
 		zeroGradOf[T])
-}
-
-// ChebyshevPolynomialW is the function form of (*Tensor[T]).ChebyshevPolynomialW.
-func ChebyshevPolynomialW[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ChebyshevPolynomialW(n)
 }
 
 // shiftedChebForward wraps a Chebyshev kernel with the 2x−1 domain shift.
@@ -963,11 +825,6 @@ func (t *Tensor[T]) ShiftedChebyshevPolynomialT(n int64) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// ShiftedChebyshevPolynomialT is the function form of (*Tensor[T]).ShiftedChebyshevPolynomialT.
-func ShiftedChebyshevPolynomialT[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ShiftedChebyshevPolynomialT(n)
-}
-
 // ShiftedChebyshevPolynomialU returns U_n(2t−1). Forward-only.
 func (t *Tensor[T]) ShiftedChebyshevPolynomialU(n int64) (*Tensor[T], error) {
 	if err := polyErrN[T](n, "shifted_chebyshev_polynomial_u"); err != nil {
@@ -976,11 +833,6 @@ func (t *Tensor[T]) ShiftedChebyshevPolynomialU(n int64) (*Tensor[T], error) {
 	return record("ShiftedChebyshevPolynomialU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return shiftedChebForward(t, n, chebyshevU) },
 		zeroGradOf[T])
-}
-
-// ShiftedChebyshevPolynomialU is the function form of (*Tensor[T]).ShiftedChebyshevPolynomialU.
-func ShiftedChebyshevPolynomialU[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ShiftedChebyshevPolynomialU(n)
 }
 
 // ShiftedChebyshevPolynomialV returns V_n(2t−1). Forward-only.
@@ -993,11 +845,6 @@ func (t *Tensor[T]) ShiftedChebyshevPolynomialV(n int64) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// ShiftedChebyshevPolynomialV is the function form of (*Tensor[T]).ShiftedChebyshevPolynomialV.
-func ShiftedChebyshevPolynomialV[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ShiftedChebyshevPolynomialV(n)
-}
-
 // ShiftedChebyshevPolynomialW returns W_n(2t−1). Forward-only.
 func (t *Tensor[T]) ShiftedChebyshevPolynomialW(n int64) (*Tensor[T], error) {
 	if err := polyErrN[T](n, "shifted_chebyshev_polynomial_w"); err != nil {
@@ -1006,11 +853,6 @@ func (t *Tensor[T]) ShiftedChebyshevPolynomialW(n int64) (*Tensor[T], error) {
 	return record("ShiftedChebyshevPolynomialW", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return shiftedChebForward(t, n, chebyshevW) },
 		zeroGradOf[T])
-}
-
-// ShiftedChebyshevPolynomialW is the function form of (*Tensor[T]).ShiftedChebyshevPolynomialW.
-func ShiftedChebyshevPolynomialW[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.ShiftedChebyshevPolynomialW(n)
 }
 
 // hermiteH evaluates the physicists' Hermite polynomial H_n(x) by forward
@@ -1076,11 +918,6 @@ func (t *Tensor[T]) HermitePolynomialH(n int64) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// HermitePolynomialH is the function form of (*Tensor[T]).HermitePolynomialH.
-func HermitePolynomialH[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.HermitePolynomialH(n)
-}
-
 // HermitePolynomialHe returns He_n(t). Forward-only.
 func (t *Tensor[T]) HermitePolynomialHe(n int64) (*Tensor[T], error) {
 	if err := polyErrN[T](n, "hermite_polynomial_he"); err != nil {
@@ -1089,11 +926,6 @@ func (t *Tensor[T]) HermitePolynomialHe(n int64) (*Tensor[T], error) {
 	return record("HermitePolynomialHe", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return polyForward(t, n, hermiteHe) },
 		zeroGradOf[T])
-}
-
-// HermitePolynomialHe is the function form of (*Tensor[T]).HermitePolynomialHe.
-func HermitePolynomialHe[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.HermitePolynomialHe(n)
 }
 
 // LaguerrePolynomialL returns L_n(t). Forward-only.
@@ -1106,11 +938,6 @@ func (t *Tensor[T]) LaguerrePolynomialL(n int64) (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// LaguerrePolynomialL is the function form of (*Tensor[T]).LaguerrePolynomialL.
-func LaguerrePolynomialL[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.LaguerrePolynomialL(n)
-}
-
 // LegendrePolynomialP returns P_n(t). Forward-only.
 func (t *Tensor[T]) LegendrePolynomialP(n int64) (*Tensor[T], error) {
 	if err := polyErrN[T](n, "legendre_polynomial_p"); err != nil {
@@ -1119,11 +946,6 @@ func (t *Tensor[T]) LegendrePolynomialP(n int64) (*Tensor[T], error) {
 	return record("LegendrePolynomialP", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return polyForward(t, n, legendreP) },
 		zeroGradOf[T])
-}
-
-// LegendrePolynomialP is the function form of (*Tensor[T]).LegendrePolynomialP.
-func LegendrePolynomialP[T DType](t *Tensor[T], n int64) (*Tensor[T], error) {
-	return t.LegendrePolynomialP(n)
 }
 
 // k0Small is the Cephes K0 branch x ≤ 2: K0(x) = −ln(x/2)·I0(x) + chbevl(x²−2).
@@ -1256,18 +1078,12 @@ func (t *Tensor[T]) BesselJ0() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// BesselJ0 is the function form of (*Tensor[T]).BesselJ0.
-func BesselJ0[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.BesselJ0() }
-
 // BesselJ1 returns J1(t) = math.J1(t). Forward-only.
 func (t *Tensor[T]) BesselJ1() (*Tensor[T], error) {
 	return record("BesselJ1", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.J1)) },
 		zeroGradOf[T])
 }
-
-// BesselJ1 is the function form of (*Tensor[T]).BesselJ1.
-func BesselJ1[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.BesselJ1() }
 
 // BesselY0 returns Y0(t) = math.Y0(t). Forward-only.
 func (t *Tensor[T]) BesselY0() (*Tensor[T], error) {
@@ -1276,18 +1092,12 @@ func (t *Tensor[T]) BesselY0() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// BesselY0 is the function form of (*Tensor[T]).BesselY0.
-func BesselY0[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.BesselY0() }
-
 // BesselY1 returns Y1(t) = math.Y1(t). Forward-only.
 func (t *Tensor[T]) BesselY1() (*Tensor[T], error) {
 	return record("BesselY1", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Y1)) },
 		zeroGradOf[T])
 }
-
-// BesselY1 is the function form of (*Tensor[T]).BesselY1.
-func BesselY1[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.BesselY1() }
 
 // kbesselForward builds the shared forward for the K family: domain check
 // x > 0（torch 语义：x=0 → +Inf 由内核返回，负域 NaN；gotorch 对负域报错
@@ -1320,18 +1130,12 @@ func (t *Tensor[T]) ModifiedBesselK0() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// ModifiedBesselK0 is the function form of (*Tensor[T]).ModifiedBesselK0.
-func ModifiedBesselK0[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.ModifiedBesselK0() }
-
 // ModifiedBesselK1 returns K1(t). Forward-only.
 func (t *Tensor[T]) ModifiedBesselK1() (*Tensor[T], error) {
 	return record("ModifiedBesselK1", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return kbesselForward(t, "modified_bessel_k1", fnK1) },
 		zeroGradOf[T])
 }
-
-// ModifiedBesselK1 is the function form of (*Tensor[T]).ModifiedBesselK1.
-func ModifiedBesselK1[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.ModifiedBesselK1() }
 
 // ScaledModifiedBesselK0e returns e^t·K0(t)（aten::special_scaled_modified_bessel_k0）.
 // Forward-only.
@@ -1341,21 +1145,11 @@ func (t *Tensor[T]) ScaledModifiedBesselK0e() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// ScaledModifiedBesselK0e is the function form of (*Tensor[T]).ScaledModifiedBesselK0e.
-func ScaledModifiedBesselK0e[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	return t.ScaledModifiedBesselK0e()
-}
-
 // ScaledModifiedBesselK1e returns e^t·K1(t). Forward-only.
 func (t *Tensor[T]) ScaledModifiedBesselK1e() (*Tensor[T], error) {
 	return record("ScaledModifiedBesselK1e", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return kbesselForward(t, "scaled_modified_bessel_k1", fnK1e) },
 		zeroGradOf[T])
-}
-
-// ScaledModifiedBesselK1e is the function form of (*Tensor[T]).ScaledModifiedBesselK1e.
-func ScaledModifiedBesselK1e[T DType](t *Tensor[T]) (*Tensor[T], error) {
-	return t.ScaledModifiedBesselK1e()
 }
 
 // fnSphericalBesselJ0 computes j0(x) = sin(x)/x（x=0 → 1）.
@@ -1373,9 +1167,6 @@ func (t *Tensor[T]) SphericalBesselJ0() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](fnSphericalBesselJ0)) },
 		zeroGradOf[T])
 }
-
-// SphericalBesselJ0 is the function form of (*Tensor[T]).SphericalBesselJ0.
-func SphericalBesselJ0[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.SphericalBesselJ0() }
 
 // Cephes airy 常量与系数（airy.c）：c1/c2 是 Ai/Bi 的 1/∛3 系数组合，
 // sqpii = √π/√2…即 sqrt(2/π)。
@@ -1593,9 +1384,6 @@ func (t *Tensor[T]) AiryAi() (*Tensor[T], error) {
 		zeroGradOf[T])
 }
 
-// AiryAi is the function form of (*Tensor[T]).AiryAi.
-func AiryAi[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.AiryAi() }
-
 // sqrt1Pi is 2/√π（erfcx 导数共用）.
 const sqrt1Pi = 1.1283791670955125739
 
@@ -1648,9 +1436,6 @@ func (t *Tensor[T]) Erfcx() (*Tensor[T], error) {
 		})
 }
 
-// Erfcx is the function form of (*Tensor[T]).Erfcx.
-func Erfcx[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfcx() }
-
 // fnNdtr computes Φ(x) = 0.5·(1 + erf(x/√2))（math.Erfc 路径在尾部更稳，
 // 但 erf 路径 f64 精度已足够；torch 钉值 1e-16 级吻合）.
 func fnNdtr(x float64) float64 {
@@ -1674,9 +1459,6 @@ func (t *Tensor[T]) Ndtr() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
-
-// Ndtr is the function form of (*Tensor[T]).Ndtr.
-func Ndtr[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Ndtr() }
 
 // fnLogNdtr computes ln Φ(x) stably: x > −1 用 log(0.5(1+erf))；x ≤ −1
 // 用 log(0.5) + log(erfc(−x/√2))（erfc 在大负 x 不下溢成 0 的域内精确；
@@ -1707,9 +1489,6 @@ func (t *Tensor[T]) LogNdtr() (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
-
-// LogNdtr is the function form of (*Tensor[T]).LogNdtr.
-func LogNdtr[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.LogNdtr() }
 
 // gammaincSeries evaluates P(a,x) = e^{−x}x^a/Γ(a+1) · Σ…（x < a+1 级数域，
 // Numerical Recipes gammp 系列；项递推 t ← t·x/(a+k)，收敛判据 |t| < eps·|s|）.
@@ -1843,9 +1622,6 @@ func gammaincGradX[T DType](at, xt *Tensor[T]) (*Tensor[T], error) {
 	return tensorFrom(data, shape)
 }
 
-// Gammainc is the function form of (*Tensor[T]).Gammainc.
-func Gammainc[T DType](t, x *Tensor[T]) (*Tensor[T], error) { return t.Gammainc(x) }
-
 // Gammaincc returns Q(a, x) = 1 − P(a, x)（aten::special_gammaincc，同一
 // 连分式直接算保尾部精度）. 可微 ∂/∂x = −e^{−x}x^{a−1}/Γ(a)；a 侧同 Gammainc.
 func (t *Tensor[T]) Gammaincc(x *Tensor[T]) (*Tensor[T], error) {
@@ -1872,9 +1648,6 @@ func (t *Tensor[T]) Gammaincc(x *Tensor[T]) (*Tensor[T], error) {
 			return []*Tensor[T]{zero, gxb}, nil
 		})
 }
-
-// Gammaincc is the function form of (*Tensor[T]).Gammaincc.
-func Gammaincc[T DType](t, x *Tensor[T]) (*Tensor[T], error) { return t.Gammaincc(x) }
 
 // Gammaln returns ln Γ(t)（aten::special_gammaln）— the Lgamma thin
 // wrapper（同内核、同反向 digamma，torch 2.12.1 GammalnBackward 实测同
@@ -2037,9 +1810,6 @@ func (t *Tensor[T]) Expit() (*Tensor[T], error) {
 		})
 }
 
-// Expit is the function form of (*Tensor[T]).Expit.
-func Expit[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Expit() }
-
 // polygammaN evaluates ψ⁽ⁿ⁾(x) for arbitrary n ≥ 0: n=0/1 复用 digamma/
 // trigamma，n ≥ 2 走 polygammaK（special.go 递推+渐近，钉值验证 ~1e-13）.
 func polygammaN(n int, x float64) float64 {
@@ -2122,9 +1892,6 @@ func (t *Tensor[T]) PolygammaScalar(n int) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		})
 }
-
-// PolygammaScalar is the function form of (*Tensor[T]).PolygammaScalar.
-func PolygammaScalar[T DType](n int, t *Tensor[T]) (*Tensor[T], error) { return t.PolygammaScalar(n) }
 
 // aten 探针（torch 2.12.1 schema）：xlogy.Scalar_Self(Scalar, Tensor)、
 // xlogy.Scalar_Other(Tensor, Scalar)、xlogy_.Tensor、xlogy_.Scalar_Other；

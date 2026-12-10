@@ -978,3 +978,68 @@ func (x *Tensor[T]) PutInplace(index *Tensor[int64], values *Tensor[T], accumula
 func indexInts(t *Tensor[int64]) []int64 {
 	return IndexInts(t)
 }
+
+// --- IndexFill 自 special.go 归位（Tensor 方法不能跨包；IndexFill 属索引域，
+// method+func 逐字随迁，kernel/record 仍走根包内部面）。 ---
+
+// IndexFill fills x's dim-d slices at index with a scalar value
+// (aten::index_fill_.Scalar). index is 1-D with in-range entries; duplicate
+// indices write the same value, so the result is unambiguous. Backward
+// zeroes the gradient at index positions and passes g elsewhere
+// (derivatives.yaml index_fill: self: grad.masked_fill(index, 0)).
+func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	n := len(t.Impl.Sizes)
+	d := normDim(dim, n)
+	if d < 0 {
+		return nil, fmt.Errorf("%w: index_fill dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	if len(index.Impl.Sizes) != 1 {
+		return nil, fmt.Errorf("%w: index_fill index rank %d", ErrShapeMismatch, len(index.Impl.Sizes))
+	}
+	size := t.Impl.Sizes[d]
+	for _, iv := range indexInts(index) {
+		if iv < 0 || int(iv) >= size {
+			return nil, fmt.Errorf("%w: index_fill index %d out of range %d", ErrDimInvalid, iv, size)
+		}
+	}
+	ind := indexInts(index)
+	xs := t.Impl.Sizes
+	strides := contigStrides(xs)
+	inBases := laneBases(t.Impl.Offset, xs, t.Impl.Strides, d)
+	outBases := laneBases(0, xs, strides, d)
+	sd := t.Impl.Strides[d]
+	return record("IndexFill", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			data := make([]T, t.Impl.Numel)
+			for lane, base := range inBases {
+				for j := range xs[d] {
+					data[outBases[lane]+j*strides[d]] = t.Impl.Data[base+j*sd]
+				}
+				for _, iv := range ind {
+					data[outBases[lane]+int(iv)*strides[d]] = value
+				}
+			}
+			return contigLike(t, data), nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			data := make([]T, t.Impl.Numel)
+			masked := make([]bool, size)
+			for _, iv := range ind {
+				masked[iv] = true
+			}
+			gc := g.ContiguousInto()
+			for lane := range outBases {
+				for j := range xs[d] {
+					if !masked[j] {
+						data[outBases[lane]+j*strides[d]] = gc.Impl.Data[outBases[lane]+j*strides[d]]
+					}
+				}
+			}
+			return []*Tensor[T]{contigLike(t, data)}, nil
+		})
+}
+
+// IndexFill is the function form of (*Tensor[T]).IndexFill.
+func IndexFill[T DType](t *Tensor[T], dim int, index *Tensor[int64], value T) (*Tensor[T], error) {
+	return t.IndexFill(dim, index, value)
+}

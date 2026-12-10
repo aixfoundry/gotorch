@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"fmt"
+	"slices"
 )
 
 // masked_ops：变长输出族（torch 的 masked_select / nonzero 语义）。
@@ -218,4 +219,44 @@ func MaskedScatterInplace[T DType](t *Tensor[T], mask *Tensor[bool], source *Ten
 		return nil, err
 	}
 	return t, nil
+}
+
+// --- MaskedFill 自 special.go 归位（广播升级版；method+func 逐字随迁）。 ---
+
+// MaskedFill replaces elements where mask is true with value
+// (aten::masked_fill.Scalar), broadcasting mask against t's shape. Backward
+// is zero at broadcast-masked positions and the incoming gradient elsewhere.
+func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) {
+	shape, err := broadcastShapes(mask.Impl.Sizes, t.Impl.Sizes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
+	}
+	if !slices.Equal(shape, t.Impl.Sizes) {
+		return nil, fmt.Errorf("%w: masked_fill mask %v for %v", ErrShapeMismatch, mask.Impl.Sizes, t.Impl.Sizes)
+	}
+	return record("MaskedFill", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			mc := broadcastImpls(shape, mask)
+			tc := broadcastImpls(shape, t)
+			data := make([]T, product(shape))
+			for i := range data {
+				if mc.Data[broadcastIndex(mc, shape, i)] {
+					data[i] = value
+				} else {
+					data[i] = tc.Data[broadcastIndex(tc, shape, i)]
+				}
+			}
+			return tensorFrom(data, shape)
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// 广播掩码回传：mask 为 true 的位置梯度置零（复用 Where 的
+			// maskedGrad，want=false 保留其余梯度）。
+			ga, err := tensorFrom(maskedGrad(g, mask, t.Impl.Sizes, false).Impl.Data, t.Impl.Sizes)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// MaskedFill is the function form of (*Tensor[T]).MaskedFill.
+func MaskedFill[T DType](t *Tensor[T], mask *Tensor[bool], value T) (*Tensor[T], error) {
+	return t.MaskedFill(mask, value)
 }
