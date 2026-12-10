@@ -17,6 +17,33 @@
 | BenchmarkBackwardNoGrad | 678 395    | 464 129    | 1.5x |
 | BenchmarkMatMul         | 16 049 529 | 3 376 619  | 4.8x |
 
+## 代表性基准（2026-12-10 质量收官补充）
+
+以下为各家族代表算子的规模参考（`-benchtime 10x` 单轮快照，同一台机器
+7950X，供量级对比；数值波动大，勿作承诺）。风格沿 bench 文件既有 b.Loop 惯例：
+
+| 家族 | 基准 | 规模 | ns/op | 备注 |
+|------|------|------|------:|------|
+| linalg | Cholesky3x3 | SPD 3×3 | 4 445 | 闭式/消元，小矩阵常数项主导 |
+| linalg | Cholesky64x64 | SPD 64×64 | 71 207 | 未分块消元，O(n³) |
+| linalg | Svd3x3 | 3×3 | 1 779 | 闭式特征分解路径 |
+| linalg | Svd64x64 | 64×64 | 4 603 721 | 特征分解迭代，最贵家族 |
+| linalg | Eigh3x3 | SPD 3×3 | 3 170 |  |
+| linalg | Eigh64x64 | SPD 64×64 | 3 227 022 | Jacobi 迭代 |
+| linalg | Solve3x3 | 3×3 | 1 377 |  |
+| linalg | Solve64x64 | 64×64 | 192 654 | LU 消元 + 回代 |
+| FFT | Fft8192（radix-2） | 1D n=8192 | 247 989 | 2 幂走 Cooley-Tukey 快路径 |
+| FFT | Fft8191（慢路径） | 1D n=8191 | 960 305 957 | 非 2 幂 O(n²) 直接 DFT，慢 ~3900x |
+| conv3d | Conv3dGroups | 2×16×8³，k3³，groups=4 | 18 080 795 | 每组独立 GEMM 循环 |
+| conv3d | ConvTranspose3d | 2×8×8³，16 出通道 | 2 043 285 | GEMM+col2im |
+| optim | SGDStep | 1×1 Linear，y=3x 回归 | 13 528 | 整步：forward+MSE+backward+更新 |
+| optim | AdamStep | 同上 | 7 953 | 同 fixture；小图上图开销占主导 |
+| data | DataLoaderBatches | 256 样本，batch 32，shuffle | 58 229 | 整轮 8 个 batch 的 Stack 组装 |
+| backward | MseLossBackward | 64×64，mean | 33 891 | 反向公式算子抽样 |
+
+优化器 step 里 Adam 快于 SGD 是小模型效应（2 参数、图开销固定），不代表普遍
+规律。
+
 ## nn 包
 
 | 基准 | 默认 (ns/op) | GOEXPERIMENT=simd (ns/op) | SIMD 加速比 |
@@ -31,7 +58,8 @@ ConvTranspose2d 旧报告中的 **0.3x（SIMD 更慢）为 batch 14 修复前快
 
 ## optim 包
 
-optim 包当前**没有 benchmark**（两轮构建均无基准输出，仅测试通过），故无对照表。
+optim 基准见上表 SGDStep/AdamStep（bench_optim_test.go）；早期构建无基准输出
+的历史结论已过时。
 
 ## 观察
 
@@ -50,6 +78,14 @@ go test -bench . -benchtime 100x -count 5 -run '^$' ./optim
 GOEXPERIMENT=simd go test -bench . -benchtime 100x -count 5 -run '^$' .
 GOEXPERIMENT=simd go test -bench . -benchtime 100x -count 5 -run '^$' ./nn
 GOEXPERIMENT=simd go test -bench . -benchtime 100x -count 5 -run '^$' ./optim
+```
+
+代表性基准（上表）复现：
+
+```bash
+go test -bench 'Cholesky|Svd|Eigh|Solve|Fft8|DataLoader|MseLossBackward' -benchtime 10x -run '^$' .
+go test -bench 'SGDStep|AdamStep' -benchtime 10x -run '^$' ./optim
+go test -bench 'Conv3dGroups|ConvTranspose3d' -benchtime 10x -run '^$' ./nn
 ```
 
 CPU 型号查询：`lscpu | grep 'Model name'`。建议每轮运行前确认机器空闲，并以多轮中位数为准（本报告即 5 轮中位数）。
