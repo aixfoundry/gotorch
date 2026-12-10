@@ -1121,3 +1121,446 @@ func TestFloorDivideScalarW61(t *testing.T) {
 		t.Errorf("FloorDivideSInplace guard: %v", err)
 	}
 }
+
+// W67 attention/loss/RNG/杂项 tests. All pins come from torch 2.12.1 probe
+// runs (wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3, probe
+// scripts under /tmp/opencode/probe67*.py); random samplers use statistical
+// assertions over the root RNG.
+
+func f32T(data []float64, size ...int) *Tensor[float32] {
+	t, err := tensorFrom(floatsAsT[float32](data), size)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// TestSDPAPins: torch 2.12.1 F.scaled_dot_product_attention f32 探针钉值。
+// TestSDPAFD: 可微全链 FD（q/k/v 三叶）。
+// TestSDPADropoutTrain: train 态 dropout 落在 softmax 权重上（torch math 路径
+// 同构）；统计断言：输出 ≤ 无 dropout 输出 + 零位出现（幸存缩放 1/(1−p)）。
+// TestLstmCellPin: torch LSTMCell 门公式（i,f,g,o 顺序）f32 探针钉值。
+
+func TestRRelu(t *testing.T) {
+	mid := (1.0/8 + 1.0/3) / 2
+	xe, _ := tensorFrom([]float64{-2, -0.5, 3}, []int{3})
+	_ = xe.SetRequiresGrad(true)
+	oe, err := xe.RRelu(1.0/8, 1.0/3, false)
+	if err != nil {
+		t.Fatalf("rrelu eval: %v", err)
+	}
+	want := []float64{-2 * mid, -0.5 * mid, 3}
+	checkW67F64(t, "rrelu eval", oe.Data(), want, 1e-9)
+	oeSum, serr := oe.Sum()
+	if serr != nil {
+		t.Fatalf("rrelu sum: %v", serr)
+	}
+	if err := oeSum.Backward(nil); err != nil {
+		t.Fatalf("rrelu eval backward: %v", err)
+	}
+	checkW67F64(t, "rrelu eval grad", xe.Grad().Data(), []float64{mid, mid, 1}, 1e-9)
+	// train：负位 slope 在界内（x/out 反推）。
+	Seed(11)
+	xt, _ := tensorFrom([]float64{-2, -0.5, 3}, []int{3})
+	_ = xt.SetRequiresGrad(true)
+	ot, err := xt.RRelu(1.0/8, 1.0/3, true)
+	if err != nil {
+		t.Fatalf("rrelu train: %v", err)
+	}
+	in := xt.Data()
+	out := ot.Data()
+	for i, iv := range in {
+		f := asFloat64(iv)
+		if f >= 0 {
+			if math.Abs(asFloat64(out[i])-f) > 1e-12 {
+				t.Fatalf("positive lane passthrough %v vs %v", out[i], f)
+			}
+			continue
+		}
+		slope := asFloat64(out[i]) / f
+		if slope < 1.0/8-1e-9 || slope > 1.0/3+1e-9 {
+			t.Fatalf("slope %v outside [1/8,1/3]", slope)
+		}
+	}
+	otSum, otserr := ot.Sum()
+	if otserr != nil {
+		t.Fatalf("rrelu train sum: %v", otserr)
+	}
+	if err := otSum.Backward(nil); err != nil {
+		t.Fatalf("rrelu train backward: %v", err)
+	}
+	g := xt.Grad().Data()
+	for i, iv := range in {
+		f := asFloat64(iv)
+		if f < 0 {
+			slope := asFloat64(out[i]) / f
+			if math.Abs(asFloat64(g[i])-slope) > 1e-12 {
+				t.Fatalf("grad %v want sampled slope %v (rrelu_with_noise 语义)", g[i], slope)
+			}
+		}
+	}
+	// FD（eval — slope 固定，FD 全链）。
+	xf := fdLeafT([]float64{-1.5, 2.0}, 2)
+	runFD(t, "rrelu FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].RRelu(0.125, 0.3, false)
+	})
+	// 错误路径。
+	if _, err := RRelu(xt, 0.5, 0.3, true); err == nil {
+		t.Fatal("lower>upper should error")
+	}
+	if _, err := RRelu(xt, -0.1, 0.3, true); err == nil {
+		t.Fatal("lower<0 should error")
+	}
+	// in-place：eval 中点写回。
+	xi, _ := tensorFrom([]float64{-4, 4}, []int{2})
+	if _, err := xi.RReluInplace(0, 1, false); err != nil {
+		t.Fatalf("rrelu_ eval: %v", err)
+	}
+	checkW67F64(t, "rrelu_ eval", xi.Data(), []float64{-2, 4}, 1e-9)
+	// in-place 图内张量被拒（inplaceGuard）。
+	xg2, _ := tensorFrom([]float64{-1}, []int{1})
+	_ = xg2.SetRequiresGrad(true)
+	tr, _ := xg2.Relu()
+	if _, err := RReluInplace(tr, 0, 1, true); err == nil {
+		t.Fatal("in-place on graph tensor should error")
+	}
+}
+
+// TestSgnPins: torch sgn f64 探针钉值（real: NaN→0；complex z/|z|）。
+
+func TestSgnPins(t *testing.T) {
+	z, _ := tensorFrom([]float64{0, math.Copysign(0, -1), 3, -4, math.NaN(), math.Inf(1), math.Inf(-1)}, []int{7})
+	s, err := z.Sgn()
+	if err != nil {
+		t.Fatalf("sgn: %v", err)
+	}
+	got := logicalFloats(s)
+	for i, want := range []float64{0, 0, 1, -1, 0, 1, -1} {
+		if math.Abs(got[i]-want) > 0 {
+			t.Fatalf("sgn[%d]=%v want %v", i, got[i], want)
+		}
+	}
+	// 复数：z/|z|（探针 [3+4j,1+0j,0,−1+1j] → [0.6+0.8j,1,0,−0.7071+0.7071j]）。
+	c, _ := tensorFrom([]complex128{3 + 4i, 1, 0, -1 + 1i}, []int{4})
+	sc, err := Sgn(c)
+	if err != nil {
+		t.Fatalf("sgn complex: %v", err)
+	}
+	cd := sc.Data()
+	checks := []complex128{0.6 + 0.8i, 1, 0, complex(-1/math.Sqrt2, 1/math.Sqrt2)}
+	for i, want := range checks {
+		if math.Abs(real(cd[i])-real(want)) > 1e-6 || math.Abs(imag(cd[i])-imag(want)) > 1e-6 {
+			t.Fatalf("sgn c[%d]=%v want %v", i, cd[i], want)
+		}
+	}
+	// in-place + 零梯度。
+	zi, _ := tensorFrom([]float64{2, -3}, []int{2})
+	if _, err := zi.SgnInplace(); err != nil {
+		t.Fatalf("sgn_: %v", err)
+	}
+	checkW67F64(t, "sgn_", zi.Data(), []float64{1, -1}, 0)
+	zg, _ := tensorFrom([]float64{1, 2}, []int{2})
+	_ = zg.SetRequiresGrad(true)
+	sg, _ := zg.Sgn()
+	sgSum, sgerr := sg.Sum()
+	if sgerr != nil {
+		t.Fatalf("sgn sum: %v", sgerr)
+	}
+	if err := sgSum.Backward(nil); err != nil {
+		t.Fatalf("sgn backward: %v", err)
+	}
+	for _, v := range zg.Grad().Data() {
+		if asFloat64(v) != 0 {
+			t.Fatalf("sgn grad %v want 0", v)
+		}
+	}
+}
+
+// TestRoundDecimalsPins: torch round.decimals 探针钉值（half-to-even）。
+
+func TestRoundDecimalsPins(t *testing.T) {
+	tt, _ := tensorFrom([]float64{0.5, 1.5, 2.5, math.Copysign(0.5, -1), 2.675, 1.005, 3.14159, 123.456}, []int{8})
+	r0, _ := tt.RoundDecimals(0)
+	checkW67F64(t, "round dec0", logicalFloats(r0), []float64{0, 2, 2, math.Copysign(0, -1), 3, 1, 3, 123}, 0)
+	r1, _ := tt.RoundDecimals(1)
+	checkW67F64(t, "round dec1", logicalFloats(r1), []float64{0.5, 1.5, 2.5, -0.5, 2.7, 1.0, 3.1, 123.5}, 1e-12)
+	r2, _ := tt.RoundDecimals(2)
+	checkW67F64(t, "round dec2", logicalFloats(r2), []float64{0.5, 1.5, 2.5, -0.5, 2.68, 1.0, 3.14, 123.46}, 1e-12)
+	rn, _ := tt.RoundDecimals(-1)
+	checkW67F64(t, "round dec-1", logicalFloats(rn), []float64{0, 0, 0, 0, 0, 0, 0, 120}, 0)
+	// 特值探针：0.125→0.12、0.135→0.14、2.25→2.2、1.25→1.2（half-to-even）。
+	special, _ := tensorFrom([]float64{2.15, 2.25, 0.125, 0.135, 1.25, 1.35, -1.25, -1.35}, []int{8})
+	rs, _ := special.RoundDecimals(2)
+	checkW67F64(t, "round dec2 special", logicalFloats(rs), []float64{2.15, 2.25, 0.12, 0.14, 1.25, 1.35, -1.25, -1.35}, 1e-12)
+	rs1, _ := special.RoundDecimals(1)
+	checkW67F64(t, "round dec1 half", logicalFloats(rs1), []float64{2.2, 2.2, 0.1, 0.1, 1.2, 1.4, -1.2, -1.4}, 1e-12)
+	// in-place。
+	ti, _ := tensorFrom([]float64{1.25, -1.35}, []int{2})
+	if _, err := ti.RoundDecimalsInplace(1); err != nil {
+		t.Fatalf("round_: %v", err)
+	}
+	checkW67F64(t, "round_", ti.Data(), []float64{1.2, -1.4}, 1e-12)
+}
+
+// TestRelu6Pins: torch relu6 f32 探针钉值 + 闭式梯度。
+
+func TestRelu6Pins(t *testing.T) {
+	x, _ := tensorFrom([]float64{-1, 0, 3.5, 6, 7}, []int{5})
+	_ = x.SetRequiresGrad(true)
+	out, err := x.Relu6()
+	if err != nil {
+		t.Fatalf("relu6: %v", err)
+	}
+	checkW67F64(t, "relu6", out.Data(), []float64{0, 0, 3.5, 6, 6}, 0)
+	outSum, o6err := out.Sum()
+	if o6err != nil {
+		t.Fatalf("relu6 sum: %v", o6err)
+	}
+	if err := outSum.Backward(nil); err != nil {
+		t.Fatalf("relu6 backward: %v", err)
+	}
+	checkW67F64(t, "relu6 grad", x.Grad().Data(), []float64{0, 0, 1, 0, 0}, 0)
+	// FD。
+	xf := fdLeafT([]float64{-0.5, 2.0, 6.5}, 3)
+	runFD(t, "relu6 FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return ls[0].Relu6()
+	})
+	// in-place。
+	xi, _ := tensorFrom([]float64{-2, 3, 9}, []int{3})
+	if _, err := xi.Relu6Inplace(); err != nil {
+		t.Fatalf("relu6_: %v", err)
+	}
+	checkW67F64(t, "relu6_", xi.Data(), []float64{0, 3, 6}, 0)
+}
+
+// TestInplaceMiscW67: square_/rsqrt_/reciprocal_/negative_/sign_/sinc_/addr_
+// 探针钉值（torch in-place 返回 self、数值沿 base 算子）。
+
+func TestInplaceMiscW67(t *testing.T) {
+	x, _ := tensorFrom([]float64{2, 4}, []int{2})
+	if _, err := x.SquareInplace(); err != nil {
+		t.Fatalf("square_: %v", err)
+	}
+	checkW67F64(t, "square_", x.Data(), []float64{4, 16}, 0)
+	x2, _ := tensorFrom([]float64{4, 16}, []int{2})
+	if _, err := x2.RsqrtInplace(); err != nil {
+		t.Fatalf("rsqrt_: %v", err)
+	}
+	checkW67F64(t, "rsqrt_", x2.Data(), []float64{0.5, 0.25}, 0)
+	x3, _ := tensorFrom([]float64{2, 4}, []int{2})
+	if _, err := x3.ReciprocalInplace(); err != nil {
+		t.Fatalf("reciprocal_: %v", err)
+	}
+	checkW67F64(t, "reciprocal_", x3.Data(), []float64{0.5, 0.25}, 0)
+	x4, _ := tensorFrom([]float64{1, -2}, []int{2})
+	if _, err := x4.NegativeInplace(); err != nil {
+		t.Fatalf("negative_: %v", err)
+	}
+	checkW67F64(t, "negative_", x4.Data(), []float64{-1, 2}, 0)
+	x5, _ := tensorFrom([]float64{-3, 0, 2.5}, []int{3})
+	if _, err := x5.SignInplace(); err != nil {
+		t.Fatalf("sign_: %v", err)
+	}
+	checkW67F64(t, "sign_", x5.Data(), []float64{-1, 0, 1}, 0)
+	x6, _ := tensorFrom([]float64{0, 1, 2}, []int{3})
+	if _, err := x6.SincInplace(); err != nil {
+		t.Fatalf("sinc_: %v", err)
+	}
+	base, _ := tensorFrom([]float64{0, 1, 2}, []int{3})
+	want, _ := base.Sinc()
+	checkW67F64(t, "sinc_", x6.Data(), logicalFloats(want), 1e-12)
+	// addr_（W51 Addr 补 in-place；torch 探针 input 须与 [N,M] 输出同形）。
+	inp, _ := tensorFrom([]float64{1, 2, 3, 4}, []int{2, 2})
+	v1, _ := tensorFrom([]float64{1, 2}, []int{2})
+	v2, _ := tensorFrom([]float64{3, 4}, []int{2})
+	self, err := inp.AddrInplace(v1, v2, 1, 1)
+	if err != nil {
+		t.Fatalf("addr_: %v", err)
+	}
+	if self != inp {
+		t.Fatal("addr_ should return self")
+	}
+	// [[1+3,2+4],[3+6,4+8]] = [[4,6],[9,12]]。
+	checkW67F64(t, "addr_", inp.Data(), []float64{4, 6, 9, 12}, 0)
+	// 错误路径：图内张量 in-place 拒绝。
+	g1, _ := tensorFrom([]float64{1}, []int{1})
+	_ = g1.SetRequiresGrad(true)
+	gi, _ := g1.Relu()
+	if _, err := gi.SquareInplace(); err == nil {
+		t.Fatal("in-place on graph tensor should error")
+	}
+}
+
+// TestTensordotPins: torch tensordot 探针钉值（[[19,22],[43,50]]）+ FD。
+
+func TestTensordotPins(t *testing.T) {
+	a, _ := tensorFrom([]float64{1, 2, 3, 4}, []int{1, 2, 2})
+	b, _ := tensorFrom([]float64{5, 6, 7, 8}, []int{1, 2, 2})
+	out, err := Tensordot(a, b, []int{0, 2}, []int{0, 1})
+	if err != nil {
+		t.Fatalf("tensordot: %v", err)
+	}
+	checkW67F64(t, "tensordot vals", out.Data(), []float64{19, 22, 43, 50}, 0)
+	if !shapeEq(out.Shape(), []int{2, 2}) {
+		t.Fatalf("tensordot shape %v", out.Shape())
+	}
+	// 形状探针：[2,3,4]·[3,4,5] dims([1,2],[0,1]) → [2,5]。
+	a2, _ := tensorFrom(make([]float64, 24), []int{2, 3, 4})
+	b2, _ := tensorFrom(make([]float64, 60), []int{3, 4, 5})
+	out2, err := Tensordot(a2, b2, []int{1, 2}, []int{0, 1})
+	if err != nil {
+		t.Fatalf("tensordot shape case: %v", err)
+	}
+	if !shapeEq(out2.Shape(), []int{2, 5}) {
+		t.Fatalf("tensordot shape %v want [2,5]", out2.Shape())
+	}
+	// FD（随机小输入 — 数值 vs 解析）。
+	af := fdLeafT([]float64{0.3, -0.2, 0.5, 0.1, 0.7, -0.4, 0.2, 0.6}, 2, 2, 2)
+	bf := fdLeafT([]float64{0.1, 0.9, -0.3, 0.4, 0.2, -0.6, 0.8, 0.5}, 2, 2, 2)
+	runFDAll(t, "tensordot FD", []*Tensor[float64]{af, bf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+		return Tensordot(ls[0], ls[1], []int{2}, []int{1})
+	})
+	// 错误路径：收缩维不匹配（a2 [2,3,4] dim2=4 vs b2 dim0=3）。
+	if _, err := Tensordot(a2, b2, []int{2}, []int{0}); err == nil || !strings.Contains(err.Error(), "contracted") {
+		t.Fatal("contracted dims mismatch should error")
+	}
+	// dims 长度不等。
+	if _, err := Tensordot(a, b, []int{0}, []int{0, 1}); err == nil {
+		t.Fatal("dims length mismatch should error")
+	}
+}
+
+// TestEmbeddingRenorm: 探针钉值（行 2-范数 5 → 缩到 5；p=1 [3,4]→[2.1429,
+// 2.8571]；范数内行不动）。
+
+func TestEmbeddingRenorm(t *testing.T) {
+	w, _ := tensorFrom([]float64{3, 4, 1, 1, 0.3, 0.4}, []int{3, 2})
+	idx, _ := tensorFrom([]int64{0, 1, 2, 0}, []int{4})
+	if _, err := EmbeddingRenorm_(w, idx, 5, 2); err != nil {
+		t.Fatalf("renorm: %v", err)
+	}
+	// 行 0：‖(3,4)‖=5 不超（torch 探针恰好 5 不缩 — >maxNorm 才缩）。
+	checkW67F64(t, "row0 kept", []float64{w.Data()[0], w.Data()[1]}, []float64{3, 4}, 0)
+	// p=1 探针：[3,4] 1-范数 7 > 5 → ×5/7。
+	w1, _ := tensorFrom([]float64{3, 4}, []int{1, 2})
+	idx1, _ := tensorFrom([]int64{0, 0}, []int{2})
+	if _, err := EmbeddingRenorm_(w1, idx1, 5, 1); err != nil {
+		t.Fatalf("renorm p1: %v", err)
+	}
+	checkW67F64(t, "p1 row", []float64{w1.Data()[0], w1.Data()[1]}, []float64{2.142857, 2.857143}, 1e-5)
+	// 错误路径。
+	bad, _ := tensorFrom([]float64{1, 1}, []int{1, 2})
+	if _, err := EmbeddingRenorm_(bad, idx1, 0, 2); err == nil {
+		t.Fatal("max_norm 0 should error")
+	}
+	if _, err := EmbeddingRenorm_(bad, idx1, 5, 3); err == nil {
+		t.Fatal("norm_type 3 should error")
+	}
+	idxoob, _ := tensorFrom([]int64{5}, []int{1})
+	if _, err := EmbeddingRenorm_(bad, idxoob, 5, 2); err == nil {
+		t.Fatal("index out of range should error")
+	}
+}
+
+// TestSegmentReducePins: torch segment_reduce 探针钉值（lengths/offsets、
+// sum/max/mean、initial）。
+
+func TestSegmentReducePins(t *testing.T) {
+	data, _ := tensorFrom([]float64{1, 2, 3, 4, 5}, []int{5})
+	lengths, _ := tensorFrom([]int64{2, 1, 2}, []int{3})
+	s, err := SegmentReduce(data, "sum", lengths, nil, 0)
+	if err != nil {
+		t.Fatalf("segment sum: %v", err)
+	}
+	checkW67F64(t, "segment sum", s.Data(), []float64{3, 3, 9}, 0)
+	mx, err := SegmentReduce(data, "max", lengths, nil, 0)
+	if err != nil {
+		t.Fatalf("segment max: %v", err)
+	}
+	checkW67F64(t, "segment max", mx.Data(), []float64{2, 3, 5}, 0)
+	mn, err := SegmentReduce(data, "mean", lengths, nil, 0)
+	if err != nil {
+		t.Fatalf("segment mean: %v", err)
+	}
+	checkW67F64(t, "segment mean", mn.Data(), []float64{1.5, 3, 4.5}, 0)
+	offsets, _ := tensorFrom([]int64{0, 2, 3}, []int{3})
+	so, err := SegmentReduce(data, "sum", nil, offsets, 0)
+	if err != nil {
+		t.Fatalf("segment offsets: %v", err)
+	}
+	checkW67F64(t, "segment offsets", so.Data(), []float64{3, 3}, 0)
+	// initial 值语义（sum 加 initial）。
+	si, err := SegmentReduce(data, "sum", lengths, nil, 10)
+	if err != nil {
+		t.Fatalf("segment initial: %v", err)
+	}
+	checkW67F64(t, "segment initial", si.Data(), []float64{13, 13, 19}, 0)
+	// 错误路径：非法 reduction、双参、越界。
+	if _, err := SegmentReduce(data, "prod", lengths, nil, 0); err == nil {
+		t.Fatal("bad reduction should error")
+	}
+	if _, err := SegmentReduce(data, "sum", lengths, offsets, 0); err == nil {
+		t.Fatal("lengths+offsets should error")
+	}
+	badOff, _ := tensorFrom([]int64{0, 99}, []int{2})
+	if _, err := SegmentReduce(data, "sum", nil, badOff, 0); err == nil {
+		t.Fatal("offsets out of range should error")
+	}
+}
+
+// TestFlattenDense: cat/reshape 薄壳钉值（flatten 顺序 + unflatten 还原）。
+
+func TestFlattenDense(t *testing.T) {
+	t1, _ := tensorFrom([]float64{1, 2, 3, 4, 5, 6}, []int{2, 3})
+	t2, _ := tensorFrom([]float64{7, 8}, []int{2})
+	flat, err := FlattenDenseTensors([]*Tensor[float64]{t1, t2})
+	if err != nil {
+		t.Fatalf("flatten: %v", err)
+	}
+	checkW67F64(t, "flatten", flat.Data(), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
+	back, err := UnflattenDenseTensors(flat, []*Tensor[float64]{t1, t2})
+	if err != nil {
+		t.Fatalf("unflatten: %v", err)
+	}
+	if !shapeEq(back[0].Shape(), []int{2, 3}) || !shapeEq(back[1].Shape(), []int{2}) {
+		t.Fatalf("unflatten shapes %v %v", back[0].Shape(), back[1].Shape())
+	}
+	checkW67F64(t, "unflatten", append(logicalFloats(back[0]), logicalFloats(back[1])...), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
+	// 错误路径：空表。
+	if _, err := FlattenDenseTensors([]*Tensor[float64]{}); err == nil {
+		t.Fatal("empty list should error")
+	}
+	tooBig, _ := tensorFrom(make([]float64, 2), []int{2})
+	if _, err := UnflattenDenseTensors(tooBig, []*Tensor[float64]{t1}); err == nil {
+		t.Fatal("flat too small should error")
+	}
+}
+
+// checkF32 asserts float32 data against pins.
+
+func checkF32(t *testing.T, name string, got []float32, want []float64, tol float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: len %d want %d", name, len(got), len(want))
+	}
+	for i := range got {
+		if math.Abs(float64(got[i])-want[i]) > tol {
+			t.Fatalf("%s[%d] = %v want %v (±%v)", name, i, got[i], want[i], tol)
+		}
+	}
+}
+
+// checkW67F64 asserts float64 data against pins (checkF64 exists in
+// reduce_stats_test.go with the same signature — W67-local alias).
+
+func checkW67F64(t *testing.T, name string, got []float64, want []float64, tol float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: len %d want %d", name, len(got), len(want))
+	}
+	for i := range got {
+		if math.Abs(got[i]-want[i]) > tol {
+			t.Fatalf("%s[%d] = %v want %v (±%v)", name, i, got[i], want[i], tol)
+		}
+	}
+}

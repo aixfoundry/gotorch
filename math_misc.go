@@ -10,6 +10,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"math/cmplx"
 )
 
 // --- Diff（aten::diff；numpy 式差分，可微组合 Narrow+Sub+Cat） ---
@@ -651,3 +652,440 @@ func FixInplace[T DType](t *Tensor[T]) (*Tensor[T], error) { return TruncInplace
 
 // FixInplace is the method form of FixInplace.
 func (t *Tensor[T]) FixInplace() (*Tensor[T], error) { return FixInplace(t) }
+
+// --- W67 追加（文件尾）：Sgn / RoundDecimals / Relu6 / Tensordot /
+// 杂项 in-place 尾巴 / EmbeddingRenorm_ / SegmentReduce / FlattenDense ---
+
+// fnSgn computes z/|z| for complex（0/NaN → 0/NaN 探针钉：sgn(complex 0)=0、
+// sgn(NaN)=NaN 但 sgn(real NaN)=0 — torch sgn 复数路径 cmul(z, 1/|z|) NaN
+// 传播、实数路径 sign(NaN)=0），real → sign。
+func fnSgn[T DType](v T) T {
+	if cmplxVal(v) != 0 || isComplexT[T]() {
+		m := cmplx.Abs(cmplxVal(v))
+		if m == 0 {
+			return fromCmplx[T](complex(0, 0))
+		}
+		return fromCmplx[T](cmplxVal(v) / complex(m, 0))
+	}
+	f := asFloat64(v)
+	if math.IsNaN(f) {
+		return zeroTyped[T]() // torch sign(NaN) = 0（sgn 实数路径同款）
+	}
+	return signVal(v)
+}
+
+// isComplexT reports whether T is a complex dtype.
+func isComplexT[T DType]() bool {
+	switch any(zeroTyped[T]()).(type) {
+	case complex64, complex128:
+		return true
+	}
+	return false
+}
+
+// Sgn returns z/|z| (complex) or sign (real) elementwise (aten::sgn).
+// 探针钉特值：sgn(NaN)=0（实）、sgn(±Inf)=±1、sgn(±0)=0、复数 0 → 0、
+// NaN 复数 → NaN（z/|z| 传播）。反向零（torch sgn 无导数）。
+func (t *Tensor[T]) Sgn() (*Tensor[T], error) {
+	return record("Sgn", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, fnSgn[T]) },
+		zeroGradOf[T])
+}
+
+// Sgn is the function form of (*Tensor[T]).Sgn.
+func Sgn[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sgn() }
+
+// SgnInplace replaces t with sgn(t) in place (aten::sgn_).
+func SgnInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("sgn_", t, func() (*Tensor[T], error) { return t.Sgn() })
+}
+
+// SgnInplace is the method form of SgnInplace.
+func (t *Tensor[T]) SgnInplace() (*Tensor[T], error) { return SgnInplace(t) }
+
+// RoundDecimals rounds to the given decimal places, halves to even (aten
+// ::round.decimals)。torch round.decimals 实测：整体仍是 half-to-even
+// （探针 2.675@dec2 → 2.68 是二进制表示 nearest-even、0.125@dec2 → 0.12、
+// 2.25@dec1 → 2.2、1.25@dec1 → 1.2）；负 decimals 十位缩舍（123.456@dec-1
+// → 120）。实现：x·10^d 后 math.RoundToEven 再 /10^d（与 torch CPU 一致到
+// ulp 的二进制舍入链）。反向零（同 Round）。
+func (t *Tensor[T]) RoundDecimals(decimals int) (*Tensor[T], error) {
+	scale := math.Pow(10, float64(decimals))
+	return record("RoundDecimals", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(f float64) float64 {
+					return math.RoundToEven(f*scale) / scale
+				})
+			})
+		},
+		zeroGradOf[T])
+}
+
+// RoundDecimals is the function form of (*Tensor[T]).RoundDecimals.
+func RoundDecimals[T DType](t *Tensor[T], decimals int) (*Tensor[T], error) {
+	return t.RoundDecimals(decimals)
+}
+
+// RoundDecimalsInplace rounds in place to decimal places (aten::round_.
+// decimals；torch round(t, decimals).out 变体钉）。
+func RoundDecimalsInplace[T DType](t *Tensor[T], decimals int) (*Tensor[T], error) {
+	return inplaceWrite("round_", t, func() (*Tensor[T], error) { return t.RoundDecimals(decimals) })
+}
+
+// RoundDecimalsInplace is the method form of RoundDecimalsInplace.
+func (t *Tensor[T]) RoundDecimalsInplace(decimals int) (*Tensor[T], error) {
+	return RoundDecimalsInplace(t, decimals)
+}
+
+// Relu6 returns min(max(t,0),6) with the closed-form backward (grad passes
+// only where 0 < x < 6；探针 grad(3.5)=1、grad(±界外)=0 — 与 Clamp(0,6) 的
+// 端点含闭性一致)。Clamp 薄壳但独立 record 以钉 relu6 名与端点语义。
+func (t *Tensor[T]) Relu6() (*Tensor[T], error) {
+	lo, hi := zeroTyped[T](), fromFloat64[T](6)
+	return record("Relu6", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, func(v T) T {
+				switch {
+				case gtAny(any(lo), any(v)):
+					return lo
+				case gtAny(any(v), any(hi)):
+					return hi
+				default:
+					return v
+				}
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(a, x T) T {
+				// torch 探针：grad 仅在 0 < x < 6 严格内（x=0/6 边界 0）。
+				if gtAny(any(x), any(lo)) && gtAny(any(hi), any(x)) {
+					return a
+				}
+				return zeroTyped[T]()
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// Relu6 is the function form of (*Tensor[T]).Relu6.
+func Relu6[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu6() }
+
+// Relu6Inplace replaces t with relu6(t) in place (aten::relu6_).
+func Relu6Inplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("relu6_", t, func() (*Tensor[T], error) { return t.Relu6() })
+}
+
+// Relu6Inplace is the method form of Relu6Inplace.
+func (t *Tensor[T]) Relu6Inplace() (*Tensor[T], error) { return Relu6Inplace(t) }
+
+// SquareInplace squares in place (aten::square_；backward 2x 沿 Square).
+func SquareInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("square_", t, func() (*Tensor[T], error) { return t.Mul(t) })
+}
+
+// SquareInplace is the method form of SquareInplace.
+func (t *Tensor[T]) SquareInplace() (*Tensor[T], error) { return SquareInplace(t) }
+
+// RsqrtInplace replaces t with 1/√t in place (aten::rsqrt_；W55 缺).
+func RsqrtInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("rsqrt_", t, func() (*Tensor[T], error) { return t.Rsqrt() })
+}
+
+// RsqrtInplace is the method form of RsqrtInplace.
+func (t *Tensor[T]) RsqrtInplace() (*Tensor[T], error) { return RsqrtInplace(t) }
+
+// ReciprocalInplace replaces t with 1/t in place (aten::reciprocal_；W55 缺).
+func ReciprocalInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("reciprocal_", t, func() (*Tensor[T], error) { return t.Reciprocal() })
+}
+
+// ReciprocalInplace is the method form of ReciprocalInplace.
+func (t *Tensor[T]) ReciprocalInplace() (*Tensor[T], error) { return ReciprocalInplace(t) }
+
+// NegativeInplace negates in place (aten::neg_ 别名 negative_；W55 缺).
+func NegativeInplace[T DType](t *Tensor[T]) (*Tensor[T], error) { return NegInplace(t) }
+
+// NegativeInplace is the method form of NegativeInplace.
+func (t *Tensor[T]) NegativeInplace() (*Tensor[T], error) { return NegativeInplace(t) }
+
+// SignInplace replaces t with sign(t) in place (aten::sign_；W55 缺).
+func SignInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("sign_", t, func() (*Tensor[T], error) { return t.Sign() })
+}
+
+// SignInplace is the method form of SignInplace.
+func (t *Tensor[T]) SignInplace() (*Tensor[T], error) { return SignInplace(t) }
+
+// SincInplace replaces t with sinc(t) in place (aten::sinc_；W55 缺).
+func SincInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	return inplaceWrite("sinc_", t, func() (*Tensor[T], error) { return t.Sinc() })
+}
+
+// SincInplace is the method form of SincInplace.
+func (t *Tensor[T]) SincInplace() (*Tensor[T], error) { return SincInplace(t) }
+
+// AddrInplace accumulates beta*input + alpha*(x1⊗x2) into input in place
+// (aten::addr_；W51 Addr 补 in-place — 形状须恰为 [len(x2)] 或可广播）。
+func AddrInplace[T DType](input, x1, x2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	return inplaceWrite("addr_", input, func() (*Tensor[T], error) { return Addr(input, x1, x2, beta, alpha) })
+}
+
+// AddrInplace is the method form of AddrInplace (receiver input).
+func (input *Tensor[T]) AddrInplace(x1, x2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	return AddrInplace(input, x1, x2, beta, alpha)
+}
+
+// Tensordot contracts a's dimsA with b's dimsB then reorders the remaining
+// dims (aten::tensordot；F.tensordot)。dimsA/dimsB 等长列表语义（torch
+// 探针 tensordot([2,3,4],[3,4,5],([1,2],[0,1])) → [2,5]）；batch 维不广播
+// （torch 探针尺寸不匹配即报错）；整数 dims 形式（前 n 维收缩）是列表薄壳。
+// 实现：收缩维 permute 到末尾 → reshape → MatMul → reshape 回剩余维拼接。
+// 可微走 MatMul 链（FD 验证）。
+func Tensordot[T DType](a, b *Tensor[T], dimsA, dimsB []int) (*Tensor[T], error) {
+	as, bs := a.impl.sizes, b.impl.sizes
+	if len(dimsA) != len(dimsB) {
+		return nil, fmt.Errorf("%w: tensordot %d vs %d contraction dims", ErrShapeMismatch, len(dimsA), len(dimsB))
+	}
+	ra, rb := len(as), len(bs)
+	normA := make([]int, len(dimsA))
+	for i, d := range dimsA {
+		dd := normDim(d, ra)
+		if dd < 0 {
+			return nil, fmt.Errorf("%w: tensordot dim %d of rank %d", ErrDimInvalid, d, ra)
+		}
+		normA[i] = dd
+	}
+	normB := make([]int, len(dimsB))
+	for i, d := range dimsB {
+		dd := normDim(d, rb)
+		if dd < 0 {
+			return nil, fmt.Errorf("%w: tensordot dim %d of rank %d", ErrDimInvalid, d, rb)
+		}
+		normB[i] = dd
+	}
+	for i := range normA {
+		if as[normA[i]] != bs[normB[i]] {
+			return nil, fmt.Errorf("%w: tensordot contracted dimensions need to match, but first has size %d in dim %d and second has size %d in dim %d", ErrShapeMismatch, as[normA[i]], dimsA[i], bs[normB[i]], dimsB[i])
+		}
+	}
+	// 剩余维：torch 语义 = a 未收缩维接 b 未收缩维（a 的在前）。
+	permA := append(append([]int(nil), remainingDims(ra, normA)...), normA...)
+	permB := append(append([]int(nil), normB...), remainingDims(rb, normB)...)
+	aa, err := a.Permute(permA...)
+	if err != nil {
+		return nil, err
+	}
+	bb, err := b.Permute(permB...)
+	if err != nil {
+		return nil, err
+	}
+	k := 1
+	for _, d := range normA {
+		k *= as[d]
+	}
+	// restA = Π a 的未收缩维；restB 同理。
+	restA := 1
+	for _, d := range remainingDims(ra, normA) {
+		restA *= as[d]
+	}
+	restB := 1
+	for _, d := range remainingDims(rb, normB) {
+		restB *= bs[d]
+	}
+	a2, err := aa.Reshape(restA, k)
+	if err != nil {
+		return nil, err
+	}
+	b2, err := bb.Reshape(k, restB)
+	if err != nil {
+		return nil, err
+	}
+	prod, err := a2.MatMul(b2)
+	if err != nil {
+		return nil, err
+	}
+	out := append(append([]int(nil), remainingSizes(as, normA)...), remainingSizes(bs, normB)...)
+	return prod.Reshape(out...)
+}
+
+// remainingDims lists the dims of rank r not in dims (ascending).
+func remainingDims(r int, dims []int) []int {
+	kept := make([]bool, r)
+	for _, d := range dims {
+		kept[d] = true
+	}
+	out := make([]int, 0, r-len(dims))
+	for i := range r {
+		if !kept[i] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// remainingSizes lists the sizes of sizes not at dims positions.
+func remainingSizes(sizes []int, dims []int) []int {
+	out := make([]int, 0, len(sizes)-len(dims))
+	for _, d := range remainingDims(len(sizes), dims) {
+		out = append(out, sizes[d])
+	}
+	return out
+}
+
+// Tensordot is the method form of Tensordot (the receiver is a).
+func (a *Tensor[T]) Tensordot(b *Tensor[T], dimsA, dimsB []int) (*Tensor[T], error) {
+	return Tensordot(a, b, dimsA, dimsB)
+}
+
+// EmbeddingRenorm_ rescales every selected embedding row whose p-norm
+// exceeds maxNorm down to exactly maxNorm (aten::embedding_renorm_; torch
+// F.embedding max_norm 探针：行 2-范数 > maxNorm 缩到恰 maxNorm，其余行不动
+// — p 范数 p ∈ {1, 2, +Inf}）。图外写回（torch max_norm 路径是前向就地副
+// 作用）；indices 是 int64 class map（沿 embedding.go 形态）。
+func EmbeddingRenorm_[T DType](weight *Tensor[T], indices *Tensor[int64], maxNorm, normType float64) (*Tensor[T], error) {
+	if maxNorm <= 0 {
+		return nil, fmt.Errorf("%w: embedding_renorm max_norm %v (want > 0)", ErrShapeMismatch, maxNorm)
+	}
+	if normType != 1 && normType != 2 && !math.IsInf(normType, 1) {
+		return nil, fmt.Errorf("%w: embedding_renorm norm_type %v (supported 1, 2, +Inf)", ErrShapeMismatch, normType)
+	}
+	if len(weight.impl.sizes) != 2 {
+		return nil, fmt.Errorf("%w: embedding_renorm weight must be 2-D, got %v", ErrShapeMismatch, weight.impl.sizes)
+	}
+	rows, dim := weight.impl.sizes[0], weight.impl.sizes[1]
+	for v := range indices.iterSeq() {
+		if v < 0 || v >= int64(rows) {
+			return nil, fmt.Errorf("%w: embedding_renorm index %d out of range [0,%d)", ErrDimInvalid, v, rows)
+		}
+		ro := weight.impl.offset + int(v)*weight.impl.strides[0]
+		norm := 0.0
+		for j := range dim {
+			x := math.Abs(asFloat64(weight.impl.data[ro+j*weight.impl.strides[1]]))
+			if math.IsInf(normType, 1) {
+				norm = math.Max(norm, x)
+			} else {
+				norm += math.Pow(x, normType)
+			}
+		}
+		if !math.IsInf(normType, 1) {
+			norm = math.Pow(norm, 1/normType)
+		}
+		if norm > maxNorm {
+			s := maxNorm / norm
+			for j := range dim {
+				po := ro + j*weight.impl.strides[1]
+				weight.impl.data[po] = scaleFloat(weight.impl.data[po], s)
+			}
+		}
+	}
+	return weight, nil
+}
+
+// SegmentReduce reduces data over segments given by offsets（初始 0）或
+// lengths（aten::segment_reduce；torch 探针 sum/max/mean 钉值：lengths
+// [2,1,2] 对 [1..5] sum → [3,3,9]、mean → [1.5,3,4.5]；offsets 形式 [0,2,3]
+// sum → [3,3] — 段数 = len(offsets)-1）。mean 按段长归一（forward 仅前向，
+// torch 段归约的反向不完整 — 不建图）。
+func SegmentReduce[T DType](data *Tensor[T], reduce string, lengths, offsets *Tensor[int64], initial float64) (*Tensor[T], error) {
+	df := logicalFloats(data)
+	var bounds [][2]int
+	switch {
+	case offsets != nil && lengths != nil:
+		return nil, fmt.Errorf("%w: segment_reduce only one of lengths/offsets", ErrShapeMismatch)
+	case offsets != nil:
+		of := logicalFloats(offsets)
+		if len(of) < 2 {
+			return nil, fmt.Errorf("%w: segment_reduce offsets need ≥ 2 entries", ErrShapeMismatch)
+		}
+		for i := 1; i < len(of); i++ {
+			bounds = append(bounds, [2]int{int(of[i-1]), int(of[i])})
+		}
+	case lengths != nil:
+		lo := 0
+		for _, v := range logicalFloats(lengths) {
+			bounds = append(bounds, [2]int{lo, lo + int(v)})
+			lo += int(v)
+		}
+	default:
+		return nil, fmt.Errorf("%w: segment_reduce needs lengths or offsets", ErrShapeMismatch)
+	}
+	switch reduce {
+	case "sum", "max", "mean":
+	default:
+		return nil, fmt.Errorf("%w: segment_reduce reduction %q (sum/max/mean)", ErrDimInvalid, reduce)
+	}
+	out := make([]T, len(bounds))
+	for si, b := range bounds {
+		if b[0] < 0 || b[1] > len(df) || b[0] > b[1] {
+			return nil, fmt.Errorf("%w: segment_reduce bounds [%d,%d) of %d", ErrShapeMismatch, b[0], b[1], len(df))
+		}
+		acc := initial
+		for _, v := range df[b[0]:b[1]] {
+			switch reduce {
+			case "sum":
+				acc += v
+			case "max":
+				if b[0] == b[1] {
+					acc = math.Inf(-1)
+				} else {
+					acc = math.Max(acc, v)
+				}
+			}
+		}
+		if reduce == "mean" {
+			// initial 计入均值分母（torch initial 仅 sum/max 支持，mean 带
+			// initial 报错 — 探针；此处按 sum 后除段长）。
+			s := initial
+			for _, v := range df[b[0]:b[1]] {
+				s += v
+			}
+			acc = s / float64(b[1]-b[0])
+		}
+		out[si] = fromFloat64[T](acc)
+	}
+	return tensorFrom(out, []int{len(bounds)})
+}
+
+// FlattenDenseTensors concatenates tensors' flattened contents in order
+// (aten::_flatten_dense_tensors；DDP bucket 语义 — cat+view 薄壳)。
+func FlattenDenseTensors[T DType](tensors []*Tensor[T]) (*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: flatten_dense_tensors needs non-empty list", ErrShapeMismatch)
+	}
+	flats := make([]*Tensor[T], len(tensors))
+	for i, t := range tensors {
+		f, err := t.Reshape(t.impl.numel)
+		if err != nil {
+			return nil, err
+		}
+		flats[i] = f
+	}
+	return Cat(flats, 0)
+}
+
+// UnflattenDenseTensors splits a flat tensor back into the given shapes
+// (aten::_unflatten_dense_tensors；数值按 numel 顺序切块)。
+func UnflattenDenseTensors[T DType](flat *Tensor[T], tensors []*Tensor[T]) ([]*Tensor[T], error) {
+	if len(tensors) == 0 {
+		return nil, fmt.Errorf("%w: unflatten_dense_tensors needs non-empty list", ErrShapeMismatch)
+	}
+	out := make([]*Tensor[T], len(tensors))
+	off := 0
+	for i, t := range tensors {
+		n := t.impl.numel
+		if off+n > flat.impl.numel {
+			return nil, fmt.Errorf("%w: unflatten_dense_tensors flat numel %d < needed %d", ErrShapeMismatch, flat.impl.numel, off+n)
+		}
+		chunk, err := flat.Narrow(0, off, n)
+		if err != nil {
+			return nil, err
+		}
+		out[i], err = chunk.Reshape(t.impl.sizes...)
+		if err != nil {
+			return nil, err
+		}
+		off += n
+	}
+	return out, nil
+}
