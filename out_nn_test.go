@@ -508,7 +508,7 @@ func TestOutRandomCreation(t *testing.T) {
 
 // TestOutSpecialFamily：special 族代表 — SpecialErfOut、SpecialGammalnOut、
 // SpecialDigammaOut、SpecialPsiOut（别名）、XlogyOut、XlogySSelfOut、
-// SpecialMultigammalnOut、SpecialI0Out。
+// SpecialI0Out。（SpecialMultigammalnOut 随 MulGamma 迁 special 包）
 func TestOutSpecialFamily(t *testing.T) {
 	// torch erf(0.5) = 0.5204998778130465
 	x, _ := New([]float64{0.5}, 1)
@@ -564,15 +564,6 @@ func TestOutSpecialFamily(t *testing.T) {
 	if !approxF(dx2.Data(), []float64{2.0794415416798357}, 1e-12) {
 		t.Fatalf("xlogy.self out %v", dx2.Data())
 	}
-	// torch multigammaln(4, 1) = lgamma(4) = 1.791759469228055
-	x4, _ := New([]float64{4}, 1)
-	dm, _ := Zeros[float64](1)
-	if err := SpecialMultigammalnOut(dm, x4, 1); err != nil {
-		t.Fatal(err)
-	}
-	if !approxF(dm.Data(), []float64{1.791759469228055}, 1e-12) {
-		t.Fatalf("multigammaln out %v", dm.Data())
-	}
 	// torch i0(1) = 1.2660658777520082
 	x5, _ := New([]float64{1}, 1)
 	d5, _ := Zeros[float64](1)
@@ -582,10 +573,6 @@ func TestOutSpecialFamily(t *testing.T) {
 	// A&S 多项式近似，与 torch 差 ~3e-8：容差 1e-6
 	if !approxF(d5.Data(), []float64{1.2660658777520082}, 1e-6) {
 		t.Fatalf("special_i0 out %v", d5.Data())
-	}
-	// 错误：multigammaln p 越域（内核域错误）
-	if err := SpecialMultigammalnOut(nil, x4, 6); err == nil {
-		t.Fatal("multigammaln p=6 must error")
 	}
 	// 错误：形状不一致
 	bad, _ := Zeros[float64](2)
@@ -812,53 +799,6 @@ func TestOutFinalLogspaceMixed(t *testing.T) {
 	// base<=0 报错沿基核
 	if err := LogspaceTSOut(d2, s0, 2, 3, 0); err == nil {
 		t.Fatal("base 0 must error")
-	}
-}
-
-// TestOutFinalSpecialXS：special x_scalar_out 12 条（探针 x=0.5、
-// n=[0,1,2,3]；shifted 变体走 2x−1=0 中心）。
-func TestOutFinalSpecialXS(t *testing.T) {
-	ns, _ := New([]int64{0, 1, 2, 3}, 4)
-	cases := []struct {
-		name string
-		f    func(*Tensor[float64], float64, *Tensor[int64]) error
-		want []float64
-	}{
-		{"chebT", SpecialChebyshevPolynomialTXSOut, []float64{1, 0.5, -0.5, -1}},
-		{"chebU", SpecialChebyshevPolynomialUXSOut, []float64{1, 1, 0, -1}},
-		{"chebV", SpecialChebyshevPolynomialVXSOut, []float64{1, 0, -1, -1}},
-		{"chebW", SpecialChebyshevPolynomialWXSOut, []float64{1, 2, 1, -1}},
-		{"hermH", SpecialHermitePolynomialHXSOut, []float64{1, 1, -1, -5}},
-		{"hermHe", SpecialHermitePolynomialHeXSOut, []float64{1, 0.5, -0.75, -1.375}},
-		{"lagL", SpecialLaguerrePolynomialLXSOut, []float64{1, 0.5, 0.125, -0.14583333333333334}},
-		{"legP", SpecialLegendrePolynomialPXSOut, []float64{1, 0.5, -0.125, -0.4375}},
-		{"shiftT", SpecialShiftedChebyshevPolynomialTXSOut, []float64{1, 0, -1, 0}},
-		{"shiftU", SpecialShiftedChebyshevPolynomialUXSOut, []float64{1, 0, -1, 0}},
-		{"shiftV", SpecialShiftedChebyshevPolynomialVXSOut, []float64{1, -1, -1, 1}},
-		{"shiftW", SpecialShiftedChebyshevPolynomialWXSOut, []float64{1, 1, -1, -1}},
-	}
-	for _, c := range cases {
-		d := outZeros(t, 4)
-		if err := c.f(d, 0.5, ns); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		outWant(t, d.Data(), c.want, 1e-9, c.name)
-	}
-	// 负 n → 0（探针钉）
-	neg, _ := New([]int64{-1}, 1)
-	d := outZeros(t, 1)
-	if err := SpecialChebyshevPolynomialTXSOut(d, 0.5, neg); err != nil {
-		t.Fatal(err)
-	}
-	outWant(t, d.Data(), []float64{0}, 0, "negative n -> 0")
-	// n 形状决定输出形状（探针标量广播）
-	n1, _ := New([]int64{2}, 1)
-	d1 := outZeros(t, 1)
-	if err := SpecialChebyshevPolynomialTXSOut(d1, 0.5, n1); err != nil {
-		t.Fatal(err)
-	}
-	if !shapeEq(d1.Impl.Sizes, []int{1}) {
-		t.Fatalf("x_scalar shape %v", d1.Impl.Sizes)
 	}
 }
 

@@ -264,113 +264,9 @@ func SpecialRoundOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 // special_* 族（根包无 Special 前缀的既有名逐条映射；psi/digamma 同核）
 // ---------------------------------------------------------------------------
 
-// SpecialAiryAiOut writes Ai(t) into dst (aten::special_airy_ai.out).
-func SpecialAiryAiOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := AiryAi(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialBesselJ0Out writes J0(t) into dst (aten::special_bessel_j0.out).
-func SpecialBesselJ0Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := BesselJ0(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialBesselJ1Out writes J1(t) into dst (aten::special_bessel_j1.out).
-func SpecialBesselJ1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := BesselJ1(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialBesselY0Out writes Y0(t) into dst (aten::special_bessel_y0.out).
-func SpecialBesselY0Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := BesselY0(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialBesselY1Out writes Y1(t) into dst (aten::special_bessel_y1.out).
-func SpecialBesselY1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := BesselY1(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialChebyshevPolynomialTOut writes T_n(t) into dst
-// (aten::special_chebyshev_polynomial_t.out).
-func SpecialChebyshevPolynomialTOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ChebyshevPolynomialT(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialChebyshevPolynomialUOut writes U_n(t) into dst
-// (aten::special_chebyshev_polynomial_u.out).
-func SpecialChebyshevPolynomialUOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ChebyshevPolynomialU(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialChebyshevPolynomialVOut writes V_n(t) into dst
-// (aten::special_chebyshev_polynomial_v.out).
-func SpecialChebyshevPolynomialVOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ChebyshevPolynomialV(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialChebyshevPolynomialWOut writes W_n(t) into dst
-// (aten::special_chebyshev_polynomial_w.out).
-func SpecialChebyshevPolynomialWOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ChebyshevPolynomialW(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialDigammaOut writes ψ(t) into dst (aten::special_digamma.out).
 func SpecialDigammaOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	out, err := Digamma(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialEntrOut writes −x·ln(x) into dst (aten::special_entr.out).
-func SpecialEntrOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := Entr(t)
 	if err != nil {
 		return err
 	}
@@ -398,16 +294,6 @@ func SpecialErfcOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return err
 }
 
-// SpecialErfcxOut writes e^{t²}·erfc(t) into dst (aten::special_erfcx.out).
-func SpecialErfcxOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := Erfcx(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialErfinvOut writes erf⁻¹(t) into dst (aten::special_erfinv.out).
 func SpecialErfinvOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	out, err := Erfinv(t)
@@ -428,40 +314,9 @@ func SpecialExp2Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return err
 }
 
-// SpecialExpitOut writes σ(t) into dst (aten::special_expit.out).
-func SpecialExpitOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := Expit(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialExpm1Out writes eᵗ−1 into dst (aten::special_expm1.out).
 func SpecialExpm1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	out, err := Expm1(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialGammaincOut writes the regularized lower incomplete gamma P(a,x)
-// into dst (aten::special_gammainc.out).
-func SpecialGammaincOut[T DType](dst *Tensor[T], a, x *Tensor[T]) error {
-	out, err := Gammainc(a, x)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialGammainccOut writes Q(a,x) into dst (aten::special_gammaincc.out).
-func SpecialGammainccOut[T DType](dst *Tensor[T], a, x *Tensor[T]) error {
-	out, err := Gammaincc(a, x)
 	if err != nil {
 		return err
 	}
@@ -479,41 +334,9 @@ func SpecialGammalnOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return err
 }
 
-// SpecialHermitePolynomialHOut writes H_n(t) into dst
-// (aten::special_hermite_polynomial_h.out).
-func SpecialHermitePolynomialHOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := HermitePolynomialH(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialHermitePolynomialHeOut writes He_n(t) into dst
-// (aten::special_hermite_polynomial_he.out).
-func SpecialHermitePolynomialHeOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := HermitePolynomialHe(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialI0Out writes I0(t) into dst (aten::special_i0.out).
 func SpecialI0Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	out, err := I0(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialI0eOut writes e^{−|t|}·I0(t) into dst (aten::special_i0e.out).
-func SpecialI0eOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := I0e(t)
 	if err != nil {
 		return err
 	}
@@ -531,51 +354,9 @@ func SpecialI1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return err
 }
 
-// SpecialI1eOut writes e^{−|t|}·I1(t) into dst (aten::special_i1e.out).
-func SpecialI1eOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := I1e(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialLaguerrePolynomialLOut writes L_n(t) into dst
-// (aten::special_laguerre_polynomial_l.out).
-func SpecialLaguerrePolynomialLOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := LaguerrePolynomialL(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialLegendrePolynomialPOut writes P_n(t) into dst
-// (aten::special_legendre_polynomial_p.out).
-func SpecialLegendrePolynomialPOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := LegendrePolynomialP(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialLog1pOut writes ln(1+t) into dst (aten::special_log1p.out).
 func SpecialLog1pOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	out, err := Log1p(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialLogNdtrOut writes ln Φ(t) into dst (aten::special_log_ndtr.out).
-func SpecialLogNdtrOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := LogNdtr(t)
 	if err != nil {
 		return err
 	}
@@ -616,158 +397,16 @@ func SpecialModifiedBesselI1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return SpecialI1Out(dst, t)
 }
 
-// SpecialModifiedBesselK0Out writes K0(t) into dst
-// (aten::special_modified_bessel_k0.out).
-func SpecialModifiedBesselK0Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := ModifiedBesselK0(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialModifiedBesselK1Out writes K1(t) into dst
-// (aten::special_modified_bessel_k1.out).
-func SpecialModifiedBesselK1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := ModifiedBesselK1(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialMultigammalnOut writes multigammaln(t, p) into dst
-// (aten::special_multigammaln.out; p ∈ 1..5).
-func SpecialMultigammalnOut[T DType](dst *Tensor[T], t *Tensor[T], p int) error {
-	out, err := MulGamma(p, t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialNdtrOut writes Φ(t) into dst (aten::special_ndtr.out).
-func SpecialNdtrOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := Ndtr(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialNdtriOut writes Φ⁻¹(t) into dst (aten::special_ndtri.out).
-func SpecialNdtriOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := Ndtri(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialPolygammaOut writes ψ⁽ⁿ⁾(t) into dst (aten::special_polygamma.out;
-// torch.special.polygamma allows n ≥ 0 — PolygammaScalar domain).
-func SpecialPolygammaOut[T DType](dst *Tensor[T], n int, t *Tensor[T]) error {
-	out, err := PolygammaScalar(n, t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialPsiOut writes ψ(t) into dst (aten::special_psi.out; torch alias of
 // special_digamma — same kernel).
 func SpecialPsiOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return SpecialDigammaOut(dst, t)
 }
 
-// SpecialScaledModifiedBesselK0Out writes e^{−|t|}·K0(t) into dst
-// (aten::special_scaled_modified_bessel_k0.out — the exponentially scaled
-// form, kernel ScaledModifiedBesselK0e).
-func SpecialScaledModifiedBesselK0Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := ScaledModifiedBesselK0e(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialScaledModifiedBesselK1Out writes e^{−|t|}·K1(t) into dst
-// (aten::special_scaled_modified_bessel_k1.out).
-func SpecialScaledModifiedBesselK1Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := ScaledModifiedBesselK1e(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialShiftedChebyshevPolynomialTOut writes T̃_n(t) into dst
-// (aten::special_shifted_chebyshev_polynomial_t.out).
-func SpecialShiftedChebyshevPolynomialTOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ShiftedChebyshevPolynomialT(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialShiftedChebyshevPolynomialUOut writes Ũ_n(t) into dst
-// (aten::special_shifted_chebyshev_polynomial_u.out).
-func SpecialShiftedChebyshevPolynomialUOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ShiftedChebyshevPolynomialU(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialShiftedChebyshevPolynomialVOut writes Ṽ_n(t) into dst
-// (aten::special_shifted_chebyshev_polynomial_v.out).
-func SpecialShiftedChebyshevPolynomialVOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ShiftedChebyshevPolynomialV(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialShiftedChebyshevPolynomialWOut writes W̃_n(t) into dst
-// (aten::special_shifted_chebyshev_polynomial_w.out).
-func SpecialShiftedChebyshevPolynomialWOut[T DType](dst *Tensor[T], t *Tensor[T], n int64) error {
-	out, err := ShiftedChebyshevPolynomialW(t, n)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
 // SpecialSincOut writes sin(πt)/(πt) into dst (aten::special_sinc.out; thin
 // alias of the Sinc kernel — torch.special.sinc == torch.sinc).
 func SpecialSincOut[T DType](dst *Tensor[T], t *Tensor[T]) error {
 	return SincOut(dst, t)
-}
-
-// SpecialSphericalBesselJ0Out writes j0(t) into dst
-// (aten::special_spherical_bessel_j0.out).
-func SpecialSphericalBesselJ0Out[T DType](dst *Tensor[T], t *Tensor[T]) error {
-	out, err := SphericalBesselJ0(t)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
 }
 
 // Xlog1pySSelfOut writes s·ln(1+y) into dst (aten::special_xlog1py.
@@ -816,16 +455,6 @@ func XlogySSelfOut[T DType](dst *Tensor[T], s T, y *Tensor[T]) error {
 // XlogySOtherOut writes x·ln(s) into dst (aten::special_xlogy.other_scalar_out).
 func XlogySOtherOut[T DType](dst *Tensor[T], x *Tensor[T], s T) error {
 	out, err := XlogySOther(x, s)
-	if err != nil {
-		return err
-	}
-	_, err = outInto(dst, out)
-	return err
-}
-
-// SpecialZetaOut writes ζ(x, q) into dst (aten::special_zeta.out).
-func SpecialZetaOut[T DType](dst *Tensor[T], x, q *Tensor[T]) error {
-	out, err := Zeta(x, q)
 	if err != nil {
 		return err
 	}
@@ -1550,121 +1179,6 @@ func LogspaceTSOut[T Float](dst *Tensor[T], start *Tensor[T], end float64, steps
 // --- special 多项式 x_scalar_out 12 条（标量 x × 张量 n；n_scalar_out 12
 // 条映射到既有 SpecialXxxOut，见文件头）。torch 探针：n 逐元素取值、负 n →
 // 0（无递推分支）、输出形状 = n 形状、x 标量广播。 ---
-
-// specialPolyXS is the shared x_scalar kernel: scalar x, tensor degree n
-// (elementwise; n<0 → 0 per torch 2.12.1 probe).
-func specialPolyXS[T DType](x T, n *Tensor[int64], k func(int64, float64) float64) (*Tensor[T], error) {
-	xf := asFloat64(x)
-	data := make([]T, n.Impl.Numel)
-	for i, nv := range n.Impl.Data {
-		if nv < 0 {
-			data[i] = zeroTyped[T]()
-			continue
-		}
-		data[i] = fromFloat64[T](k(nv, xf))
-	}
-	return tensorFrom(data, n.Impl.Sizes)
-}
-
-// SpecialChebyshevPolynomialTXSOut writes T_n(x) for scalar x into dst
-// (aten::special_chebyshev_polynomial_t.x_scalar_out; 探针 x=0.5,
-// n=[0,1,2,3] → [1,0.5,-0.5,-1]).
-func SpecialChebyshevPolynomialTXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_chebyshev_polynomial_t.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, chebyshevT)
-	})
-}
-
-// SpecialChebyshevPolynomialUXSOut writes U_n(x) for scalar x into dst
-// (aten::special_chebyshev_polynomial_u.x_scalar_out).
-func SpecialChebyshevPolynomialUXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_chebyshev_polynomial_u.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, chebyshevU)
-	})
-}
-
-// SpecialChebyshevPolynomialVXSOut writes V_n(x) for scalar x into dst
-// (aten::special_chebyshev_polynomial_v.x_scalar_out).
-func SpecialChebyshevPolynomialVXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_chebyshev_polynomial_v.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, chebyshevV)
-	})
-}
-
-// SpecialChebyshevPolynomialWXSOut writes W_n(x) for scalar x into dst
-// (aten::special_chebyshev_polynomial_w.x_scalar_out).
-func SpecialChebyshevPolynomialWXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_chebyshev_polynomial_w.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, chebyshevW)
-	})
-}
-
-// SpecialHermitePolynomialHXSOut writes H_n(x) for scalar x into dst
-// (aten::special_hermite_polynomial_h.x_scalar_out; 探针 x=0.5,
-// n=[0,1,2,3] → [1,1,-1,-5]).
-func SpecialHermitePolynomialHXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_hermite_polynomial_h.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, hermiteH)
-	})
-}
-
-// SpecialHermitePolynomialHeXSOut writes He_n(x) for scalar x into dst
-// (aten::special_hermite_polynomial_he.x_scalar_out).
-func SpecialHermitePolynomialHeXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_hermite_polynomial_he.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, hermiteHe)
-	})
-}
-
-// SpecialLaguerrePolynomialLXSOut writes L_n(x) for scalar x into dst
-// (aten::special_laguerre_polynomial_l.x_scalar_out).
-func SpecialLaguerrePolynomialLXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_laguerre_polynomial_l.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, laguerreL)
-	})
-}
-
-// SpecialLegendrePolynomialPXSOut writes P_n(x) for scalar x into dst
-// (aten::special_legendre_polynomial_p.x_scalar_out).
-func SpecialLegendrePolynomialPXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_legendre_polynomial_p.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, legendreP)
-	})
-}
-
-// SpecialShiftedChebyshevPolynomialTXSOut writes T_n(2x−1) for scalar x into
-// dst (aten::special_shifted_chebyshev_polynomial_t.x_scalar_out; x=0.5 →
-// 定义域中心 0，n=[0..3] → [1,0,-1,0]；shiftV/shiftW 同位 → [1,-1,-1,1]/
-// [1,1,-1,-1]).
-func SpecialShiftedChebyshevPolynomialTXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_shifted_chebyshev_polynomial_t.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, func(m int64, xv float64) float64 { return chebyshevT(m, shiftedCheb(xv)) })
-	})
-}
-
-// SpecialShiftedChebyshevPolynomialUXSOut writes U_n(2x−1) for scalar x into
-// dst (aten::special_shifted_chebyshev_polynomial_u.x_scalar_out).
-func SpecialShiftedChebyshevPolynomialUXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_shifted_chebyshev_polynomial_u.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, func(m int64, xv float64) float64 { return chebyshevU(m, shiftedCheb(xv)) })
-	})
-}
-
-// SpecialShiftedChebyshevPolynomialVXSOut writes V_n(2x−1) for scalar x into
-// dst (aten::special_shifted_chebyshev_polynomial_v.x_scalar_out).
-func SpecialShiftedChebyshevPolynomialVXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_shifted_chebyshev_polynomial_v.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, func(m int64, xv float64) float64 { return chebyshevV(m, shiftedCheb(xv)) })
-	})
-}
-
-// SpecialShiftedChebyshevPolynomialWXSOut writes W_n(2x−1) for scalar x into
-// dst (aten::special_shifted_chebyshev_polynomial_w.x_scalar_out).
-func SpecialShiftedChebyshevPolynomialWXSOut[T DType](dst *Tensor[T], x T, n *Tensor[int64]) error {
-	return outWrite("special_shifted_chebyshev_polynomial_w.x_scalar_out", dst, func() (*Tensor[T], error) {
-		return specialPolyXS(x, n, func(m int64, xv float64) float64 { return chebyshevW(m, shiftedCheb(xv)) })
-	})
-}
 
 // --- list 输出件（split/unbind 的 copy_out 形态；签名裁量：dst 列表首参，
 // 长度须与分块数一致——torch 探针钉） ---
