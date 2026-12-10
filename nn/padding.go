@@ -176,3 +176,23 @@ func NewReplicationPad3d[T gotorch.DType](padding [6]int) (*ReplicationPad3d[T],
 func (r *ReplicationPad3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return gotorch.ReplicationPad3d(x, r.Padding[:])
 }
+
+// ReflectionPad3d reflects the last three dims; padding is
+// (left,right, top,bottom, front,back) — pairs go last-dim-first
+// (padding.py:462). Forward reuses the root F.pad reflect kernel
+// (aten::_pad_enum padReflect, graph-aware; each pad amount must be smaller
+// than the corresponding dim size — validated in the kernel).
+type ReflectionPad3d[T gotorch.DType] struct {
+	Module[T]
+	Padding [6]int
+}
+
+// NewReflectionPad3d builds the module.
+func NewReflectionPad3d[T gotorch.DType](padding [6]int) (*ReflectionPad3d[T], error) {
+	return &ReflectionPad3d[T]{Padding: padding}, nil
+}
+
+// Forward reflects x's last three dims.
+func (r *ReflectionPad3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.FPad(x, r.Padding[:], "reflect", zeroT[T]())
+}
