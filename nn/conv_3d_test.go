@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // pinTensor wraps pinned flat data into a leaf tensor with the given shape
@@ -151,7 +152,7 @@ func TestConv3dPinnedForward(t *testing.T) {
 // TestConv3dFD: float32 central differences (eps=1e-2) on x/w/b through the
 // public Forward with loss = Σ out.
 func TestConv3dFD(t *testing.T) {
-	SetSeed(7)
+	initx.SetSeed(7)
 	c, _ := NewConv3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{1, 2, 1}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, true, 1)
 	c.Train(true)
 	xs, err := gotorch.New([]float32{
@@ -297,7 +298,7 @@ func TestConvTranspose3dPinnedForward(t *testing.T) {
 
 // TestConvTranspose3dFD: float32 central differences on x/w/b.
 func TestConvTranspose3dFD(t *testing.T) {
-	SetSeed(11)
+	initx.SetSeed(11)
 	c, _ := NewConvTranspose3d[float32](2, 3, [3]int{2, 2, 2}, [3]int{2, 1, 2}, [3]int{1, 0, 1}, [3]int{1, 1, 1}, [3]int{0, 0, 1}, true, 1)
 	c.Train(true)
 	xs, err := gotorch.New([]float32{

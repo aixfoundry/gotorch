@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // BatchFirst + norm_first (pre-LN) tests for the transformer family
@@ -64,7 +65,7 @@ func TestTransformerLayerPreLN(t *testing.T) {
 // seq-first layer on transposed input (same weights).
 func TestTransformerBatchFirstLayerEquivalence(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 6, 2, 3
-	SetSeed(101)
+	initx.SetSeed(101)
 	seqLayer, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +112,7 @@ func TestTransformerBatchFirstLayerEquivalence(t *testing.T) {
 // encoder layer over q and two weights (dropout off via eval).
 func TestTransformerPreLNBatchFirstFD(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 6, 2, 3
-	SetSeed(102)
+	initx.SetSeed(102)
 	l, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "gelu", true, true)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func TestTransformerPreLNBatchFirstFD(t *testing.T) {
 // batch_first + norm_first: shapes, mask passthrough, grads everywhere.
 func TestTransformerFullPreLNBatchFirst(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 6, 2, 3, 2
-	SetSeed(103)
+	initx.SetSeed(103)
 	tf, err := NewTransformer[float32](D, H, 2, 2, FF, true, true)
 	if err != nil {
 		t.Fatal(err)

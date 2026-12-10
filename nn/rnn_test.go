@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // RNN family tests. Hand-computed expectations use known weights (H=2, in=3)
@@ -279,7 +280,7 @@ func runBackward(t *testing.T, out *gotorch.Tensor[float32]) {
 // the parameters; output = Σ(hN + last cN slice) to exercise both the
 // projection path and the cell recursion.
 func TestLSTMProjFD(t *testing.T) {
-	SetSeed(31)
+	initx.SetSeed(31)
 	l, err := NewLSTM[float32](3, 5, 1, true, false, 0, false, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -357,7 +358,7 @@ func TestLSTMProjFD(t *testing.T) {
 // both directions' parameters (the packed reverse pass must be differentiable
 // end to end).
 func TestLSTMBidirPackedFD(t *testing.T) {
-	SetSeed(32)
+	initx.SetSeed(32)
 	l, err := NewLSTM[float32](3, 4, 1, true, true, 0, true, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -469,7 +470,7 @@ var _ = gotorch.Ones[float32]
 // TestRNNFD: 3 time steps × batch 2, loss = Σ output; FD over x, h0 and all
 // four parameters.
 func TestRNNFD(t *testing.T) {
-	SetSeed(21)
+	initx.SetSeed(21)
 	r, err := NewRNN[float32](3, 2, 1, "tanh", true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +498,7 @@ func TestRNNFD(t *testing.T) {
 
 // TestLSTMFD: same shape, leaves are x, h0, c0 and the four parameters.
 func TestLSTMFD(t *testing.T) {
-	SetSeed(22)
+	initx.SetSeed(22)
 	l, err := NewLSTM[float32](3, 2, 1, true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +539,7 @@ func TestLSTMFD(t *testing.T) {
 
 // TestGRUFD: same shape, leaves are x, h0 and the four parameters.
 func TestGRUFD(t *testing.T) {
-	SetSeed(23)
+	initx.SetSeed(23)
 	g, err := NewGRU[float32](3, 2, 1, true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -614,7 +615,7 @@ func rnnSeqInput(t *testing.T, seq, batch, in int, batchFirst bool) (*gotorch.Te
 // TestRNNBatchFirstEquivalence: batch_first=false/true give transposed views
 // of the same values.
 func TestRNNBatchFirstEquivalence(t *testing.T) {
-	SetSeed(24)
+	initx.SetSeed(24)
 	r := makeRNNBF(t, "tanh")
 	l := makeLSTMBF(t, false)
 	g := makeGRUBF(t, false)
@@ -680,7 +681,7 @@ func TestRNNBatchFirstEquivalence(t *testing.T) {
 // the same seed so weights match before copyParams.
 func makeRNNBF(t *testing.T, nonlin string) *RNN[float32] {
 	t.Helper()
-	SetSeed(77)
+	initx.SetSeed(77)
 	r, err := NewRNN[float32](3, 2, 1, nonlin, true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -690,7 +691,7 @@ func makeRNNBF(t *testing.T, nonlin string) *RNN[float32] {
 
 func makeRNNFirst(t *testing.T, nonlin string) *RNN[float32] {
 	t.Helper()
-	SetSeed(77)
+	initx.SetSeed(77)
 	r, err := NewRNN[float32](3, 2, 1, nonlin, true, true, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -700,7 +701,7 @@ func makeRNNFirst(t *testing.T, nonlin string) *RNN[float32] {
 
 func makeLSTMBF(t *testing.T, batchFirst bool) *LSTM[float32] {
 	t.Helper()
-	SetSeed(78)
+	initx.SetSeed(78)
 	l, err := NewLSTM[float32](3, 2, 1, true, batchFirst, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -710,7 +711,7 @@ func makeLSTMBF(t *testing.T, batchFirst bool) *LSTM[float32] {
 
 func makeGRUBF(t *testing.T, batchFirst bool) *GRU[float32] {
 	t.Helper()
-	SetSeed(79)
+	initx.SetSeed(79)
 	g, err := NewGRU[float32](3, 2, 1, true, batchFirst, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -736,7 +737,7 @@ func copyParamsOf(t *testing.T, dst, src interface{ modulePtr() *Module[float32]
 
 // TestRNNHNMatchesLastOutput: hN equals output's last time step.
 func TestRNNHNMatchesLastOutput(t *testing.T) {
-	SetSeed(25)
+	initx.SetSeed(25)
 	r, _ := NewRNN[float32](3, 2, 1, "tanh", true, false, 0, false, 0)
 	l, _ := NewLSTM[float32](3, 2, 1, true, false, 0, false, 0)
 	g, _ := NewGRU[float32](3, 2, 1, true, false, 0, false, 0)
@@ -762,7 +763,7 @@ func TestRNNHNMatchesLastOutput(t *testing.T) {
 
 // TestRNNShapeSemantics checks output shapes for both conventions.
 func TestRNNShapeSemantics(t *testing.T) {
-	SetSeed(26)
+	initx.SetSeed(26)
 	r, _ := NewRNN[float32](3, 2, 1, "tanh", true, false, 0, false, 0)
 	l, _ := NewLSTM[float32](3, 2, 1, true, false, 0, false, 0)
 	g, _ := NewGRU[float32](3, 2, 1, true, false, 0, false, 0)

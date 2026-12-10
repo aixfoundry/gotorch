@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // float64 smoke tests: the genericized nn package must train and pin
@@ -36,7 +37,7 @@ func checkF64(t *testing.T, name string, got, want []float64, tol float64) {
 // (its buffers and hyperparameter math are f32), so a float64 model needs a
 // hand-rolled update like this one until the optim batch lands.
 func TestF64LinearTrainLoop(t *testing.T) {
-	SetSeed(5)
+	initx.SetSeed(5)
 	l1, err := NewLinear[float64](4, 8, true)
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Bilinear is y = x1ᵀW x2 + b per batch slot (torch/nn/modules/linear.py
@@ -31,7 +32,7 @@ func NewBilinear[T gotorch.DType](in1Features, in2Features, outFeatures int, bia
 	if err != nil {
 		return nil, fmt.Errorf("nn: bilinear weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil { // linear.py: a=math.sqrt(5)
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil { // linear.py: a=math.sqrt(5)
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -47,7 +48,7 @@ func NewBilinear[T gotorch.DType](in1Features, in2Features, outFeatures int, bia
 			return nil, fmt.Errorf("nn: bilinear bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}

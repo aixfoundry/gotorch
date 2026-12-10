@@ -37,6 +37,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 	"github.com/aixfoundry/gotorch/optim"
 )
 
@@ -70,7 +71,7 @@ type seqModel struct {
 	head  *nn.Linear[float32]
 }
 
-// newModel builds the model; a fresh init is reproducible via nn.SetSeed.
+// newModel builds the model; a fresh init is reproducible via initx.SetSeed.
 func newModel() (*seqModel, error) {
 	m := &seqModel{}
 	var err error
@@ -150,7 +151,7 @@ func causalMask() (*gotorch.Tensor[float32], error) {
 // loop ZeroGrad → forward → loss → Backward → Step and returns the final
 // token-level accuracy and loss. A non-finite loss aborts with an error.
 func runTraining(epochCount int) (float64, float32, error) {
-	nn.SetSeed(0)
+	initx.SetSeed(0)
 	src, tgtIn, target, err := makeData()
 	if err != nil {
 		return 0, 0, fmt.Errorf("make data: %w", err)

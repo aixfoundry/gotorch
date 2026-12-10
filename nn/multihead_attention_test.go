@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // MHA + Transformer tests (batch-8). Hand computations use tiny dims
@@ -299,7 +300,7 @@ func TestMHAKeyPaddingMask(t *testing.T) {
 // all parameters, E=4 H=2 L=3 S=3 N=2 with an attn_mask and a padding mask.
 func TestMHAFD(t *testing.T) {
 	const E, H, N, L, S = 4, 2, 2, 3, 3
-	SetSeed(41)
+	initx.SetSeed(41)
 	m, err := NewMultiheadAttention[float32](E, H, 0, true)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +362,7 @@ func TestMHAFD(t *testing.T) {
 // only) and FD checks the analytic chain.
 func TestTransformerEncoderLayerFD(t *testing.T) {
 	const D, H, FF, N, S = 4, 2, 5, 2, 3
-	SetSeed(42)
+	initx.SetSeed(42)
 	l, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -413,7 +414,7 @@ func TestTransformerEncoderLayerFD(t *testing.T) {
 // TestTransformerDecoderLayerFD: FD on q (tgt), memory and cross-attn weight.
 func TestTransformerDecoderLayerFD(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 5, 2, 3, 2
-	SetSeed(43)
+	initx.SetSeed(43)
 	l, err := NewTransformerDecoderLayer[float32](D, H, FF, 0.1, "gelu", false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -459,7 +460,7 @@ func TestTransformerDecoderLayerFD(t *testing.T) {
 // parameter of Encoder/Decoder/Transformer end-to-end.
 func TestTransformerStacks(t *testing.T) {
 	const D, H, FF, N, S, T = 4, 2, 6, 2, 3, 2
-	SetSeed(44)
+	initx.SetSeed(44)
 	enc, err := NewTransformerEncoderLayer[float32](D, H, FF, 0.1, "relu", false, false)
 	if err != nil {
 		t.Fatal(err)

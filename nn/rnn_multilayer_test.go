@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Multi-layer / bidirectional / dropout tests for RNN/LSTM/GRU, plus shape
@@ -395,7 +396,7 @@ func TestRNNTwoLayerBidirectionalShapes(t *testing.T) {
 // the flipped sequence (run bidirectional with only the reverse weights
 // active and compare against a unidirectional forward pass on flipped x).
 func TestRNNBidirectionalSemantic(t *testing.T) {
-	SetSeed(91)
+	initx.SetSeed(91)
 	uni, err := NewRNN[float32](2, 3, 1, "tanh", true, false, 0, false, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -434,7 +435,7 @@ func TestRNNBidirectionalSemantic(t *testing.T) {
 // training changes outputs across seeds; eval is deterministic and equals a
 // p=0 model run with the same weights.
 func TestRNNLayerDropoutTrainEval(t *testing.T) {
-	SetSeed(90)
+	initx.SetSeed(90)
 	mk := func() *RNN[float32] {
 		r, err := NewRNN[float32](3, 4, 2, "tanh", true, false, 0.5, false, 0)
 		if err != nil {
@@ -469,7 +470,7 @@ func TestRNNLayerDropoutTrainEval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetSeed(90)
+	initx.SetSeed(90)
 	r0 := func() *RNN[float32] { q, _ := NewRNN[float32](3, 4, 2, "tanh", true, false, 0, false, 0); return q }()
 	copyParams(t, r0.modulePtr(), r.modulePtr())
 	r0.Train(false)

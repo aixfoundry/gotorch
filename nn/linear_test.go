@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Linear hand-check with fixed weights (P3 spec: small tensors, hardcoded
@@ -94,7 +95,7 @@ func TestActivations(t *testing.T) {
 // Backward every parameter has a non-nil, correctly shaped Grad (cross-package
 // graph check).
 func TestEndToEndGraph(t *testing.T) {
-	SetSeed(5)
+	initx.SetSeed(5)
 	fc1, _ := NewLinear[float32](3, 4, true)
 	fc2, _ := NewLinear[float32](4, 2, true)
 	seq, _ := NewSequential[float32](fc1, NewReLU[float32](), fc2)

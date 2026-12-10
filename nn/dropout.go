@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Dropout is inverted dropout (torch/nn/modules/dropout.py): train draws a
@@ -37,7 +38,7 @@ func (d *Dropout[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 			out := make([]T, x.Numel())
 			xi := x.Data()
 			for i := range out {
-				mask[i] = defaultRNG.Float64() >= d.p
+				mask[i] = initx.DefaultRNG().Float64() >= d.p
 				if mask[i] {
 					out[i] = scaleT(xi[i], scale)
 				}
@@ -77,7 +78,7 @@ func channelDropoutModule[T gotorch.DType](name string, x *gotorch.Tensor[T], p 
 			out := make([]T, x.Numel())
 			xi := x.Data()
 			for pi := range drops {
-				drops[pi] = defaultRNG.Float64() < p
+				drops[pi] = initx.DefaultRNG().Float64() < p
 			}
 			for i := range out {
 				if !drops[i/plane] {
@@ -193,7 +194,7 @@ func alphaDropoutModule[T gotorch.DType](name string, x *gotorch.Tensor[T], p fl
 			out := make([]T, n)
 			xi := x.Data()
 			for pi := range drops {
-				drops[pi] = defaultRNG.Float64() < p
+				drops[pi] = initx.DefaultRNG().Float64() < p
 			}
 			for i := range out {
 				if drops[i/plane] {

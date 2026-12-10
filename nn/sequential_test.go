@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Batch-6 nn modules: forward hand-checks, parameter registration, and the
@@ -14,7 +15,7 @@ import (
 // parameter's shape (the wiring acceptance of batch 6 group A). All new
 // modules compose inside Sequential (Forwarder[float32]).
 func TestSequentialEndToEnd(t *testing.T) {
-	SetSeed(42)
+	initx.SetSeed(42)
 	fc1, _ := NewLinear[float32](6, 40, true)                       // [N,6] → [N,40]
 	gelu := NewGELU[float32]()                                      // [N,40]
 	c1, _ := NewConv1d[float32](8, 4, 3, 1, 1, 1, true, 1)          // [N,8,5] → [N,4,5]

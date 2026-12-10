@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Module registry semantics: prefix naming and order, Train recursion,
@@ -155,7 +156,7 @@ func TestDropout(t *testing.T) {
 	})
 
 	t.Run("trainScaledZero", func(t *testing.T) {
-		SetSeed(3)
+		initx.SetSeed(3)
 		d, _ := NewDropout[float32](0.5)
 		d.Train(true)
 		x, _ := gotorch.Ones[float32](100)
@@ -193,7 +194,7 @@ func TestDropout(t *testing.T) {
 }
 
 func TestBatchNormRunning(t *testing.T) {
-	SetSeed(11)
+	initx.SetSeed(11)
 	bn, _ := NewBatchNorm2d[float32](2, 0.1, 1e-5)
 	bn.Train(true)
 	// batch [1,2,1,2]: ch0 = {1, 3}, ch1 = {5, 7} → means 2, 6; vars 1, 1.

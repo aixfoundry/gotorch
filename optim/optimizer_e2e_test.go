@@ -7,6 +7,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestNewOptimsLinearRegressionConverges fits y = 3x with every new optimizer
@@ -64,7 +65,7 @@ func TestNewOptimsLinearRegressionConverges(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			nn.SetSeed(42)
+			initx.SetSeed(42)
 			lin, err := nn.NewLinear[float32](1, 1, true)
 			if err != nil {
 				t.Fatalf("NewLinear: %v", err)

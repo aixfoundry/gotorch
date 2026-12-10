@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestConv2dGroupsHand: groups=2 hand-computed forward on the minimal case
@@ -47,7 +48,7 @@ func TestConv2dGroupsHand(t *testing.T) {
 // so the n>1 interleaving is covered by TestConv2dGroupsEqualsSplitConvs
 // (exact per-element reference) instead of FD.
 func TestConv2dGroupsFD(t *testing.T) {
-	SetSeed(11)
+	initx.SetSeed(11)
 	c, _ := NewConv2d[float32](4, 6, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 2)
 	c.Train(true)
 	xs, _ := gotorch.New([]float32{
@@ -85,7 +86,7 @@ func TestConv2dGroupsFD(t *testing.T) {
 // in TestConv1dGroupsRef64, and FD here runs at a relaxed 2.5e-3 to guard
 // against regressions without tripping on f32 noise.
 func TestConv1dGroupsFD(t *testing.T) {
-	SetSeed(12)
+	initx.SetSeed(12)
 	c, _ := NewConv1d[float32](4, 6, 3, 2, 1, 1, true, 2)
 	c.Train(true)
 	xs, _ := gotorch.New([]float32{
@@ -122,7 +123,7 @@ func TestConv1dGroupsFD(t *testing.T) {
 // w[oc,ic%2,kh]; gw = Σ_p x[ic,p·s−p0+kh]; gb = #output positions. These
 // closed forms hold because the sum loss makes dout ≡ 1.
 func TestConv1dGroupsRef64(t *testing.T) {
-	SetSeed(12)
+	initx.SetSeed(12)
 	c, _ := NewConv1d[float32](4, 6, 3, 2, 1, 1, true, 2)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1,
@@ -218,7 +219,7 @@ func TestConvGroupsValidate(t *testing.T) {
 // concatenating — the defining semantic (and an n>1 forward regression check:
 // per-sample interleaving of the grouped MatMul blocks).
 func TestConv2dGroupsEqualsSplitConvs(t *testing.T) {
-	SetSeed(13)
+	initx.SetSeed(13)
 	gc, _ := NewConv2d[float32](4, 6, [2]int{3, 2}, [2]int{2, 1}, [2]int{1, 0}, [2]int{1, 1}, true, 2)
 	x, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1, 0.5, 0.3, -0.6, 1.7, -1.2, 0.8, 2.1, -0.4,

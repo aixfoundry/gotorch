@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestConv3dGroupsPinned: torch 2.12.1 pins for Conv3d groups=2 and groups=3
@@ -83,7 +84,7 @@ func TestConv3dGroupsIndependent(t *testing.T) {
 // the naive per-group float32 loops (defining semantic; the GEMM fast path
 // on larger volumes is covered by the torch pins).
 func TestConv3dGroupsEqualsSplitConvs(t *testing.T) {
-	SetSeed(5)
+	initx.SetSeed(5)
 	gc, _ := NewConv3d[float32](4, 6, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, true, 2)
 	x, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1, 0.5, 0.3, -0.6, 1.7, -1.2, 0.8, 2.1, -0.4,
@@ -190,7 +191,7 @@ func TestConvTranspose3dPinnedGEMM(t *testing.T) {
 // TestConvTranspose3dGroupsEqualsSplit: groups=2 forward equals the naive
 // group-local float32 loops (defining semantic).
 func TestConvTranspose3dGroupsEqualsSplit(t *testing.T) {
-	SetSeed(6)
+	initx.SetSeed(6)
 	gc, _ := NewConvTranspose3d[float32](4, 6, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, true, 2)
 	x, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25, -0.75, -2, 1, 0.5, 0.3, -0.6, 1.7,

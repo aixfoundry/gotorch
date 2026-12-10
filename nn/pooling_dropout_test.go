@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Pool1d family + dropout family modules: forward hand-checks (torch 2.12.1
@@ -165,7 +166,7 @@ func TestPool1dModules(t *testing.T) {
 func TestDropoutFamilyModules(t *testing.T) {
 	t.Run("dropout1dChannelWise", func(t *testing.T) {
 		// train：整通道置零或缩放 2（[N,C,L] 和 = 10 或 0）
-		SetSeed(11)
+		initx.SetSeed(11)
 		d, err := NewDropout1d[float32](0.5)
 		if err != nil {
 			t.Fatal(err)
@@ -218,7 +219,7 @@ func TestDropoutFamilyModules(t *testing.T) {
 		// torch alpha_dropout p=0.5 常数：α′=-1.7580993408473768（f64 op 顺序），
 		// scale=0.8864048946659319, shift=0.7791939305180315（f32 量化）。
 		// 输出只落在 {scale·x+shift, scale·α′+shift} 两值上。
-		SetSeed(3)
+		initx.SetSeed(3)
 		d, _ := NewAlphaDropout[float32](0.5)
 		d.Train(true)
 		x, _ := gotorch.New([]float32{1, -2, 3, -4, 0.5, -0.5}, 2, 3)
@@ -238,7 +239,7 @@ func TestDropoutFamilyModules(t *testing.T) {
 	})
 	t.Run("alphaDropoutMeanVar", func(t *testing.T) {
 		// selu 自归一化：标准化输入 train 后均值≈0 方差≈1（统计容差）
-		SetSeed(5)
+		initx.SetSeed(5)
 		d, _ := NewAlphaDropout[float64](0.25)
 		d.Train(true)
 		x, _ := gotorch.Randn[float64](20000)
@@ -259,7 +260,7 @@ func TestDropoutFamilyModules(t *testing.T) {
 	})
 	t.Run("featureAlphaDropoutChannelWise", func(t *testing.T) {
 		// 通道级：每个 (n,c) 平面整体保留（=scale·1+shift）或整体 α′ 饱和
-		SetSeed(5)
+		initx.SetSeed(5)
 		d, _ := NewFeatureAlphaDropout[float64](0.5)
 		d.Train(true)
 		x, _ := gotorch.Ones[float64](1, 2, 3, 4)
@@ -285,7 +286,7 @@ func TestDropoutFamilyModules(t *testing.T) {
 		}
 	})
 	t.Run("gradArrival", func(t *testing.T) {
-		SetSeed(4)
+		initx.SetSeed(4)
 		d, _ := NewDropout2d[float32](0.5)
 		d.Train(true)
 		x, _ := gotorch.Ones[float32](1, 2, 2, 2)

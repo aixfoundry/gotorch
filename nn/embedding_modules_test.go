@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Batch-6 nn modules: forward hand-checks, parameter registration, and the
 // Sequential end-to-end wiring. float32 tol 1e-5 unless noted.
 
 func TestEmbeddingModule(t *testing.T) {
-	SetSeed(21)
+	initx.SetSeed(21)
 	t.Run("forwardAndTrainable", func(t *testing.T) {
 		e, err := NewEmbedding[float32](4, 3, -1)
 		if err != nil {

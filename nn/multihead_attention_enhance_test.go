@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // MHA enhancement tests (batch-25): bool attn_mask ([L,S] and
@@ -182,7 +183,7 @@ func TestMHANeedWeightsFalse(t *testing.T) {
 // forwards differ, and with p≈1 the output collapses toward the
 // value-mean/no-signal output), while eval is exactly the p=0 graph.
 func TestMHADropoutTrainEval(t *testing.T) {
-	SetSeed(77)
+	initx.SetSeed(77)
 	m, q, k, v := mhaPatternModule(t, 0.5)
 	m.Train(true)
 	o1, w1, err := m.Forward(q, k, v, nil, false, nil, true, false, nil)
@@ -249,7 +250,7 @@ func TestMHADropoutTrainEval(t *testing.T) {
 // reshape/mean must not perturb gradients.
 func TestMHAFDEnhanced(t *testing.T) {
 	const E, H, N, L, S = 4, 2, 2, 3, 3
-	SetSeed(45)
+	initx.SetSeed(45)
 	m, err := NewMultiheadAttention[float32](E, H, 0, true)
 	if err != nil {
 		t.Fatal(err)

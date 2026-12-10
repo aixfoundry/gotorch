@@ -19,6 +19,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 	"github.com/aixfoundry/gotorch/optim"
 )
 
@@ -95,7 +96,7 @@ func newModel() (*nn.Sequential[float32], error) {
 // ZeroGrad → forward → loss → Backward → Step and returns the final train
 // accuracy. A non-finite loss aborts with an error.
 func runTraining(epochs int) (float64, error) {
-	nn.SetSeed(0)
+	initx.SetSeed(0)
 	x, targets, err := makeStripes()
 	if err != nil {
 		return 0, fmt.Errorf("make data: %w", err)
@@ -145,7 +146,7 @@ func runTraining(epochs int) (float64, error) {
 // dict into a fresh same-structure model and requires bitwise-identical
 // predictions.
 func runCheckpointRoundTrip(epochs int) error {
-	nn.SetSeed(0)
+	initx.SetSeed(0)
 	x, targets, err := makeStripes()
 	if err != nil {
 		return fmt.Errorf("make data: %w", err)

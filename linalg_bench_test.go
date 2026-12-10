@@ -129,30 +129,6 @@ func BenchmarkFft8191SlowDFT(b *testing.B) {
 // --- optimizer end-to-end step (SGD/Adam, Linear+MSE closure) lives in
 // bench_optim_test.go (root package cannot import nn/optim).
 
-// --- DataLoader throughput (Stack of per-sample tensors per batch) ---
-
-func BenchmarkDataLoaderBatches(b *testing.B) {
-	const n = 256
-	fs := make([]*Tensor[float32], n)
-	ts := make([]*Tensor[float32], n)
-	for i := range n {
-		f, _ := New([]float32{float32(i), float32(i + 1)}, 1, 2)
-		t, _ := New([]float32{float32(2 * i)}, 1, 1)
-		fs[i], ts[i] = f, t
-	}
-	ds := &TensorDataset[float32]{Features: fs, Targets: ts}
-	loader := NewDataLoader[float32](ds, 32, true, false)
-	for b.Loop() {
-		it, err := loader.Batches()
-		if err != nil {
-			b.Fatal(err)
-		}
-		for bf, bt := range it {
-			_, _ = bf, bt
-		}
-	}
-}
-
 // --- backward formula sample: MseLossBackward (mean reduction) ---
 
 func BenchmarkMseLossBackward(b *testing.B) {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // mustF64 builds a float64 tensor (test-local helper).
@@ -66,7 +67,7 @@ func TestBilinearModuleForward(t *testing.T) {
 // TestBilinearModuleGradients: torch-pinned gradient values via an MSE-like
 // loss Σ(y−t)²; module parameters receive grads through the graph.
 func TestBilinearModuleGradients(t *testing.T) {
-	SetSeed(3)
+	initx.SetSeed(3)
 	m, err := NewBilinear[float64](3, 4, 2, true)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestBilinearModuleGradients(t *testing.T) {
 // TestBilinearModuleInit: kaiming_uniform_(W, a=√5) 与 bias U(±1/√fan_in)
 // 的分布界（torch linear.py reset_parameters）；fan_in = in1·in2。
 func TestBilinearModuleInit(t *testing.T) {
-	SetSeed(11)
+	initx.SetSeed(11)
 	m, err := NewBilinear[float32](3, 4, 2, true)
 	if err != nil {
 		t.Fatal(err)

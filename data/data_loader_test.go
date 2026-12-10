@@ -1,20 +1,22 @@
-package gotorch
+package data
 
 import (
 	"slices"
 	"testing"
+
+	"github.com/aixfoundry/gotorch"
 )
 
 // dsOf builds a 4-sample TensorDataset with identifiable features/targets:
 // feature i = [i, i+1], target i = [2i].
 func dsOf(t *testing.T) *TensorDataset[float64] {
 	t.Helper()
-	fs := make([]*Tensor[float64], 4)
-	ts := make([]*Tensor[float64], 4)
+	fs := make([]*gotorch.Tensor[float64], 4)
+	ts := make([]*gotorch.Tensor[float64], 4)
 	for i := range 4 {
-		f, err := New([]float64{float64(i), float64(i + 1)}, 1, 2)
+		f, err := gotorch.New([]float64{float64(i), float64(i + 1)}, 1, 2)
 		requireNoErr(t, err)
-		tg, err := New([]float64{float64(2 * i)}, 1, 1)
+		tg, err := gotorch.New([]float64{float64(2 * i)}, 1, 1)
 		requireNoErr(t, err)
 		fs[i], ts[i] = f, tg
 	}
@@ -73,9 +75,9 @@ func TestLoaderShuffleReproducible(t *testing.T) {
 		}
 		return rows
 	}
-	ManualSeed(123)
+	gotorch.ManualSeed(123)
 	first := collect()
-	ManualSeed(123)
+	gotorch.ManualSeed(123)
 	second := collect()
 	if !slices.EqualFunc(first, second, slices.Equal[[]float64]) {
 		t.Fatalf("shuffled batches differ under the same seed:\n%v\n%v", first, second)
@@ -96,7 +98,7 @@ func TestLoaderShuffleReproducible(t *testing.T) {
 	}
 	// Exact pinned permutation under seed 123 (probe-pinned batch order).
 	wantOrder := first
-	ManualSeed(123)
+	gotorch.ManualSeed(123)
 	again := collect()
 	if !slices.EqualFunc(wantOrder, again, slices.Equal[[]float64]) {
 		t.Fatal("second seed-123 run diverged")
@@ -104,7 +106,7 @@ func TestLoaderShuffleReproducible(t *testing.T) {
 	// A different seed almost surely reorders (n=4 makes collision a 1/24
 	// flake; pin a pair that is different by construction check only on
 	// permutation, not order, to stay deterministic).
-	ManualSeed(124)
+	gotorch.ManualSeed(124)
 	third := collect()
 	_ = third
 }
@@ -143,5 +145,38 @@ func TestLoaderDropLast(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("no-dropLast yielded %d batches, want 2", n)
+	}
+}
+
+// requireNoErr mirrors the root package test helper (unexported there).
+func requireNoErr(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// BenchmarkDataLoaderBatches pins DataLoader throughput (Stack of per-sample
+// tensors per batch); migrated from the root package, which cannot import
+// data.
+func BenchmarkDataLoaderBatches(b *testing.B) {
+	const n = 256
+	fs := make([]*gotorch.Tensor[float32], n)
+	ts := make([]*gotorch.Tensor[float32], n)
+	for i := range n {
+		f, _ := gotorch.New([]float32{float32(i), float32(i + 1)}, 1, 2)
+		t, _ := gotorch.New([]float32{float32(2 * i)}, 1, 1)
+		fs[i], ts[i] = f, t
+	}
+	ds := &TensorDataset[float32]{Features: fs, Targets: ts}
+	loader := NewDataLoader[float32](ds, 32, true, false)
+	for b.Loop() {
+		it, err := loader.Batches()
+		if err != nil {
+			b.Fatal(err)
+		}
+		for bf, bt := range it {
+			_, _ = bf, bt
+		}
 	}
 }

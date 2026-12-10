@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Conv2d forward hand-check on the spec's minimal case (2×2 input, 1 channel,
@@ -64,7 +65,7 @@ func TestConv2dStridePadding(t *testing.T) {
 // TestConv2dFD: central-difference check of gx and gw through the public
 // Forward (loss = sum(out)). eps=1e-2, tol 1e-4 (relative), float32.
 func TestConv2dFD(t *testing.T) {
-	SetSeed(9)
+	initx.SetSeed(9)
 	c, _ := NewConv2d[float32](2, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
 	c.Train(true)
 	xs := xConvInput()

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestInstanceNorm2dRunning: train updates the running buffers with the
@@ -14,7 +15,7 @@ import (
 // eval pin is [1.3941499064251375, 4.254524672487981, −2.3476081617794184,
 // −3.3010664171336996].
 func TestInstanceNorm2dRunning(t *testing.T) {
-	SetSeed(11)
+	initx.SetSeed(11)
 	m, err := NewInstanceNorm2d[float64](2, 0.1, 1e-5, true, true)
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Flatten/Unflatten shape semantics (hand-checked against flatten.py
@@ -87,7 +88,7 @@ func TestFlattenUnflatten(t *testing.T) {
 		}
 	})
 	t.Run("flatten preserves data and grads flow", func(t *testing.T) {
-		SetSeed(1)
+		initx.SetSeed(1)
 		f, _ := NewFlatten[float32](1, -1)
 		l, err := NewLinear[float32](12, 2, true)
 		if err != nil {

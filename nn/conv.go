@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Conv2d is the P3 im2col+matmul transcription of torch/nn/modules/conv.py:
@@ -53,7 +54,7 @@ func NewConv2d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv2d weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil { // conv.py: a=math.sqrt(5)
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil { // conv.py: a=math.sqrt(5)
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -71,7 +72,7 @@ func NewConv2d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 			return nil, fmt.Errorf("nn: conv2d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -367,7 +368,7 @@ func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv3d weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil { // conv.py: a=math.sqrt(5)
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil { // conv.py: a=math.sqrt(5)
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -384,7 +385,7 @@ func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 			return nil, fmt.Errorf("nn: conv3d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -781,7 +782,7 @@ func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, st
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv_transpose3d weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil {
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil {
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -798,7 +799,7 @@ func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, st
 			return nil, fmt.Errorf("nn: conv_transpose3d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -1018,7 +1019,7 @@ func NewConv1d[T gotorch.DType](inChannels, outChannels, kernel, stride, padding
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv1d weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil {
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil {
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -1035,7 +1036,7 @@ func NewConv1d[T gotorch.DType](inChannels, outChannels, kernel, stride, padding
 			return nil, fmt.Errorf("nn: conv1d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -1133,7 +1134,7 @@ func NewConvTranspose2d[T gotorch.DType](inChannels, outChannels int, kernel, st
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv_transpose2d weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil {
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil {
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -1150,7 +1151,7 @@ func NewConvTranspose2d[T gotorch.DType](inChannels, outChannels int, kernel, st
 			return nil, fmt.Errorf("nn: conv_transpose2d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}
@@ -1335,7 +1336,7 @@ func NewConvTranspose1d[T gotorch.DType](inChannels, outChannels, kernel, stride
 	if err != nil {
 		return nil, fmt.Errorf("nn: conv_transpose1d weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil {
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil {
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -1352,7 +1353,7 @@ func NewConvTranspose1d[T gotorch.DType](inChannels, outChannels, kernel, stride
 			return nil, fmt.Errorf("nn: conv_transpose1d bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(fanIn))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}

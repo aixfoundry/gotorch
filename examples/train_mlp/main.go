@@ -15,6 +15,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 	"github.com/aixfoundry/gotorch/optim"
 )
 
@@ -59,7 +60,7 @@ func makeClusters() (*gotorch.Tensor[float32], []int64, error) {
 // ZeroGrad → forward → loss → Backward → Step and returns the final train
 // accuracy. A non-finite loss aborts with an error.
 func runTraining(epochs int) (float64, error) {
-	nn.SetSeed(0)
+	initx.SetSeed(0)
 	x, targets, err := makeClusters()
 	if err != nil {
 		return 0, fmt.Errorf("make data: %w", err)

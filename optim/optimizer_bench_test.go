@@ -5,13 +5,14 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // benchLinModel builds the y = 3x regression fixture (1×1 Linear + MSE),
 // shared by the optimizer-step benches.
 func benchLinModel(b *testing.B) (*nn.Linear[float32], *gotorch.Tensor[float32], *gotorch.Tensor[float32]) {
 	b.Helper()
-	nn.SetSeed(42)
+	initx.SetSeed(42)
 	lin, err := nn.NewLinear[float32](1, 1, true)
 	if err != nil {
 		b.Fatal(err)

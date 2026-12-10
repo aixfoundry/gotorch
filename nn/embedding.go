@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Embedding maps int64 indices to dense vectors over a trainable
@@ -34,7 +35,7 @@ func NewEmbedding[T gotorch.DType](numEmbeddings, embeddingDim, paddingIdx int) 
 	if err != nil {
 		return nil, fmt.Errorf("nn: embedding weight: %w", err)
 	}
-	if err := Normal_(w, 0, 1); err != nil { // sparse.py reset_parameters
+	if err := initx.Normal_(w, 0, 1); err != nil { // sparse.py reset_parameters
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {

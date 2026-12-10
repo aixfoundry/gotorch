@@ -1,4 +1,4 @@
-package nn
+package initx
 
 import (
 	"fmt"
@@ -19,6 +19,11 @@ var defaultRNG = rand.New(rand.NewPCG(0x5EED, 0))
 
 // SetSeed re-seeds the package RNG used by every *_ init function.
 func SetSeed(seed int64) { defaultRNG = rand.New(rand.NewPCG(2, uint64(seed))) }
+
+// DefaultRNG exposes the package RNG (SetSeed's generator) so nn modules
+// that drew from it before the initx split (Dropout masks) keep consuming
+// the same stream.
+func DefaultRNG() *rand.Rand { return defaultRNG }
 
 // initError wraps shape errors with the op name.
 func initError(op string, err error) error {
@@ -467,4 +472,35 @@ func TruncNormal_[T gotorch.DType](t *gotorch.Tensor[T], mean, std, a, b float64
 		d[i] = fromF64[T](mean + std*math.Sqrt2*erfinvK(2*unif-1))
 	}
 	return nil
+}
+
+// zeroT returns the zero value of T.
+func zeroT[T gotorch.DType]() T { var z T; return z }
+
+// fromF64 narrows a float64 computed value into T.
+func fromF64[T gotorch.DType](f float64) T {
+	switch any(zeroT[T]()).(type) {
+	case float32:
+		return any(float32(f)).(T)
+	case float64:
+		return any(f).(T)
+	case int64:
+		return any(int64(f)).(T)
+	default:
+		return zeroT[T]()
+	}
+}
+
+// toF64 widens a T value into the float64 math domain.
+func toF64[T gotorch.DType](v T) float64 {
+	switch x := any(v).(type) {
+	case float32:
+		return float64(x)
+	case float64:
+		return x
+	case int64:
+		return float64(x)
+	default:
+		return 0
+	}
 }

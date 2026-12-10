@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 	"github.com/aixfoundry/gotorch/optim"
 )
 
@@ -112,7 +113,7 @@ func TestLoadStateDictStrict(t *testing.T) {
 // requires identical parameters (buffers included) and bitwise identical
 // forward outputs.
 func TestSaveLoadEndToEnd(t *testing.T) {
-	SetSeed(7)
+	initx.SetSeed(7)
 	m1, err := NewLinear[float32](2, 1, true)
 	if err != nil {
 		t.Fatal(err)

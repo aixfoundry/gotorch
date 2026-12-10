@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // MultiheadAttention transcribed from torch/nn/modules/activation.py:1089
@@ -81,7 +82,7 @@ func newMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout floa
 	if err != nil {
 		return nil, fmt.Errorf("nn: MultiheadAttention in_proj_weight: %w", err)
 	}
-	if err := XavierUniform_(w, 1); err != nil {
+	if err := initx.XavierUniform_(w, 1); err != nil {
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -96,7 +97,7 @@ func newMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout floa
 		if err != nil {
 			return nil, fmt.Errorf("nn: MultiheadAttention in_proj_bias: %w", err)
 		}
-		if err := Constant_(b, 0); err != nil { // activation.py:1265
+		if err := initx.Constant_(b, 0); err != nil { // activation.py:1265
 			return nil, err
 		}
 		if err := b.SetRequiresGrad(true); err != nil {
@@ -112,7 +113,7 @@ func newMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout floa
 		return nil, fmt.Errorf("nn: MultiheadAttention out_proj: %w", err)
 	}
 	if bias {
-		if err := Constant_(op.Bias(), 0); err != nil { // activation.py:1267
+		if err := initx.Constant_(op.Bias(), 0); err != nil { // activation.py:1267
 			return nil, err
 		}
 	}

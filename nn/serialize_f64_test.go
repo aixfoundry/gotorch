@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestF64StateDictRoundTrip: Save/LoadModule on an f64 model round-trips
 // bitwise and reproduces identical forwards (GTCH is dtype-aware).
 func TestF64StateDictRoundTrip(t *testing.T) {
-	SetSeed(9)
+	initx.SetSeed(9)
 	m1, err := NewLinear[float64](3, 2, true)
 	if err != nil {
 		t.Fatal(err)

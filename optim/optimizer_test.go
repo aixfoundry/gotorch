@@ -6,6 +6,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestOptimizerInterface pins every group-based optimizer to the Optimizer
@@ -300,7 +301,7 @@ func runLinearConvergence(t *testing.T, name string, newOpt func(params []*gotor
 	ZeroGrad()
 }, reboundTol float64) {
 	t.Helper()
-	nn.SetSeed(42)
+	initx.SetSeed(42)
 	lin, err := nn.NewLinear[float32](1, 1, true)
 	if err != nil {
 		t.Fatalf("NewLinear: %v", err)

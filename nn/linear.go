@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Linear is x @ W.T + b (torch/nn/modules/linear.py). W keeps the [out,in]
@@ -26,7 +27,7 @@ func NewLinear[T gotorch.DType](inFeatures, outFeatures int, bias bool) (*Linear
 	if err != nil {
 		return nil, fmt.Errorf("nn: linear weight: %w", err)
 	}
-	if err := KaimingUniform_(w, math.Sqrt(5)); err != nil { // linear.py: a=math.sqrt(5)
+	if err := initx.KaimingUniform_(w, math.Sqrt(5)); err != nil { // linear.py: a=math.sqrt(5)
 		return nil, err
 	}
 	if err := w.SetRequiresGrad(true); err != nil {
@@ -43,7 +44,7 @@ func NewLinear[T gotorch.DType](inFeatures, outFeatures int, bias bool) (*Linear
 			return nil, fmt.Errorf("nn: linear bias: %w", err)
 		}
 		bound := 1 / math.Sqrt(float64(inFeatures))
-		fillUniform_(b, fromF64[T](-bound), fromF64[T](bound))
+		initx.Uniform_(b, -bound, bound)
 		if err := b.SetRequiresGrad(true); err != nil {
 			return nil, err
 		}

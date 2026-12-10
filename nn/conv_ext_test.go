@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // Conv1d: hand-checked small example + float32 central-difference FD (the
@@ -31,7 +32,7 @@ func TestConv1dHand(t *testing.T) {
 
 // TestConv1dFD: full gx/gw/gb FD through Forward.
 func TestConv1dFD(t *testing.T) {
-	SetSeed(7)
+	initx.SetSeed(7)
 	c, _ := NewConv1d[float32](2, 3, 3, 2, 1, 1, true, 1)
 	xs, _ := gotorch.New([]float32{
 		0.5, -1, 2, 1.5, 0.25,
@@ -119,7 +120,7 @@ func TestConvTranspose2dHand(t *testing.T) {
 
 // TestConvTranspose2dFD: float32 central-difference on x/w/b.
 func TestConvTranspose2dFD(t *testing.T) {
-	SetSeed(5)
+	initx.SetSeed(5)
 	c, _ := NewConvTranspose2d[float32](2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1,
@@ -256,7 +257,7 @@ func TestConvTranspose2dDilationComboHand(t *testing.T) {
 
 // TestConvTranspose2dDilationFD: gx/gw/gb FD（dilation=2）。
 func TestConvTranspose2dDilationFD(t *testing.T) {
-	SetSeed(11)
+	initx.SetSeed(11)
 	c, _ := NewConvTranspose2d[float32](2, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, [2]int{2, 2}, [2]int{0, 0}, true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1,
@@ -297,7 +298,7 @@ func TestConvTranspose2dDilationFD(t *testing.T) {
 
 // TestConvTranspose2dOutputPaddingFD: gx/gw/gb FD（stride=2 + op=1）。
 func TestConvTranspose2dOutputPaddingFD(t *testing.T) {
-	SetSeed(13)
+	initx.SetSeed(13)
 	c, _ := NewConvTranspose2d[float32](2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{1, 1}, true)
 	xs, err := gotorch.New([]float32{
 		0.5, -1,
@@ -356,7 +357,7 @@ func TestConvTranspose2dOutputPaddingConstraint(t *testing.T) {
 // shape (stride 2, no pad, in 4×4: conv → 2×2, transpose → 4×4), and the
 // adjoint identity holds when convT carries conv's relaid-out weights.
 func TestConvTransposeCompanion(t *testing.T) {
-	SetSeed(3)
+	initx.SetSeed(3)
 	conv, _ := NewConv2d[float32](2, 3, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
 	tr, _ := NewConvTranspose2d[float32](3, 2, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}, [2]int{1, 1}, [2]int{0, 0}, false)
 	x, err := gotorch.New([]float32{

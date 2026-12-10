@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // RNN/LSTM/GRU family transcribed from torch/nn/modules/rnn.py (Python side is
@@ -38,7 +39,7 @@ func rnnParam[T gotorch.DType](rows, cols int, stdv float64, name string) (*goto
 	if err != nil {
 		return nil, fmt.Errorf("nn: %s: %w", name, err)
 	}
-	if err := Uniform_(t, -stdv, stdv); err != nil {
+	if err := initx.Uniform_(t, -stdv, stdv); err != nil {
 		return nil, err
 	}
 	if err := t.SetRequiresGrad(true); err != nil {
@@ -53,7 +54,7 @@ func rnnParamVec[T gotorch.DType](n int, stdv float64, name string) (*gotorch.Te
 	if err != nil {
 		return nil, fmt.Errorf("nn: %s: %w", name, err)
 	}
-	if err := Uniform_(t, -stdv, stdv); err != nil {
+	if err := initx.Uniform_(t, -stdv, stdv); err != nil {
 		return nil, err
 	}
 	if err := t.SetRequiresGrad(true); err != nil {
