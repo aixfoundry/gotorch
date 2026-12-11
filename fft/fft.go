@@ -15,8 +15,8 @@ import (
 // 多维 norm 的 n 是 dims 逐维长度乘积（torch 2.12.1 探针确认逐维组合等价）。
 
 // Fft returns the 1-D complex DFT along dim (aten::fft_fft, radix-2
-// Cooley-Tukey; non-power-of-two sizes fall back to the O(n²) direct DFT —
-// performance shortcut, note for a Bluestein/mixed-radix upgrade).
+// Cooley-Tukey; other sizes via the O(n log n) Bluestein chirp-z transform,
+// dftDirect below bluesteinMin).
 // Backward = adjoint transform (torch: real leaf gets the real part).
 // torch: fft(f32)→complex64、fft(f64)→complex128；实/复输入皆可，输出 complex，
 // 双类型参数显式（Fft[float64, complex128](x, dim, norm)）.
@@ -62,11 +62,8 @@ func normFactors(norm string, n int) (float64, float64) {
 
 // fftKernel computes the forward FFT (inverse=false) or ifft(x) =
 // conj(fft(conj(x)))/n (inverse=true). Power-of-two rows use the iterative
-// radix-2 Cooley-Tukey butterfly; non-power-of-two rows take the O(n²) direct
-// DFT slow path.
-//
-// shortcut: 非 2 幂长度走 O(n²) DFT——正确但慢；升级路径为 Bluestein（chirp
-// z-transform 归约为 2 幂 FFT）或混合基分解。
+// radix-2 Cooley-Tukey butterfly; other rows take dftDirect below
+// bluesteinMin and the O(n log n) Bluestein chirp-z path above.
 func fftKernel(row []complex128, inverse bool) []complex128 {
 	n := len(row)
 	out := make([]complex128, n)
@@ -80,8 +77,10 @@ func fftKernel(row []complex128, inverse bool) []complex128 {
 	if n&(n-1) == 0 {
 		copy(out, row)
 		fftRadix2(out)
-	} else {
+	} else if n < bluesteinMin {
 		dftDirect(out, row, false)
+	} else {
+		copy(out, bluesteinFFT(row))
 	}
 	if inverse {
 		// kernel 约定：返回 conj(fft(conj(x)))，不除 n（torch ifft 的 1/n
