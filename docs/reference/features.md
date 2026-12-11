@@ -327,6 +327,7 @@
 - [x] `state_dict` / `load_state_dict`（Module 严格加载 + SGD/Adam per-param state + ParamGroupsDict 超参序列化）
 - [x] `torch.Tensor` / `Parameter`
 - [x] autograd API：`backward` / `grad` / `no_grad` / `enable_grad` / `set_grad_enabled` / `is_grad_enabled`
+- [x] 高阶梯度：`SetCreateGraph`（backward(create_graph=True)） / `Grad(out, inputs, GradOpts{Seeds, CreateGraph})`（torch.autograd.grad 对齐；子集算子白名单，不可图化算子干净报错）
 - [x] 混合精度：`autocast`（Autocast 上下文：matmul/conv/linear 族 cast-list，bf16/half 目标，f64 永不 cast）/ `GradScaler`（已实现 CPU 数学语义+inf 跳步）
 - [x] 随机数：`Generator` / `manual_seed` / `get_rng_state` / `set_rng_state`（rootPCG 状态快照往返逐位一致；与 PyTorch RNG 流不同源，功能面齐）
 - [ ] `torch.compile` / Dynamo — N/A（不做，纯 Go 解释执行）
