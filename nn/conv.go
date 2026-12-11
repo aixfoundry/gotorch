@@ -87,6 +87,9 @@ func NewConv2d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 // Weight exposes the parameters.
 func (c *Conv2d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
 
+// setWeightTensor re-points the plain weight field (nn utils Remove* hook).
+func (c *Conv2d[T]) setWeightTensor(w *gotorch.Tensor[T]) { c.weight = w }
+
 // Bias exposes the parameters.
 func (c *Conv2d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
 
@@ -118,11 +121,15 @@ func (c *Conv2d[T]) convGeometry(x *gotorch.Tensor[T]) ([]int, error) {
 // yields all three gradients; the matmul body runs under NoGrad because the
 // Custom node replaces whatever the body records.
 func (c *Conv2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	w, err := c.Module.effWeight(c.weight)
+	if err != nil {
+		return nil, err
+	}
 	outShape, err := c.convGeometry(x)
 	if err != nil {
 		return nil, err
 	}
-	return conv2dForward(x, c.weight, c.bias, outShape, c)
+	return conv2dForward(x, w, c.bias, outShape, c)
 }
 
 // conv2dForward is the Conv2d kernel shared with Conv1d (weight/bias are the
@@ -400,6 +407,9 @@ func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 // Weight exposes the parameters.
 func (c *Conv3d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
 
+// setWeightTensor re-points the plain weight field (nn utils Remove* hook).
+func (c *Conv3d[T]) setWeightTensor(w *gotorch.Tensor[T]) { c.weight = w }
+
 // Bias exposes the parameters.
 func (c *Conv3d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
 
@@ -429,11 +439,15 @@ func (c *Conv3d[T]) convGeometry3(x *gotorch.Tensor[T]) ([]int, error) {
 // Bias rides the same Custom node (inputs [x, w, b]) so one backward yields
 // all three gradients; the matmul body runs under NoGrad.
 func (c *Conv3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	w, err := c.Module.effWeight(c.weight)
+	if err != nil {
+		return nil, err
+	}
 	outShape, err := c.convGeometry3(x)
 	if err != nil {
 		return nil, err
 	}
-	return conv3dForward(x, c.weight, c.bias, outShape, c)
+	return conv3dForward(x, w, c.bias, outShape, c)
 }
 
 // conv3dForward is the Conv3d kernel. im2col builds [icg·kD·kH·kW,
@@ -1051,6 +1065,9 @@ func NewConv1d[T gotorch.DType](inChannels, outChannels, kernel, stride, padding
 // Weight exposes the parameters.
 func (c *Conv1d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
 
+// setWeightTensor re-points the plain weight field (nn utils Remove* hook).
+func (c *Conv1d[T]) setWeightTensor(w *gotorch.Tensor[T]) { c.weight = w }
+
 // Bias exposes the parameters.
 func (c *Conv1d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
 
@@ -1059,9 +1076,12 @@ func (c *Conv1d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
 // squeeze back. c.weight/c.bias are passed directly, so their gradients land
 // on the registered parameters.
 func (c *Conv1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	w, err := c.Module.effWeight(c.weight)
+	if err != nil {
+		return nil, err
+	}
 	s := x.Shape()
 	var x4 *gotorch.Tensor[T]
-	var err error
 	switch {
 	case len(s) == 3:
 		x4, err = x.Unsqueeze(2)
@@ -1082,7 +1102,7 @@ func (c *Conv1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := conv2dForward(x4, c.weight, c.bias, outShape, geometry)
+	out, err := conv2dForward(x4, w, c.bias, outShape, geometry)
 	if err != nil {
 		return nil, err
 	}
