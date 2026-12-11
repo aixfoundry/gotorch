@@ -1002,7 +1002,9 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 					}
 				}
 			}
-			if acc != nil {
+			// bc 可为 nil（无 bias 合法输入）：acc 路径同样要先判空，
+			// 否则 nil bias 在 half/bf16 快路径 panic（autocast 冒烟钉出）。
+			if acc != nil && bc != nil {
 				for ni := range n {
 					for oc := range groups * ocg {
 						bv := float32(asFloat64(bc[oc]))
