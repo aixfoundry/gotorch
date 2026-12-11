@@ -12,11 +12,20 @@ func (t *Tensor[T]) Add(b *Tensor[T]) (*Tensor[T], error) {
 	return record("Add", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return AddTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := sumToShape(g, as)
+			if !graphingBackward() {
+				ga, err := sumToShape(g, as)
+				if err != nil {
+					return nil, err
+				}
+				gb, err := sumToShape(g, bs)
+				return []*Tensor[T]{ga, gb}, err
+			}
+			// create_graph：广播归约走 recorded Sum/expand（同形直通）。
+			ga, err := sumToShapeG(g, as)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := sumToShape(g, bs)
+			gb, err := sumToShapeG(g, bs)
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
@@ -31,15 +40,27 @@ func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
 	return record("Sub", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return SubTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := sumToShape(g, as)
+			if !graphingBackward() {
+				ga, err := sumToShape(g, as)
+				if err != nil {
+					return nil, err
+				}
+				gb, err := sumToShape(g, bs)
+				if err != nil {
+					return nil, err
+				}
+				ngb, err := unary(gb, fnNeg[T])
+				return []*Tensor[T]{ga, ngb}, err
+			}
+			ga, err := sumToShapeG(g, as)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := sumToShape(g, bs)
+			gb, err := sumToShapeG(g, bs)
 			if err != nil {
 				return nil, err
 			}
-			ngb, err := unary(gb, fnNeg[T])
+			ngb, err := gb.Neg()
 			return []*Tensor[T]{ga, ngb}, err
 		})
 }
@@ -54,19 +75,35 @@ func (t *Tensor[T]) Mul(b *Tensor[T]) (*Tensor[T], error) {
 	return record("Mul", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return MulTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := binaryOp(nil, g, b, arith[T]().mul)
+			if !graphingBackward() {
+				ga, err := binaryOp(nil, g, b, arith[T]().mul)
+				if err != nil {
+					return nil, err
+				}
+				gb, err := binaryOp(nil, g, t, arith[T]().mul)
+				if err != nil {
+					return nil, err
+				}
+				ga, err = sumToShape(ga, as)
+				if err != nil {
+					return nil, err
+				}
+				gb, err = sumToShape(gb, bs)
+				return []*Tensor[T]{ga, gb}, err
+			}
+			m1, err := g.Mul(b)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := binaryOp(nil, g, t, arith[T]().mul)
+			m2, err := g.Mul(t)
 			if err != nil {
 				return nil, err
 			}
-			ga, err = sumToShape(ga, as)
+			ga, err := sumToShapeG(m1, as)
 			if err != nil {
 				return nil, err
 			}
-			gb, err = sumToShape(gb, bs)
+			gb, err := sumToShapeG(m2, bs)
 			return []*Tensor[T]{ga, gb}, err
 		})
 }
@@ -82,28 +119,52 @@ func (t *Tensor[T]) Div(b *Tensor[T]) (*Tensor[T], error) {
 	return record("Div", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return DivTo(nil, t, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gbRaw, err := binaryOp(nil, g, b, arith[T]().div)
+			if !graphingBackward() {
+				gbRaw, err := binaryOp(nil, g, b, arith[T]().div)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := sumToShape(gbRaw, as)
+				if err != nil {
+					return nil, err
+				}
+				// -g*a/b²：先再除一次 b 得 g/b²，乘 a，取负。
+				gbb, err := binaryOp(nil, gbRaw, b, arith[T]().div)
+				if err != nil {
+					return nil, err
+				}
+				gb, err := binaryOp(nil, gbb, t, arith[T]().mul)
+				if err != nil {
+					return nil, err
+				}
+				gb, err = sumToShape(gb, bs)
+				if err != nil {
+					return nil, err
+				}
+				ngb, err := unary(gb, fnNeg[T])
+				return []*Tensor[T]{ga, ngb}, err
+			}
+			gbRaw, err := g.Div(b)
 			if err != nil {
 				return nil, err
 			}
-			ga, err := sumToShape(gbRaw, as)
+			ga, err := sumToShapeG(gbRaw, as)
 			if err != nil {
 				return nil, err
 			}
-			// -g*a/b²：先再除一次 b 得 g/b²，乘 a，取负。
-			gbb, err := binaryOp(nil, gbRaw, b, arith[T]().div)
+			gbb, err := gbRaw.Div(b)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := binaryOp(nil, gbb, t, arith[T]().mul)
+			gm, err := gbb.Mul(t)
 			if err != nil {
 				return nil, err
 			}
-			gb, err = sumToShape(gb, bs)
+			gb, err := sumToShapeG(gm, bs)
 			if err != nil {
 				return nil, err
 			}
-			ngb, err := unary(gb, fnNeg[T])
+			ngb, err := gb.Neg()
 			return []*Tensor[T]{ga, ngb}, err
 		})
 }
@@ -186,6 +247,10 @@ func (t *Tensor[T]) Exp() (*Tensor[T], error) {
 	return record("Exp", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnExp[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				ga, err := g.Mul(out)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, out, arith[T]().mul)
 			return []*Tensor[T]{ga}, err
 		})
@@ -200,6 +265,10 @@ func (t *Tensor[T]) Log() (*Tensor[T], error) {
 	return record("Log", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnLog[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				ga, err := g.Div(t)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, arith[T]().div)
 			return []*Tensor[T]{ga}, err
 		})
@@ -215,6 +284,14 @@ func (t *Tensor[T]) Sqrt() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, fnSqrt[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			// g/(2*out)：先除 out 再乘 0.5，避开倒数精度损失。
+			if graphingBackward() {
+				gd, err := g.Div(out)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := gd.MulS(fromFloat64[T](0.5))
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, out, arith[T]().div)
 			if err != nil {
 				return nil, err
@@ -252,7 +329,19 @@ func mulHalf[T DType](t *Tensor[T]) (*Tensor[T], error) {
 func (t *Tensor[T]) Abs() (*Tensor[T], error) {
 	return record("Abs", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnAbs[T]) },
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return signGrad(g, t) })
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// ga = g·sign(x)：sign 是常数掩码（torch sign 不可导，掩码
+				// 因子保持常数），Mul 经 anyRequiresGrad 判定连通性。
+				sgn, err := t.Sign()
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(sgn)
+				return []*Tensor[T]{ga}, err
+			}
+			return signGrad(g, t)
+		})
 }
 
 // Abs is the function form of (*Tensor[T]).Abs.
@@ -280,7 +369,9 @@ func (t *Tensor[T]) Neg() (*Tensor[T], error) {
 	return record("Neg", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnNeg[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ng, err := unary(g, fnNeg[T])
+			// 单路径 clean：Neg 前向即 unary(fnNeg)，recorded 调用值一致，
+			// 普通反向由引擎门（inBackward+!createGraph）短路不建图。
+			ng, err := g.Neg()
 			return []*Tensor[T]{ng}, err
 		})
 }
@@ -295,6 +386,20 @@ func (t *Tensor[T]) Relu() (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, fnRelu[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			var zero T
+			if graphingBackward() {
+				// ga = g·step(out)：经 maskGrad Custom 节点——梯度槽可微
+				//（同 fused 内核，掩码因子常数）、掩码槽零梯度（torch relu
+				// backward 公式对 grad 可微，探针：double backward = 零）。
+				return maskGrad("ReluGradM", g, out, func(gg, oo *Tensor[T]) (*Tensor[T], error) {
+					ga, err := binaryOp(nil, gg, oo, func(a, b T) T {
+						if gtAny(any(b), any(zero)) {
+							return a
+						}
+						return zero
+					})
+					return ga, err
+				})
+			}
 			ga, err := binaryOp(g, g, out, func(a, b T) T {
 				if gtAny(any(b), any(zero)) {
 					return a
@@ -485,6 +590,18 @@ func (t *Tensor[T]) Reciprocal() (*Tensor[T], error) {
 			return unary(t, func(v T) T { return floatKernel(v, func(f float64) float64 { return 1 / f }) })
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				h, err := g.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := h.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				ng, err := ga.Neg()
+				return []*Tensor[T]{ng}, err
+			}
 			ga, err := binaryOp(nil, g, out, arith[T]().mul)
 			if err != nil {
 				return nil, err
@@ -1248,6 +1365,28 @@ func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// create_graph：df = σ(x) = 1/(1+exp(−x)) 复合（阈值支除外，
+				// x>20 处 fused 给精确 g、复合给 1−ε——首期容差，见报告）。
+				e, err := t.Neg()
+				if err != nil {
+					return nil, err
+				}
+				es, err := e.Exp()
+				if err != nil {
+					return nil, err
+				}
+				sig, err := es.AddS(oneTyped[T]())
+				if err != nil {
+					return nil, err
+				}
+				inv, err := sig.Reciprocal()
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(inv)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				return floatKernel(gv, func(l float64) float64 {
 					xf := asFloat64(x)

@@ -54,6 +54,33 @@ func SetGradEnabled(v bool) { gradMode = v }
 // IsGradEnabled reports whether graph recording is on.
 func IsGradEnabled() bool { return gradMode }
 
+// createGraph is the torch create_graph mode bit: while an engine run is
+// active, record calls made from backward closures build a gradient graph
+// (torch: backward(create_graph=True) makes the backward computation itself
+// differentiable). Package-level set/restore per the gradMode/autocast
+// precedent; single-goroutine.
+var createGraph = false
+
+// inBackward counts active engine runs (Backward/Grad; nesting-safe for a
+// createGraph Grad inside another engine run). Backward closures' record
+// calls use it to detect the backward phase.
+var inBackward = 0
+
+// SetCreateGraph toggles the torch create_graph mode: engine runs started
+// while it is on keep a gradient graph (leaf .grad tensors carry grad_fn and
+// can be backwarded/Grad'd again). It does not affect forward recording
+// (gradMode rules there).
+func SetCreateGraph(v bool) { createGraph = v }
+
+// IsCreateGraph reports whether create_graph mode is on.
+func IsCreateGraph() bool { return createGraph }
+
+// graphingBackward reports whether a record call made from inside a backward
+// closure should build a graph (engine run active && create_graph on). When
+// an engine run is active with create_graph off, recorded ops degrade to the
+// plain kernels — the zero-overhead first-order path.
+func graphingBackward() bool { return inBackward > 0 && createGraph }
+
 // NoGrad runs fn with recording disabled and restores the previous mode.
 func NoGrad[V any](fn func() V) V {
 	saved := gradMode
@@ -97,7 +124,7 @@ func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor
 	if err != nil {
 		return nil, err
 	}
-	if !gradMode || !anyRequiresGrad(inputs) {
+	if !gradMode || !anyRequiresGrad(inputs) || (inBackward > 0 && !createGraph) {
 		return out, nil
 	}
 	node := &Node[T]{Name: opName, NextEdges: make([]Edge[T], len(inputs))}
@@ -159,6 +186,17 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 				leaf.Impl.Grad = g
 				return nil, nil
 			}
+			// create_graph：累计经 recorded Add，.grad 保留梯度图（可继续
+			// 求导）；Add 内部 anyRequiresGrad 决定是否真建图（常数种子
+			// 累计仍落常数，与 torch 一致）。
+			if graphingBackward() {
+				sum, err := leaf.Impl.Grad.Add(g)
+				if err != nil {
+					return nil, err
+				}
+				leaf.Impl.Grad = sum
+				return nil, nil
+			}
 			sum, err := binaryOp(nil, leaf.Impl.Grad, g, arith[T]().add)
 			if err != nil {
 				return nil, err
@@ -200,6 +238,18 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 	} else if !slices.Equal(seed.Impl.Sizes, t.Impl.Sizes) {
 		return fmt.Errorf("%w: seed %v for output %v", ErrShapeMismatch, seed.Impl.Sizes, t.Impl.Sizes)
 	}
+
+	// create_graph：先对整图做二阶可图化审计（名字白名单），不可图化算子
+	// 在任何计算发生前干净报错（红线：拒绝静默错值）。
+	if createGraph {
+		if err := checkDoubleGrad(root); err != nil {
+			return err
+		}
+	}
+	// 引擎执行深度计数：闭包里的 record（含已建 forward 图节点的重放闭包）
+	// 据此+createGraph 判定是否建梯度图。
+	inBackward++
+	defer func() { inBackward-- }()
 
 	// 1) dependency counting: every edge into a node counts once — leaves
 	// included, so a multi-branch leaf's AccumulateGrad (and its hooks) run
@@ -253,7 +303,15 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				continue
 			}
 			if buf, ok := notReady[fn]; ok {
-				sum, err := binaryOp(nil, buf, ig, arith[T]().add)
+				var sum *Tensor[T]
+				var err error
+				// create_graph：缓冲和经 recorded Add（梯度图连通）；
+				// 普通路径维持原内核逐字节不变。
+				if graphingBackward() {
+					sum, err = buf.Add(ig)
+				} else {
+					sum, err = binaryOp(nil, buf, ig, arith[T]().add)
+				}
 				if err != nil {
 					return err
 				}

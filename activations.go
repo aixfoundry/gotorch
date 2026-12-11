@@ -12,6 +12,18 @@ func (t *Tensor[T]) Tanh() (*Tensor[T], error) {
 	return record("Tanh", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Tanh) }) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				sq, err := out.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				om, err := sq.RsubS(oneTyped[T]())
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(om)
+				return []*Tensor[T]{ga}, err
+			}
 			sq, err := binaryOp(nil, out, out, arith[T]().mul)
 			if err != nil {
 				return nil, err
@@ -34,6 +46,47 @@ func (t *Tensor[T]) GELU() (*Tensor[T], error) {
 	return record("GELU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, geluF[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// ga = g·geluGrad(x)：geluGrad 含 erf，无法用现有 recorded
+				// 基元精确分解——落 Custom 节点 GeluGradF（前向 = fused
+				// geluGrad 内核；backward = pdf·(2−x²) 的 recorded 复合，
+				// 二阶值正确且图连通）。
+				df, err := Custom[T]("GeluGradF", []*Tensor[T]{t},
+					func() (*Tensor[T], error) { return unary(t, geluGrad[T]) },
+					func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+						x2, err := t.Mul(t)
+						if err != nil {
+							return nil, err
+						}
+						e, err := x2.MulS(fromFloat64[T](-0.5))
+						if err != nil {
+							return nil, err
+						}
+						ex, err := e.Exp()
+						if err != nil {
+							return nil, err
+						}
+						c, err := ex.DivS(fromFloat64[T](math.Sqrt2 * math.SqrtPi))
+						if err != nil {
+							return nil, err
+						}
+						w, err := x2.RsubS(fromFloat64[T](2))
+						if err != nil {
+							return nil, err
+						}
+						gd, err := c.Mul(w)
+						if err != nil {
+							return nil, err
+						}
+						ga, err := g2.Mul(gd)
+						return []*Tensor[T]{ga}, err
+					})
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(df)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gg, x T) T {
 				return arith[T]().mul(gg, geluGrad(x))
 			})
@@ -130,6 +183,19 @@ func (t *Tensor[T]) Sigmoid() (*Tensor[T], error) {
 	return record("Sigmoid", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, sigmoidStable) }) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// ga = g·out·(1−out)：与 fused 同序 ((g·out)·(1−out))。
+				h, err := g.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				om, err := out.RsubS(oneTyped[T]())
+				if err != nil {
+					return nil, err
+				}
+				ga, err := h.Mul(om)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, out, func(gv, ov T) T {
 				return floatKernel2(gv, ov, func(gf, of float64) float64 { return gf * of * (1 - of) })
 			})
@@ -148,6 +214,22 @@ func (t *Tensor[T]) Rsqrt() (*Tensor[T], error) {
 			return unary(t, func(v T) T { return floatKernel(v, func(f float64) float64 { return 1 / math.Sqrt(f) }) })
 		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				h, err := g.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				h2, err := h.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				h3, err := h2.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := h3.MulS(fromFloat64[T](-0.5))
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, out, arith[T]().mul)
 			if err != nil {
 				return nil, err
@@ -183,6 +265,31 @@ func (t *Tensor[T]) SiLU() (*Tensor[T], error) {
 	return record("SiLU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](siluKernel)) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// ga = g·σ·(1 + x·(1−σ))：与 fused 同序的 recorded 复合。
+				s, err := t.Sigmoid()
+				if err != nil {
+					return nil, err
+				}
+				h, err := g.Mul(s)
+				if err != nil {
+					return nil, err
+				}
+				om, err := s.RsubS(oneTyped[T]())
+				if err != nil {
+					return nil, err
+				}
+				xo, err := om.Mul(t)
+				if err != nil {
+					return nil, err
+				}
+				inner, err := xo.AddS(oneTyped[T]())
+				if err != nil {
+					return nil, err
+				}
+				ga, err := h.Mul(inner)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				return floatKernel2(gv, x, func(gf, xf float64) float64 {
 					s := sigmoidStable(xf)
@@ -1080,4 +1187,45 @@ func Relu6[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu6() }
 // call the exported form); thin shell keeps in-package call sites unchanged.
 func sigmoidStable(x float64) float64 {
 	return SigmoidStable(x)
+}
+
+// LeakyRelu returns x<0 ? negativeSlope*x : x elementwise
+// (aten::leaky_relu; F.leaky_relu). Backward: grad·slope below 0, grad
+// otherwise (LeakyReluBackward 公式)；create_graph 分支经常数掩码 Mul——
+// 值逐位一致，掩码因子如 torch 不可导。
+func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
+	return record("LeakyRelu", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			return unary(t, floatFn1[T](func(x float64) float64 {
+				if x < 0 {
+					return x * negativeSlope
+				}
+				return x
+			}))
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// maskGrad Custom：梯度槽 = 同 fused 掩码内核（可微），掩码
+				// 槽零梯度（torch leaky_relu backward 公式，探针零）。
+				return maskGrad("LeakyReluGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
+					mask, err := unary(xx, floatFn1[T](func(x float64) float64 {
+						if x < 0 {
+							return negativeSlope
+						}
+						return 1
+					}))
+					if err != nil {
+						return nil, err
+					}
+					return gg.Mul(mask)
+				})
+			}
+			ga, err := LeakyReluBackward(g, t, negativeSlope, false)
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// LeakyRelu is the function form of (*Tensor[T]).LeakyRelu.
+func LeakyRelu[T DType](t *Tensor[T], negativeSlope float64) (*Tensor[T], error) {
+	return t.LeakyRelu(negativeSlope)
 }

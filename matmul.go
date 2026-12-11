@@ -35,12 +35,22 @@ func MM[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 func (a *Tensor[T]) MM(b *Tensor[T]) (*Tensor[T], error) { return MM(a, b) }
 
 // matmulGrad computes (gradA, gradB) per matmul semantics, mirroring the
-// virtual 1D handling of matmulInto.
+// virtual 1D handling of matmulInto. create_graph 分支把每个 matmulND 内核
+// 调用换成 recorded MatMul（matmulInto 同内核同形状 → 值逐位一致），sumToShape
+// 换 recorded 变体。
 func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	switch {
 	case len(as) == 1 && len(bs) == 1:
 		// dot: d/da = grad * b, d/db = grad * a
+		if graphingBackward() {
+			ga, err := b.Mul(g)
+			if err != nil {
+				return nil, err
+			}
+			gb, err := a.Mul(g)
+			return []*Tensor[T]{ga, gb}, err
+		}
 		ga, err := mulByScalar(b, g)
 		if err != nil {
 			return nil, err
@@ -61,19 +71,19 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		ga, err := matmulND(g2, transposed(b2))
+		ga, err := recordedMatmul(g2, transposed(b2))
 		if err != nil {
 			return nil, err
 		}
-		ga, err = sumToShape(ga, as)
+		ga, err = sumShapeG(ga, as)
 		if err != nil {
 			return nil, err
 		}
-		gbND, err := matmulND(transposed(g2), a)
+		gbND, err := recordedMatmul(transposed(g2), a)
 		if err != nil {
 			return nil, err
 		}
-		gb, err := sumToShape(gbND, bs)
+		gb, err := sumShapeG(gbND, bs)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +99,7 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		gaND, err := matmulND(b, g2)
+		gaND, err := recordedMatmul(b, g2)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +107,7 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		ga, err := sumToShape(gaSq, as)
+		ga, err := sumShapeG(gaSq, as)
 		if err != nil {
 			return nil, err
 		}
@@ -105,35 +115,54 @@ func matmulGrad[T DType](g, a, b *Tensor[T]) ([]*Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		gbND, err := matmulND(transposed(a2), gu)
+		gbND, err := recordedMatmul(transposed(a2), gu)
 		if err != nil {
 			return nil, err
 		}
-		gb, err := sumToShape(gbND, bs)
+		gb, err := sumShapeG(gbND, bs)
 		if err != nil {
 			return nil, err
 		}
 		return []*Tensor[T]{ga, gb}, nil
 	default:
-		ga, err := matmulND(g, transposed(b))
+		ga, err := recordedMatmul(g, transposed(b))
 		if err != nil {
 			return nil, err
 		}
-		gb, err := matmulND(transposed(a), g)
+		gb, err := recordedMatmul(transposed(a), g)
 		if err != nil {
 			return nil, err
 		}
 		// 批维广播：梯度 sum 回各输入批形状。
-		ga, err = sumToShape(ga, as)
+		ga, err = sumShapeG(ga, as)
 		if err != nil {
 			return nil, err
 		}
-		gb, err = sumToShape(gb, bs)
+		gb, err = sumShapeG(gb, bs)
 		if err != nil {
 			return nil, err
 		}
 		return []*Tensor[T]{ga, gb}, nil
 	}
+}
+
+// recordedMatmul runs the matmul kernel, recording a MatMul node in
+// create_graph mode (matmulInto routes same-shape/2D calls to the identical
+// matmulND kernel, so values are bitwise equal to the direct kernel call).
+func recordedMatmul[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	if !graphingBackward() {
+		return matmulND(a, b)
+	}
+	return MatMul(a, b)
+}
+
+// sumShapeG dispatches gradient shape reduction: raw sumToShape on the
+// zero-overhead path, recorded variant in create_graph mode.
+func sumShapeG[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
+	if graphingBackward() {
+		return sumToShapeG(g, sizes)
+	}
+	return sumToShape(g, sizes)
 }
 
 // mulByScalar multiplies x by the 0-dim scalar g.
@@ -148,6 +177,14 @@ func mulByScalar[T DType](x, g *Tensor[T]) (*Tensor[T], error) {
 // transposed swaps the last two dims of a rank≥2 tensor (a view).
 func transposed[T DType](t *Tensor[T]) *Tensor[T] {
 	n := len(t.Impl.Sizes)
+	if graphingBackward() && requiresGradOf(t) {
+		// create_graph：内部视图的 impl 不带 GradFn，直接切片会让二阶链
+		// 断在 record 的 anyRequiresGrad 上——经 recorded Transpose 建节点
+		//（同一视图、值逐位一致；普通前向/反向不受影响）。
+		if r, err := t.Transpose(n-2, n-1); err == nil {
+			return r
+		}
+	}
 	return t.withDimsSwapped(n-2, n-1)
 }
 
@@ -748,11 +785,11 @@ func Addmm[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error)
 			return addmmScaled(input, m1, m2, beta, alpha)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gmm, err := sumToShape(g, mmSizes)
+			gmm, err := sumShapeG(g, mmSizes)
 			if err != nil {
 				return nil, err
 			}
-			gAlpha, err := unary(gmm, func(v T) T { return arith[T]().mul(alpha, v) })
+			gAlpha, err := gmm.MulS(alpha)
 			if err != nil {
 				return nil, err
 			}
@@ -760,11 +797,11 @@ func Addmm[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error)
 			if err != nil {
 				return nil, err
 			}
-			gi, err := unary(g, func(v T) T { return arith[T]().mul(beta, v) })
+			gib, err := g.MulS(beta)
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.Impl.Sizes)
+			gi, err := sumShapeG(gib, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -836,7 +873,7 @@ func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error
 			return acc.Add(scaled)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gAlpha, err := unary(g, func(v T) T { return arith[T]().mul(alpha, v) })
+			gAlpha, err := g.MulS(alpha)
 			if err != nil {
 				return nil, err
 			}
@@ -854,19 +891,19 @@ func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error
 			if err != nil {
 				return nil, err
 			}
-			gb1, err := sumToShape(g1[0], b1.Impl.Sizes)
+			gb1, err := sumShapeG(g1[0], b1.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
-			gb2, err := sumToShape(g1[1], b2.Impl.Sizes)
+			gb2, err := sumShapeG(g1[1], b2.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
-			gi, err := unary(g, func(v T) T { return arith[T]().mul(beta, v) })
+			gib, err := g.MulS(beta)
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.Impl.Sizes)
+			gi, err := sumShapeG(gib, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}
@@ -934,7 +971,7 @@ func Baddbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], erro
 	return record("Baddbmm", []*Tensor[T]{b1, b2, input},
 		func() (*Tensor[T], error) { return baddbmmScaled(input, b1, b2, beta, alpha) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gAlpha, err := unary(g, func(v T) T { return arith[T]().mul(alpha, v) })
+			gAlpha, err := g.MulS(alpha)
 			if err != nil {
 				return nil, err
 			}
@@ -942,11 +979,11 @@ func Baddbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], erro
 			if err != nil {
 				return nil, err
 			}
-			gi, err := unary(g, func(v T) T { return arith[T]().mul(beta, v) })
+			gib, err := g.MulS(beta)
 			if err != nil {
 				return nil, err
 			}
-			gi, err = sumToShape(gi, input.Impl.Sizes)
+			gi, err := sumShapeG(gib, input.Impl.Sizes)
 			if err != nil {
 				return nil, err
 			}

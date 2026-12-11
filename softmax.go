@@ -65,11 +65,33 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 			}
 			return tensorFrom(outData, sizes)
 		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			// dx_j = p_j·(g_j − Σ_k p_k·g_k) per slice along dim. half 味道
 			// （torch half backward 内核，2.4.0 探针 8/8 逐位一致）：dot 在
 			// T 域累加（f16 算术），dx = p·(g−dot) 在 f32 域单表达式后 RNE
 			// 回写；f32/f64 维持 f64 累计原语义。
+			if graphingBackward() {
+				// create_graph：dx = p·(g − expand(Σ p·g))，recorded 复合
+				//（f64/f32 与 fused 同序同内核；half 走 T 域算子，容差单列）。
+				m, err := out.Mul(g)
+				if err != nil {
+					return nil, err
+				}
+				dot, err := m.Sum(d)
+				if err != nil {
+					return nil, err
+				}
+				dotE, err := expandDimsBack(dot, sizes, []int{d})
+				if err != nil {
+					return nil, err
+				}
+				diff, err := g.Sub(dotE)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := out.Mul(diff)
+				return []*Tensor[T]{ga}, err
+			}
 			gf := logicalFloats(g)
 			gx := make([]T, len(gf))
 			if isHalfT[T]() {
@@ -164,7 +186,29 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			}
 			return tensorFrom(out, sizes)
 		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// create_graph：dx = g − softmax(x)·Σg（torch
+				// _log_softmax_backward_data），recorded 复合：p = exp(out)。
+				p, err := out.Exp()
+				if err != nil {
+					return nil, err
+				}
+				sg, err := g.Sum(d)
+				if err != nil {
+					return nil, err
+				}
+				sgE, err := expandDimsBack(sg, sizes, []int{d})
+				if err != nil {
+					return nil, err
+				}
+				ps, err := p.Mul(sgE)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Sub(ps)
+				return []*Tensor[T]{ga}, err
+			}
 			gf := logicalFloats(g)
 			gx := make([]T, len(gf))
 			if isHalfT[T]() {

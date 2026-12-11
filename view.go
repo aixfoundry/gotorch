@@ -292,7 +292,7 @@ func (t *Tensor[T]) Expand(sizes ...int) (*Tensor[T], error) {
 	return record("Expand", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.expandInto(sizes) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := sumToShape(g, src)
+			ga, err := sumShapeG(g, src)
 			return []*Tensor[T]{ga}, err
 		})
 }

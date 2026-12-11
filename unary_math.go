@@ -28,6 +28,14 @@ func (t *Tensor[T]) Sin() (*Tensor[T], error) {
 	return record("Sin", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Sin)) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				c, err := t.Cos()
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(c)
+				return []*Tensor[T]{ga}, err
+			}
 			return chainGrad(g, t, floatFn1[T](math.Cos))
 		})
 }
@@ -40,6 +48,18 @@ func (t *Tensor[T]) Cos() (*Tensor[T], error) {
 	return record("Cos", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Cos)) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				sn, err := t.Sin()
+				if err != nil {
+					return nil, err
+				}
+				h, err := g.Mul(sn)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := h.Neg()
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := chainGrad(g, t, floatFn1[T](math.Sin))
 			if err != nil {
 				return nil, err
@@ -217,6 +237,14 @@ func (t *Tensor[T]) Square() (*Tensor[T], error) {
 	return record("Square", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, t, arith[T]().mul) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				h, err := g.Mul(t)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := h.Add(h)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, arith[T]().mul)
 			if err != nil {
 				return nil, err

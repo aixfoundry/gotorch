@@ -17,7 +17,15 @@ func (t *Tensor[T]) Sum(dims ...int) (*Tensor[T], error) {
 	return record("Sum", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return reduceKeep(t, dims, false, addRed[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := sumToShape(g, src)
+			if !slices.Equal(g.Impl.Sizes, src) {
+				// 归约形状（或其广播）：recorded 维度回展（torch
+				// sum.dim_IntList backward）；其余形状走原 sumToShape。
+				if slices.Equal(g.Impl.Sizes, reducedSizes(src, dims)) {
+					ga, err := expandDimsBack(g, src, normDims(dims, len(src)))
+					return []*Tensor[T]{ga}, err
+				}
+			}
+			ga, err := sumShapeG(g, src)
 			return []*Tensor[T]{ga}, err
 		})
 }
@@ -43,9 +51,20 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 	return record("Mean", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return meanInto(t, dims, count) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ge, err := sumToShape(g, src)
+			// 归约形状：recorded 维度回展（同 Sum 闭包）；其余形状原路径。
+			var ge *Tensor[T]
+			var err error
+			if !slices.Equal(g.Impl.Sizes, src) && slices.Equal(g.Impl.Sizes, reducedSizes(src, dims)) {
+				ge, err = expandDimsBack(g, src, normDims(dims, len(src)))
+			} else {
+				ge, err = sumShapeG(g, src)
+			}
 			if err != nil {
 				return nil, err
+			}
+			if graphingBackward() {
+				ga, err := ge.DivS(fromFloat64[T](float64(count)))
+				return []*Tensor[T]{ga}, err
 			}
 			ga, err := unary(ge, divScalar[T](count))
 			return []*Tensor[T]{ga}, err
@@ -76,6 +95,16 @@ func (t *Tensor[T]) Max() (*Tensor[T], error) {
 	return record("Max", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return reduceKeep(t, nil, true, maxRed[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// ga = g·onehot(first-seen max)：onehot 为常数掩码，值与
+				// scatter 写入逐位一致（g 标量 ×1/×0）。
+				mask, err := extremeMask(src, true)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(mask)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := scatterExtreme(src, g, true)
 			return []*Tensor[T]{ga}, err
 		})
@@ -91,9 +120,40 @@ func (t *Tensor[T]) Min() (*Tensor[T], error) {
 	return record("Min", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return reduceKeep(t, nil, true, minRed[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				mask, err := extremeMask(src, false)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(mask)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := scatterExtreme(src, g, false)
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// extremeMask builds the constant first-seen extreme one-hot mask shared by
+// the create_graph Max/Min backward (same tie rule as scatterExtreme).
+func extremeMask[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
+	if t.Impl.Numel == 0 {
+		return nil, fmt.Errorf("%w: scatter grad needs non-empty input", ErrShapeMismatch)
+	}
+	best := t.Impl.Data[t.Impl.Offset]
+	flat := 0
+	i := 0
+	for v := range t.IterSeq() {
+		if (wantMax && gtAny(any(v), any(best))) || (!wantMax && gtAny(any(best), any(v))) {
+			best, flat = v, i
+		}
+		i++
+	}
+	out, err := Zeros[T](t.Impl.Sizes...)
+	if err != nil {
+		return nil, err
+	}
+	out.Impl.Data[flat] = oneTyped[T]()
+	return out, nil
 }
 
 // Min is the function form of (*Tensor[T]).Min.
