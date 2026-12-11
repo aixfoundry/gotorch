@@ -666,6 +666,48 @@ func CrossEntropyLoss[T DType](input *Tensor[T], target []int64, reduction Reduc
 			}
 			gxt, err := New(gx, shape...)
 			return []*Tensor[T]{gxt}, err
+		},
+		// jvp：Σ_j t_ij·(softmax_ij − δ_jy)，reduction 缩放沿 forward
+		// （mean /N、sum 恒 1、none 逐行；探针 crossentropy 系列）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			xd := ins[0].Data()
+			rows := n
+			if reduction != ReduceNone {
+				rows = 1 // mean/sum 输出 0-dim，全部行合并
+			}
+			out := make([]T, rows)
+			for i := range n {
+				base := i * c
+				mx := asFloat64(xd[base])
+				for j := 1; j < c; j++ {
+					mx = max(mx, asFloat64(xd[base+j]))
+				}
+				var sum float64
+				for j := range c {
+					sum += math.Exp(asFloat64(xd[base+j]) - mx)
+				}
+				logZ := mx + math.Log(sum)
+				acc := 0.0
+				for j := range c {
+					sm := math.Exp(asFloat64(xd[base+j]) - logZ)
+					if j == int(target[i]) {
+						sm -= 1
+					}
+					acc += asFloat64(flatValue(tans[0], base+j)) * sm
+				}
+				switch reduction {
+				case ReduceMean:
+					acc /= float64(n)
+				case ReduceNone:
+					out[i] = fromFloat64[T](acc)
+					continue
+				}
+				out[0] = fromFloat64[T](asFloat64(out[0]) + acc)
+			}
+			if reduction == ReduceNone {
+				return New(out, n)
+			}
+			return scalarTensor(out[0]), nil
 		})
 }
 

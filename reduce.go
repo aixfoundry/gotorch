@@ -402,6 +402,10 @@ func (t *Tensor[T]) CumSum(dim int) (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return cumsumInto(t, d), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{reverseCumSumInto(g, d)}, nil
+		},
+		// jvp：切线同 cumsum（线性，反向为 reverse cumsum）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return cumsumInto(tans[0], d), nil
 		})
 }
 
@@ -477,6 +481,28 @@ func (t *Tensor[T]) LogSumExp(dims []int, keepDims bool) (*Tensor[T], error) {
 			}
 			ga, err := binaryOp(nil, gExp, weights, arith[T]().mul)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：slot 内 Σ exp(x−out)⊙t（softmax 权重即 backward 公式取
+		// cot=1，出域形状沿 out）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			outNum := product(o.Impl.Sizes)
+			sums := make([]float64, outNum)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range t.IterSeq() {
+				of := outIndex(idx, sizes, drop)
+				w := math.Exp(asFloat64(v) - asFloat64(flatValue(o, of)))
+				sums[of] += w * asFloat64(flatValue(tans[0], i))
+				increment(idx, sizes)
+				i++
+			}
+			data := make([]T, outNum)
+			for j := range data {
+				data[j] = fromFloat64[T](sums[j])
+			}
+			tan := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = tan.Impl.SetSizesAndStrides(o.Impl.Sizes, nil)
+			return tan, nil
 		})
 }
 
@@ -826,6 +852,33 @@ func amaxRecord[T DType](t *Tensor[T], dims []int, keepDims, wantMax bool) (*Ten
 			}
 			ga, err := tensorFrom(data, sizes)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：slot 内极值位置的切线均值（torch amax 探针钉：平局
+		// (Σt)/tie_count，双钉 amax_tie/amax）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			outNum := product(o.Impl.Sizes)
+			sums := make([]float64, outNum)
+			counts := make([]int, outNum)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range t.IterSeq() {
+				of := outIndex(idx, sizes, drop)
+				if eqAny(any(v), any(flatValue(extKeep, of))) {
+					sums[of] += asFloat64(flatValue(tans[0], i))
+					counts[of]++
+				}
+				increment(idx, sizes)
+				i++
+			}
+			data := make([]T, outNum)
+			for j := range data {
+				if counts[j] > 0 {
+					data[j] = fromFloat64[T](sums[j] / float64(counts[j]))
+				}
+			}
+			tan := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = tan.Impl.SetSizesAndStrides(o.Impl.Sizes, nil)
+			return tan, nil
 		})
 }
 
@@ -855,6 +908,15 @@ func (t *Tensor[T]) Median() (*Tensor[T], error) {
 				}
 			}
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：首个中位位置的切线（探针 median/median tie 同款单点）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			for i, v := range vals {
+				if eqAny(any(v), any(med)) {
+					return scalarTensor(flatValue(tans[0], i)), nil
+				}
+			}
+			return scalarTensor(zeroTyped[T]()), nil // vals 非空，不可达兜底
 		})
 }
 
