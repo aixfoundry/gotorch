@@ -125,10 +125,10 @@ func LoadST(r io.Reader) (map[string]any, error) {
 		return nil, err
 	}
 	// Offset chain must tile [0, len(data)) exactly, independent of the
-	// header key order (python/Rust accept out-of-order headers). Offsets
-	// are int64 in [0, len(data)] so the delta sort cannot overflow. The
-	// sort is stable so zero-width tensors keep their header position
-	// among equal begin offsets, matching the rust reader's stable sort.
+	// The offsets are int64 in [0, len(data)] so the delta sort cannot
+	// overflow. infos already carry header order (zero-width tensors keep
+	// their header position among equal begin offsets, matching the rust
+	// reader's stable sort); the sort is kept as a no-op guard.
 	ord := slices.Clone(infos)
 	slices.SortStableFunc(ord, func(a, b stInfo) int { return int(a.begin - b.begin) })
 	var cursor int64
@@ -156,12 +156,30 @@ func LoadST(r io.Reader) (map[string]any, error) {
 // stParseHeader decodes the JSON header into tensor infos with dtype,
 // shape and offset-span sanity applied (mirrors the rust deserializer).
 func stParseHeader(hdr []byte) ([]stInfo, error) {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(hdr, &raw); err != nil {
+	// Parse the header with a token decoder so tensor entries keep their
+	// header order: Go maps randomize iteration, and the offset-chain check
+	// below relies on file order for zero-width tensors that share a begin
+	// offset (a map-derived order would flake the validation).
+	infos := make([]stInfo, 0, 16)
+	dec := json.NewDecoder(bytes.NewReader(hdr))
+	if tok, err := dec.Token(); err != nil {
 		return nil, fmt.Errorf("%w: header JSON: %v", ErrSTFormat, err)
+	} else if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, fmt.Errorf("%w: header JSON: not an object", ErrSTFormat)
 	}
-	infos := make([]stInfo, 0, len(raw))
-	for k, v := range raw {
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("%w: header JSON: %v", ErrSTFormat, err)
+		}
+		k, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: header JSON: non-string key", ErrSTFormat)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, fmt.Errorf("%w: header JSON: %v", ErrSTFormat, err)
+		}
 		if k == "__metadata__" {
 			var meta map[string]string
 			if err := json.Unmarshal(v, &meta); err != nil {
