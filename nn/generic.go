@@ -34,7 +34,7 @@ func scaleT[T gotorch.DType](v T, s float64) T {
 	case int64:
 		return any(int64(float64(x) * s)).(T)
 	default:
-		// half flavors：decode→乘→RNE 编码（fromF64/toF64 已接 R1 链）
+		// half flavors：decode→乘→RNE 编码（fromF64/toF64 已接 root 转换链）
 		return fromF64[T](toF64(v) * s)
 	}
 }
@@ -119,7 +119,7 @@ func gtT[T gotorch.DType](a, b T) bool {
 	case int64:
 		return x > any(b).(int64)
 	default:
-		// half flavors：解码后比较（R1 gtAny 语义）
+		// half flavors：解码后比较（gtAny 语义）
 		return gotorch.AsFloat64[T](a) > gotorch.AsFloat64[T](b)
 	}
 }
@@ -134,7 +134,7 @@ func ltT[T gotorch.DType](a, b T) bool {
 	case int64:
 		return x < any(b).(int64)
 	default:
-		// half flavors：解码后比较（R1 ltAny 语义）
+		// half flavors：解码后比较（ltAny 语义）
 		return gotorch.AsFloat64[T](a) < gotorch.AsFloat64[T](b)
 	}
 }
