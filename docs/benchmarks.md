@@ -32,8 +32,10 @@
 | linalg | Eigh64x64 | SPD 64×64 | 3 227 022 | Jacobi 迭代 |
 | linalg | Solve3x3 | 3×3 | 1 377 |  |
 | linalg | Solve64x64 | 64×64 | 192 654 | LU 消元 + 回代 |
-| FFT | Fft8192（radix-2） | 1D n=8192 | 247 989 | 2 幂走 Cooley-Tukey 快路径 |
-| FFT | Fft8191（慢路径） | 1D n=8191 | 960 305 957 | 非 2 幂 O(n²) 直接 DFT，慢 ~3900x |
+| FFT | Fft8192（radix-2） | 1D n=8192 | 204 000 | 2 幂走 Cooley-Tukey 快路径（Bluestein 约 3× 开销参照） |
+| FFT | Fft8191（Bluestein） | 1D n=8191 | 617 000 | 非 2 幂 chirp-z（O(N log N)），素数长度对 torch ≤7e-13 相对差 |
+| FFT | Fft7919（素数） | 1D n=7919 | 714 000 | Bluestein |
+| FFT | Fft4097（混合） | 1D n=4097 | 655 000 | Bluestein |
 | conv3d | Conv3dGroups | 2×16×8³，k3³，groups=4 | 18 080 795 | 每组独立 GEMM 循环 |
 | conv3d | ConvTranspose3d | 2×8×8³，16 出通道 | 2 043 285 | GEMM+col2im |
 | optim | SGDStep | 1×1 Linear，y=3x 回归 | 13 528 | 整步：forward+MSE+backward+更新 |
