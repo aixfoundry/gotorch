@@ -297,10 +297,18 @@ func (t *Tensor[T]) ELU(alpha T) (*Tensor[T], error) {
 func ELU[T DType](t *Tensor[T], alpha T) (*Tensor[T], error) { return t.ELU(alpha) }
 
 // Softsign returns x/(1+|x|) elementwise (aten::softsign). Backward:
-// g/(1+|x|)².
+// g/(1+|x|)². half 味道前向走 T 域复合算术 div(x, add(1,|x|))——torch half
+// softsign 内核即 half 算术（2.4.0 探针 512 值逐位一致；f64 单内核链有
+// 88/512 边界差）。
 func (t *Tensor[T]) Softsign() (*Tensor[T], error) {
+	half := isHalfT[T]()
 	return record("Softsign", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if half {
+				return unary(t, func(v T) T {
+					return arith[T]().div(v, arith[T]().add(oneTyped[T](), fnAbs(v)))
+				})
+			}
 			return unary(t, floatFn1[T](func(x float64) float64 { return x / (1 + math.Abs(x)) }))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -319,10 +327,17 @@ func Softsign[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Softsign() }
 
 // Tanhshrink returns x − tanh(x) elementwise (aten::tanhshrink; torch
 // tanhshrink is x−tanh, not tanh−x — torch 2.12.1 probe). Backward:
-// g·tanh²(x) = g·(1−sech²(x)).
+// g·tanh²(x) = g·(1−sech²(x)). half 味道前向 = sub(x, tanh(x)) 的 T 域
+// 复合算术（torch half 内核同构，探针 512 值逐位一致）。
 func (t *Tensor[T]) Tanhshrink() (*Tensor[T], error) {
+	half := isHalfT[T]()
 	return record("Tanhshrink", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if half {
+				return unary(t, func(v T) T {
+					return arith[T]().sub(v, floatKernel(v, math.Tanh))
+				})
+			}
 			return unary(t, floatFn1[T](func(x float64) float64 { return x - math.Tanh(x) }))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

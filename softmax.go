@@ -27,6 +27,7 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 	outer := product(sizes[:d])
 	inner := product(sizes[d+1:])
 	var outData []T
+	halfFwd := isHalfT[T]()
 	return record("Softmax", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			xf := logicalFloats(t)
@@ -37,6 +38,18 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 					mx := xf[base]
 					for j := 1; j < dn; j++ {
 						mx = max(mx, xf[base+j*inner])
+					}
+					if halfFwd {
+						// torch half 内核：float 累计后一次 RNE 回写（两段
+						// 编码模型 73/200 行差，单次编码 200/200——探针）。
+						var sum float64
+						for j := range dn {
+							sum += math.Exp(xf[base+j*inner] - mx)
+						}
+						for j := range dn {
+							outData[base+j*inner] = fromFloat64[T](math.Exp(xf[base+j*inner]-mx) / sum)
+						}
+						continue
 					}
 					var sum float64
 					for j := range dn {
@@ -53,9 +66,36 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 			return tensorFrom(outData, sizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// dx_j = p_j·(g_j − Σ_k p_k·g_k) per slice along dim.
+			// dx_j = p_j·(g_j − Σ_k p_k·g_k) per slice along dim. half 味道
+			// （torch half backward 内核，2.4.0 探针 8/8 逐位一致）：dot 在
+			// T 域累加（f16 算术），dx = p·(g−dot) 在 f32 域单表达式后 RNE
+			// 回写；f32/f64 维持 f64 累计原语义。
 			gf := logicalFloats(g)
 			gx := make([]T, len(gf))
+			if isHalfT[T]() {
+				gt := make([]T, len(gf))
+				k := 0
+				for v := range g.IterSeq() {
+					gt[k] = v
+					k++
+				}
+				ads, mls := arith[T]().add, arith[T]().mul
+				for o := range outer {
+					for ii := range inner {
+						base := (o*dn)*inner + ii
+						var dot T
+						for j := range dn {
+							dot = ads(dot, mls(outData[base+j*inner], gt[base+j*inner]))
+						}
+						for j := range dn {
+							p := base + j*inner
+							gx[p] = fromFloat64[T](asFloat64(outData[p]) * (gf[p] - asFloat64(dot)))
+						}
+					}
+				}
+				gxt, err := tensorFrom(gx, sizes)
+				return []*Tensor[T]{gxt}, err
+			}
 			for o := range outer {
 				for i := range inner {
 					base := (o*dn)*inner + i
@@ -93,12 +133,15 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 	dn := sizes[d]
 	outer := product(sizes[:d])
 	inner := product(sizes[d+1:])
-	// probs saves softmax(x) so backward needs no recompute.
+	// probs saves softmax(x) so backward needs no recompute; for half flavors
+	// backward 重算 exp(out)（torch _log_softmax_backward_data 语义）。
+	var outData []T
 	var probs []float64
 	return record("LogSoftmax", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			xf := logicalFloats(t)
 			out := make([]T, len(xf))
+			outData = out
 			probs = make([]float64, len(xf))
 			for o := range outer {
 				for i := range inner {
@@ -124,6 +167,27 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gf := logicalFloats(g)
 			gx := make([]T, len(gf))
+			if isHalfT[T]() {
+				// torch half backward（2.4.0 探针 8/8 逐位）：p = exp(out)
+				// 取 f32，Σg f32 累加，dx = g − p·Σg 为 f32 单表达式后 RNE
+				// 回写；f32/f64 维持原 f64 语义。
+				for o := range outer {
+					for ii := range inner {
+						base := (o*dn)*inner + ii
+						var ss float32
+						for j := range dn {
+							ss += float32(gf[base+j*inner])
+						}
+						for j := range dn {
+							p := base + j*inner
+							pr := float32(math.Exp(asFloat64(outData[p])))
+							gx[p] = fromFloat64[T](float64(float32(gf[p]) - pr*ss))
+						}
+					}
+				}
+				gxt, err := tensorFrom(gx, sizes)
+				return []*Tensor[T]{gxt}, err
+			}
 			for o := range outer {
 				for i := range inner {
 					base := (o*dn)*inner + i

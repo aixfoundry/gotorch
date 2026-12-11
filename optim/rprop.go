@@ -8,7 +8,7 @@ import (
 
 // rpropState is the per-param Rprop state (rprop.py:95-110: step, prev,
 // step_size — the per-coordinate step size starts at lr, not at 0).
-type rpropState[T gotorch.Float] struct {
+type rpropState[T realFloat] struct {
 	Step     int
 	Prev     *gotorch.Tensor[T]
 	StepSize *gotorch.Tensor[T]
@@ -19,7 +19,7 @@ type rpropState[T gotorch.Float] struct {
 // coordinate keeps its own step size, grown by etaplus on same-sign gradient
 // steps, shrunk by etaminus on sign flips (with the step skipped and prev
 // zeroed), and clamped to [step_size_min, step_size_max].
-type Rprop[T gotorch.Float] struct {
+type Rprop[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]rpropState[T]
 }
@@ -27,13 +27,13 @@ type Rprop[T gotorch.Float] struct {
 // NewRprop wraps params into one group, overriding the rprop.py defaults
 // (rprop.py:33-37: lr 1e-2, etas (0.5, 1.2), step_sizes (1e-6, 50)) with
 // opts. It panics on invalid hyperparameters, mirroring PyTorch's ValueError.
-func NewRprop[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Rprop[T] {
+func NewRprop[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Rprop[T] {
 	return NewRpropGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRpropGroups builds Rprop over several groups with distinct
 // hyperparameters.
-func NewRpropGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Rprop[T] {
+func NewRpropGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Rprop[T] {
 	base := rpropDefaults().overlay(defaults)
 	o := &Rprop[T]{State: map[*gotorch.Tensor[T]]rpropState[T]{}}
 	for _, g := range groups {

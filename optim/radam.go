@@ -8,7 +8,7 @@ import (
 
 // radamState is the per-param RAdam state (radam.py:105-125: step, exp_avg,
 // exp_avg_sq).
-type radamState[T gotorch.Float] struct {
+type radamState[T realFloat] struct {
 	Step     int
 	ExpAvg   *gotorch.Tensor[T]
 	ExpAvgSq *gotorch.Tensor[T]
@@ -16,7 +16,7 @@ type radamState[T gotorch.Float] struct {
 
 // RAdam is Adam with variance rectification, transcribed from
 // torch/optim/radam.py (_single_tensor_radam, radam.py:257-361).
-type RAdam[T gotorch.Float] struct {
+type RAdam[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]radamState[T]
 }
@@ -24,13 +24,13 @@ type RAdam[T gotorch.Float] struct {
 // NewRAdam wraps params into one group, overriding the radam.py defaults
 // (radam.py:36-40) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewRAdam[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *RAdam[T] {
+func NewRAdam[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *RAdam[T] {
 	return NewRAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRAdamGroups builds RAdam over several groups with distinct
 // hyperparameters.
-func NewRAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *RAdam[T] {
+func NewRAdamGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *RAdam[T] {
 	base := adamDefaults().overlay(defaults)
 	o := &RAdam[T]{State: map[*gotorch.Tensor[T]]radamState[T]{}}
 	for _, g := range groups {

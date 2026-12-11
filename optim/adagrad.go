@@ -8,14 +8,14 @@ import (
 
 // adagradState is the per-param Adagrad state (adagrad.py:83-99: step, sum).
 // The sum starts at initial_accumulator_value, not 0.
-type adagradState[T gotorch.Float] struct {
+type adagradState[T realFloat] struct {
 	Step int
 	Sum  *gotorch.Tensor[T]
 }
 
 // Adagrad is adaptive subgradient descent, transcribed from
 // torch/optim/adagrad.py (_single_tensor_adagrad, adagrad.py:364-430).
-type Adagrad[T gotorch.Float] struct {
+type Adagrad[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adagradState[T]
 }
@@ -23,13 +23,13 @@ type Adagrad[T gotorch.Float] struct {
 // NewAdagrad wraps params into one group, overriding the adagrad.py defaults
 // (adagrad.py:33-37) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdagrad[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adagrad[T] {
+func NewAdagrad[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adagrad[T] {
 	return NewAdagradGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdagradGroups builds Adagrad over several groups with distinct
 // hyperparameters.
-func NewAdagradGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adagrad[T] {
+func NewAdagradGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adagrad[T] {
 	base := adagradDefaults().overlay(defaults)
 	o := &Adagrad[T]{State: map[*gotorch.Tensor[T]]adagradState[T]{}}
 	for _, g := range groups {

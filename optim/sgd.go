@@ -3,13 +3,13 @@ package optim
 import "github.com/aixfoundry/gotorch"
 
 // sgdState is the per-param SGD state (sgd.py state["momentum_buffer"]).
-type sgdState[T gotorch.Float] struct {
+type sgdState[T realFloat] struct {
 	MomentumBuffer *gotorch.Tensor[T]
 }
 
 // SGD is stochastic gradient descent with optional momentum, transcribed from
 // torch/optim/sgd.py (single-tensor path, _single_tensor_sgd).
-type SGD[T gotorch.Float] struct {
+type SGD[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]sgdState[T]
 }
@@ -17,14 +17,14 @@ type SGD[T gotorch.Float] struct {
 // NewSGD wraps params into one group, overriding the sgd.py defaults with opts.
 // It panics on invalid hyperparameters, mirroring PyTorch's ValueError. T is
 // inferred from params at float32 call sites.
-func NewSGD[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *SGD[T] {
+func NewSGD[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *SGD[T] {
 	return NewSGDGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewSGDGroups builds SGD over several groups with distinct hyperparameters.
 // An explicit field on defaults replaces the sgd.py value; each group then
 // inherits whatever it leaves unset.
-func NewSGDGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *SGD[T] {
+func NewSGDGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *SGD[T] {
 	base := sgdDefaults().overlay(defaults)
 	o := &SGD[T]{State: map[*gotorch.Tensor[T]]sgdState[T]{}}
 	for _, g := range groups {

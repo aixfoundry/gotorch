@@ -8,7 +8,7 @@ import (
 
 // adadeltaState is the per-param Adadelta state (adadelta.py:108-120: step,
 // square_avg, acc_delta).
-type adadeltaState[T gotorch.Float] struct {
+type adadeltaState[T realFloat] struct {
 	Step      int
 	SquareAvg *gotorch.Tensor[T]
 	AccDelta  *gotorch.Tensor[T]
@@ -16,7 +16,7 @@ type adadeltaState[T gotorch.Float] struct {
 
 // Adadelta is the Adadelta algorithm, transcribed from
 // torch/optim/adadelta.py (_single_tensor_adadelta, adadelta.py:246-303).
-type Adadelta[T gotorch.Float] struct {
+type Adadelta[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adadeltaState[T]
 }
@@ -24,13 +24,13 @@ type Adadelta[T gotorch.Float] struct {
 // NewAdadelta wraps params into one group, overriding the adadelta.py defaults
 // (adadelta.py:33-36) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdadelta[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adadelta[T] {
+func NewAdadelta[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adadelta[T] {
 	return NewAdadeltaGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdadeltaGroups builds Adadelta over several groups with distinct
 // hyperparameters.
-func NewAdadeltaGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adadelta[T] {
+func NewAdadeltaGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adadelta[T] {
 	base := adadeltaDefaults().overlay(defaults)
 	o := &Adadelta[T]{State: map[*gotorch.Tensor[T]]adadeltaState[T]{}}
 	for _, g := range groups {

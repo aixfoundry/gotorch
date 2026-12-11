@@ -101,6 +101,16 @@ func halfBin(op binOpCode) func(float32, float32) float32 {
 	}
 }
 
+// isHalfT reports whether T is a half flavor (Float16/BFloat16); composite
+// kernels branch on it to mirror torch's half-domain arithmetic.
+func isHalfT[T DType]() bool {
+	switch any(zeroTyped[T]()).(type) {
+	case Float16, BFloat16:
+		return true
+	}
+	return false
+}
+
 // divScalar returns a closure dividing each input by den (numeric T; half
 // flavors scale in f32 and round back RNE, torch mean semantics).
 func divScalar[T DType](den int) func(T) T {
@@ -168,9 +178,18 @@ func fnLog[T DType](v T) T { return floatKernel(v, math.Log) }
 // fnSqrt returns sqrt for numeric T.
 func fnSqrt[T DType](v T) T { return floatKernel(v, math.Sqrt) }
 
-// floatKernel applies a float64 kernel to one numeric value.
+// floatKernel applies a float64 kernel to one numeric value. Half flavors
+// decode to f32, run the kernel on the exact f32 value, and RNE-encode back
+// through f32 — R1 arith 的 decode→compute→encode 惯例。torch 2.4.0 探针：
+// exp/expm1/log/log1p/log2/log10/sqrt/rsqrt/三角/双曲/erf/sigmoid/softplus/
+// silu/mish/celu/hard*/shrink/round 族在 512 randn 值上与本模型逐位一致
+// （NaN 语义一致；gelu/log_softmax 有 sleef 边界差异，见探针报告）。
 func floatKernel[T DType](v T, f func(float64) float64) T {
 	switch x := any(v).(type) {
+	case Float16:
+		return any(f64ToF16(f(float64(x.Float32())))).(T)
+	case BFloat16:
+		return any(f64ToBF16(f(float64(x.Float32())))).(T)
 	case float32:
 		return any(float32(f(float64(x)))).(T)
 	case float64:
@@ -224,9 +243,20 @@ func fnNeg[T DType](v T) T {
 	}
 }
 
-// fnRelu returns max(v,0).
+// fnRelu returns max(v,0)（half 走 clamp_min 语义保留 −0，torch relu(−0)=−0
+// 探针钉；NaN 传播）。
 func fnRelu[T DType](v T) T {
 	switch x := any(v).(type) {
+	case Float16:
+		if x.Float32() < 0 {
+			return zeroTyped[T]()
+		}
+		return v
+	case BFloat16:
+		if x.Float32() < 0 {
+			return zeroTyped[T]()
+		}
+		return v
 	case float32:
 		return any(max(x, 0)).(T)
 	case float64:

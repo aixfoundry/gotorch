@@ -9,7 +9,7 @@ import (
 // rmspropState is the per-param RMSprop state (rmsprop.py:118-134: step,
 // square_avg, plus momentum_buffer under momentum>0 and grad_avg under
 // centered).
-type rmspropState[T gotorch.Float] struct {
+type rmspropState[T realFloat] struct {
 	Step           int
 	SquareAvg      *gotorch.Tensor[T]
 	MomentumBuffer *gotorch.Tensor[T] // momentum > 0 only, nil otherwise
@@ -18,7 +18,7 @@ type rmspropState[T gotorch.Float] struct {
 
 // RMSProp is root mean square propagation, transcribed from
 // torch/optim/rmsprop.py (_single_tensor_rmsprop, rmsprop.py:266-340).
-type RMSProp[T gotorch.Float] struct {
+type RMSProp[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]rmspropState[T]
 }
@@ -26,13 +26,13 @@ type RMSProp[T gotorch.Float] struct {
 // NewRMSProp wraps params into one group, overriding the rmsprop.py defaults
 // (rmsprop.py:35-44) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewRMSProp[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *RMSProp[T] {
+func NewRMSProp[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *RMSProp[T] {
 	return NewRMSPropGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRMSPropGroups builds RMSprop over several groups with distinct
 // hyperparameters.
-func NewRMSPropGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *RMSProp[T] {
+func NewRMSPropGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *RMSProp[T] {
 	base := rmspropDefaults().overlay(defaults)
 	o := &RMSProp[T]{State: map[*gotorch.Tensor[T]]rmspropState[T]{}}
 	for _, g := range groups {
@@ -146,7 +146,7 @@ func (o *RMSProp[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 
 // momentumUpdate applies buf = m*buf + grad/avg; p -= lr*buf
 // (rmsprop.py:337-338) with avg already advanced.
-func momentumUpdate[T gotorch.Float](param, gr, buf []T, sqrtAt func(int) T, g Hyper) {
+func momentumUpdate[T realFloat](param, gr, buf []T, sqrtAt func(int) T, g Hyper) {
 	m := T(g.Momentum)
 	for i := range gr {
 		buf[i] = m*buf[i] + gr[i]/sqrtAt(i)

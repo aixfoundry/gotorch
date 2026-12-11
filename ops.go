@@ -359,9 +359,14 @@ func FromFloat64[T DType](f float64) T {
 	}
 }
 
-// scaleFloat multiplies a numeric value by a float64 factor.
+// scaleFloat multiplies a numeric value by a float64 factor (half flavors
+// decode to f32, scale, RNE-encode — divScalar 同款链).
 func scaleFloat[T DType](v T, s float64) T {
 	switch x := any(v).(type) {
+	case Float16:
+		return any(f64ToF16(float64(x.Float32()) * s)).(T)
+	case BFloat16:
+		return any(f64ToBF16(float64(x.Float32()) * s)).(T)
 	case float32:
 		return any(float32(float64(x) * s)).(T)
 	case float64:
@@ -373,9 +378,14 @@ func scaleFloat[T DType](v T, s float64) T {
 	}
 }
 
-// subOne returns v-1 for numeric types (pow's b-1 exponent).
+// subOne returns v-1 for numeric types (pow's b-1 exponent); half flavors
+// decode to f32, subtract, RNE-encode.
 func subOne[T DType](v T) T {
 	switch x := any(v).(type) {
+	case Float16:
+		return any(f64ToF16(float64(x.Float32()) - 1)).(T)
+	case BFloat16:
+		return any(f64ToBF16(float64(x.Float32()) - 1)).(T)
 	case float32:
 		return any(x - 1).(T)
 	case float64:
@@ -388,9 +398,14 @@ func subOne[T DType](v T) T {
 }
 
 // fnPow returns a^b; float uses math.Pow, int64 integer exponentiation
-// (negative exponents yield 0, where PyTorch would raise).
+// (negative exponents yield 0, where PyTorch would raise); half flavors
+// decode both operands to f32, math.Pow, RNE-encode.
 func fnPow[T DType](a, b T) T {
 	switch x := any(a).(type) {
+	case Float16:
+		return any(f64ToF16(math.Pow(float64(x.Float32()), float64(any(b).(Float16).Float32())))).(T)
+	case BFloat16:
+		return any(f64ToBF16(math.Pow(float64(x.Float32()), float64(any(b).(BFloat16).Float32())))).(T)
 	case float32:
 		return any(float32(math.Pow(float64(x), float64(any(b).(float32))))).(T)
 	case float64:
@@ -573,9 +588,15 @@ func (t *Tensor[T]) Round() (*Tensor[T], error) {
 // Round is the function form of (*Tensor[T]).Round.
 func Round[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Round() }
 
-// intSafe applies a float rounding kernel but leaves int64 unchanged.
+// intSafe applies a float rounding kernel; half flavors decode→f→RNE
+// encode (floor/ceil/trunc/round 的结果对 f16/bf16 恒可精确表示，探针
+// ceil/trunc/round(±2.5,−0) 逐位一致)，int64 unchanged.
 func intSafe[T DType](v T, f func(float64) float64) T {
 	switch x := any(v).(type) {
+	case Float16:
+		return any(f64ToF16(f(float64(x.Float32())))).(T)
+	case BFloat16:
+		return any(f64ToBF16(f(float64(x.Float32())))).(T)
 	case float32:
 		return any(float32(f(float64(x)))).(T)
 	case float64:
@@ -622,9 +643,14 @@ func logBaseGrad[T DType](g, x *Tensor[T], lnBase float64) ([]*Tensor[T], error)
 }
 
 // floatKernel2 applies a float64 two-arg kernel to numeric values (int64
-// yields zero, like floatKernel).
+// yields zero, like floatKernel; half flavors decode both operands to f32,
+// compute, RNE-encode).
 func floatKernel2[T DType](a, b T, f func(float64, float64) float64) T {
 	switch x := any(a).(type) {
+	case Float16:
+		return any(f64ToF16(f(float64(x.Float32()), float64(any(b).(Float16).Float32())))).(T)
+	case BFloat16:
+		return any(f64ToBF16(f(float64(x.Float32()), float64(any(b).(BFloat16).Float32())))).(T)
 	case float32:
 		return any(float32(f(float64(x), float64(any(b).(float32))))).(T)
 	case float64:

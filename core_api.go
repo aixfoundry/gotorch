@@ -128,7 +128,7 @@ func (s *GradScaler[T]) Scale() float64 { return s.scale }
 // scale-times gradients on leaves — the torch contract this scaler exists
 // for.
 func (s *GradScaler[T]) Scaled(loss *Tensor[T]) (*Tensor[T], error) {
-	k, err := FullLike(loss, T(s.scale))
+	k, err := FullLike(loss, fromFloat64[T](s.scale))
 	if err != nil {
 		return nil, err
 	}
@@ -146,13 +146,13 @@ func (s *GradScaler[T]) Unscale(params []*Tensor[T]) {
 			continue
 		}
 		d := g.Impl.Data
-		inv := T(1 / s.scale)
+		inv := fromFloat64[T](1 / s.scale)
 		for i := range d {
-			d[i] *= inv
+			d[i] = arith[T]().mul(d[i], inv)
 		}
 		if !s.foundInf {
 			for _, v := range d {
-				if math.IsInf(float64(v), 0) || math.IsNaN(float64(v)) {
+				if math.IsInf(asFloat64(v), 0) || math.IsNaN(asFloat64(v)) {
 					s.foundInf = true
 					break
 				}

@@ -295,6 +295,8 @@ func (t *Tensor[T]) Logit() (*Tensor[T], error) {
 				return nil, err
 			}
 			// 域检查须独立于 floatKernel（int64 恒 0 会误报）；float 值出域才报错。
+			// half 味道不报错——torch half logit 出域返回 NaN（2.4.0 探针
+			// logit(2.0, half) = NaN），内核 log(x/(1−x)) 自然传播 NaN。
 			for v := range t.IterSeq() {
 				switch x := any(v).(type) {
 				case float32:

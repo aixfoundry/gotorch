@@ -6,11 +6,20 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
+// realFloat constrains the raw-arithmetic optimizers (Adagrad/Adadelta step
+// kernels use T operators and T conversions valid only for concrete float
+// types). R2 拓宽根包 Float 约束加入 half 味道后，这两个优化器改挂本约束
+// ——实例化面与 R2 之前完全一致（Float16/BFloat16 本就不满足原 Float），
+// f32/f64 语义零变化。
+type realFloat interface {
+	~float32 | ~float64
+}
+
 // Float constrains the float dtypes optimizers operate on. It re-exports the
-// root package constraint so `Optimizer[T gotorch.Float]` reads without an
-// extra import cycle concern; gotorch.Float and optim.Float are identical
+// root package constraint so `Optimizer[T realFloat]` reads without an
+// extra import cycle concern; realFloat and optim.Float are identical
 // constraint sets.
-type Float = gotorch.Float
+type Float = realFloat
 
 // Optimizer is the uniform surface over the eleven group-based optimizers
 // (optimizer.py Optimizer: step/zero_grad/state_dict/load_state_dict, plus a
@@ -20,7 +29,7 @@ type Float = gotorch.Float
 // interface's "closure may be nil, loss 0" convention (sgd.py:116-119,
 // adam.py:216-228) does not hold for it. Drive LBFGS through its concrete
 // type.
-type Optimizer[T gotorch.Float] interface {
+type Optimizer[T realFloat] interface {
 	// Step performs one update and returns the closure's loss, or 0 when
 	// closure is nil.
 	Step(closure func() float64) float64
@@ -75,7 +84,7 @@ type Hyper struct {
 
 // ParamGroup is one optimizer parameter group: the dtype-parameterized
 // parameter list plus the shared hyperparameters.
-type ParamGroup[T gotorch.Float] struct {
+type ParamGroup[T realFloat] struct {
 	Params []*gotorch.Tensor[T]
 	Hyper  // embedded; g.LR etc. work unchanged
 
@@ -221,7 +230,7 @@ func Defaults(opts ...GroupOption) Hyper {
 }
 
 // Group wraps params into a single group, overriding only opts.
-func Group[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) ParamGroup[T] {
+func Group[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) ParamGroup[T] {
 	g := ParamGroup[T]{Hyper: Defaults(opts...), Params: params}
 	return g
 }
@@ -293,7 +302,7 @@ func (h Hyper) overlay(o Hyper) Hyper {
 
 // zeroGrad resets every group's gradients to nil (optimizer.py:1109-1113,
 // set_to_none=True).
-func zeroGrad[T gotorch.Float](groups []ParamGroup[T]) {
+func zeroGrad[T realFloat](groups []ParamGroup[T]) {
 	for _, g := range groups {
 		for _, p := range g.Params {
 			p.ZeroGrad()
@@ -303,7 +312,7 @@ func zeroGrad[T gotorch.Float](groups []ParamGroup[T]) {
 
 // checkGroups rejects a param appearing in more than one group
 // (optimizer.py:1271-1272), which would otherwise be stepped twice.
-func checkGroups[T gotorch.Float](groups []ParamGroup[T]) {
+func checkGroups[T realFloat](groups []ParamGroup[T]) {
 	seen := map[*gotorch.Tensor[T]]bool{}
 	for _, g := range groups {
 		for _, p := range g.Params {
@@ -317,7 +326,7 @@ func checkGroups[T gotorch.Float](groups []ParamGroup[T]) {
 
 // mustTensor wraps gotorch.New for a shape taken from a live tensor, where the
 // only possible error is a length bug.
-func mustTensor[T gotorch.Float](data []T, shape []int) *gotorch.Tensor[T] {
+func mustTensor[T realFloat](data []T, shape []int) *gotorch.Tensor[T] {
 	t, err := gotorch.New(data, shape...)
 	if err != nil {
 		panic("optim: " + err.Error())
@@ -325,7 +334,7 @@ func mustTensor[T gotorch.Float](data []T, shape []int) *gotorch.Tensor[T] {
 	return t
 }
 
-func zerosLike[T gotorch.Float](p *gotorch.Tensor[T]) *gotorch.Tensor[T] {
+func zerosLike[T realFloat](p *gotorch.Tensor[T]) *gotorch.Tensor[T] {
 	t, err := gotorch.Zeros[T](p.Shape()...)
 	if err != nil {
 		panic("optim: " + err.Error())

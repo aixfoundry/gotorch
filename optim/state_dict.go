@@ -30,7 +30,7 @@ type StateDict map[string]any
 // hyperparameters plus the flattened param indices). Field keys:
 // SGD → lr, momentum, weight_decay, dampening, nesterov, maximize;
 // Adam → lr, weight_decay, betas, eps, amsgrad, maximize.
-func packGroups[T gotorch.Float](groups []ParamGroup[T], adam bool) []map[string]any {
+func packGroups[T realFloat](groups []ParamGroup[T], adam bool) []map[string]any {
 	flat := 0
 	out := make([]map[string]any, len(groups))
 	for i, g := range groups {
@@ -77,7 +77,7 @@ func packGroups[T gotorch.Float](groups []ParamGroup[T], adam bool) []map[string
 // loadGroups restores hyperparameters from packed groups onto the live ones.
 // Group count and per-group param count must match (optimizer.py:825-830
 // zips saved and live groups in order).
-func loadGroups[T gotorch.Float](groups []ParamGroup[T], packed []map[string]any) error {
+func loadGroups[T realFloat](groups []ParamGroup[T], packed []map[string]any) error {
 	if len(packed) != len(groups) {
 		return fmt.Errorf("optim: %d param groups in state, want %d", len(packed), len(groups))
 	}
@@ -146,7 +146,7 @@ func loadGroups[T gotorch.Float](groups []ParamGroup[T], packed []map[string]any
 }
 
 // flatParams is the index space of StateDict and of the state maps.
-func flatParams[T gotorch.Float](groups []ParamGroup[T]) []*gotorch.Tensor[T] {
+func flatParams[T realFloat](groups []ParamGroup[T]) []*gotorch.Tensor[T] {
 	var ps []*gotorch.Tensor[T]
 	for _, g := range groups {
 		ps = append(ps, g.Params...)
@@ -169,7 +169,7 @@ func splitStateName(name string) (int, string, error) {
 
 // storedTensor type-checks a T-typed state tensor against the param shape and
 // returns a copy (load adopts values, it does not alias the caller's dict).
-func storedTensor[T gotorch.Float](name string, v any, p *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+func storedTensor[T realFloat](name string, v any, p *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	t, ok := v.(*gotorch.Tensor[T])
 	if !ok || t == nil {
 		return nil, fmt.Errorf("optim: state %q has type %T, want *gotorch.Tensor[%T]", name, v, *new(T))
@@ -1079,7 +1079,7 @@ func mustTensorF64(data []float64, shape []int) *gotorch.Tensor[float64] {
 }
 
 // storedTSlice type-checks a T-typed tensor of any shape and returns a copy.
-func storedTSlice[T gotorch.Float](name string, v any) ([]T, error) {
+func storedTSlice[T realFloat](name string, v any) ([]T, error) {
 	t, ok := v.(*gotorch.Tensor[T])
 	if !ok || t == nil {
 		return nil, fmt.Errorf("optim: state %q has type %T, want *gotorch.Tensor[%T]", name, v, *new(T))

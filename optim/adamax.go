@@ -8,7 +8,7 @@ import (
 
 // adamaxState is the per-param Adamax state (adamax.py:105-114: step,
 // exp_avg, exp_inf).
-type adamaxState[T gotorch.Float] struct {
+type adamaxState[T realFloat] struct {
 	Step   int
 	ExpAvg *gotorch.Tensor[T]
 	ExpInf *gotorch.Tensor[T]
@@ -16,7 +16,7 @@ type adamaxState[T gotorch.Float] struct {
 
 // Adamax is Adam with the infinity norm, transcribed from
 // torch/optim/adamax.py (_single_tensor_adamax, adamax.py:227-305).
-type Adamax[T gotorch.Float] struct {
+type Adamax[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adamaxState[T]
 }
@@ -24,13 +24,13 @@ type Adamax[T gotorch.Float] struct {
 // NewAdamax wraps params into one group, overriding the adamax.py defaults
 // (adamax.py:34-37) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdamax[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adamax[T] {
+func NewAdamax[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adamax[T] {
 	return NewAdamaxGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdamaxGroups builds Adamax over several groups with distinct
 // hyperparameters.
-func NewAdamaxGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adamax[T] {
+func NewAdamaxGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adamax[T] {
 	base := adamaxDefaults().overlay(defaults)
 	o := &Adamax[T]{State: map[*gotorch.Tensor[T]]adamaxState[T]{}}
 	for _, g := range groups {

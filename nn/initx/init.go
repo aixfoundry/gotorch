@@ -486,6 +486,10 @@ func fromF64[T gotorch.DType](f float64) T {
 		return any(f).(T)
 	case int64:
 		return any(int64(f)).(T)
+	case gotorch.Float16:
+		return any(gotorch.F16(float32(f))).(T)
+	case gotorch.BFloat16:
+		return any(gotorch.BF16(float32(f))).(T)
 	default:
 		return zeroT[T]()
 	}
@@ -500,6 +504,10 @@ func toF64[T gotorch.DType](v T) float64 {
 		return x
 	case int64:
 		return float64(x)
+	case gotorch.Float16:
+		return float64(x.Float32())
+	case gotorch.BFloat16:
+		return float64(x.Float32())
 	default:
 		return 0
 	}

@@ -7,7 +7,7 @@ import (
 )
 
 // asgdState is the per-param ASGD state (asgd.py:104-122: step, eta, mu, ax).
-type asgdState[T gotorch.Float] struct {
+type asgdState[T realFloat] struct {
 	Step int
 	Eta  float64 // scalar copy of torch's 0-dim eta tensor
 	Mu   float64 // scalar copy of torch's 0-dim mu tensor
@@ -16,7 +16,7 @@ type asgdState[T gotorch.Float] struct {
 
 // ASGD is averaged stochastic gradient descent, transcribed from
 // torch/optim/asgd.py (_single_tensor_asgd, asgd.py:202-280).
-type ASGD[T gotorch.Float] struct {
+type ASGD[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]asgdState[T]
 }
@@ -24,12 +24,12 @@ type ASGD[T gotorch.Float] struct {
 // NewASGD wraps params into one group, overriding the asgd.py defaults
 // (asgd.py:34-38) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewASGD[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *ASGD[T] {
+func NewASGD[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *ASGD[T] {
 	return NewASGDGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewASGDGroups builds ASGD over several groups with distinct hyperparameters.
-func NewASGDGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *ASGD[T] {
+func NewASGDGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *ASGD[T] {
 	base := asgdDefaults().overlay(defaults)
 	o := &ASGD[T]{State: map[*gotorch.Tensor[T]]asgdState[T]{}}
 	for _, g := range groups {

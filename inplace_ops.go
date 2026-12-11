@@ -289,10 +289,13 @@ func (t *Tensor[T]) BitwiseRightShiftInplace(b *Tensor[T]) (*Tensor[T], error) {
 // --- 随机族（creation.go 的 rootRand RNG；非确定采样按范围/统计断言） ---
 
 // checkFloatT rejects non-float tensors for the random float family
-// (torch: uniform_/normal_ "not implemented for 'Long'").
+// (torch: uniform_/normal_ "not implemented for 'Long'"). R2 起收 half
+// 味道（torch half uniform_/normal_/cauchy_/log_normal_/exponential_/poisson
+// 均可用——2.4.0 探针；dirichlet/standard_gamma half torch 拒绝，各自入口
+// 显式回绝）。
 func checkFloatT[T DType](name string) error {
 	switch any(zeroTyped[T]()).(type) {
-	case float32, float64:
+	case float32, float64, Float16, BFloat16:
 		return nil
 	default:
 		return fmt.Errorf("%w: %s not implemented for non-float dtype", ErrShapeMismatch, name)

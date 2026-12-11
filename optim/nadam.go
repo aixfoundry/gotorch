@@ -8,7 +8,7 @@ import (
 
 // nadamState is the per-param NAdam state (nadam.py:130-150: step,
 // mu_product, exp_avg, exp_avg_sq).
-type nadamState[T gotorch.Float] struct {
+type nadamState[T realFloat] struct {
 	Step      int
 	MuProduct float64
 	ExpAvg    *gotorch.Tensor[T]
@@ -17,7 +17,7 @@ type nadamState[T gotorch.Float] struct {
 
 // NAdam is Adam with Nesterov momentum folded into the update, transcribed
 // from torch/optim/nadam.py (_single_tensor_nadam, nadam.py:282-381).
-type NAdam[T gotorch.Float] struct {
+type NAdam[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]nadamState[T]
 }
@@ -25,13 +25,13 @@ type NAdam[T gotorch.Float] struct {
 // NewNAdam wraps params into one group, overriding the nadam.py defaults
 // (nadam.py:37-42) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewNAdam[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *NAdam[T] {
+func NewNAdam[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *NAdam[T] {
 	return NewNAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewNAdamGroups builds NAdam over several groups with distinct
 // hyperparameters.
-func NewNAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *NAdam[T] {
+func NewNAdamGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *NAdam[T] {
 	base := nadamDefaults().overlay(defaults)
 	o := &NAdam[T]{State: map[*gotorch.Tensor[T]]nadamState[T]{}}
 	for _, g := range groups {

@@ -121,6 +121,11 @@ func StandardGamma[T DType](alpha *Tensor[T]) (*Tensor[T], error) {
 	if err := checkFloatT[T]("standard_gamma"); err != nil {
 		return nil, err
 	}
+	// torch half 拒绝 gamma/dirichlet 采样族（dirichlet 探针钉 "not
+	// implemented for 'Half'"；gamma 同族回绝保持 torch parity）。
+	if isHalfT[T]() {
+		return nil, fmt.Errorf("%w: standard_gamma not implemented for Half", ErrShapeMismatch)
+	}
 	data := make([]T, alpha.Impl.Numel)
 	i := 0
 	for v := range alpha.IterSeq() {
@@ -144,6 +149,10 @@ func (t *Tensor[T]) StandardGamma() (*Tensor[T], error) { return StandardGamma(t
 func SampleDirichlet[T DType](alpha *Tensor[T]) (*Tensor[T], error) {
 	if err := checkFloatT[T]("dirichlet"); err != nil {
 		return nil, err
+	}
+	if isHalfT[T]() {
+		// torch 2.4.0 探针："dirichlet" not implemented for 'Half'。
+		return nil, fmt.Errorf("%w: dirichlet not implemented for Half", ErrShapeMismatch)
 	}
 	data := make([]T, alpha.Impl.Numel)
 	sum := 0.0

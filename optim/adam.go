@@ -9,7 +9,7 @@ import (
 // adamState is the per-param Adam state (adam.py state: step, exp_avg,
 // exp_avg_sq, plus max_exp_avg_sq under AMSGrad). Step is an int because the
 // tensor step counter only exists for device compatibility.
-type adamState[T gotorch.Float] struct {
+type adamState[T realFloat] struct {
 	Step        int
 	ExpAvg      *gotorch.Tensor[T]
 	ExpAvgSq    *gotorch.Tensor[T]
@@ -17,7 +17,7 @@ type adamState[T gotorch.Float] struct {
 }
 
 // Adam is Adam (adam.py). AdamW reuses it with decoupled weight decay.
-type Adam[T gotorch.Float] struct {
+type Adam[T realFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adamState[T]
 	// decoupled selects AdamW's weight decay (adam.py:418-429).
@@ -26,32 +26,32 @@ type Adam[T gotorch.Float] struct {
 
 // AdamW is AdamW: decoupled weight decay that does not enter the moments
 // (adamw.py:20-49 constructs Adam with decoupled_weight_decay=True).
-type AdamW[T gotorch.Float] struct{ *Adam[T] }
+type AdamW[T realFloat] struct{ *Adam[T] }
 
 // NewAdam wraps params into one group with Adam defaults (adam.py:55-68).
 // It panics on invalid hyperparameters, mirroring PyTorch's ValueError.
-func NewAdam[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *Adam[T] {
+func NewAdam[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adam[T] {
 	return NewAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdamGroups builds Adam over several groups with distinct hyperparameters.
-func NewAdamGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *Adam[T] {
+func NewAdamGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adam[T] {
 	return newAdam[T](defaults, groups, false)
 }
 
 // NewAdamW wraps params into one group with AdamW defaults (weight_decay 1e-2,
 // adamw.py:27).
-func NewAdamW[T gotorch.Float](params []*gotorch.Tensor[T], opts ...GroupOption) *AdamW[T] {
+func NewAdamW[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *AdamW[T] {
 	return NewAdamWGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdamWGroups builds AdamW over several groups with distinct
 // hyperparameters.
-func NewAdamWGroups[T gotorch.Float](defaults Hyper, groups []ParamGroup[T]) *AdamW[T] {
+func NewAdamWGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *AdamW[T] {
 	return &AdamW[T]{newAdam[T](defaults, groups, true)}
 }
 
-func newAdam[T gotorch.Float](defaults Hyper, groups []ParamGroup[T], decoupled bool) *Adam[T] {
+func newAdam[T realFloat](defaults Hyper, groups []ParamGroup[T], decoupled bool) *Adam[T] {
 	base := adamDefaults()
 	if decoupled {
 		base.WeightDecay = 1e-2 // AdamW default (adamw.py:27)

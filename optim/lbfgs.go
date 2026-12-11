@@ -53,7 +53,7 @@ func LBFGSMaximize(v bool) LBFGSOption { return func(c *lbfgsCfg) { c.maximize =
 
 // lbfgsState is the global optimizer state torch keeps on the first param
 // (lbfgs.py:329-336): iteration/eval counters plus the L-BFGS memory.
-type lbfgsState[T gotorch.Float] struct {
+type lbfgsState[T realFloat] struct {
 	FuncEvals    int
 	NIter        int
 	OldDirs      [][]T     // y vectors (grad deltas)
@@ -70,7 +70,7 @@ type lbfgsState[T gotorch.Float] struct {
 // LBFGS is limited-memory BFGS, transcribed from torch/optim/lbfgs.py.
 // Unlike torch's tensor state, history buffers are flat T-slices over the
 // concatenated parameters.
-type LBFGS[T gotorch.Float] struct {
+type LBFGS[T realFloat] struct {
 	Params []*gotorch.Tensor[T]
 	cfg    lbfgsCfg
 	State  lbfgsState[T]
@@ -79,7 +79,7 @@ type LBFGS[T gotorch.Float] struct {
 // NewLBFGS builds LBFGS over one flat parameter list. Like torch
 // (lbfgs.py:249-252) it does not support per-parameter options: multiple
 // groups would need distinct lrs, which the two-loop recursion does not use.
-func NewLBFGS[T gotorch.Float](params []*gotorch.Tensor[T], opts ...LBFGSOption) *LBFGS[T] {
+func NewLBFGS[T realFloat](params []*gotorch.Tensor[T], opts ...LBFGSOption) *LBFGS[T] {
 	c := lbfgsCfg{lr: 1, maxIter: 20, tolGrad: 1e-7, tolChange: 1e-9, historySize: 100}
 	for _, o := range opts {
 		o(&c)
@@ -332,7 +332,7 @@ func (o *LBFGS[T]) directionalEvaluate(closure func() float64, x []T, t float64,
 // strongWolfe ports lbfgs.py _strong_wolfe (lbfgs.py:40-252): bracket then
 // zoom with cubic interpolation until the strong Wolfe conditions hold or
 // maxLS evals run out. Returns the accepted loss/grad/t and evals used.
-func strongWolfe[T gotorch.Float](o *LBFGS[T], closure func() float64, x []T, t float64, d []T, f float64, g []T, gtd float64, maxLS int) (float64, []T, float64, int) {
+func strongWolfe[T realFloat](o *LBFGS[T], closure func() float64, x []T, t float64, d []T, f float64, g []T, gtd float64, maxLS int) (float64, []T, float64, int) {
 	const c1 = 1e-4
 	const c2 = 0.9
 	const toleranceChange = 1e-9
@@ -478,7 +478,7 @@ func cubicInterpolate(x1, f1, g1, x2, f2, g2, xminBound, xmaxBound float64) floa
 
 // flat-vector helpers over T slices. Dot products accumulate in f64 like
 // torch (and like the f32 path did via per-element widening).
-func neg[T gotorch.Float](v []T) []T {
+func neg[T realFloat](v []T) []T {
 	out := make([]T, len(v))
 	for i := range v {
 		out[i] = -v[i]
@@ -486,7 +486,7 @@ func neg[T gotorch.Float](v []T) []T {
 	return out
 }
 
-func scale[T gotorch.Float](v []T, s T) []T {
+func scale[T realFloat](v []T, s T) []T {
 	out := make([]T, len(v))
 	for i := range v {
 		out[i] = v[i] * s
@@ -494,7 +494,7 @@ func scale[T gotorch.Float](v []T, s T) []T {
 	return out
 }
 
-func add[T gotorch.Float](a, b []T) []T {
+func add[T realFloat](a, b []T) []T {
 	out := make([]T, len(a))
 	for i := range a {
 		out[i] = a[i] + b[i]
@@ -502,7 +502,7 @@ func add[T gotorch.Float](a, b []T) []T {
 	return out
 }
 
-func sub[T gotorch.Float](a, b []T) []T {
+func sub[T realFloat](a, b []T) []T {
 	out := make([]T, len(a))
 	for i := range a {
 		out[i] = a[i] - b[i]
@@ -510,7 +510,7 @@ func sub[T gotorch.Float](a, b []T) []T {
 	return out
 }
 
-func dot[T gotorch.Float](a, b []T) float64 {
+func dot[T realFloat](a, b []T) float64 {
 	var s float64
 	for i := range a {
 		s += float64(a[i]) * float64(b[i])
@@ -518,7 +518,7 @@ func dot[T gotorch.Float](a, b []T) float64 {
 	return s
 }
 
-func maxAbs[T gotorch.Float](v []T) float64 {
+func maxAbs[T realFloat](v []T) float64 {
 	var m float64
 	for _, x := range v {
 		if a := abs(float64(x)); a > m {
@@ -528,7 +528,7 @@ func maxAbs[T gotorch.Float](v []T) float64 {
 	return m
 }
 
-func sumAbs[T gotorch.Float](v []T) float64 {
+func sumAbs[T realFloat](v []T) float64 {
 	var s float64
 	for _, x := range v {
 		s += abs(float64(x))

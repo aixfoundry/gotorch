@@ -262,13 +262,18 @@ func Rad2Deg[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Rad2Deg() }
 
 // NanToNum replaces NaN/±Inf with finite values (aten::nan_to_num)。
 // nan/posinf/neginf 为 nil 时分别取 0 / 本 dtype 最大有限值 / 负最大
-// （torch None 语义，f32 默认 3.4028e38 实测一致）；int64/bool 恒等。
+// （torch None 语义，f32 默认 3.4028e38、f16 65504、bf16 3.389e38 探针钉：
+// f16 nan_to_num(+Inf)=0x7bff）；int64/bool 恒等。
 // 可微：梯度仅在输入有限处通过（torch 实测 [1,0,0,0]）。
 func (t *Tensor[T]) NanToNum(nan, posinf, neginf *float64) (*Tensor[T], error) {
 	return record("NanToNum", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {
 				switch x := any(v).(type) {
+				case Float16:
+					return any(f64ToF16(nanToNumF(float64(x.Float32()), nan, posinf, neginf, 65504))).(T)
+				case BFloat16:
+					return any(f64ToBF16(nanToNumF(float64(x.Float32()), nan, posinf, neginf, 3.3895313892515355e+38))).(T)
 				case float32:
 					return any(float32(nanToNumF(float64(x), nan, posinf, neginf, math.MaxFloat32))).(T)
 				case float64:
@@ -444,7 +449,7 @@ func toT[T DType](v []float64) []T {
 // int64 —— int64 是 torch f64 frexp 的 exp dtype，行为超集）。
 func Frexp[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[int64], error) {
 	switch any(t.Impl.Data).(type) {
-	case []float32, []float64:
+	case []float32, []float64, []Float16, []BFloat16:
 	default:
 		return nil, nil, fmt.Errorf("%w: frexp() only supports floating-point dtypes", ErrShapeMismatch)
 	}
@@ -477,7 +482,7 @@ func (t *Tensor[T]) Frexp() (*Tensor[T], *Tensor[int64], error) { return Frexp(t
 // （torch 探针 ldexp grad [2,8] 即 2^exp），∂/∂exp 无（int 不参与图）。
 func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
 	switch any(t.Impl.Data).(type) {
-	case []float32, []float64:
+	case []float32, []float64, []Float16, []BFloat16:
 	default:
 		return nil, fmt.Errorf("%w: ldexp() not implemented for non-float dtype", ErrShapeMismatch)
 	}

@@ -6,9 +6,12 @@ import (
 	"math/rand/v2"
 )
 
-// Float constrains the numeric float dtypes used by RNG constructors.
+// Float constrains the numeric float dtypes used by RNG/linspace/window
+// constructors. R2 起含 Float16/BFloat16（torch half/bf16 对 linspace/logspace/
+// rand/randn/cauchy_ 全族可用——2.4.0 探针；f16 序列语义 = f32 采样后 RNE
+// 舍回，torch 的 half RNG 消耗流不同源，本仓 doc 语义即 f32 采样+舍回）。
 type Float interface {
-	~float32 | ~float64
+	~float32 | ~float64 | Float16 | BFloat16
 }
 
 // rootRand is the root-package RNG shared by Rand/Randn/Randint/RandPerm.
@@ -59,6 +62,18 @@ func oneTyped[T DType]() T {
 func Arange[T DType](start, stop, step T) (*Tensor[T], error) {
 	var n int
 	switch s := any(start).(type) {
+	case Float16:
+		st, en, sp := float64(s.Float32()), float64(any(stop).(Float16).Float32()), float64(any(step).(Float16).Float32())
+		if sp == 0 {
+			return nil, fmt.Errorf("%w: arange step 0", ErrShapeMismatch)
+		}
+		n = arangeCountF(st, en, sp)
+	case BFloat16:
+		st, en, sp := float64(s.Float32()), float64(any(stop).(BFloat16).Float32()), float64(any(step).(BFloat16).Float32())
+		if sp == 0 {
+			return nil, fmt.Errorf("%w: arange step 0", ErrShapeMismatch)
+		}
+		n = arangeCountF(st, en, sp)
 	case float32:
 		st, en, sp := float64(s), float64(any(stop).(float32)), float64(any(step).(float32))
 		if sp == 0 {
@@ -82,6 +97,16 @@ func Arange[T DType](start, stop, step T) (*Tensor[T], error) {
 	}
 	data := make([]T, n)
 	switch d := any(data).(type) {
+	case []Float16:
+		sv, sp := float64(any(start).(Float16).Float32()), float64(any(step).(Float16).Float32())
+		for i := range d {
+			d[i] = f64ToF16(sv + float64(i)*sp)
+		}
+	case []BFloat16:
+		sv, sp := float64(any(start).(BFloat16).Float32()), float64(any(step).(BFloat16).Float32())
+		for i := range d {
+			d[i] = f64ToBF16(sv + float64(i)*sp)
+		}
 	case []float32:
 		sv, sp := any(start).(float32), any(step).(float32)
 		for i := range d {
@@ -146,6 +171,15 @@ func Eye[T DType](n, m, k int) (*Tensor[T], error) {
 func Rand[T Float](sizes ...int) (*Tensor[T], error) {
 	data := make([]T, product(sizes))
 	switch d := any(data).(type) {
+	case []Float16:
+		// f32 采样流 → RNE 舍回（torch half RNG 消耗流不同源，doc 语义）。
+		for i := range d {
+			d[i] = F16(float32(rootRand.Float64()))
+		}
+	case []BFloat16:
+		for i := range d {
+			d[i] = BF16(float32(rootRand.Float64()))
+		}
 	case []float32:
 		for i := range d {
 			d[i] = float32(rootRand.Float64())
@@ -163,6 +197,14 @@ func Rand[T Float](sizes ...int) (*Tensor[T], error) {
 func Randn[T Float](sizes ...int) (*Tensor[T], error) {
 	data := make([]T, product(sizes))
 	switch d := any(data).(type) {
+	case []Float16:
+		for i := range d {
+			d[i] = F16(float32(rootRand.NormFloat64()))
+		}
+	case []BFloat16:
+		for i := range d {
+			d[i] = BF16(float32(rootRand.NormFloat64()))
+		}
 	case []float32:
 		for i := range d {
 			d[i] = float32(rootRand.NormFloat64())
