@@ -454,7 +454,7 @@ func TestLeakyReLUTSlopeCreateGraph(t *testing.T) {
 	}
 	gx := []float64{0.2578203682561862, 0.16833973297496307, -0.2648017508152366, 1.6984974559866777, -0.23266759487777053}
 	for i, want := range gx {
-		if got := x.Impl.Grad.Data[i]; got != want {
+		if got := x.Impl.Grad.Data()[i]; got != want {
 			t.Fatalf("gx[%d]=%v want %v", i, got, want)
 		}
 	}
