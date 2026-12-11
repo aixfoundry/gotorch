@@ -119,6 +119,10 @@ func (t *Tensor[T]) Transpose(dim0, dim1 int) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := g.Transpose(dim0, dim1)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：tangent 同维交换（dim 参数经闭包覆盖注册表）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Transpose(dim0, dim1)
 		})
 }
 
@@ -165,6 +169,10 @@ func (t *Tensor[T]) Squeeze(dim ...int) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := unsqueezeDropped(g, src, dim)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：tangent 同 dim squeeze。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Squeeze(dim...)
 		})
 }
 
@@ -256,6 +264,10 @@ func (t *Tensor[T]) Unsqueeze(dim int) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := g.Squeeze(dim)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：tangent 同 dim unsqueeze。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Unsqueeze(dim)
 		})
 }
 

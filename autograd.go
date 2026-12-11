@@ -119,9 +119,18 @@ func RequiresGradOf[T DType](t *Tensor[T]) bool {
 // 2) false → pure forward (zero graph overhead),
 // 3) true → build the Node, save inputs/output in closures (SavedVariable
 // equivalent), attach it as the output's grad_fn (rebase_history).
-func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
+func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error), jvp ...jvpRuleFn[T]) (*Tensor[T], error) {
 	out, err := forward()
 	if err != nil {
+		return nil, err
+	}
+	// forward-AD：先于建图门（切线传播独立于 requires_grad/gradMode），
+	// 模式关闭零开销（一次整数比较）；带参算子经变参闭包覆盖注册表。
+	var override jvpRuleFn[T]
+	if len(jvp) > 0 {
+		override = jvp[0]
+	}
+	if err := jvpPropagate(opName, inputs, out, override); err != nil {
 		return nil, err
 	}
 	if !gradMode || !anyRequiresGrad(inputs) || (inBackward > 0 && !createGraph) {
@@ -159,8 +168,8 @@ func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor
 // record is the package-internal spelling of Record (extension packages
 // call Record directly); kept as a thin shell so the ~370 in-package call
 // sites stay untouched.
-func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {
-	return Record(opName, inputs, forward, backward)
+func record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error), jvp ...jvpRuleFn[T]) (*Tensor[T], error) {
+	return Record(opName, inputs, forward, backward, jvp...)
 }
 
 func Custom[T DType](name string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error)) (*Tensor[T], error) {

@@ -133,6 +133,27 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 			}
 			gxt, err := tensorFrom(gx, sizes)
 			return []*Tensor[T]{gxt}, err
+		},
+		// jvp：t−y·Σ(y·t) 行结构（= backward 复合取 cotangent=tangent，
+		// 同序复用：p⊙(t−expand(Σ p⊙t))）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			m, err := o.Mul(tans[0])
+			if err != nil {
+				return nil, err
+			}
+			dot, err := m.Sum(d)
+			if err != nil {
+				return nil, err
+			}
+			dotE, err := expandDimsBack(dot, sizes, []int{d})
+			if err != nil {
+				return nil, err
+			}
+			diff, err := tans[0].Sub(dotE)
+			if err != nil {
+				return nil, err
+			}
+			return o.Mul(diff)
 		})
 }
 
@@ -247,6 +268,27 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			}
 			gxt, err := tensorFrom(gx, sizes)
 			return []*Tensor[T]{gxt}, err
+		},
+		// jvp：t − ⟨p,t⟩·1 行结构（前向公式与 backward 不同形：d_j =
+		// t_j − Σ_k p_k·t_k 对每行常数；p = exp(out)，recorded 复合）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			p, err := o.Exp()
+			if err != nil {
+				return nil, err
+			}
+			m, err := p.Mul(tans[0])
+			if err != nil {
+				return nil, err
+			}
+			dot, err := m.Sum(d)
+			if err != nil {
+				return nil, err
+			}
+			dotE, err := expandDimsBack(dot, sizes, []int{d})
+			if err != nil {
+				return nil, err
+			}
+			return tans[0].Sub(dotE)
 		})
 }
 

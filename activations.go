@@ -1222,6 +1222,19 @@ func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
 			}
 			ga, err := LeakyReluBackward(g, t, negativeSlope, false)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：f'·t = t·mask(x<0?slope:1)（maskGrad fused 同核，掩码常数）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			mask, err := unary(t, floatFn1[T](func(x float64) float64 {
+				if x < 0 {
+					return negativeSlope
+				}
+				return 1
+			}))
+			if err != nil {
+				return nil, err
+			}
+			return tans[0].Mul(mask)
 		})
 }
 

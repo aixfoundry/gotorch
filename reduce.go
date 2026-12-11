@@ -27,6 +27,10 @@ func (t *Tensor[T]) Sum(dims ...int) (*Tensor[T], error) {
 			}
 			ga, err := sumShapeG(g, src)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：切线过同一线性映射（Σ t），输出形；linear map → same map。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Sum(dims...)
 		})
 }
 
@@ -68,6 +72,10 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 			}
 			ga, err := unary(ge, divScalar[T](count))
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：切线过同一线性映射（mean t），输出形。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Mean(dims...)
 		})
 }
 

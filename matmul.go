@@ -806,6 +806,15 @@ func Addmm[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error)
 				return nil, err
 			}
 			return []*Tensor[T]{grads[0], grads[1], gi}, nil
+		},
+		// jvp：α·(t1@m2 + m1@t2) + β·t_input；β=0 沿 forward 不读 input
+		//（探针钉：input 切线不传播，NaN 不入）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			mmTan, err := jvpMMTangent(tans[0], ins[0], tans[1], ins[1])
+			if err != nil {
+				return nil, err
+			}
+			return jvpAffineMM(mmTan, tans[2], beta, alpha, o)
 		})
 }
 
@@ -908,6 +917,88 @@ func Addbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error
 				return nil, err
 			}
 			return []*Tensor[T]{gb1, gb2, gi}, nil
+		},
+		// jvp：α·Σ_b(t1@b2 + b1@t2) + β·t_input（批乘求和沿 forward 的
+		// Bmm→Sum(0) 复合；β=0 不读 input）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			if isHalfT[T]() {
+				// torch half addbmm：切线走 forward 同款 f32 域 gemm+缩放
+				// 单次编码（避免复合逐 RNE 的 ulp 漂移，探针 1 ulp @ |17|）。
+				var acc32 *Tensor[float32]
+				for _, e := range [2]struct{ t, m *Tensor[T] }{{tans[0], ins[1]}, {ins[0], tans[1]}} {
+					if e.t == nil {
+						continue
+					}
+					s, err := matmulND(decodeF32Tensor(e.t), decodeF32Tensor(e.m))
+					if err != nil {
+						return nil, err
+					}
+					s, err = s.Sum(0)
+					if err != nil {
+						return nil, err
+					}
+					if acc32 == nil {
+						acc32 = s
+					} else {
+						acc32, err = AddTo(acc32, acc32, s)
+						if err != nil {
+							return nil, err
+						}
+					}
+				}
+				if acc32 == nil {
+					return jvpAffineMM(nil, tans[2], beta, alpha, o)
+				}
+				if tans[2] == nil {
+					af := float32(asFloat64(alpha))
+					scaled, err := unary(acc32, func(v float32) float32 { return af * v })
+					if err != nil {
+						return nil, err
+					}
+					return encodeFromF32Tensor[T](scaled)
+				}
+				return addmmScaledF32Half(acc32, tans[2], beta, alpha)
+			}
+			var mmTan *Tensor[T]
+			acc := func(s *Tensor[T]) error {
+				if s == nil {
+					return nil
+				}
+				if mmTan == nil {
+					mmTan = s
+					return nil
+				}
+				var err error
+				mmTan, err = mmTan.Add(s)
+				return err
+			}
+			if tans[0] != nil {
+				s, err := Bmm(tans[0], ins[1])
+				if err != nil {
+					return nil, err
+				}
+				s, err = s.Sum(0)
+				if err != nil {
+					return nil, err
+				}
+				if err := acc(s); err != nil {
+					return nil, err
+				}
+			}
+			if tans[1] != nil {
+				s, err := Bmm(ins[0], tans[1])
+				if err != nil {
+					return nil, err
+				}
+				s, err = s.Sum(0)
+				if err != nil {
+					return nil, err
+				}
+				if err := acc(s); err != nil {
+					return nil, err
+				}
+			}
+			return jvpAffineMM(mmTan, tans[2], beta, alpha, o)
 		})
 }
 
@@ -988,6 +1079,14 @@ func Baddbmm[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], erro
 				return nil, err
 			}
 			return []*Tensor[T]{grads[0], grads[1], gi}, nil
+		},
+		// jvp：α·(t1@b2 + b1@t2) + β·t_input（β=0 不读 input）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			mmTan, err := jvpMMTangent(tans[0], ins[0], tans[1], ins[1])
+			if err != nil {
+				return nil, err
+			}
+			return jvpAffineMM(mmTan, tans[2], beta, alpha, o)
 		})
 }
 
