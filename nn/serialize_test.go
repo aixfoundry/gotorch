@@ -249,7 +249,7 @@ func TestModulePTInterop(t *testing.T) {
 	defer f.Close()
 	m3, _ := NewSequential(lin)
 	err = LoadModulePT(&m3.Module, f)
-	if err == nil || !strings.Contains(err.Error(), "\"f32\"") {
+	if err == nil || !strings.Contains(err.Error(), "is *gotorch.Tensor[") {
 		t.Fatalf("want dtype-mismatch error naming an entry, got %v", err)
 	}
 }
