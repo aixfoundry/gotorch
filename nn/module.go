@@ -24,6 +24,9 @@ type Module[T gotorch.DType] struct {
 	Training  bool
 	preHooks  []*fwdPreHookEntry[T] // forward_pre_hook registrations, firing order
 	fwdHooks  []*fwdHookEntry[T]    // forward_hook registrations, firing order
+	// wnRep is the nn-utils weight reparametrization installed by
+	// WeightNorm/SpectralNorm (nn/utils.go); nil keeps the plain weight.
+	wnRep *weightReparam[T]
 }
 
 // RegisterParameter adds a trainable parameter under name; duplicates error.

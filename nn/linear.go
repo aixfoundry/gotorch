@@ -59,13 +59,20 @@ func NewLinear[T gotorch.DType](inFeatures, outFeatures int, bias bool) (*Linear
 // Weight exposes the weight tensor ([out,in]).
 func (l *Linear[T]) Weight() *gotorch.Tensor[T] { return l.weight }
 
+// setWeightTensor re-points the plain weight field (nn utils Remove* hook).
+func (l *Linear[T]) setWeightTensor(w *gotorch.Tensor[T]) { l.weight = w }
+
 // Bias exposes the bias tensor (nil when bias=false).
 func (l *Linear[T]) Bias() *gotorch.Tensor[T] { return l.bias }
 
 // Forward computes x @ Wᵀ + b. x is [N, in] (or [in]); Wᵀ is the transpose
 // view, so matmul consumes the layout directly.
 func (l *Linear[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	wt, err := l.weight.T()
+	w, err := l.Module.effWeight(l.weight)
+	if err != nil {
+		return nil, err
+	}
+	wt, err := w.T()
 	if err != nil {
 		return nil, err
 	}
