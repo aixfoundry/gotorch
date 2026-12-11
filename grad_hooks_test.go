@@ -463,15 +463,13 @@ func TestLeakyReLUTSlopeCreateGraph(t *testing.T) {
 		t.Fatal("createGraph: grad should retain graph")
 	}
 	// 二阶 = 0（slope 常数槽，torch 探针零）
-	seed, err := tensorFrom([]float64{0.2578, 0.2578, 0.2578, 0.2578, 0.2578}, []int{5})
+	// 二阶 = Grad(gx, x)（slope 常数槽 → 全零；torch 探针零）
+	d2, err := Grad(x.Impl.Grad, []*Tensor[float64]{x}, GradOpts[float64]{Seeds: []*Tensor[float64]{g}, CreateGraph: false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := x.Impl.Grad.Backward(seed); err != nil {
-		t.Fatal(err)
-	}
 	for i := range 5 {
-		if got := x.Impl.Grad.Impl.Grad.Data()[i]; got != 0 {
+		if got := d2[0].Data()[i]; got != 0 {
 			t.Fatalf("d2[%d]=%v want 0", i, got)
 		}
 	}
