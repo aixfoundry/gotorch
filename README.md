@@ -20,7 +20,7 @@ ChainedScheduler/OneCycleLR/ReduceLROnPlateau 等）/泛型
 `Module[T]`/`Optimizer[T]`/linalg 分解（Cholesky/Svd/Eigh/Solve/LDL 等）/
 FFT（1D/2D/N-D，2 幂 radix-2 快路径）/反向公式算子（`*Backward` 系列）/
 DataLoader（map-style Dataset + range-over-func 批迭代）/GradScaler（AMP 风格
-梯度缩放）/序列化（GTCH 自有格式 + **PyTorch `.pt`/`.pth` 互操作**：SavePT/LoadPT 双向 bit-exact，含 legacy 只读与 f16/bf16 精确读入）/可选 SIMD（`GOEXPERIMENT=simd`）。详见 [docs/](docs/) 与
+梯度缩放）/序列化（GTCH 自有格式 + **PyTorch `.pt`/`.pth` 互操作** SavePT/LoadPT 双向 bit-exact + **HuggingFace `safetensors` 互操作** SaveST/LoadST，含 f16/bf16 位级写出）/可选 SIMD（`GOEXPERIMENT=simd`）。详见 [docs/](docs/) 与
 [examples/](examples/)（端到端训练示例）。算子支持清单见
 [docs/reference/ops.md](docs/reference/ops.md)（2002/2599）、功能清单见
 [docs/reference/features.md](docs/reference/features.md)（304/307，未做项
