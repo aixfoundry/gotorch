@@ -22,6 +22,8 @@ type Module[T gotorch.DType] struct {
 	bufKeys   []string
 	childKeys []string
 	Training  bool
+	preHooks  []*fwdPreHookEntry[T] // forward_pre_hook registrations, firing order
+	fwdHooks  []*fwdHookEntry[T]    // forward_hook registrations, firing order
 }
 
 // RegisterParameter adds a trainable parameter under name; duplicates error.
@@ -155,4 +157,101 @@ func (m *Module[T]) ZeroGrad() {
 	for _, k := range m.childKeys {
 		m.children[k].ZeroGrad()
 	}
+}
+
+// --- 前向钩子族（torch nn.Module forward_pre_hook / forward_hook，torch 2.4
+// 探针钉值见 module_hooks_test.go）---
+
+// ForwardPreHook mirrors torch forward_pre_hook: it runs before Forward and a
+// non-nil return replaces the input entering Forward (nil keeps it). Torch
+// passes the input as a tuple; gotorch Forward is single-input, so the hook
+// sees that one tensor.
+type ForwardPreHook[T gotorch.DType] func(m *Module[T], input *gotorch.Tensor[T]) *gotorch.Tensor[T]
+
+// ForwardHook mirrors torch forward_hook: it runs after Forward and a
+// non-nil return replaces the output handed to the caller and parent
+// containers (nil keeps it). Hooks chain: each one sees the previous hook's
+// replacement as its output argument.
+type ForwardHook[T gotorch.DType] func(m *Module[T], input, output *gotorch.Tensor[T]) *gotorch.Tensor[T]
+
+// fwdPreHookEntry is one registered forward_pre_hook; gone retires it.
+type fwdPreHookEntry[T gotorch.DType] struct {
+	gone bool
+	fn   ForwardPreHook[T]
+}
+
+// fwdHookEntry is one registered forward_hook; gone retires it.
+type fwdHookEntry[T gotorch.DType] struct {
+	gone bool
+	fn   ForwardHook[T]
+}
+
+// ModuleHookHandle removes one module forward hook; Remove is idempotent
+// (same contract as the tensor-level HookHandle, torch RemovableHandle).
+type ModuleHookHandle struct {
+	remove func()
+}
+
+// Remove unregisters the hook so it no longer fires on later Calls. Safe to
+// call multiple times.
+func (h *ModuleHookHandle) Remove() {
+	if h != nil && h.remove != nil {
+		h.remove()
+		h.remove = nil
+	}
+}
+
+// RegisterForwardPreHook attaches a pre-forward hook (torch
+// register_forward_pre_hook). It fires on every Call before Forward, in
+// registration order; a hook panic propagates out of Call (torch raises out
+// of the forward). Backward (full_backward) hooks are not covered — tensor
+// level RegisterHook already is.
+func (m *Module[T]) RegisterForwardPreHook(hook ForwardPreHook[T]) *ModuleHookHandle {
+	entry := &fwdPreHookEntry[T]{fn: hook}
+	m.preHooks = append(m.preHooks, entry)
+	return &ModuleHookHandle{remove: func() { entry.gone = true }}
+}
+
+// RegisterForwardHook attaches a post-forward hook (torch
+// register_forward_hook). It fires on every Call after Forward, in
+// registration order; the same contract as RegisterForwardPreHook applies.
+func (m *Module[T]) RegisterForwardHook(hook ForwardHook[T]) *ModuleHookHandle {
+	entry := &fwdHookEntry[T]{fn: hook}
+	m.fwdHooks = append(m.fwdHooks, entry)
+	return &ModuleHookHandle{remove: func() { entry.gone = true }}
+}
+
+// Call is the hook-instrumented call entry (torch nn.Module.__call__, the
+// interception point direct Forward calls lack): pre hooks in registration
+// order may replace the input → m.Forward → forward hooks in registration
+// order may replace the output. Without registered hooks it is a bare
+// m.Forward passthrough, so container hops over Call cost nothing extra and
+// stay byte-identical to the old Forward chains. Modules that do not embed
+// Module carry no hooks and forward untouched.
+func Call[T gotorch.DType](m Forwarder[T], x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	mod := modulePtrOf(m)
+	if mod == nil || (len(mod.preHooks) == 0 && len(mod.fwdHooks) == 0) {
+		return m.Forward(x)
+	}
+	for _, e := range mod.preHooks {
+		if e.gone {
+			continue
+		}
+		if v := e.fn(mod, x); v != nil {
+			x = v
+		}
+	}
+	out, err := m.Forward(x)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range mod.fwdHooks {
+		if e.gone {
+			continue
+		}
+		if v := e.fn(mod, x, out); v != nil {
+			out = v
+		}
+	}
+	return out, nil
 }

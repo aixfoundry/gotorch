@@ -37,11 +37,12 @@ func NewSequential[T gotorch.DType](stages ...Forwarder[T]) (*Sequential[T], err
 	return s, nil
 }
 
-// Forward pipes x through the stages in order.
+// Forward pipes x through the stages in order (each hop through Call so
+// stage hooks fire, depth-first like torch Module.__call__).
 func (s *Sequential[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	for i, m := range s.stages {
 		var err error
-		x, err = m.Forward(x)
+		x, err = Call(m, x)
 		if err != nil {
 			return nil, fmt.Errorf("nn: Sequential stage %d: %w", i, err)
 		}

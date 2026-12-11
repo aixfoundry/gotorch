@@ -27,6 +27,16 @@ func moduleOf[T gotorch.DType](m Forwarder[T], what string) (*Module[T], error) 
 	return ptr.modulePtr(), nil
 }
 
+// modulePtrOf returns the embedded Module carrying a stage's hooks, or nil
+// when the stage does not embed Module (then Call forwards untouched).
+func modulePtrOf[T gotorch.DType](m Forwarder[T]) *Module[T] {
+	ptr, ok := m.(interface{ modulePtr() *Module[T] })
+	if !ok {
+		return nil
+	}
+	return ptr.modulePtr()
+}
+
 // ModuleList indexes child modules under registry keys "0","1",…
 // (container.py ModuleList). Python's forward raises NotImplementedError;
 // here Forward pipes x through the children in index order so the list itself
@@ -88,11 +98,12 @@ func (l *ModuleList[T]) Iter() iter.Seq[*Module[T]] {
 // Len is the child count (Python __len__).
 func (l *ModuleList[T]) Len() int { return len(l.stages) }
 
-// Forward pipes x through the children in index order.
+// Forward pipes x through the children in index order (hops through Call so
+// stage hooks fire).
 func (l *ModuleList[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	for i, m := range l.stages {
 		var err error
-		if x, err = m.Forward(x); err != nil {
+		if x, err = Call(m, x); err != nil {
 			return nil, fmt.Errorf("nn: ModuleList stage %d: %w", i, err)
 		}
 	}
@@ -160,11 +171,12 @@ func (d *ModuleDict[T]) Get(name string) (*Module[T], bool) {
 // Keys lists the names in insertion order.
 func (d *ModuleDict[T]) Keys() []string { return d.keys }
 
-// Forward pipes x through the children in insertion order.
+// Forward pipes x through the children in insertion order (hops through Call
+// so stage hooks fire).
 func (d *ModuleDict[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	for _, k := range d.keys {
 		var err error
-		if x, err = d.mods[k].Forward(x); err != nil {
+		if x, err = Call(d.mods[k], x); err != nil {
 			return nil, fmt.Errorf("nn: ModuleDict stage %q: %w", k, err)
 		}
 	}
