@@ -435,3 +435,39 @@ func (t *Tensor[T]) SetGrad(data []T) error {
 	t.Impl.Grad = g
 	return nil
 }
+
+// TestLeakyReLUTSlopeCreateGraph: T-slope LeakyReLU backward 与二阶（torch 探针）。
+func TestLeakyReLUTSlopeCreateGraph(t *testing.T) {
+	g, _ := tensorFrom([]float64{0.2578203682561862, 0.16833973297496307, -0.2648017508152366, 1.6984974559866777, -0.23266759487777053}, []int{5})
+	x, _ := tensorFrom([]float64{-2.0, -0.5, 0.0, 1.0, 3.0}, []int{5})
+	if err := x.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	y, err := x.LeakyReLU(fromFloat64[float64](0.25))
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetCreateGraph(true)
+	defer SetCreateGraph(false)
+	if err := y.Backward(g); err != nil {
+		t.Fatal(err)
+	}
+	gx := []float64{0.2578203682561862, 0.16833973297496307, -0.2648017508152366, 1.6984974559866777, -0.23266759487777053}
+	for i, want := range gx {
+		if got := x.Impl.Grad.Data[i]; got != want {
+			t.Fatalf("gx[%d]=%v want %v", i, got, want)
+		}
+	}
+	if x.Impl.Grad.GradFn == nil {
+		t.Fatal("createGraph: grad should retain graph")
+	}
+	// 二阶 = 0（slope 常数槽，torch 探针零）
+	if err := x.Impl.Grad.Backward(fromFloat64[float64](0.2578)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		if got := x.Impl.Grad.Impl.Grad.Data[i]; got != 0 {
+			t.Fatalf("d2[%d]=%v want 0", i, got)
+		}
+	}
+}

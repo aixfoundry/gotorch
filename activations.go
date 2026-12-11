@@ -412,6 +412,22 @@ func (t *Tensor[T]) LeakyReLU(negativeSlope T) (*Tensor[T], error) {
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// maskGrad Custom：梯度槽 = 掩码链（可微），掩码槽零梯度
+				// （slope 为标量常数槽，torch leaky_relu 二阶探针零）。
+				return maskGrad("LeakyReLUGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
+					mask, err := unary(xx, func(x T) T {
+						if gtAny(any(zeroTyped[T]()), any(x)) {
+							return fromFloat64[T](slope)
+						}
+						return fromFloat64[T](1)
+					})
+					if err != nil {
+						return nil, err
+					}
+					return gg.Mul(mask)
+				})
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				if gtAny(any(zeroTyped[T]()), any(x)) {
 					return scaleFloat(gv, slope)
