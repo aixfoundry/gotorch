@@ -531,6 +531,20 @@ func Ldexp[T DType](t *Tensor[T], exp *Tensor[int64]) (*Tensor[T], error) {
 			}
 			gm, err = sumToShape(gm, t.Impl.Sizes)
 			return []*Tensor[T]{gm}, err
+		},
+		// jvp：t·2^exp（exp int64 不入图，无 exp 切线；broadcast 形状沿
+		// forward）。forward 的 out shape = broadcast(t, exp)。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			ones, err := Ones[T](o.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			scale, err := ldexpScale(ones, exp)
+			if err != nil {
+				return nil, err
+			}
+			ta := broadcastTensor(o.Impl.Sizes, tans[0])
+			return binaryOp(nil, ta, scale, arith[T]().mul)
 		})
 }
 

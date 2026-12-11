@@ -36,6 +36,49 @@ func (t *Tensor[T]) Norm(p float64, dims []int, keepdims bool) (*Tensor[T], erro
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return normBackward(g, t, drop, vals, maxAbs, p)
+		},
+		// jvp：slot 内 Σ ∂out/∂x⊙t（p=1 sign；p=2 x/‖x‖；inf 极值位置
+		// sign 均值——torch 探针钉平局 (Σt·sign)/tie_count）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			outNum := product(o.Impl.Sizes)
+			sums := make([]float64, outNum)
+			counts := make([]int, outNum)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range t.IterSeq() {
+				of := outIndex(idx, sizes, drop)
+				gv := asFloat64(flatValue(tans[0], i))
+				x := asFloat64(v)
+				switch {
+				case p == 1:
+					sums[of] += gv * signFloat(x)
+				case p == 2:
+					norm := asFloat64(flatValue(o, of))
+					if norm != 0 {
+						sums[of] += gv * x / norm
+					}
+				default:
+					mx := asFloat64(flatValue(o, of))
+					if mx > 0 && math.Abs(x) == mx {
+						sums[of] += gv * signFloat(x)
+						counts[of]++
+					}
+				}
+				increment(idx, sizes)
+				i++
+			}
+			data := make([]T, outNum)
+			for j := range data {
+				c := counts[j]
+				if p != 1 && p != 2 && c > 1 {
+					data[j] = fromFloat64[T](sums[j] / float64(c))
+				} else {
+					data[j] = fromFloat64[T](sums[j])
+				}
+			}
+			tan := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = tan.Impl.SetSizesAndStrides(o.Impl.Sizes, nil)
+			return tan, nil
 		})
 }
 
@@ -174,6 +217,23 @@ func (t *Tensor[T]) Prod() (*Tensor[T], error) {
 			}
 			ga, err := tensorFrom(data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：Σ t_i·cofactor_i（零元素语义沿 cofactor 精确重算，探针
+		// prod/prod_zero）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			mul := arith[T]().mul
+			add := arith[T]().add
+			acc := zeroTyped[T]()
+			for i := range vals {
+				p := oneTyped[T]()
+				for j := range vals {
+					if i != j {
+						p = mul(p, vals[j])
+					}
+				}
+				acc = add(acc, mul(flatValue(tans[0], i), p))
+			}
+			return scalarTensor(acc), nil
 		})
 }
 

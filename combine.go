@@ -50,6 +50,21 @@ func Cat[T DType](tensors []*Tensor[T], dim int) (*Tensor[T], error) {
 				off += t.Impl.Sizes[d]
 			}
 			return grads, nil
+		},
+		// jvp：切线逐段 Cat（常数段零；探针 cat/cat_const）。
+		func(_, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			tan, err := Zeros[T](o.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			off := 0
+			for i, tt := range tans {
+				if tt != nil {
+					copyRegion(tan, tt, d, off)
+				}
+				off += tensors[i].Impl.Sizes[d]
+			}
+			return tan, nil
 		})
 }
 
@@ -125,6 +140,10 @@ func (t *Tensor[T]) Permute(dims ...int) (*Tensor[T], error) {
 				inv[p] = i
 			}
 			return []*Tensor[T]{permuteView(g, inv)}, nil
+		},
+		// jvp：切线同 permute（Transpose 闭包先例）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Permute(dims...)
 		})
 }
 
@@ -171,6 +190,10 @@ func (t *Tensor[T]) Narrow(dim, start, length int) (*Tensor[T], error) {
 			}
 			copyRegion(out, g, d, st)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：切线同 narrow 视图（Split/Chunk 经此组合免费）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Narrow(d, st, length)
 		})
 }
 
@@ -286,6 +309,10 @@ func (t *Tensor[T]) Repeat(repeats ...int) (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gb, err := repeatBackward(g, t.Impl.Sizes, repeats, r-rank)
 			return []*Tensor[T]{gb}, err
+		},
+		// jvp：切线同 Repeat。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Repeat(repeats...)
 		})
 }
 
@@ -364,6 +391,10 @@ func (t *Tensor[T]) Flip(dims ...int) (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return flipCopy(t, flip), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{flipCopy(g, flip)}, nil
+		},
+		// jvp：切线同 Flip（自逆）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Flip(dims...)
 		})
 }
 
@@ -416,6 +447,10 @@ func (t *Tensor[T]) Roll(shifts, dims []int) (*Tensor[T], error) {
 			func() (*Tensor[T], error) { return rollFlatCopy(t, shift), nil },
 			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 				return []*Tensor[T]{rollFlatCopy(g, -shift)}, nil
+			},
+			// jvp：切线同 Roll（反向 shift，自逆）。
+			func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+				return tans[0].Roll(shifts, nil)
 			})
 	}
 	if len(shifts) != len(dims) {
@@ -439,6 +474,10 @@ func (t *Tensor[T]) Roll(shifts, dims []int) (*Tensor[T], error) {
 				neg[i] = -per[i]
 			}
 			return []*Tensor[T]{rollDimsCopy(g, neg)}, nil
+		},
+		// jvp：切线同 Roll（反向 shift，自逆）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return tans[0].Roll(shifts, dims)
 		})
 }
 

@@ -3,6 +3,7 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -221,6 +222,28 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpPassthroughContig[T], "Contiguous")
 	registerJVP[T](jvpPassthroughClone[T], "Clone")
 	registerJVP[T](jvpT[T], "T")
+	// R-next 扩展（公式 = backward 取 cotangent=1；带参算子经 record 闭包
+	// 覆盖：Clamp/Amax/Amin/Median/Norm/LogSumExp/CumSum/Prod/CrossEntropyLoss/
+	// Ldexp/AddMV/Inner/Cat/Permute/Narrow/Repeat/Flip/Roll）。
+	registerJVP[T](jvpNeg[T], "Neg")
+	registerJVP[T](jvpZeroTan[T], "Sign", "Trunc", "Floor", "Ceil", "Round")
+	registerJVP[T](jvpRsqrt[T], "Rsqrt")
+	registerJVP[T](jvpTanRule[T], "Tan")
+	registerJVP[T](jvpAsin[T], "Asin")
+	registerJVP[T](jvpAcos[T], "Acos")
+	registerJVP[T](jvpAtan[T], "Atan")
+	registerJVP[T](jvpSinh[T], "Sinh")
+	registerJVP[T](jvpCosh[T], "Cosh")
+	registerJVP[T](jvpCbrt[T], "Cbrt")
+	registerJVP[T](jvpFrac[T], "Frac")
+	registerJVP[T](jvpNanToNum[T], "NanToNum")
+	registerJVP[T](jvpAtan2[T], "Atan2")
+	registerJVP[T](jvpMaximum[T], "Maximum")
+	registerJVP[T](jvpMinimum[T], "Minimum")
+	registerJVP[T](jvpCopysign[T], "Copysign")
+	registerJVP[T](jvpDot[T], "Dot")
+	registerJVP[T](jvpMv[T], "Mv")
+	registerJVP[T](jvpOuter[T], "Outer") // Ger 直通 Outer（无独立 record）
 }
 
 // --- 算术（线性；AddS/MulS/DivS/RsubS 是带 scalarTensor 常数的 Add/Mul/
@@ -576,4 +599,301 @@ func jvpPassthroughClone[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*T
 
 func jvpT[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
 	return tans[0].T()
+}
+
+// --- R-next 扩展：元素级一元（公式 = 各 backward 公式取 cotangent=1，
+// half 沿 floatKernel/binaryOp 内核 decode→f32→RNE 纪律）---
+
+func jvpNeg[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return tans[0].Neg()
+}
+
+// jvpZeroTan 覆盖 f'=0 的算子（Sign/Trunc/Floor/Ceil/Round）。
+func jvpZeroTan[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return Zeros[T](out.Impl.Sizes...)
+}
+
+func jvpRsqrt[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// f'·t = −t/(2·out³)：与 backward 同序 ((t·out)·out·out)·(−0.5)。
+	h, err := tans[0].Mul(out)
+	if err != nil {
+		return nil, err
+	}
+	h2, err := h.Mul(out)
+	if err != nil {
+		return nil, err
+	}
+	h3, err := h2.Mul(out)
+	if err != nil {
+		return nil, err
+	}
+	return h3.MulS(fromFloat64[T](-0.5))
+}
+
+func jvpTanRule[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// f' = 1+out²（backward 同核，极点附近 out 形式避免重复算 cos）。
+	return binaryOp(nil, tans[0], out, func(l, o T) T {
+		return floatKernel2(l, o, func(gl, ol float64) float64 { return gl * (1 + ol*ol) })
+	})
+}
+
+func jvpAsin[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return binaryOp(nil, tans[0], inputs[0], func(l, x T) T {
+		return floatKernel2(l, x, func(gl, xl float64) float64 { return gl / math.Sqrt(1-xl*xl) })
+	})
+}
+
+func jvpAcos[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	h, err := jvpAsin(inputs, tans, out)
+	if err != nil {
+		return nil, err
+	}
+	return h.Neg()
+}
+
+func jvpAtan[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return binaryOp(nil, tans[0], inputs[0], func(l, x T) T {
+		return floatKernel2(l, x, func(gl, xl float64) float64 { return gl / (1 + xl*xl) })
+	})
+}
+
+func jvpSinh[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	g, err := chainGrad(tans[0], inputs[0], floatFn1[T](math.Cosh))
+	if err != nil {
+		return nil, err
+	}
+	return g[0], nil
+}
+
+func jvpCosh[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	g, err := chainGrad(tans[0], inputs[0], floatFn1[T](math.Sinh))
+	if err != nil {
+		return nil, err
+	}
+	return g[0], nil
+}
+
+func jvpCbrt[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// f' = 1/(3·out²)，out=0 取次梯度 0（backward 同款探针约定）。
+	return binaryOp(nil, tans[0], out, func(l, o T) T {
+		return floatKernel2(l, o, func(gl, ol float64) float64 {
+			if ol == 0 {
+				return 0
+			}
+			return gl / (3 * ol * ol)
+		})
+	})
+}
+
+func jvpFrac[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return tans[0], nil // f' = 1（非整数支，整数点 torch 亦为 1）
+}
+
+func jvpNanToNum[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// f' 仅在输入有限处为 1（探针 [1,0,0,0]，backward 同核）。
+	return binaryOp(nil, tans[0], inputs[0], func(l, x T) T {
+		return floatKernel2(l, x, func(gl, xl float64) float64 {
+			if math.IsNaN(xl) || math.IsInf(xl, 0) {
+				return 0
+			}
+			return gl
+		})
+	})
+}
+
+// --- 二元/杂项 ---
+
+func jvpAtan2[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// (ta·b − a·tb)/(a²+b²)；den 复用 backward 的 atan2Denom。
+	a, b := inputs[0], inputs[1]
+	den, err := atan2Denom(a, b)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case tans[1] == nil:
+		ha, err := binaryOp(nil, tans[0], b, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		return binaryOp(nil, ha, den, arith[T]().div)
+	case tans[0] == nil:
+		hb, err := binaryOp(nil, a, tans[1], arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		hb, err = binaryOp(nil, hb, den, arith[T]().div)
+		if err != nil {
+			return nil, err
+		}
+		return hb.Neg()
+	}
+	ha, err := binaryOp(nil, tans[0], b, arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	hb, err := binaryOp(nil, a, tans[1], arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	num, err := binaryOp(nil, ha, hb, arith[T]().sub)
+	if err != nil {
+		return nil, err
+	}
+	return binaryOp(nil, num, den, arith[T]().div)
+}
+
+// jvpExtremum2 是 Maximum/Minimum 的切线：胜侧全切线、平局两侧均值
+// （探针钉：tie (ta+tb)/2，与 amax 同款 torch 语义）。
+func jvpExtremum2[T DType](inputs, tans []*Tensor[T], wantMax bool) (*Tensor[T], error) {
+	a, b := inputs[0], inputs[1]
+	outShape := inputsOutShape(a, b)
+	// wA：a 侧权重（胜 1 / 平 0.5 / 负 0）；wB 为镜像。
+	wA := func(x, y T) T {
+		gt, lt := gtAny(any(x), any(y)), gtAny(any(y), any(x))
+		switch {
+		case (gt && wantMax) || (lt && !wantMax):
+			return oneTyped[T]()
+		case !gt && !lt:
+			return fromFloat64[T](0.5)
+		}
+		return zeroTyped[T]()
+	}
+	wB := func(x, y T) T { return wA(y, x) }
+	ta, tb := tans[0], tans[1]
+	switch {
+	case tb == nil:
+		w1, err := binaryOp(nil, a, b, wA)
+		if err != nil {
+			return nil, err
+		}
+		return binaryOp(nil, broadcastTensor(outShape, ta), w1, arith[T]().mul)
+	case ta == nil:
+		w2, err := binaryOp(nil, a, b, wB)
+		if err != nil {
+			return nil, err
+		}
+		return binaryOp(nil, broadcastTensor(outShape, tb), w2, arith[T]().mul)
+	}
+	w1, err := binaryOp(nil, a, b, wA)
+	if err != nil {
+		return nil, err
+	}
+	w2, err := binaryOp(nil, a, b, wB)
+	if err != nil {
+		return nil, err
+	}
+	ha, err := binaryOp(nil, broadcastTensor(outShape, ta), w1, arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	hb, err := binaryOp(nil, broadcastTensor(outShape, tb), w2, arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	return binaryOp(nil, ha, hb, arith[T]().add)
+}
+
+// jvpMaximum/jvpMinimum：胜侧全切线、平局均值（f16 经 fromFloat64 RNE）。
+func jvpMaximum[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpExtremum2(inputs, tans, true)
+}
+
+func jvpMinimum[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpExtremum2(inputs, tans, false)
+}
+
+func jvpCopysign[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// f'·t = t·sign(a)·sign(b)（a=0 处 0，torch 次梯度）；b 侧切线恒 0
+	// （backward ∂/∂b≡0 探针钉）。核 = backward da 公式取 cot=1。
+	da, err := binaryOp(nil, inputs[0], inputs[1], func(x, y T) T {
+		return floatKernel2(x, y, func(p, q float64) float64 {
+			if p == 0 {
+				return 0
+			}
+			return math.Copysign(1, p) * math.Copysign(1, q)
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	ta := broadcastTensor(inputsOutShape(inputs[0], inputs[1]), tans[0])
+	return binaryOp(nil, ta, da, arith[T]().mul)
+}
+
+// --- matmul 补 ---
+
+func jvpDot[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	a, b := inputs[0], inputs[1]
+	switch {
+	case tans[1] == nil:
+		h, err := binaryOp(nil, tans[0], b, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		return h.Sum()
+	case tans[0] == nil:
+		h, err := binaryOp(nil, a, tans[1], arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		return h.Sum()
+	}
+	ha, err := binaryOp(nil, tans[0], b, arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	hb, err := binaryOp(nil, a, tans[1], arith[T]().mul)
+	if err != nil {
+		return nil, err
+	}
+	h, err := binaryOp(nil, ha, hb, arith[T]().add)
+	if err != nil {
+		return nil, err
+	}
+	return h.Sum()
+}
+
+func jvpMv[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpMMTangent(tans[0], inputs[0], tans[1], inputs[1])
+}
+
+func jvpOuter[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	a, b := inputs[0], inputs[1]
+	switch {
+	case tans[1] == nil:
+		return Outer(tans[0], b)
+	case tans[0] == nil:
+		return Outer(a, tans[1])
+	}
+	o1, err := Outer(tans[0], b)
+	if err != nil {
+		return nil, err
+	}
+	o2, err := Outer(a, tans[1])
+	if err != nil {
+		return nil, err
+	}
+	return o1.Add(o2)
+}
+
+// --- 形状/归约工具（record 闭包共用）---
+
+// inputsOutShape returns the broadcast shape of two inputs (the primal out
+// shape; recompute avoids relying on out for tangent-shape checks).
+func inputsOutShape[T DType](a, b *Tensor[T]) []int {
+	s, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
+	if err != nil {
+		// 调用点保证 primal 已成功广播；不可达时退回 out 形状由调用者兜底。
+		return a.Impl.Sizes
+	}
+	return s
+}
+
+// broadcastTensor expands ta to shape (no-copy view when possible).
+func broadcastTensor[T DType](shape []int, ta *Tensor[T]) *Tensor[T] {
+	if slices.Equal(ta.Impl.Sizes, shape) {
+		return ta
+	}
+	return &Tensor[T]{Impl: broadcastImpls(shape, ta)}
 }

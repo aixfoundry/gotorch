@@ -62,7 +62,24 @@ var (
 	jvpTV3  = []float64{0.7, -0.4, 1.9}
 	jvpTAv  = []float64{0.5, -1.3}
 	jvpOnes = []float64{1, 1, 1, 1}
+	// R-next 扩展输入（与 /tmp/opencode/jvp_pins_ext.py 逐值一致）。
+	jvpS4 = []float64{0.3, -0.6, 0.8, -0.2}               // asin/acos 定义域
+	jvpC4 = []float64{0.4, -1.1, 2.3, -0.7}               // cbrt 变号
+	jvpN4 = []float64{0.3, nanF64(), infF64(), -infF64()} // nan_to_num
+	jvpX2 = []float64{0.5, 1.2, -0.7, 2.0, -1.1, 0.4}
+	jtX2  = []float64{0.2, 0.2, 0.2, -0.1, -0.1, -0.1}
+	jvpW3 = []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9,
+		-0.1, -0.2, -0.3, -0.4, -0.5, -0.6, -0.7, -0.8, -0.9}
+	jvpBB  = []float64{0.5, -0.5}
+	jtBB   = []float64{0.3, -0.7}
+	jvpMT  = []float64{0.9, -1.3, 0.9, 0.2} // amax 平局输入
+	jvpMT2 = []float64{0.9, 0.9, 2.0, -0.5} // maximum 平局 a
+	jvpVT  = []float64{0.9, 0.7, -0.3, 2.2} // maximum 平局 b
+	jvpPZ  = []float64{0.8, 0.0, 0.4, 2.4}  // prod 零元素
 )
+
+func nanF64() float64 { return math.NaN() }
+func infF64() float64 { return math.Inf(1) }
 
 type jvpCase[T DType] struct {
 	name  string
@@ -294,12 +311,319 @@ func jvpCases[T DType]() []jvpCase[T] {
 			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
 			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return a.Clone() }
 		}},
+		// --- R-next 扩展（与 /tmp/opencode/jvp_pins_ext.py 逐 case 一致）---
+		{"neg", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Neg()) }
+		}},
+		{"sign", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Sign()) }
+		}},
+		{"rsqrt", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpP1, 4), mk(jvpTP, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Rsqrt()) }
+		}},
+		{"tan", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Tan()) }
+		}},
+		{"asin", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpS4, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Asin()) }
+		}},
+		{"acos", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpS4, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Acos()) }
+		}},
+		{"atan", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Atan()) }
+		}},
+		{"sinh", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Sinh()) }
+		}},
+		{"cosh", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Cosh()) }
+		}},
+		{"cbrt", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpC4, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Cbrt()) }
+		}},
+		{"frac", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Frac()) }
+		}},
+		{"trunc", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Trunc()) }
+		}},
+		{"floor", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Floor()) }
+		}},
+		{"ceil", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Ceil()) }
+		}},
+		{"round", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Round()) }
+		}},
+		{"clamp", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu},
+				func() *Tensor[T] { return jvpMust(u.Clamp(fromFloat64[T](-1.0), fromFloat64[T](1.5))) }
+		}},
+		{"clamp_in", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu},
+				func() *Tensor[T] { return jvpMust(u.Clamp(fromFloat64[T](-3.0), fromFloat64[T](3.0))) }
+		}},
+		{"nan_to_num", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpN4, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.NanToNum(nil, nil, nil)) }
+		}},
+		{"atan2", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpU, 4), mk(jvpV, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(Atan2(a, b)) }
+		}},
+		{"atan2_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpU, 4), mk(jvpTU, 4)
+			b := mk(jvpV, 4)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(Atan2(a, b)) }
+		}},
+		{"atan2_ta", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			b, tb := mk(jvpV, 4), mk(jvpTV, 4)
+			a := mk(jvpU, 4)
+			return []*Tensor[T]{b}, []*Tensor[T]{tb}, func() *Tensor[T] { return jvpMust(Atan2(a, b)) }
+		}},
+		{"maximum_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpU, 4), mk(jvpTU, 4)
+			b := mk(jvpV, 4)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(Maximum(a, b)) }
+		}},
+		{"copysign_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpU, 4), mk(jvpTU, 4)
+			b := mk(jvpV, 4)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Copysign(b)) }
+		}},
+		{"maximum", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpU, 4), mk(jvpV, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(Maximum(a, b)) }
+		}},
+		{"minimum", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpU, 4), mk(jvpV, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(Minimum(a, b)) }
+		}},
+		{"maximum_tie", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpMT2, 4), mk(jvpVT, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(Maximum(a, b)) }
+		}},
+		{"copysign", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpU, 4), mk(jvpV, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(a.Copysign(b)) }
+		}},
+		{"ldexp", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			e := jvpMust(tensorFrom([]int64{1, 2, 0, 3}, []int{4}))
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(Ldexp(u, e)) }
+		}},
+		{"mv", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			m, x := mk(jvpA, 2, 3), mk(jvpV[:3], 3)
+			tm, tx := mk(jvpTA, 2, 3), mk(jvpTV3, 3)
+			return []*Tensor[T]{m, x}, []*Tensor[T]{tm, tx}, func() *Tensor[T] { return jvpMust(Mv(m, x)) }
+		}},
+		{"dot", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, v := mk(jvpU, 4), mk(jvpV, 4)
+			tu, tv := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{u, v}, []*Tensor[T]{tu, tv}, func() *Tensor[T] { return jvpMust(Dot(u, v)) }
+		}},
+		{"addmv", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			i, m, x := mk(jvpM[:2], 2), mk(jvpA, 2, 3), mk(jvpV[:3], 3)
+			ti, tm, tx := mk(jvpTM[:2], 2), mk(jvpTA, 2, 3), mk(jvpTV3, 3)
+			return []*Tensor[T]{i, m, x}, []*Tensor[T]{ti, tm, tx},
+				func() *Tensor[T] { return jvpMust(AddMV(i, m, x, fromFloat64[T](0.5), fromFloat64[T](2.0))) }
+		}},
+		{"outer", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, v := mk(jvpU, 4), mk(jvpV, 4)
+			tu, tv := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{u, v}, []*Tensor[T]{tu, tv}, func() *Tensor[T] { return jvpMust(Outer(u, v)) }
+		}},
+		{"inner1d", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, v := mk(jvpU, 4), mk(jvpV, 4)
+			tu, tv := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{u, v}, []*Tensor[T]{tu, tv}, func() *Tensor[T] { return jvpMust(Inner(u, v)) }
+		}},
+		{"inner2d", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpA, 2, 3), mk(jvpB, 2, 3)
+			ta, tb := mk(jvpTA, 2, 3), mk(jvpTB, 2, 3)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(Inner(a, b)) }
+		}},
+		{"kron", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpA, 2, 3), mk(jvpV[:3], 3)
+			ta, tb := mk(jvpTA, 2, 3), mk(jvpTV3, 3)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb}, func() *Tensor[T] { return jvpMust(Kron(a, b)) }
+		}},
+		{"bilinear", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x1, x2 := mk(jvpA, 2, 3), mk(jvpX2, 2, 3)
+			w := mk(jvpW3, 2, 3, 3)
+			bb := mk(jvpBB, 2)
+			tx1, tx2, tw, tbb := mk(jvpTA, 2, 3), mk(jtX2, 2, 3), mk(jvpOnes3x3x3(), 2, 3, 3), mk(jtBB, 2)
+			return []*Tensor[T]{x1, x2, w, bb}, []*Tensor[T]{tx1, tx2, tw, tbb},
+				func() *Tensor[T] { return jvpMust(Bilinear(x1, x2, w, bb)) }
+		}},
+		{"cat", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpA, 2, 3), mk(jvpB, 2, 3)
+			ta, tb := mk(jvpTA, 2, 3), mk(jvpTB, 2, 3)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb},
+				func() *Tensor[T] { return jvpMust(Cat([]*Tensor[T]{a, b}, 0)) }
+		}},
+		{"cat_const", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			c := mk(jvpB, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta},
+				func() *Tensor[T] { return jvpMust(Cat([]*Tensor[T]{a, c}, 0)) }
+		}},
+		{"stack", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpA, 2, 3), mk(jvpB, 2, 3)
+			ta, tb := mk(jvpTA, 2, 3), mk(jvpTB, 2, 3)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb},
+				func() *Tensor[T] { return jvpMust(Stack([]*Tensor[T]{a, b}, 0)) }
+		}},
+		{"repeat", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Repeat(2, 1)) }
+		}},
+		{"flip", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Flip(1)) }
+		}},
+		{"roll", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Roll([]int{1}, []int{0})) }
+		}},
+		{"narrow", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Narrow(1, 1, 2)) }
+		}},
+		{"permute", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Permute(1, 0)) }
+		}},
+		{"chunk0", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] {
+				cs, err := a.Chunk(2, 1)
+				if err != nil {
+					panic(err)
+				}
+				return cs[0]
+			}
+		}},
+		{"split0", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] {
+				cs, err := a.Split([]int{2, 1}, 1)
+				if err != nil {
+					panic(err)
+				}
+				return cs[0]
+			}
+		}},
+		{"amax", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Amax([]int{1}, false)) }
+		}},
+		{"amin", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Amin([]int{1}, false)) }
+		}},
+		{"amax_tie", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpMT, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Amax([]int{0}, false)) }
+		}},
+		{"median", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Median()) }
+		}},
+		{"norm1", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Norm(1, []int{1}, false)) }
+		}},
+		{"norm2", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.Norm(2, []int{1}, false)) }
+		}},
+		{"norminf", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] {
+				return jvpMust(a.Norm(math.Inf(1), []int{1}, false))
+			}
+		}},
+		{"logsumexp", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.LogSumExp([]int{1}, false)) }
+		}},
+		{"cumsum", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.CumSum(1)) }
+		}},
+		{"prod", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpP1, 4), mk(jvpTP, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Prod()) }
+		}},
+		{"prod_zero", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpPZ, 4), mk(jvpTP, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Prod()) }
+		}},
+		{"mseloss", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpU, 4), mk(jvpV, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb},
+				func() *Tensor[T] { return jvpMust(MseLoss(a, b, ReduceMean)) }
+		}},
+		{"l1loss", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b := mk(jvpU, 4), mk(jvpV, 4)
+			ta, tb := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb},
+				func() *Tensor[T] { return jvpMust(L1Loss(a, b, ReduceMean)) }
+		}},
+		{"crossentropy", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta},
+				func() *Tensor[T] { return jvpMust(CrossEntropyLoss(a, []int64{1, 2}, ReduceMean)) }
+		}},
+		{"crossentropy_none", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta},
+				func() *Tensor[T] { return jvpMust(CrossEntropyLoss(a, []int64{1, 2}, ReduceNone)) }
+		}},
 	}
+}
+
+// jvpOnes3x3x3 flattens the bilinear weight tangent (all ones).
+func jvpOnes3x3x3() []float64 {
+	out := make([]float64, 18)
+	for i := range out {
+		out[i] = 1
+	}
+	return out
 }
 
 func runJvpPinCases[T DType](t *testing.T, tag string, tolFor func(want float64) float64) {
 	t.Helper()
 	for _, c := range jvpCases[T]() {
+		if jvpTorchNA[c.name][tag] {
+			continue
+		}
 		ins, tans, fn := c.build()
 		out, tan, err := Jvp[T](fn, ins, tans)
 		if err != nil {
@@ -326,6 +650,13 @@ func runJvpPinCases[T DType](t *testing.T, tag string, tolFor func(want float64)
 }
 
 func constTol(tol float64) func(float64) float64 { return func(float64) float64 { return tol } }
+
+// jvpTorchNA：torch 探针自身报错的 case×tag（CPU mse_backward 内核不支持
+// Half："mse_backward_cpu_out not implemented for 'Half'"）；gotorch 组合
+// 路径（Sub→Mul→reduceLoss）对 half 可用，无钉可比故跳过。
+var jvpTorchNA = map[string]map[string]bool{
+	"mseloss": {"f16": true},
+}
 
 func TestJvpPinsF64(t *testing.T) { runJvpPinCases[float64](t, "f64", constTol(1e-12)) }
 func TestJvpPinsF32(t *testing.T) { runJvpPinCases[float32](t, "f32", constTol(5e-6)) }
@@ -391,7 +722,7 @@ func TestJvpConstantFn(t *testing.T) {
 	tx := jvpFrom[float64](jvpTU, 4)
 	x := jvpFrom[float64](jvpU, 4)
 	_, tan, err := Jvp(func() *Tensor[float64] {
-		return jvpMust(Cat([]*Tensor[float64]{c1, c2}, 0)) // Cat 白名单外，但无切线输入
+		return jvpMust(Cat([]*Tensor[float64]{c1, c2}, 0)) // 切线不入表 → 零切线
 	}, []*Tensor[float64]{x}, []*Tensor[float64]{tx})
 	if err != nil {
 		t.Fatalf("constant fn jvp: %v", err)
@@ -414,14 +745,18 @@ func TestJvpErrors(t *testing.T) {
 	}
 	tx := jvpFrom[float64](jvpTU, 4)
 	c1 := jvpFrom[float64](jvpV, 4)
+	cond, cerr := Ones[bool](4)
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
 	var opErr error
 	_, _, err = Jvp(func() *Tensor[float64] {
-		o, e := Cat([]*Tensor[float64]{x, c1}, 0)
+		o, e := Where(cond, x, c1)
 		opErr = e // 规则错误经算子自身 error 返回浮出（fn 需检查）
 		return o
 	}, []*Tensor[float64]{x}, []*Tensor[float64]{tx})
-	if !errors.Is(opErr, ErrNoJVPRule) || !strings.Contains(opErr.Error(), "Cat") {
-		t.Fatalf("whitelist-out: want ErrNoJVPRule listing Cat, got %v", opErr)
+	if !errors.Is(opErr, ErrNoJVPRule) || !strings.Contains(opErr.Error(), "Where") {
+		t.Fatalf("whitelist-out: want ErrNoJVPRule listing Where, got %v", opErr)
 	}
 	_ = err
 	// 计数不匹配。

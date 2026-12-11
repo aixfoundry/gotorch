@@ -642,6 +642,15 @@ func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
 				return zeroTyped[T]()
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：界内 t、出界零（min/max 态经闭包；探针 clamp/clamp_in）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return binaryOp(nil, tans[0], t, func(a, x T) T {
+				if !gtAny(any(min), any(x)) && !gtAny(any(x), any(max)) {
+					return a
+				}
+				return zeroTyped[T]()
+			})
 		})
 }
 

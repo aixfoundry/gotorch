@@ -564,6 +564,19 @@ func AddMV[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], erro
 				return nil, err
 			}
 			return []*Tensor[T]{gi, grads[0], grads[1]}, nil
+		},
+		// jvp：α·(tM@v + M@tv) + β·t_input（input 广播侧 expand 到输出
+		// 形状；β=0 沿 forward 不读 input——jvpAffineMM 同款）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			mmTan, err := jvpMMTangent(tans[1], ins[1], tans[2], ins[2])
+			if err != nil {
+				return nil, err
+			}
+			ti := tans[0]
+			if ti != nil && !slices.Equal(ti.Impl.Sizes, o.Impl.Sizes) {
+				ti = broadcastTensor(o.Impl.Sizes, ti)
+			}
+			return jvpAffineMM(mmTan, ti, beta, alpha, o)
 		})
 }
 
@@ -1389,6 +1402,26 @@ func Inner[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 			}
 			gb, err := sumToShape(gbT, b.Impl.Sizes)
 			return []*Tensor[T]{grads[0], gb}, err
+		},
+		// jvp：切线沿同一 matmul 分解 tA@bt + A@tBt（bt 变换经闭包复用；
+		// 1D b 侧切线同折回 unsqueeze+transpose，末维挤回）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			tbT := tans[1]
+			if tbT != nil {
+				if oneD {
+					tbT = transposed(mustUnsqueeze(tbT, 0))
+				} else {
+					tbT = transposed(tbT)
+				}
+			}
+			tan, err := jvpMMTangent(tans[0], ins[0], tbT, bt)
+			if err != nil {
+				return nil, err
+			}
+			if oneD {
+				return tan.Squeeze(-1)
+			}
+			return tan, nil
 		})
 }
 
