@@ -8,8 +8,8 @@ import (
 
 // realFloat constrains the raw-arithmetic optimizers (Adagrad/Adadelta step
 // kernels use T operators and T conversions valid only for concrete float
-// types). R2 拓宽根包 Float 约束加入 half 味道后，这两个优化器改挂本约束
-// ——实例化面与 R2 之前完全一致（Float16/BFloat16 本就不满足原 Float），
+// types). 根包 Float 约束拓宽加入 half 味道后，这两个优化器改挂本约束
+// ——实例化面与拓宽前完全一致（Float16/BFloat16 本就不满足原 Float），
 // f32/f64 语义零变化。
 type realFloat interface {
 	~float32 | ~float64

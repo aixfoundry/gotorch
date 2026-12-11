@@ -289,7 +289,7 @@ func (t *Tensor[T]) BitwiseRightShiftInplace(b *Tensor[T]) (*Tensor[T], error) {
 // --- 随机族（creation.go 的 rootRand RNG；非确定采样按范围/统计断言） ---
 
 // checkFloatT rejects non-float tensors for the random float family
-// (torch: uniform_/normal_ "not implemented for 'Long'"). R2 起收 half
+// (torch: uniform_/normal_ "not implemented for 'Long'"). half/bf16 采样收容
 // 味道（torch half uniform_/normal_/cauchy_/log_normal_/exponential_/poisson
 // 均可用——2.4.0 探针；dirichlet/standard_gamma half torch 拒绝，各自入口
 // 显式回绝）。

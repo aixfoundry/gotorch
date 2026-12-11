@@ -7,7 +7,7 @@ import (
 )
 
 // Float constrains the numeric float dtypes used by RNG/linspace/window
-// constructors. R2 起含 Float16/BFloat16（torch half/bf16 对 linspace/logspace/
+// constructors. f16/bf16 支持加入后含 Float16/BFloat16（torch half/bf16 对 linspace/logspace/
 // rand/randn/cauchy_ 全族可用——2.4.0 探针；f16 序列语义 = f32 采样后 RNE
 // 舍回，torch 的 half RNG 消耗流不同源，本仓 doc 语义即 f32 采样+舍回）。
 type Float interface {

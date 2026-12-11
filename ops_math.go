@@ -189,7 +189,7 @@ func fnSqrt[T DType](v T) T { return floatKernel(v, math.Sqrt) }
 
 // floatKernel applies a float64 kernel to one numeric value. Half flavors
 // decode to f32, run the kernel on the exact f32 value, and RNE-encode back
-// through f32 — R1 arith 的 decode→compute→encode 惯例。torch 2.4.0 探针：
+// through f32 — arith 内核的 decode→compute→encode 惯例。torch 2.4.0 探针：
 // exp/expm1/log/log1p/log2/log10/sqrt/rsqrt/三角/双曲/erf/sigmoid/softplus/
 // silu/mish/celu/hard*/shrink/round 族在 512 randn 值上与本模型逐位一致
 // （NaN 语义一致；gelu/log_softmax 有 sleef 边界差异，见探针报告）。
