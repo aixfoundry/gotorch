@@ -157,9 +157,15 @@ func fracPoolForward[T DType](x, samples *Tensor[T], kH, kW, oH, oW int) (*Tenso
 	return out, arg, err
 }
 
-// isNaNAny reports whether a boxed numeric is NaN.
+// isNaNAny reports whether a boxed numeric is NaN (half flavors decode to f32).
 func isNaNAny(v any) bool {
 	switch t := v.(type) {
+	case Float16:
+		f := t.Float32()
+		return f != f
+	case BFloat16:
+		f := t.Float32()
+		return f != f
 	case float32:
 		return math.IsNaN(float64(t))
 	case float64:

@@ -228,10 +228,15 @@ func (t *Tensor[T]) Sqrt() (*Tensor[T], error) {
 func Sqrt[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sqrt() }
 
 // mulHalf scales every element by 0.5 (float) or truncating int division
-// by 2 for int64 (P2 autograd targets float dtypes anyway).
+// by 2 for int64 (P2 autograd targets float dtypes anyway). Half flavors
+// scale in f32 and round back RNE.
 func mulHalf[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return unary(t, func(v T) T {
 		switch x := any(v).(type) {
+		case Float16:
+			return any(F16(x.Float32() * 0.5)).(T)
+		case BFloat16:
+			return any(BF16(x.Float32() * 0.5)).(T)
 		case float32:
 			return any(x * 0.5).(T)
 		case float64:
@@ -317,9 +322,13 @@ func unary[T DType](t *Tensor[T], f func(T) T) (*Tensor[T], error) {
 	return out, nil
 }
 
-// asFloat64 decodes a numeric value to float64.
+// asFloat64 decodes a numeric value to float64 (half flavors decode via f32).
 func AsFloat64[T DType](v T) float64 {
 	switch x := any(v).(type) {
+	case Float16:
+		return float64(x.Float32())
+	case BFloat16:
+		return float64(x.Float32())
 	case float32:
 		return float64(x)
 	case float64:
@@ -331,9 +340,14 @@ func AsFloat64[T DType](v T) float64 {
 	}
 }
 
-// fromFloat64 encodes a float64 back into T.
+// fromFloat64 encodes a float64 back into T (half flavors go through f32,
+// matching torch's double→half cast path; probe: 65519.499→0x7bff).
 func FromFloat64[T DType](f float64) T {
 	switch any(zeroTyped[T]()).(type) {
+	case Float16:
+		return any(f64ToF16(f)).(T)
+	case BFloat16:
+		return any(f64ToBF16(f)).(T)
 	case float32:
 		return any(float32(f)).(T)
 	case float64:

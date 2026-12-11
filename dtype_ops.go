@@ -510,8 +510,10 @@ func CastTo[In, C DType](t *Tensor[In]) (*Tensor[C], error) {
 }
 
 // castVal converts one element In → C（torch .to(dtype) 逐元素语义）：
-// bool 源 true→1；complex 源保 re/im；real 目的地 int64 截断向零、bool 非零
-// 为 true、float/complex 直落。
+// bool 源 true→1；int64 源经 float64；half 源经 f32 解码；complex 源保
+// re/im；real 目的地 int64 截断向零、bool 非零为 true、float/half/complex
+// 直落（half 目的地经 f32 RNE encode，torch double→half 也走 f32——探针
+// 65519.499→0x7bff 一致）。
 func castVal[In, C DType](v In) C {
 	var re, im float64
 	switch x := any(v).(type) {
@@ -521,6 +523,10 @@ func castVal[In, C DType](v In) C {
 		}
 	case int64:
 		re = float64(x)
+	case Float16:
+		re = float64(x.Float32())
+	case BFloat16:
+		re = float64(x.Float32())
 	default:
 		c := cmplxVal(v)
 		re, im = real(c), imag(c)
@@ -535,6 +541,10 @@ func castVal[In, C DType](v In) C {
 		return any(re).(C)
 	case float32:
 		return any(float32(re)).(C)
+	case Float16:
+		return any(f64ToF16(re)).(C)
+	case BFloat16:
+		return any(f64ToBF16(re)).(C)
 	case int64:
 		return any(int64(re)).(C)
 	case bool:
@@ -544,10 +554,10 @@ func castVal[In, C DType](v In) C {
 	}
 }
 
-// isGradDtype reports whether C can carry a gradient (float/complex).
+// isGradDtype reports whether C can carry a gradient (float/complex/half).
 func isGradDtype[C DType]() bool {
 	switch any(zeroTyped[C]()).(type) {
-	case float32, float64, complex64, complex128:
+	case float32, float64, complex64, complex128, Float16, BFloat16:
 		return true
 	default:
 		return false

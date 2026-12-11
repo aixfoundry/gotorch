@@ -36,10 +36,11 @@ func (t *Tensor[T]) IsNeg() bool { return false }
 // IsNeg is the function form of (*Tensor[T]).IsNeg.
 func IsNeg[T DType](t *Tensor[T]) bool { return t.IsNeg() }
 
-// IsFloatingPoint reports a real floating dtype（complex 计 false，torch 探针）.
+// IsFloatingPoint reports a real floating dtype（complex/half 语境同 torch
+// 探针：float16/bfloat16 → true、complex → false）.
 func (t *Tensor[T]) IsFloatingPoint() bool {
 	switch any(zeroTyped[T]()).(type) {
-	case float32, float64:
+	case float32, float64, Float16, BFloat16:
 		return true
 	default:
 		return false

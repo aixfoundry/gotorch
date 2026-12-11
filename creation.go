@@ -43,6 +43,10 @@ func oneTyped[T DType]() T {
 		one = any(float32(1)).(T)
 	case float64:
 		one = any(float64(1)).(T)
+	case Float16:
+		one = any(F16(1)).(T)
+	case BFloat16:
+		one = any(BF16(1)).(T)
 	default:
 		one = any(int64(1)).(T)
 	}

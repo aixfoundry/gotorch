@@ -7,7 +7,8 @@
 //	entry    count times:
 //	  nameLen uint16
 //	  name    nameLen bytes of UTF-8
-//	  dtype   uint8    1=float32, 2=float64, 3=int64, 4=bool
+//	  dtype   uint8    1=float32, 2=float64, 3=int64, 4=bool,
+//	                   5=float16, 6=bfloat16 (raw 2-byte little-endian bits)
 //	  ndim    uint8
 //	  sizes   ndim uvarints (0 allowed, row-major order)
 //	  data    numel*elemSize bytes, contiguous row-major, little-endian
@@ -45,10 +46,12 @@ const (
 
 // Dtype codes of the GTCH format.
 const (
-	dtypeFloat32 uint8 = 1
-	dtypeFloat64 uint8 = 2
-	dtypeInt64   uint8 = 3
-	dtypeBool    uint8 = 4
+	dtypeFloat32  uint8 = 1
+	dtypeFloat64  uint8 = 2
+	dtypeInt64    uint8 = 3
+	dtypeBool     uint8 = 4
+	dtypeFloat16  uint8 = 5 // IEEE binary16, raw bits little-endian
+	dtypeBFloat16 uint8 = 6 // truncated f32 bits little-endian
 )
 
 // dtypeSize returns the element size in bytes, or 0 for an unknown code.
@@ -60,6 +63,8 @@ func dtypeSize(code uint8) int {
 		return 8
 	case dtypeBool:
 		return 1
+	case dtypeFloat16, dtypeBFloat16:
+		return 2
 	}
 	return 0
 }
@@ -75,14 +80,24 @@ func dtypeName(code uint8) string {
 		return "int64"
 	case dtypeBool:
 		return "bool"
+	case dtypeFloat16:
+		return "float16"
+	case dtypeBFloat16:
+		return "bfloat16"
 	}
 	return fmt.Sprintf("dtype(%d)", code)
 }
 
-// dtypeCode maps a dtype type parameter to its file code. Named types are
-// rejected: the file stores no Go type name, so reading could only produce the
-// predeclared type.
+// dtypeCode maps a dtype type parameter to its file code. Named types other
+// than the two half flavors are rejected: the file stores no Go type name, so
+// reading could only produce a predefined type or one of the wrapper dtypes.
 func dtypeCode[T DType]() (uint8, error) {
+	switch any(zeroTyped[T]()).(type) {
+	case Float16:
+		return dtypeFloat16, nil
+	case BFloat16:
+		return dtypeBFloat16, nil
+	}
 	rt := reflect.TypeFor[T]()
 	if rt.PkgPath() != "" {
 		return 0, fmt.Errorf("gotorch: named dtype %v is not serializable", rt)
@@ -189,6 +204,14 @@ func writeEntry[T DType](w *writer, name string, t *Tensor[T]) error {
 				raw[i] = 1
 			}
 		}
+	case []Float16:
+		for i, v := range d {
+			bin.LittleEndian.PutUint16(raw[i*2:], v.bits)
+		}
+	case []BFloat16:
+		for i, v := range d {
+			bin.LittleEndian.PutUint16(raw[i*2:], v.bits)
+		}
 	default:
 		return fmt.Errorf("gotorch: unsupported dtype for entry %q", name)
 	}
@@ -208,7 +231,8 @@ func WriteTensor[T DType](w io.Writer, t *Tensor[T]) (int64, error) {
 }
 
 // SaveTensors writes a GTCH container holding entries, which must hold
-// *Tensor values of a DType (float32/float64/int64/bool, possibly mixed).
+// *Tensor values of a DType (float32/float64/int64/bool/float16/bfloat16,
+// possibly mixed).
 // Entries are written in sorted name order so equal maps produce equal bytes.
 func SaveTensors(w io.Writer, entries map[string]any) error {
 	names := slices.Sorted(maps.Keys(entries))
@@ -229,6 +253,14 @@ func SaveTensors(w io.Writer, entries map[string]any) error {
 				return err
 			}
 		case *Tensor[bool]:
+			if err := writeEntry(wr, name, t); err != nil {
+				return err
+			}
+		case *Tensor[Float16]:
+			if err := writeEntry(wr, name, t); err != nil {
+				return err
+			}
+		case *Tensor[BFloat16]:
 			if err := writeEntry(wr, name, t); err != nil {
 				return err
 			}
@@ -349,6 +381,20 @@ func readEntry(r *reader) (string, uint8, any, error) {
 		data := make([]int64, numel)
 		for i := range data {
 			data[i] = int64(bin.LittleEndian.Uint64(raw[i*8:]))
+		}
+		t, err := New(data, sizes...)
+		return name, code, t, err
+	case dtypeFloat16:
+		data := make([]Float16, numel)
+		for i := range data {
+			data[i] = Float16{bin.LittleEndian.Uint16(raw[i*2:])}
+		}
+		t, err := New(data, sizes...)
+		return name, code, t, err
+	case dtypeBFloat16:
+		data := make([]BFloat16, numel)
+		for i := range data {
+			data[i] = BFloat16{bin.LittleEndian.Uint16(raw[i*2:])}
 		}
 		t, err := New(data, sizes...)
 		return name, code, t, err

@@ -39,6 +39,20 @@ func Arith[T DType]() numOps[T] {
 			binary(func(a, b complex64) complex64 { return a - b }),
 			binary(func(a, b complex64) complex64 { return a * b }),
 			binary(func(a, b complex64) complex64 { return a / b }))
+	case []Float16, []BFloat16:
+		// torch CPU half/bfloat16 semantics: decode → f32 compute → RNE
+		// encode (2.4.0 probe: all 2000 random add/sub/mul/div values match
+		// the f32-compute model bit-for-bit).
+		if _, isF16 := any(zeroTyped[T]()).(Float16); isF16 {
+			return halfNumOps[T](
+				func(f float32) T { return any(F16(f)).(T) },
+				func(v T) float32 { return any(v).(Float16).Float32() },
+			)
+		}
+		return halfNumOps[T](
+			func(f float32) T { return any(BF16(f)).(T) },
+			func(v T) float32 { return any(v).(BFloat16).Float32() },
+		)
 	default:
 
 		panic(fmt.Errorf("%w: arithmetic on bool", ErrShapeMismatch))
@@ -60,7 +74,35 @@ func binary[F float32 | float64 | int64 | complex64 | complex128](f func(F, F) F
 	return f
 }
 
-// divScalar returns a closure dividing each input by den (numeric T).
+// halfNumOps builds the half/bfloat16 numOps: each op decodes both operands
+// to f32, applies the f32 kernel, and re-encodes with RNE.
+func halfNumOps[T DType](enc func(float32) T, dec func(T) float32) numOps[T] {
+	mk := func(op binOpCode) func(T, T) T {
+		f := halfBin(op)
+		return func(a, b T) T { return enc(f(dec(a), dec(b))) }
+	}
+	return numOps[T]{add: mk(opAdd), sub: mk(opSub), mul: mk(opMul), div: mk(opDiv)}
+}
+
+// halfBin dispatches one half/bfloat16 arithmetic op on float32 values
+// (decode→compute→encode ordering lives in halfNumOps).
+func halfBin(op binOpCode) func(float32, float32) float32 {
+	return func(a, b float32) float32 {
+		switch op {
+		case opAdd:
+			return a + b
+		case opSub:
+			return a - b
+		case opMul:
+			return a * b
+		default:
+			return a / b
+		}
+	}
+}
+
+// divScalar returns a closure dividing each input by den (numeric T; half
+// flavors scale in f32 and round back RNE, torch mean semantics).
 func divScalar[T DType](den int) func(T) T {
 	switch any([]T(nil)).(type) {
 	case []float32:
@@ -72,6 +114,12 @@ func divScalar[T DType](den int) func(T) T {
 	case []int64:
 		d := int64(den)
 		return func(v T) T { return any(any(v).(int64) / d).(T) }
+	case []Float16:
+		d := float64(den)
+		return func(v T) T { return any(F16(float32(float64(any(v).(Float16).Float32()) / d))).(T) }
+	case []BFloat16:
+		d := float64(den)
+		return func(v T) T { return any(BF16(float32(float64(any(v).(BFloat16).Float32()) / d))).(T) }
 	default:
 		return func(T) T { return zeroTyped[T]() }
 	}
@@ -80,9 +128,13 @@ func divScalar[T DType](den int) func(T) T {
 // zeroTyped returns the zero value of T.
 func ZeroTyped[T DType]() T { var zero T; return zero }
 
-// gtAny compares two boxed numerics.
+// gtAny compares two boxed numerics (half flavors decode to f32 first).
 func gtAny(a, b any) bool {
 	switch x := a.(type) {
+	case Float16:
+		return x.Float32() > halfToF32Val(b)
+	case BFloat16:
+		return x.Float32() > halfToF32Val(b)
 	case float32:
 		return x > b.(float32)
 	case float64:
@@ -91,6 +143,19 @@ func gtAny(a, b any) bool {
 		return x > b.(int64)
 	default:
 		return false
+	}
+}
+
+// halfToF32Val decodes a boxed half flavor to float32 (comparison kernels
+// run in f32; other boxed types never reach this path).
+func halfToF32Val(v any) float32 {
+	switch x := v.(type) {
+	case Float16:
+		return x.Float32()
+	case BFloat16:
+		return x.Float32()
+	default:
+		return 0
 	}
 }
 
@@ -116,9 +181,14 @@ func floatKernel[T DType](v T, f func(float64) float64) T {
 	}
 }
 
-// fnAbs returns |v|.
+// fnAbs returns |v| (half flavors compute in f32: decode, abs, RNE encode —
+// probe: abs keeps NaN payload, −0→+0).
 func fnAbs[T DType](v T) T {
 	switch x := any(v).(type) {
+	case Float16:
+		return any(F16(float32(math.Abs(float64(x.Float32()))))).(T)
+	case BFloat16:
+		return any(BF16(float32(math.Abs(float64(x.Float32()))))).(T)
 	case float32:
 		return any(absF(float64(x), func(y float64) float32 { return float32(y) })).(T)
 	case float64:
@@ -134,9 +204,14 @@ func fnAbs[T DType](v T) T {
 	}
 }
 
-// fnNeg returns -v.
+// fnNeg returns -v (half flavors flip the sign bit via f32: probe
+// neg(−0)=+0, neg(Inf)=−Inf).
 func fnNeg[T DType](v T) T {
 	switch x := any(v).(type) {
+	case Float16:
+		return any(F16(-x.Float32())).(T)
+	case BFloat16:
+		return any(BF16(-x.Float32())).(T)
 	case float32:
 		return any(-x).(T)
 	case float64:

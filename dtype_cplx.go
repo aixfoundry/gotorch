@@ -4,7 +4,8 @@ package gotorch
 // dtype_ops/alias_thins/linalg/unary_math/tensor_meta 在用，故留 root；
 // fft 扩展包经导出形态（CmplxVal 等）调用。
 
-// cmplxVal converts a scalar to complex128 (complex pass-through, real promote).
+// cmplxVal converts a scalar to complex128 (complex pass-through, real
+// promote; half flavors decode via f32).
 func CmplxVal[T DType](v T) complex128 {
 	switch x := any(v).(type) {
 	case complex128:
@@ -15,12 +16,17 @@ func CmplxVal[T DType](v T) complex128 {
 		return complex(x, 0)
 	case float32:
 		return complex(float64(x), 0)
+	case Float16:
+		return complex(float64(x.Float32()), 0)
+	case BFloat16:
+		return complex(float64(x.Float32()), 0)
 	default:
 		return 0
 	}
 }
 
-// fromCmplx converts complex128 back to T (real types drop the imag part).
+// fromCmplx converts complex128 back to T (real types drop the imag part;
+// half destinations encode via f32 RNE like torch's complex→half cast).
 func FromCmplx[T DType](c complex128) T {
 	switch any(zeroTyped[T]()).(type) {
 	case complex128:
@@ -31,6 +37,10 @@ func FromCmplx[T DType](c complex128) T {
 		return any(real(c)).(T)
 	case float32:
 		return any(float32(real(c))).(T)
+	case Float16:
+		return any(f64ToF16(real(c))).(T)
+	case BFloat16:
+		return any(f64ToBF16(real(c))).(T)
 	default:
 		return zeroTyped[T]()
 	}

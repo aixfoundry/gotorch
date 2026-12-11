@@ -16,9 +16,14 @@ import (
 // 散射到参与归约的非 NaN 位置（torch derivatives.yaml nanmean/nansum 语义，
 // 已对 torch autograd 钉值）。全 NaN 槽位按 torch 返回 NaN/0 的约定处理。
 
-// isNaNT reports whether v is NaN (float dtypes only; int/bool never NaN).
+// isNaNT reports whether v is NaN (float dtypes only; int/bool never NaN;
+// half flavors decode to f32, payload preserved so NaN survives).
 func isNaNT[T DType](v T) bool {
 	switch x := any(v).(type) {
+	case Float16:
+		return x.Float32() != x.Float32()
+	case BFloat16:
+		return x.Float32() != x.Float32()
 	case float32:
 		return x != x
 	case float64:

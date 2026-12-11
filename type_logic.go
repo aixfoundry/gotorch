@@ -6,22 +6,26 @@ import "fmt"
 // 对齐 torch.result_type / torch.can_cast / torch.promote_types，用真
 // torch 2.12.1 探针钉全组合表（6 dtypes × 6 dtypes）。
 
-// dtypeRank 是本仓库 6 个 DType 的 torch 类型提升层级
-// bool < int64 < float32 < float64 < complex64 < complex128。
-// 下标即排名；浮点优先规则在 combine 中体现。
+// dtypeRank 是本仓库 8 个 DType 的 torch 类型提升层级
+// bool < int64 < bfloat16 < float16 < float32 < float64 < complex64 < complex128。
+// 下标即排名；浮点优先规则在 combine 中体现。bfloat16/float16 探针钉值
+// （torch 2.4.0）：互不可比——bf16×f16 提升到 f32（combine 特例）。
 var dtypeRank = map[any]int{
-	float32(0):    2,
-	float64(0):    3,
+	float32(0):    4,
+	float64(0):    5,
 	int64(0):      1,
 	bool(false):   0,
-	complex64(0):  4,
-	complex128(0): 5,
+	Float16{}:     3,
+	BFloat16{}:    2,
+	complex64(0):  6,
+	complex128(0): 7,
 }
 
-// combine 按 torch promotion 数值规则合并两个 rank。对本 6-dtype 子集
+// combine 按 torch promotion 数值规则合并两个 rank。对本 8-dtype 子集
 // max(rank) 不够：torch 的「complex 宽度提升」例外把 f64×c64 提到 c128
-// ——仅当实 float 与 complex 实部同宽或更宽时升级，bool/int64 传入不升级
-// （c64×int64→c64、c64×f32→c64）。其余组合 max(rank) 等价探针结果。
+// ——仅当实 float 与 complex 实部同宽或更宽时升级，bool/int64/half 传入
+// 不升级（c64×int64→c64、c64×f32→c64、c64×f16→c64 探针）；另一例外是
+// bf16×f16→f32（两种 half 互不包含，torch promote_types 探针钉）。
 func combinePromotion(ra, rb int) int {
 	ka, kb := kindOf(ra), kindOf(rb)
 	if ka == kindComplex && kb == kindComplex {
@@ -32,12 +36,15 @@ func combinePromotion(ra, rb int) int {
 		if ka != kindComplex {
 			cr, fr = fr, cr
 		}
-		// complex64 实部 rank2、complex128 实部 rank3；仅 rank3（f64）
-		// 实 float 把 complex64 升到 complex128。
-		if cr == 4 && fr == 3 {
-			return 5
+		// complex64 实部 rank4（f32）、complex128 实部 rank5（f64）；仅
+		// rank5（f64）实 float 把 complex64 升到 complex128。
+		if cr == 6 && fr == 5 {
+			return 7
 		}
 		return cr
+	}
+	if (ra == 2 && rb == 3) || (ra == 3 && rb == 2) {
+		return 4 // bfloat16 × float16 → float32（torch 探针钉）
 	}
 	return max(ra, rb)
 }
@@ -58,7 +65,7 @@ func ResultType[T1, T2 DType]() string {
 	return rankName[combinePromotion(ra, rb)]
 }
 
-var rankName = [6]string{"bool", "int64", "float32", "float64", "complex64", "complex128"}
+var rankName = [8]string{"bool", "int64", "bfloat16", "float16", "float32", "float64", "complex64", "complex128"}
 
 // CanCast reports whether torch.can_cast(a, b) allows the conversion:
 // same-kind 允许上下行（float↔float、complex↔complex），bool→一切允许，
@@ -107,7 +114,7 @@ func kindOf(r int) dtypeKind {
 		return kindBool
 	case 1:
 		return kindInt
-	case 2, 3:
+	case 2, 3, 4, 5:
 		return kindFloat
 	default:
 		return kindComplex
@@ -171,14 +178,18 @@ func dtypeRankOfName(name string) (int, error) {
 		return 0, nil
 	case "int64":
 		return 1, nil
-	case "float32":
+	case "bfloat16":
 		return 2, nil
-	case "float64":
+	case "float16":
 		return 3, nil
-	case "complex64":
+	case "float32":
 		return 4, nil
-	case "complex128":
+	case "float64":
 		return 5, nil
+	case "complex64":
+		return 6, nil
+	case "complex128":
+		return 7, nil
 	}
 	return 0, fmt.Errorf("%w: unknown dtype name %q", ErrDTypeMismatch, name)
 }

@@ -23,9 +23,11 @@ var ErrViewIncompatible = errors.New("gotorch: view not compatible")
 // dtypes (complex64/complex128, matching torch complex storage) are admitted
 // so the FFT family can return complex tensors; elementwise arithmetic on
 // complex falls back to runtime rejection in arith-based kernels (the FFT
-// kernels themselves use math/cmplx directly).
+// kernels themselves use math/cmplx directly). Float16/BFloat16 are exact
+// type terms (no ~) so other uint16-derived types cannot leak in; their
+// kernels decode to f32, compute, and round back RNE (torch CPU semantics).
 type DType interface {
-	~float32 | ~float64 | ~int64 | ~bool | ~complex64 | ~complex128
+	~float32 | ~float64 | ~int64 | ~bool | ~complex64 | ~complex128 | Float16 | BFloat16
 }
 
 // Tensor is a lightweight handle; sharing impl is view semantics.
@@ -170,6 +172,10 @@ func Ones[T DType](sizes ...int) (*Tensor[T], error) {
 		one = any(float32(1)).(T)
 	case float64:
 		one = any(float64(1)).(T)
+	case Float16:
+		one = any(F16(1)).(T) // 0x3c00
+	case BFloat16:
+		one = any(BF16(1)).(T) // 0x3f80
 	default:
 		one = any(int64(1)).(T)
 	}

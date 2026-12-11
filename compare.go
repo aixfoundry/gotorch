@@ -68,9 +68,14 @@ func compareOp[T DType](a, b *Tensor[T], f func(any, any) bool) (*Tensor[bool], 
 	return out, nil
 }
 
-// eqAny compares two boxed numerics/bools.
+// eqAny compares two boxed numerics/bools (half flavors compare in f32;
+// NaN never equals anything, probe: nan==nan → false).
 func eqAny(a, b any) bool {
 	switch x := a.(type) {
+	case Float16:
+		return x.Float32() == halfToF32Val(b)
+	case BFloat16:
+		return x.Float32() == halfToF32Val(b)
 	case float32:
 		return x == b.(float32)
 	case float64:
@@ -84,9 +89,14 @@ func eqAny(a, b any) bool {
 	}
 }
 
-// ltAny compares two boxed numerics with <.
+// ltAny compares two boxed numerics with < (half flavors compare in f32;
+// NaN compares false on both sides, probe: nan<1 → false, nan>=1 → false).
 func ltAny(a, b any) bool {
 	switch x := a.(type) {
+	case Float16:
+		return x.Float32() < halfToF32Val(b)
+	case BFloat16:
+		return x.Float32() < halfToF32Val(b)
 	case float32:
 		return x < b.(float32)
 	case float64:

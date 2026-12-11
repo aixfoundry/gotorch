@@ -27,8 +27,9 @@
 //
 // HalfStorage/BFloat16Storage read as float32: f16→f32 (shift exponent and
 // mantissa) and bf16→f32 (left-shift bits by 16) are both exact, lossless
-// widenings. Writes only support float32/float64/int64/bool; f16/bf16 do not
-// exist in the gotorch type system (DType), so they cannot be written.
+// widenings. Writes support float32/float64/int64/bool and (since the f16/
+// bf16 foundation batch) HalfStorage/BFloat16Storage: the raw uint16 bits
+// are written little-endian, byte-identical to torch.save.
 package gotorch
 
 import (
@@ -634,6 +635,16 @@ func ptEncodeStorage[T DType](data []T) ([]byte, error) {
 				raw[i] = 1
 			}
 		}
+	case []Float16:
+		raw = make([]byte, len(d)*2)
+		for i, v := range d {
+			bin.LittleEndian.PutUint16(raw[i*2:], v.bits)
+		}
+	case []BFloat16:
+		raw = make([]byte, len(d)*2)
+		for i, v := range d {
+			bin.LittleEndian.PutUint16(raw[i*2:], v.bits)
+		}
 	default:
 		return nil, fmt.Errorf("%w: storage of dtype %T", ErrPTUnsupported, data)
 	}
@@ -666,6 +677,10 @@ func ptWriteTensor[T DType](p *ptPickler, t *Tensor[T]) error {
 		name = "DoubleStorage"
 	case int64:
 		name = "LongStorage"
+	case Float16:
+		name = "HalfStorage"
+	case BFloat16:
+		name = "BFloat16Storage"
 	default:
 		name = "BoolStorage"
 	}
@@ -707,7 +722,8 @@ func ptWriteTensor[T DType](p *ptPickler, t *Tensor[T]) error {
 	return nil
 }
 
-// ptWriteValue serializes one value: *Tensor of the four writeable dtypes,
+// ptWriteValue serializes one value: *Tensor of the writeable dtypes
+// (float32/float64/int64/bool/float16/bfloat16),
 // or string/int/int64/float64/bool/nil/list/map scalars nested arbitrarily.
 func ptWriteValue(p *ptPickler, v any) error {
 	switch x := v.(type) {
@@ -718,6 +734,10 @@ func ptWriteValue(p *ptPickler, v any) error {
 	case *Tensor[int64]:
 		return ptWriteTensor(p, x)
 	case *Tensor[bool]:
+		return ptWriteTensor(p, x)
+	case *Tensor[Float16]:
+		return ptWriteTensor(p, x)
+	case *Tensor[BFloat16]:
 		return ptWriteTensor(p, x)
 	case string:
 		if !utf8.ValidString(x) {
@@ -768,7 +788,8 @@ func ptWriteValue(p *ptPickler, v any) error {
 // non-contiguous (sizes/strides/offset are preserved as a view over the
 // full underlying storage); scalar values support the same basic types as
 // LoadPT. Entries are serialized in sorted name order so equal maps produce
-// equal bytes. f16/bf16 cannot be written: they are not gotorch dtypes.
+// equal bytes. Half/BFloat16 storages write their raw uint16 bits so
+// torch.load reads them back as native half/bfloat16 tensors.
 func SavePT(w io.Writer, entries map[string]any) error {
 	names := slices.Sorted(maps.Keys(entries))
 	p := &ptPickler{}
