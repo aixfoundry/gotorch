@@ -217,14 +217,37 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 			// per-channel sums (needed for the batch terms in train mode)
 			sumG := make([]float64, c)
 			sumGXh := make([]float64, c)
+			half := isHalfGeneric[T]()
+			var gw32, gb32 []float64
+			if half {
+				gw32 = make([]float64, c)
+				gb32 = make([]float64, c)
+			}
 			for i, v := range gd {
 				ch := (i / per) % c
 				xh := (toF64(xd[i]) - mean[ch]) * invstd[ch]
-				gb[ch] = tAdd(gb[ch], v)
-				gw[ch] = tAdd(gw[ch], scaleT(v, xh))
+				if half && !s.training {
+					// torch half eval backward：gw/gb f32 累计单次编码
+					// （2.4.0 探针；T 域逐加漂移）。
+					gb32[ch] += toF64(v)
+					gw32[ch] += toF64(v) * xh
+				} else {
+					gb[ch] = tAdd(gb[ch], v)
+					gw[ch] = tAdd(gw[ch], scaleT(v, xh))
+				}
 				sumG[ch] += toF64(v)
 				sumGXh[ch] += toF64(v) * xh
+				// 双重 scaleT（逐 op 编码）与 torch half eval gx 逐位一致
+				// （2.4.0 探针；单链融合反而差位，保持原域）。
 				gx[i] = scaleT(scaleT(v, invstd[ch]), toF64(w[ch]))
+			}
+			if half && !s.training {
+				for ch := range c {
+					if s.weight != nil {
+						gw[ch] = fromF64[T](gw32[ch])
+					}
+					gb[ch] = fromF64[T](gb32[ch])
+				}
 			}
 			if s.training {
 				// dL/dx = γ·invstd/m · (m·g − Σg − x̂·Σ(g·x̂)), m = N·spatial

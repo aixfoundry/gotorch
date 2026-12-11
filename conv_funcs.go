@@ -951,10 +951,15 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	half := isHalfT[T]()
 	return record("ConvTranspose3d", inputs,
 		func() (*Tensor[T], error) {
 			opp := oD * oH * oW
 			data := make([]T, n*groups*ocg*opp)
+			var acc []float32
+			if half {
+				acc = make([]float32, len(data))
+			}
 			add, mul := arith[T]().add, arith[T]().mul
 			for ni := range n {
 				for gi := range groups {
@@ -982,6 +987,10 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 												wTap := kd*kH*kW + kh*kW + kw
 												dBase := (ni*groups*ocg+gi*ocg)*opp + z*oH*oW + y*oW + xo
 												for oc := range ocg {
+													if acc != nil {
+														acc[dBase+oc*opp] += float32(asFloat64(xv)) * float32(asFloat64(wc[wBase+oc*kD*kH*kW+wTap]))
+														continue
+													}
 													data[dBase+oc*opp] = add(data[dBase+oc*opp], mul(xv, wc[wBase+oc*kD*kH*kW+wTap]))
 												}
 											}
@@ -993,7 +1002,18 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 					}
 				}
 			}
-			if bc != nil {
+			if acc != nil {
+				for ni := range n {
+					for oc := range groups * ocg {
+						bv := float32(asFloat64(bc[oc]))
+						base := (ni*groups*ocg + oc) * opp
+						for k := range opp {
+							acc[base+k] += bv
+						}
+					}
+				}
+				halfEncodeFrom(data, acc)
+			} else if bc != nil {
 				for ni := range n {
 					for oc := range groups * ocg {
 						base := (ni*groups*ocg + oc) * opp
@@ -1012,6 +1032,14 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 			var gb []T
 			if bc != nil {
 				gb = make([]T, len(bc))
+			}
+			var gw32, gb32, gx32 []float32
+			if half {
+				gw32 = make([]float32, len(wc))
+				gx32 = make([]float32, len(xc))
+				if bc != nil {
+					gb32 = make([]float32, len(bc))
+				}
 			}
 			add, mul := arith[T]().add, arith[T]().mul
 			opp := oD * oH * oW
@@ -1043,6 +1071,11 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 												for oc := range ocg {
 													gv := gdC[gBase+oc*opp]
 													wv := wc[wBase+oc*kD*kH*kW+wTap]
+													if gw32 != nil {
+														gx32[xIdx] += float32(asFloat64(gv)) * float32(asFloat64(wv))
+														gw32[wBase+oc*kD*kH*kW+wTap] += float32(asFloat64(gv)) * float32(asFloat64(xc[xIdx]))
+														continue
+													}
 													gx[xIdx] = add(gx[xIdx], mul(gv, wv))
 													gw[wBase+oc*kD*kH*kW+wTap] = add(gw[wBase+oc*kD*kH*kW+wTap], mul(gv, xc[xIdx]))
 												}
@@ -1057,10 +1090,21 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 						for oc := range ocg {
 							off := (ni*groups*ocg + gi*ocg + oc) * opp
 							for k := range opp {
+								if gb32 != nil {
+									gb32[gi*ocg+oc] += float32(asFloat64(gdC[off+k]))
+									continue
+								}
 								gb[gi*ocg+oc] = add(gb[gi*ocg+oc], gdC[off+k])
 							}
 						}
 					}
+				}
+			}
+			if gw32 != nil {
+				halfEncodeFrom(gx, gx32)
+				halfEncodeFrom(gw, gw32)
+				if gb32 != nil {
+					halfEncodeFrom(gb, gb32)
 				}
 			}
 			gxt, err := tensorFrom(gx, xs)
@@ -1246,7 +1290,7 @@ func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []i
 								if x < 0 || x >= w {
 									continue
 								}
-								data[(ni*c+cI)*kk*l+(cI*kk+t)*l+li] = id[(ni*c+cI)*h*w+y*w+x]
+								data[(ni*c+cI)*kk*l+t*l+li] = id[(ni*c+cI)*h*w+y*w+x]
 							}
 						}
 					}
@@ -1272,7 +1316,7 @@ func Im2col[T DType](input *Tensor[T], kernelSize, stride, padding, dilation []i
 								if x < 0 || x >= w {
 									continue
 								}
-								data[(ni*c+cI)*h*w+y*w+x] = add(data[(ni*c+cI)*h*w+y*w+x], gd[(ni*c+cI)*kk*l+(cI*kk+t)*l+li])
+								data[(ni*c+cI)*h*w+y*w+x] = add(data[(ni*c+cI)*h*w+y*w+x], gd[(ni*c+cI)*kk*l+t*l+li])
 							}
 						}
 					}

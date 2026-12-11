@@ -101,6 +101,15 @@ func halfBin(op binOpCode) func(float32, float32) float32 {
 	}
 }
 
+// halfName is the torch dtype name of the half flavor T ("Half"/"BFloat16")
+// for parity-reject messages.
+func halfName[T DType]() string {
+	if _, ok := any(zeroTyped[T]()).(Float16); ok {
+		return "Half"
+	}
+	return "BFloat16"
+}
+
 // isHalfT reports whether T is a half flavor (Float16/BFloat16); composite
 // kernels branch on it to mirror torch's half-domain arithmetic.
 func isHalfT[T DType]() bool {

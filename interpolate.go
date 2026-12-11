@@ -22,9 +22,9 @@ func Interpolate[T DType](x *Tensor[T], mode string, size []int, scaleFactor []f
 	}
 	spatial := rank - 2
 	switch mode {
-	case "nearest", "nearest-exact", "linear", "bilinear", "trilinear":
+	case "nearest", "nearest-exact", "linear", "bilinear", "trilinear", "bicubic":
 	default:
-		return nil, fmt.Errorf("gotorch: interpolate mode %q not supported (want nearest|nearest-exact|linear|bilinear|trilinear)", mode)
+		return nil, fmt.Errorf("gotorch: interpolate mode %q not supported (want nearest|nearest-exact|linear|bilinear|trilinear|bicubic)", mode)
 	}
 	if recomputeScaleFactor {
 		return nil, fmt.Errorf("gotorch: interpolate recomputeScaleFactor not supported")
@@ -38,7 +38,7 @@ func Interpolate[T DType](x *Tensor[T], mode string, size []int, scaleFactor []f
 		wantRank = 0 // any rank 3..5
 	case "linear":
 		wantRank = 3
-	case "bilinear":
+	case "bilinear", "bicubic":
 		wantRank = 4
 	case "trilinear":
 		wantRank = 5
@@ -89,6 +89,8 @@ func Interpolate[T DType](x *Tensor[T], mode string, size []int, scaleFactor []f
 			return UpsampleNearest2d(x, out[0], out[1])
 		case "nearest-exact":
 			return UpsampleNearestExact2d(x, out[0], out[1])
+		case "bicubic":
+			return UpsampleBicubic2d(x, out[0], out[1], alignCorners)
 		default:
 			return UpsampleBilinear2d(x, out[0], out[1], alignCorners)
 		}
@@ -191,6 +193,12 @@ func (x *Tensor[T]) UpsampleBilinear2dAA(oH, oW int, alignCorners bool) (*Tensor
 func aaUpsample2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool, radius float64, kernel func(float64) float64, opName string) (*Tensor[T], error) {
 	if err := checkUpsampleShape(x, oH, oW); err != nil {
 		return nil, err
+	}
+	if isHalfT[T]() {
+		// torch CPU antialias 上采样未实现 half/bf16（2.4.0 探针：
+		// "compute_index_ranges_weights not implemented for 'Half'/'BFloat16'"）
+		// —— parity 回绝；f32/f64 零变化。
+		return nil, fmt.Errorf("gotorch: compute_index_ranges_weights not implemented for %s (torch CPU parity)", halfName[T]())
 	}
 	src := append([]int(nil), x.Impl.Sizes...)
 	hIdx, hW := aaTable(src[2], oH, alignCorners, radius, kernel)
@@ -495,6 +503,9 @@ func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*T
 		return nil, err
 	}
 	src := append([]int(nil), x.Impl.Sizes...)
+	if isHalfT[T]() {
+		return upsampleBicubic2dHalf(x, oH, oW, alignCorners)
+	}
 	hIdx, hW := bicubicTable(src[2], oH, alignCorners)
 	wIdx, wW := bicubicTable(src[3], oW, alignCorners)
 	return record("UpsampleBicubic2d", []*Tensor[T]{x},
@@ -699,4 +710,111 @@ func UpsampleBicubic2dAA[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (
 // UpsampleBicubic2dAA is the method form of UpsampleBicubic2dAA.
 func (x *Tensor[T]) UpsampleBicubic2dAA(oH, oW int, alignCorners bool) (*Tensor[T], error) {
 	return UpsampleBicubic2dAA(x, oH, oW, alignCorners)
+}
+
+// upsampleBicubic2dHalf is the half-flavor UpsampleBicubic2d forward: ATen
+// cubic_interp1d 形态（系数经 cubic_convolution 的 x 形式 f32 求值，行内插
+// 后列内插），单次编码（2.4.0 探针 non-AC fwd 逐位；AC=true torch 内核与
+// 任意 f32/f64 链存在 ~50 ulp 近抵消放大差异，容差钉单列）。backward 沿
+// 既有 f64 表路径（探针 gx c32/c64 均逐位）。
+func upsampleBicubic2dHalf[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	n, c := x.Impl.Sizes[0], x.Impl.Sizes[1]
+	src := append([]int(nil), x.Impl.Sizes...)
+	ih, iw := src[2], src[3]
+	const A = float32(-0.75)
+	srcIdx := func(in, out, d int) float32 {
+		if alignCorners {
+			if out == 1 {
+				return 0
+			}
+			return float32(d) * float32(in-1) / float32(out-1)
+		}
+		// ATen area_pixel_compute_source_index：cubic 不做 <0 截断
+		// （负源坐标经 access 截断，Opencv 截断仅非 cubic）。
+		return (float32(d)+0.5)*float32(in)/float32(out) - 0.5
+	}
+	cubicConv1 := func(xx float32) float32 { return ((A+2)*xx-(A+3))*xx*xx + 1 }
+	cubicConv2 := func(xx float32) float32 { return ((A*xx-5*A)*xx+8*A)*xx - 4*A }
+	cubicCoeffs := func(t float32) [4]float32 {
+		var cc [4]float32
+		cc[0] = cubicConv2(t + 1)
+		cc[1] = cubicConv1(t)
+		x2 := 1 - t
+		cc[2] = cubicConv1(x2)
+		cc[3] = cubicConv2(x2 + 1)
+		return cc
+	}
+	cubicInterp := func(x0, x1, x2, x3, t float32) float32 {
+		cc := cubicCoeffs(t)
+		return x0*cc[0] + x1*cc[1] + x2*cc[2] + x3*cc[3]
+	}
+	tapAt := func(base, yy, xx int) float32 {
+		yy = min(max(yy, 0), ih-1)
+		xx = min(max(xx, 0), iw-1)
+		return float32(AsFloat64(x.Impl.Data[base+yy*x.Impl.Strides[2]+xx*x.Impl.Strides[3]]))
+	}
+	return record("UpsampleBicubic2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			data := make([]T, n*c*oH*oW)
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+					for oh := range oH {
+						ry := srcIdx(ih, oH, oh)
+						// floor 语义：负源坐标 int() 截断 ≠ floor（cubic 不截断坐标）
+						iy := int(math.Floor(float64(ry)))
+						ty := ry - float32(iy)
+						for ow := range oW {
+							rx := srcIdx(iw, oW, ow)
+							ix := int(math.Floor(float64(rx)))
+							tx := rx - float32(ix)
+							var co [4]float32
+							for k := range 4 {
+								co[k] = cubicInterp(tapAt(base, iy-1+k, ix-1), tapAt(base, iy-1+k, ix),
+									tapAt(base, iy-1+k, ix+1), tapAt(base, iy-1+k, ix+2), tx)
+							}
+							data[on] = fromFloat64[T](float64(cubicInterp(co[0], co[1], co[2], co[3], ty)))
+							on++
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oH, oW})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// backward：既有 f64 表散点路径（探针 gx c32/c64 均逐位一致）。
+			hIdx, hW := bicubicTable(ih, oH, alignCorners)
+			wIdx, wW := bicubicTable(iw, oW, alignCorners)
+			gg := g.Impl.Data
+			gx := make([]float64, n*c*ih*iw)
+			on := 0
+			for flat := range n * c {
+				_ = flat
+				for oh := range oH {
+					for ow := range oW {
+						gv := asFloat64(gg[on])
+						on++
+						if gv == 0 {
+							continue
+						}
+						for k, ihh := range hIdx[oh] {
+							wv := hW[oh][k]
+							for m, iww := range wIdx[ow] {
+								gx[flat*ih*iw+ihh*iw+iww] += gv * wv * wW[ow][m]
+							}
+						}
+					}
+				}
+			}
+			gt := make([]T, len(gx))
+			for i, v := range gx {
+				gt[i] = fromFloat64[T](v)
+			}
+			gt2, terr := tensorFrom(gt, []int{n, c, ih, iw})
+			if terr != nil {
+				return nil, terr
+			}
+			return []*Tensor[T]{gt2}, nil
+		})
 }

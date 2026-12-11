@@ -94,6 +94,18 @@ func (b BFloat16) Float32() float32 {
 // Float64 widens b through float32 (bf16→f32→f64 is exact).
 func (b BFloat16) Float64() float64 { return float64(b.Float32()) }
 
+// Bits exposes the raw half bit patterns (round-trip with HalfFromBits/
+// BFloat16FromBits; NaN payload-preserving).
+func (h Float16) Bits() uint16 { return h.bits }
+
+func (b BFloat16) Bits() uint16 { return b.bits }
+
+// HalfFromBits builds a Float16 from its raw bit pattern.
+func HalfFromBits(b uint16) Float16 { return Float16{bits: b} }
+
+// BFloat16FromBits builds a BFloat16 from its raw bit pattern.
+func BFloat16FromBits(b uint16) BFloat16 { return BFloat16{bits: b} }
+
 // rshiftRNE shifts v right by n bits with round-to-nearest-even on the
 // dropped bits (v < 2^32; n in [0,31]); n > 31 rounds to 0 (v·2^-n < 0.5
 // whenever the F16/BF16 encoders get there).

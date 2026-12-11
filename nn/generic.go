@@ -138,3 +138,12 @@ func ltT[T gotorch.DType](a, b T) bool {
 		return gotorch.AsFloat64[T](a) < gotorch.AsFloat64[T](b)
 	}
 }
+
+// isHalfGeneric reports whether T is a half flavor (Float16/BFloat16).
+func isHalfGeneric[T gotorch.DType]() bool {
+	switch any(zeroT[T]()).(type) {
+	case gotorch.Float16, gotorch.BFloat16:
+		return true
+	}
+	return false
+}

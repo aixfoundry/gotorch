@@ -130,6 +130,7 @@ func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 				// dx = g·invstd·γ; γ/β grads like affine norms.
 				invstd := saved.invstd
 				c := shape[1]
+				in := x.Data()
 				gd := g.Data()
 				gx := make([]T, len(gd))
 				gw := make([]T, c)
@@ -138,14 +139,44 @@ func (m *InstanceNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 				if m.weight != nil {
 					wd = m.weight.Data()
 				}
+				rm := m.runningMean.Data()
+				half := isHalfGeneric[T]()
+				var gw32, gb32 []float64
+				if half {
+					gw32 = make([]float64, c)
+					gb32 = make([]float64, c)
+				}
 				for i, v := range gd {
 					ch := (i / hw) % c
-					gx[i] = scaleT(v, invstd[ch])
+					xh := (toF64(in[i]) - toF64(rm[ch])) * invstd[ch] // torch gw = Σ g·x̂（原实现漏 (x−rm) 因子——公共缺陷，根因修复）
 					if wd != nil {
-						gx[i] = scaleT(gx[i], toF64(wd[ch]))
-						gw[ch] = tAdd(gw[ch], scaleT(v, invstd[ch]))
+						if half {
+							// torch half eval backward：gx 单链单次编码；gw/gb f32
+							// 累计单次编码（2.4.0 探针；T 域逐加在 bf16 漂移）。
+							gx[i] = fromF64[T](toF64(v) * invstd[ch] * toF64(wd[ch]))
+							gw32[ch] += toF64(v) * xh
+							gb32[ch] += toF64(v)
+						} else {
+							gx[i] = scaleT(scaleT(v, invstd[ch]), toF64(wd[ch]))
+							gw[ch] = tAdd(gw[ch], scaleT(v, xh))
+						}
+					} else {
+						gx[i] = scaleT(v, invstd[ch])
+						if half {
+							gb32[ch] += toF64(v)
+						}
 					}
-					gb[ch] = tAdd(gb[ch], v)
+					if !half {
+						gb[ch] = tAdd(gb[ch], v)
+					}
+				}
+				if half {
+					for ch := range c {
+						if wd != nil {
+							gw[ch] = fromF64[T](gw32[ch])
+						}
+						gb[ch] = fromF64[T](gb32[ch])
+					}
 				}
 				gxt, err := gotorch.New(gx, shape...)
 				if err != nil {

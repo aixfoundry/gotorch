@@ -22,6 +22,12 @@ func LocalResponseNorm[T DType](x *Tensor[T], size int, alpha, beta, k float64) 
 	if size < 1 {
 		return nil, fmt.Errorf("%w: local_response_norm size %d", ErrShapeMismatch, size)
 	}
+	if isHalfT[T]() {
+		// torch CPU local_response_norm 未实现 half/bf16（2.4.0 探针：
+		// "avg_pool3d_out_frame not implemented for 'Half'/'BFloat16'"）——
+		// parity 回绝；nn.CrossMapLRN2d 走自有内核可用，f32/f64 零变化。
+		return nil, fmt.Errorf("gotorch: avg_pool3d_out_frame not implemented for %s (torch CPU parity)", halfName[T]())
+	}
 	r := len(x.Impl.Sizes)
 	if r < 3 {
 		return nil, fmt.Errorf("%w: local_response_norm expects rank ≥ 3, got %v", ErrShapeMismatch, x.Impl.Sizes)

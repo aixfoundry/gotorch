@@ -121,7 +121,7 @@ func TestInterpolate(t *testing.T) {
 			mode string
 			size []int
 		}{
-			{"unsupportedMode", x4, "bicubic", []int{3, 3}},
+			{"unsupportedMode", x4, "cubic", []int{3, 3}},
 			{"trilinearRank4", x4, "trilinear", []int{3, 3, 3}},
 			{"linearRank4", x4, "linear", []int{3, 3}},
 			{"bilinearRank3", x3, "bilinear", []int{5}},

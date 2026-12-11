@@ -33,8 +33,7 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gg := g.ContiguousInto().Impl.Data
-			add := arith[T]().add
-			data := make([]T, product(src))
+			sc := newHalfScatter[T](product(src)) // half: f32 累计单次编码（torch accscalar 域）
 			sN, sC, sH, sW := src[0], src[1], src[2], src[3]
 			for ni := range sN {
 				for ci := range sC {
@@ -42,12 +41,13 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 						for ow := range oW {
 							flat := ((ni*sC+ci)*oH+oh)*oW + ow
 							dst := ((ni*sC+ci)*sH+yMap[oh])*sW + xMap[ow]
-							data[dst] = add(data[dst], gg[flat])
+							sc.add(dst, gg[flat])
 						}
 					}
 				}
 			}
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			sc.flush()
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
@@ -142,6 +142,9 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 	}
 	n, c, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3]
 	src := append([]int(nil), x.Impl.Sizes...)
+	if isHalfT[T]() {
+		return upsampleBilinear2dHalf(x, oH, oW, alignCorners)
+	}
 	h0, h1, hw0, hw1 := table(h, oH)
 	w0, w1, ww0, ww1 := table(w, oW)
 	return record("UpsampleBilinear2d", []*Tensor[T]{x},
@@ -200,6 +203,85 @@ func (x *Tensor[T]) UpsampleBilinear2d(oH, oW int, alignCorners bool) (*Tensor[T
 // addTap accumulates v at one flat position.
 func addTap[T DType](data []T, i int, v T, add func(T, T) T) {
 	data[i] = add(data[i], v)
+}
+
+// —— R4 half 分支公共件（torch CPU half 上采样内核 f32 域，2.4.0 探针：
+//    nearest/linear/bilinear/trilinear 的 fwd/gx 与 f32 链逐位一致）——
+
+// upTablesF32 half 分支的 f32 域权重表：src=(dst+0.5)·in/out−0.5（false）或
+// dst·(in−1)/(out−1)（true）全程 f32（ATen area_pixel_compute_source_index
+// 的 accscalar 形态；f64 表在跨 half 编码边界会差位）。
+func upTablesF32(in, out int, alignCorners bool) (i0, i1 []int, w0, w1 []float32) {
+	i0 = make([]int, out)
+	i1 = make([]int, out)
+	w0 = make([]float32, out)
+	w1 = make([]float32, out)
+	var scale float32
+	if alignCorners {
+		if out > 1 {
+			scale = float32(in-1) / float32(out-1)
+		}
+		for d := range out {
+			s := float32(d) * scale
+			f := int(s)
+			i0[d] = f
+			i1[d] = min(f+1, in-1)
+			w0[d] = 1 - (s - float32(f))
+			w1[d] = s - float32(f)
+		}
+		return i0, i1, w0, w1
+	}
+	scale = float32(in) / float32(out)
+	for d := range out {
+		s := (float32(d)+0.5)*scale - 0.5
+		s = min(max(s, 0), float32(in-1))
+		f := int(s)
+		i0[d] = f
+		i1[d] = min(f+1, in-1)
+		w0[d] = 1 - (s - float32(f))
+		w1[d] = s - float32(f)
+	}
+	return i0, i1, w0, w1
+}
+
+// halfScatter backward 的 half 分支缓冲：f32 累计单次编码（torch upsample
+// backward accscalar_t 域，探针 gx 逐位）；f32/f64 域零变化（T 域逐加）。
+type halfScatter[T DType] struct {
+	data []T
+	acc  []float32
+}
+
+func newHalfScatter[T DType](n int) halfScatter[T] {
+	s := halfScatter[T]{data: make([]T, n)}
+	if isHalfT[T]() {
+		s.acc = make([]float32, n)
+	}
+	return s
+}
+
+// add 累计一个 T 贡献：half 域 f32 累计（单次编码收口），f32/f64 域原值逐加。
+func (s *halfScatter[T]) add(i int, v T) {
+	if s.acc != nil {
+		s.acc[i] += float32(AsFloat64(v))
+		return
+	}
+	s.data[i] = arith[T]().add(s.data[i], v)
+}
+
+// addF32 累计一个已折叠的 f32 贡献（仅 half 分支调用）。
+func (s *halfScatter[T]) addF32(i int, v float32) {
+	if s.acc != nil {
+		s.acc[i] += v
+		return
+	}
+	s.data[i] = arith[T]().add(s.data[i], fromFloat64[T](float64(v)))
+}
+
+// flush 收口：half 域单次 RNE 编码。
+func (s *halfScatter[T]) flush() {
+	if s.acc != nil {
+		halfEncodeFrom(s.data, s.acc)
+	}
 }
 
 // RepeatInterleave repeats each element of dim repeats times in order
@@ -265,4 +347,59 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 // RepeatInterleave is the method form of RepeatInterleave.
 func (x *Tensor[T]) RepeatInterleave(repeats, dim int) (*Tensor[T], error) {
 	return RepeatInterleave(x, repeats, dim)
+}
+
+// upsampleBilinear2dHalf is the half-flavor UpsampleBilinear2d: f32 域权重表
+// 与 ATen 嵌套求值（val = h0·(w0·x00+w1·x01)+h1·(w0·x10+w1·x11)），backward
+// 权重折叠 (hw·ww)·g 后 f32 累计单次编码（2.4.0 探针 fwd/gx 逐位）。
+func upsampleBilinear2dHalf[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	n, c, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3]
+	src := append([]int(nil), x.Impl.Sizes...)
+	hi0, hi1, hw0, hw1 := upTablesF32(h, oH, alignCorners)
+	wi0, wi1, ww0, ww1 := upTablesF32(w, oW, alignCorners)
+	return record("UpsampleBilinear2d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			data := make([]T, n*c*oH*oW)
+			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+					for oh := range oH {
+						for ow := range oW {
+							x00 := float32(AsFloat64(x.Impl.Data[base+hi0[oh]*sh+wi0[ow]*sw]))
+							x01 := float32(AsFloat64(x.Impl.Data[base+hi0[oh]*sh+wi1[ow]*sw]))
+							x10 := float32(AsFloat64(x.Impl.Data[base+hi1[oh]*sh+wi0[ow]*sw]))
+							x11 := float32(AsFloat64(x.Impl.Data[base+hi1[oh]*sh+wi1[ow]*sw]))
+							v := hw0[oh]*(ww0[ow]*x00+ww1[ow]*x01) + hw1[oh]*(ww0[ow]*x10+ww1[ow]*x11)
+							data[on] = fromFloat64[T](float64(v))
+							on++
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oH, oW})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.ContiguousInto().Impl.Data
+			sc := newHalfScatter[T](product(src))
+			sN, sC, sH, sW := src[0], src[1], src[2], src[3]
+			for ni := range sN {
+				for ci := range sC {
+					for oh := range oH {
+						for ow := range oW {
+							gv := float32(AsFloat64(gg[((ni*sC+ci)*oH+oh)*oW+ow]))
+							sc.addF32((ni*sC+ci)*sH*sW+hi0[oh]*sW+wi0[ow], hw0[oh]*ww0[ow]*gv)
+							sc.addF32((ni*sC+ci)*sH*sW+hi0[oh]*sW+wi1[ow], hw0[oh]*ww1[ow]*gv)
+							sc.addF32((ni*sC+ci)*sH*sW+hi1[oh]*sW+wi0[ow], hw1[oh]*ww0[ow]*gv)
+							sc.addF32((ni*sC+ci)*sH*sW+hi1[oh]*sW+wi1[ow], hw1[oh]*ww1[ow]*gv)
+						}
+					}
+				}
+			}
+			sc.flush()
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
+			return []*Tensor[T]{out}, nil
+		})
 }

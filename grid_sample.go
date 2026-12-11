@@ -182,6 +182,12 @@ func gridClipIdx(i, sz int) int { return min(max(i, 0), sz-1) }
 // semantics: input grad scatter-adds the corner weights; grid grad uses
 // the interpolation weights with the mode's masked/clamped derivative.
 func gridSampleImpl[T DType](x, grid *Tensor[T], paddingMode string, alignCorners bool) (*Tensor[T], error) {
+	if isHalfT[T]() {
+		// torch CPU grid_sampler 未实现 half/bf16（2.4.0 探针
+		// "grid_sampler_2d_cpu not implemented for 'Half'/'BFloat16'"）——
+		// parity 回绝；f32/f64 零变化。
+		return nil, fmt.Errorf("gotorch: grid_sampler_2d_cpu not implemented for %s (torch CPU parity)", halfName[T]())
+	}
 	if paddingMode != "zeros" && paddingMode != "border" && paddingMode != "reflection" {
 		return nil, fmt.Errorf("%w: grid_sample padding_mode %q (want zeros, border or reflection)", ErrDimInvalid, paddingMode)
 	}

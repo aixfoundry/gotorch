@@ -96,6 +96,11 @@ func HuberLossBackward[T DType](grad, self, target *Tensor[T], delta float64, re
 // (aten::smooth_l1_loss_backward): |d| < beta → seed·d/beta，beta=0 或
 // |d| ≥ beta → seed·sign(d)（|d|=beta 处 torch 给 sign(d) — 探针钉）.
 func SmoothL1LossBackward[T DType](grad, self, target *Tensor[T], beta float64, reduction Reduction) (*Tensor[T], error) {
+	if _, isF16 := any(*new(T)).(Float16); isF16 {
+		// torch CPU 拒绝 f16 smooth_l1 backward（"smooth_l1_backward_cpu_out"
+		// not implemented for Half，2.4.0 探针）——parity 回绝；与 record 路径一致。
+		return nil, fmt.Errorf("gotorch: smooth_l1_backward_cpu_out not implemented for Half (torch CPU parity)")
+	}
 	return huberSmoothL1Backward("smooth l1 backward", grad, self, target, beta, reduction, true)
 }
 
@@ -113,6 +118,29 @@ func huberSmoothL1Backward[T DType](name string, grad, self, target *Tensor[T], 
 	}
 	xf := logicalFloats(self)
 	tf := logicalFloats(target)
+	if isHalfT[T]() && !smoothL1 {
+		// huber half backward：where(|d|<δ, enc(d), enc(sign·δ))·seed per-op
+		// 编码（2.4.0 探针逐位）；mean 末尾 f32 ÷n——与 record 路径同链。
+		gx := make([]T, n)
+		for i := range gx {
+			dx := float32(xf[i] - tf[i])
+			var b float32
+			if float32(math.Abs(float64(dx))) < float32(delta) {
+				b = dx
+			} else if dx < 0 {
+				b = -float32(delta)
+			} else {
+				b = float32(delta)
+			}
+			t1 := fromFloat64[T](float64(float32(seedOf(i)) * b))
+			if reduction == ReduceMean {
+				gx[i] = fromFloat64[T](float64(float32(asFloat64(t1)) / float32(n)))
+			} else {
+				gx[i] = t1
+			}
+		}
+		return tensorFrom(gx, self.Impl.Sizes)
+	}
 	gx := make([]float64, n)
 	for i := range n {
 		d := xf[i] - tf[i]

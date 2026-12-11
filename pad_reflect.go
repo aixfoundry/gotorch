@@ -80,6 +80,20 @@ func (x *Tensor[T]) ReplicationPad3d(padding []int) (*Tensor[T], error) {
 // composed map, which equals torch's kernel behavior for the supported pad
 // ranges).
 func ReflectReplicatePad[T DType](x *Tensor[T], _ []int, pad []int, reflect bool) (*Tensor[T], error) {
+	if _, isF16 := any(*new(T)).(Float16); isF16 {
+		// torch CPU reflection/replication pad 未实现 Half（2.4.0 探针：
+		// "reflection_pad1d/2d"、"replication_pad1d/2d/3d" not implemented
+		// for 'Half'；reflection_pad3d half 与 bf16/f32/f64 全系内核存在，
+		// 零变化）——parity 回绝仅限被拒内核。
+		kind := "replication"
+		if reflect {
+			kind = "reflection"
+			if len(x.Impl.Sizes) >= 5 {
+				return nil, nil // reflection_pad3d half 可用（探针钉值；_PadEnum 同规则）
+			}
+		}
+		return nil, fmt.Errorf("gotorch: %s_pad not implemented for Half (torch CPU parity)", kind)
+	}
 	rank := len(x.Impl.Sizes)
 	if rank == 0 || len(pad) == 0 || len(pad) > 2*rank || len(pad)%2 != 0 {
 		return nil, fmt.Errorf("%w: pad %v for rank %d", ErrShapeMismatch, pad, rank)

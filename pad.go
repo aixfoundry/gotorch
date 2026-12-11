@@ -142,7 +142,20 @@ func _PadEnum[T DType](x *Tensor[T], pad []int, mode padMode, value T) (*Tensor[
 	switch mode {
 	case padConstant:
 		return ConstantPadNd(x, pad, value)
-	case padReflect, padReplicate, padCircular:
+	case padReflect, padReplicate:
+		if _, isF16 := any(*new(T)).(Float16); isF16 {
+			// torch CPU reflection/replication pad 未实现 Half（2.4.0 探针）；
+			// reflection_pad3d half 内核存在（探针钉值）——rank 5 反射放行。
+			// bf16 与 f32/f64 全系零变化。
+			if mode == padReplicate || len(x.Impl.Sizes) < 5 {
+				kind := "replication"
+				if mode == padReflect {
+					kind = "reflection"
+				}
+				return nil, fmt.Errorf("gotorch: %s_pad not implemented for Half (torch CPU parity)", kind)
+			}
+		}
+	case padCircular:
 	default:
 		return nil, fmt.Errorf("gotorch: invalid padding mode %d", int(mode))
 	}

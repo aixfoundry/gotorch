@@ -57,8 +57,7 @@ func nearestGather3d[T DType](x *Tensor[T], dm, hm, wm []int, oD, oH, oW int) []
 // position (nearest backward shares the forward index maps).
 func scatterNearest3d[T DType](g *Tensor[T], dm, hm, wm []int, src []int, oD, oH, oW int) *Tensor[T] {
 	gg := g.ContiguousInto().Impl.Data
-	add := arith[T]().add
-	data := make([]T, product(src))
+	sc := newHalfScatter[T](product(src)) // half: f32 累计单次编码（torch accscalar 域）
 	n, c := src[0], src[1]
 	on := 0
 	for ni := range n {
@@ -67,14 +66,15 @@ func scatterNearest3d[T DType](g *Tensor[T], dm, hm, wm []int, src []int, oD, oH
 				for oh := range oH {
 					dst := ((ni*c+ci)*src[2]+dm[od])*src[3]*src[4] + hm[oh]*src[4]
 					for ow := range oW {
-						data[dst+wm[ow]] = add(data[dst+wm[ow]], gg[on])
+						sc.add(dst+wm[ow], gg[on])
 						on++
 					}
 				}
 			}
 		}
 	}
-	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	sc.flush()
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 	_ = out.Impl.SetSizesAndStrides(src, nil)
 	return out
 }
@@ -138,6 +138,9 @@ func UpsampleLinear1d[T DType](x *Tensor[T], oL int, alignCorners bool) (*Tensor
 		return nil, fmt.Errorf("%w: upsample output %d", ErrShapeMismatch, oL)
 	}
 	src := append([]int(nil), x.Impl.Sizes...)
+	if isHalfT[T]() {
+		return upsampleLinear1dHalf(x, oL, alignCorners)
+	}
 	i0, i1, w0, w1 := linearTable(src[2], oL, alignCorners)
 	return record("UpsampleLinear1d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
@@ -204,6 +207,9 @@ func UpsampleTrilinear[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool)
 		return nil, err
 	}
 	src := append([]int(nil), x.Impl.Sizes...)
+	if isHalfT[T]() {
+		return upsampleTrilinearHalf(x, oD, oH, oW, alignCorners)
+	}
 	d0, d1, dw0, dw1 := linearTable(src[2], oD, alignCorners)
 	h0, h1, hw0, hw1 := linearTable(src[3], oH, alignCorners)
 	w0, w1, ww0, ww1 := linearTable(src[4], oW, alignCorners)
@@ -347,8 +353,7 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gg := g.ContiguousInto().Impl.Data
-			add := arith[T]().add
-			data := make([]T, product(src))
+			sc := newHalfScatter[T](product(src)) // half: f32 累计单次编码
 			on := 0
 			for ni := range src[0] {
 				for ci := range src[1] {
@@ -356,12 +361,14 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 					idx := make([]int, d)
 					for range outPlane {
 						flat := dstBase
+						// 尾维 stride=1 递降（原实现首维 mul=1 使 H/W 步长互换
+						// ——f32/f64 同样错的公共缺陷，根因修复）。
 						mul := 1
-						for k := range d {
+						for k := d - 1; k >= 0; k-- {
 							flat += maps[k][idx[k]] * mul
 							mul *= src[2+k]
 						}
-						data[flat] = add(data[flat], gg[on])
+						sc.add(flat, gg[on])
 						on++
 						for k := d - 1; k >= 0; k-- {
 							idx[k]++
@@ -373,7 +380,8 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 					}
 				}
 			}
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			sc.flush()
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
 		})
@@ -423,4 +431,120 @@ func UpsampleNearestExact2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], erro
 // UpsampleNearestExact2d is the method form of UpsampleNearestExact2d.
 func (x *Tensor[T]) UpsampleNearestExact2d(oH, oW int) (*Tensor[T], error) {
 	return UpsampleNearestExact2d(x, oH, oW)
+}
+
+// upsampleLinear1dHalf is the half-flavor UpsampleLinear1d: f32 域表与
+// ATen 求值（val = w0·x0 + w1·x1），backward 权重·g f32 累计单次编码
+// （2.4.0 探针 gx 逐位；fwd torch 内核非任意 f32 链可及，≤1 ulp 容差钉）。
+func upsampleLinear1dHalf[T DType](x *Tensor[T], oL int, alignCorners bool) (*Tensor[T], error) {
+	n, c, l := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2]
+	src := append([]int(nil), x.Impl.Sizes...)
+	i0, i1, w0, w1 := upTablesF32(l, oL, alignCorners)
+	sl := x.Impl.Strides[2]
+	return record("UpsampleLinear1d", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			data := make([]T, n*c*oL)
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+					for ol := range oL {
+						v := w0[ol]*float32(AsFloat64(x.Impl.Data[base+i0[ol]*sl])) +
+							w1[ol]*float32(AsFloat64(x.Impl.Data[base+i1[ol]*sl]))
+						data[on] = fromFloat64[T](float64(v))
+						on++
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oL})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.ContiguousInto().Impl.Data
+			sc := newHalfScatter[T](product(src))
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					dstBase := (ni*c + ci) * src[2]
+					for ol := range oL {
+						gv := gg[on]
+						sc.addF32(dstBase+i0[ol], w0[ol]*float32(AsFloat64(gv)))
+						sc.addF32(dstBase+i1[ol], w1[ol]*float32(AsFloat64(gv)))
+						on++
+					}
+				}
+			}
+			sc.flush()
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
+			return []*Tensor[T]{out}, nil
+		})
+}
+
+// upsampleTrilinearHalf is the half-flavor UpsampleTrilinear: ATen 嵌套
+// val = d0·(h0·(w0·x000+w1·x001)+h1·(w0·x010+w1·x011)) + d1·(...)，backward
+// 权重折叠 (dh·hh)·hw·g 后 f32 累计（2.4.0 探针 fwd/gx 逐位）。
+func upsampleTrilinearHalf[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool) (*Tensor[T], error) {
+	n, c := x.Impl.Sizes[0], x.Impl.Sizes[1]
+	src := append([]int(nil), x.Impl.Sizes...)
+	di0, di1, dw0, dw1 := upTablesF32(src[2], oD, alignCorners)
+	hi0, hi1, hw0, hw1 := upTablesF32(src[3], oH, alignCorners)
+	wi0, wi1, ww0, ww1 := upTablesF32(src[4], oW, alignCorners)
+	sd, sh, sw := x.Impl.Strides[2], x.Impl.Strides[3], x.Impl.Strides[4]
+	return record("UpsampleTrilinear", []*Tensor[T]{x},
+		func() (*Tensor[T], error) {
+			data := make([]T, n*c*oD*oH*oW)
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+					for od := range oD {
+						for oh := range oH {
+							for ow := range oW {
+								tap := func(dd, hd, wd int) float32 {
+									return float32(AsFloat64(x.Impl.Data[base+dd*sd+hd*sh+wd*sw]))
+								}
+								r0 := hw0[oh] * (ww0[ow]*tap(di0[od], hi0[oh], wi0[ow]) + ww1[ow]*tap(di0[od], hi0[oh], wi1[ow]))
+								r1 := hw1[oh] * (ww0[ow]*tap(di0[od], hi1[oh], wi0[ow]) + ww1[ow]*tap(di0[od], hi1[oh], wi1[ow]))
+								r2 := hw0[oh] * (ww0[ow]*tap(di1[od], hi0[oh], wi0[ow]) + ww1[ow]*tap(di1[od], hi0[oh], wi1[ow]))
+								r3 := hw1[oh] * (ww0[ow]*tap(di1[od], hi1[oh], wi0[ow]) + ww1[ow]*tap(di1[od], hi1[oh], wi1[ow]))
+								v := dw0[od]*(r0+r1) + dw1[od]*(r2+r3)
+								data[on] = fromFloat64[T](float64(v))
+								on++
+							}
+						}
+					}
+				}
+			}
+			return tensorFrom(data, []int{n, c, oD, oH, oW})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gg := g.ContiguousInto().Impl.Data
+			sc := newHalfScatter[T](product(src))
+			on := 0
+			for ni := range n {
+				for ci := range c {
+					dstBase := (ni*c + ci) * src[2] * src[3] * src[4]
+					for od := range oD {
+						for oh := range oH {
+							for ow := range oW {
+								gv := float32(AsFloat64(gg[on]))
+								on++
+								sc.addF32(dstBase+di0[od]*src[3]*src[4]+hi0[oh]*src[4]+wi0[ow], dw0[od]*hw0[oh]*ww0[ow]*gv)
+								sc.addF32(dstBase+di0[od]*src[3]*src[4]+hi0[oh]*src[4]+wi1[ow], dw0[od]*hw0[oh]*ww1[ow]*gv)
+								sc.addF32(dstBase+di0[od]*src[3]*src[4]+hi1[oh]*src[4]+wi0[ow], dw0[od]*hw1[oh]*ww0[ow]*gv)
+								sc.addF32(dstBase+di0[od]*src[3]*src[4]+hi1[oh]*src[4]+wi1[ow], dw0[od]*hw1[oh]*ww1[ow]*gv)
+								sc.addF32(dstBase+di1[od]*src[3]*src[4]+hi0[oh]*src[4]+wi0[ow], dw1[od]*hw0[oh]*ww0[ow]*gv)
+								sc.addF32(dstBase+di1[od]*src[3]*src[4]+hi0[oh]*src[4]+wi1[ow], dw1[od]*hw0[oh]*ww1[ow]*gv)
+								sc.addF32(dstBase+di1[od]*src[3]*src[4]+hi1[oh]*src[4]+wi0[ow], dw1[od]*hw1[oh]*ww0[ow]*gv)
+								sc.addF32(dstBase+di1[od]*src[3]*src[4]+hi1[oh]*src[4]+wi1[ow], dw1[od]*hw1[oh]*ww1[ow]*gv)
+							}
+						}
+					}
+				}
+			}
+			sc.flush()
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
+			_ = out.Impl.SetSizesAndStrides(src, nil)
+			return []*Tensor[T]{out}, nil
+		})
 }

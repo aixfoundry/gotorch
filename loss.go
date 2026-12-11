@@ -59,10 +59,17 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 		return record("SmoothL1Loss", []*Tensor[T]{input, target},
 			func() (*Tensor[T], error) { return tensorFrom(out, input.Impl.Sizes) },
 			func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+				// torch CPU 拒绝 f16 smooth_l1 backward（"smooth_l1_backward_cpu_out"
+				// not implemented for Half，2.4.0 探针）——parity 回绝；
+				// bf16/f32/f64 零变化。
+				if _, isF16 := any(*new(T)).(Float16); isF16 {
+					return nil, fmt.Errorf("gotorch: smooth_l1_backward_cpu_out not implemented for Half (torch CPU parity)")
+				}
 				// 归约缩放由上游 Mean/Sum 图节点完成：这里 seed 取 g 的首个
 				// 元素（标量种子约定，沿 nn/loss_more.go reductionSeed），
 				// ReduceNone 时逐元素输出 backward 的 g 已是元素形状。
-				seed := asFloat64(flatValue(g, 0))
+				gf := logicalFloats(g)
+				seed := gf[0]
 				gx := make([]T, n)
 				for i := range gx {
 					d := asFloat64(flatValue(input, i)) - asFloat64(flatValue(target, i))
@@ -76,7 +83,11 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 					default:
 						v = sign64(d)
 					}
-					gx[i] = fromFloat64[T](seed * v)
+					sd := seed
+					if reduction == ReduceNone {
+						sd = gf[i] // torch none backward：逐位种子（g[0] 广播为公共缺陷，根因修复）
+					}
+					gx[i] = fromFloat64[T](sd * v)
 				}
 				gi, ferr := tensorFrom(gx, input.Impl.Sizes)
 				// d/dtarget = −d/dinput（torch 探针：gt = −gi）。
@@ -168,6 +179,23 @@ func nllKernel[T DType](input, target *Tensor[T], weight []float64, ignoreIndex 
 		loss -= w * inf[nllInputFlat(i, c, spatial, int(cls))]
 		totalWeight += w
 	}
+	if isHalfT[T]() {
+		// torch half nll 内核：opmath f32 顺序累计单次编码（2.4.0 探针；
+		// sum 与 f32 内核位差 ≤1 ulp 差异单列，mean/f32 域零变化）。
+		var acc32, tw32 float32
+		for i, cls := range tv {
+			if int64(cls) == ignoreIndex {
+				continue
+			}
+			w := float32(1.0)
+			if weight != nil {
+				w = float32(weight[int(cls)])
+			}
+			acc32 += w * float32(inf[nllInputFlat(i, c, spatial, int(cls))])
+			tw32 += w
+		}
+		return float64(-acc32), float64(tw32), nil
+	}
 	return loss, totalWeight, nil
 }
 
@@ -237,13 +265,18 @@ func nllLossNdCore[T DType](name string, input, target *Tensor[T], weight *Tenso
 			default: // mean: loss / totalWeight（torch；totalWeight 0 → NaN 沿除法）
 				d := loss
 				if totalWeight != 0 {
-					d = loss / totalWeight
+					if isHalfT[T]() {
+						d = float64(float32(loss) / float32(totalWeight)) // opmath f32 除
+					} else {
+						d = loss / totalWeight
+					}
 				}
 				return tensorFrom([]T{fromFloat64[T](d)}, []int{1})
 			}
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			seed := asFloat64(flatValue(g, 0))
+			gf := logicalFloats(g)
+			seed := gf[0]
 			if reduction == ReduceMean {
 				seed = seed / max(totalWeight, 1e-300) // 退化域（全 ignore）不除零
 			}
@@ -257,7 +290,11 @@ func nllLossNdCore[T DType](name string, input, target *Tensor[T], weight *Tenso
 				if w != nil {
 					wv = w[int(cls)]
 				}
-				gx[nllInputFlat(i, c, spatial, int(cls))] = fromFloat64[T](-seed * wv)
+				sd := seed
+				if reduction == ReduceNone {
+					sd = gf[i] // torch none backward：逐位置种子（原 g[0] 广播为公共缺陷，根因修复）
+				}
+				gx[nllInputFlat(i, c, spatial, int(cls))] = fromFloat64[T](-sd * wv)
 			}
 			gi, ferr := tensorFrom(gx, input.Impl.Sizes)
 			return []*Tensor[T]{gi}, ferr
@@ -642,9 +679,47 @@ func HuberLoss[T DType](input, target *Tensor[T], delta float64, reduction Reduc
 		return nil, fmt.Errorf("%w: huber delta %v must be > 0", ErrDimInvalid, delta)
 	}
 	n := input.Numel()
+	half := isHalfT[T]()
 	return record("HuberLoss", []*Tensor[T]{input, target},
 		func() (*Tensor[T], error) {
 			xd, yd := input.Data(), target.Data()
+			if half {
+				// torch half none 内核：per-op f32 计算/half 编码链（探针
+				// 0/15 逐位：d=enc(x−t)、0.5·enc(d·d)、enc(δ·|d|)−enc(½δ²)）；
+				// mean/sum 走 f32 融合（无中间编码，探针 c32 逐位）。
+				if reduction == ReduceNone {
+					out := make([]T, n)
+					d32 := float32(delta)
+					halfHalf := fromFloat64[T](0.5 * delta * delta)
+					for i := range out {
+						dx := float32(asFloat64(xd[i])) - float32(asFloat64(yd[i]))
+						d := fromFloat64[T](float64(dx))
+						adx := float32(math.Abs(float64(dx)))
+						if adx < d32 {
+							sq := fromFloat64[T](float64(float32(asFloat64(d)) * float32(asFloat64(d))))
+							out[i] = fromFloat64[T](0.5 * asFloat64(sq))
+						} else {
+							t1 := fromFloat64[T](float64(d32 * adx)) // enc(δ·|d|)
+							out[i] = fromFloat64[T](asFloat64(t1) - asFloat64(halfHalf))
+						}
+					}
+					return tensorFrom(out, input.Shape())
+				}
+				var acc float32
+				for i := range n {
+					dx := float32(asFloat64(xd[i])) - float32(asFloat64(yd[i]))
+					ad := float32(math.Abs(float64(dx)))
+					if ad < float32(delta) {
+						acc += 0.5 * dx * dx
+					} else {
+						acc += float32(delta)*ad - float32(0.5*delta*delta)
+					}
+				}
+				if reduction == ReduceSum {
+					return tensorFrom([]T{fromFloat64[T](float64(acc))}, []int{1})
+				}
+				return tensorFrom([]T{fromFloat64[T](float64(acc / float32(n)))}, []int{1})
+			}
 			out := make([]T, n)
 			for i := range out {
 				d := math.Abs(asFloat64(xd[i]) - asFloat64(yd[i]))
@@ -659,7 +734,37 @@ func HuberLoss[T DType](input, target *Tensor[T], delta float64, reduction Reduc
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			xd, yd := input.Data(), target.Data()
 			seed := reductionSeed(g, n, reduction)
+			gd := g.Data()
 			gx := make([]T, n)
+			if isHalfT[T]() {
+				// torch half backward：where(|d|<δ, enc(d), enc(sign·δ))·seed
+				// per-op 编码（探针 gx 0/15 逐位）；mean 末尾 f32 ÷n
+				// （aten grad_input.div_(norm)）。
+				for i := range gx {
+					dx := float32(asFloat64(xd[i])) - float32(asFloat64(yd[i]))
+					var b float32
+					if float32(math.Abs(float64(dx))) < float32(delta) {
+						b = dx
+					} else if dx < 0 {
+						b = -float32(delta)
+					} else {
+						b = float32(delta)
+					}
+					sd32 := float32(asFloat64(gd[0])) // 原始种子（mean 的 ÷n 单次施加）
+					if reduction == ReduceNone {
+						sd32 = float32(asFloat64(gd[i])) // torch none backward：逐位种子（g[0] 广播为公共缺陷，根因修复）
+					}
+					t1 := fromFloat64[T](float64(sd32 * b))
+					if reduction == ReduceMean {
+						gx[i] = fromFloat64[T](float64(float32(asFloat64(t1)) / float32(n)))
+					} else {
+						gx[i] = t1
+					}
+				}
+				gxt, err := New(gx, input.Shape()...)
+				gyt, err2 := New(make([]T, n), input.Shape()...)
+				return []*Tensor[T]{gxt, gyt}, firstErr(err, err2)
+			}
 			for i := range gx {
 				d := asFloat64(xd[i]) - asFloat64(yd[i])
 				var v float64
