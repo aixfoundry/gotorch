@@ -36,7 +36,7 @@ var doubleGradOK = map[string]bool{
 	// 一元（含 Sign/Abs 的常数符号掩码）
 	"Abs": true, "Neg": true, "Exp": true, "Log": true, "Sqrt": true,
 	"Rsqrt": true, "Sigmoid": true, "Tanh": true, "Sin": true, "Cos": true,
-	"Relu": true, "ReluGradM": true, "LeakyRelu": true, "LeakyReluGradM": true,
+	"Relu": true, "ReluGradM": true, "LeakyRelu": true, "LeakyReluGradM": true, "LeakyReLU": true, "LeakyReLUGradM": true,
 	"SiLU": true, "Softplus": true,
 	"GELU": true, "GeluGradF": true, "Square": true, "Reciprocal": true,
 	"Sign": true,
