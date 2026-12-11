@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"maps"
 	"math"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
@@ -215,5 +217,39 @@ func TestSaveLoadBuffers(t *testing.T) {
 		if !sameF32Bits(v.Data(), bn2.StateDict()[k].Data()) {
 			t.Fatalf("state %q did not round-trip", k)
 		}
+	}
+}
+
+func TestModulePTInterop(t *testing.T) {
+	lin, err := NewLinear[float64](4, 2, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := NewSequential(lin)
+	var buf bytes.Buffer
+	if err := m.SavePT(&buf); err != nil {
+		t.Fatal(err)
+	}
+	// 往返：同一结构读回，权重逐位一致
+	lin2, _ := NewLinear[float64](4, 2, true)
+	m2, _ := NewSequential(lin2)
+	if err := LoadModulePT(&m2.Module, &buf); err != nil {
+		t.Fatal(err)
+	}
+	w1 := lin.Weight().Data()
+	w2 := lin2.Weight().Data()
+	if !slices.Equal(w1, w2) {
+		t.Fatal("PT round-trip weights differ")
+	}
+	// 真 torch fixture：dtype 不符应报错且含键名
+	f, err := os.Open("../testdata/pt_mixed.pt")
+	if err != nil {
+		t.Skip("testdata missing")
+	}
+	defer f.Close()
+	m3, _ := NewSequential(lin)
+	err = LoadModulePT(&m3.Module, f)
+	if err == nil || !strings.Contains(err.Error(), "\"f32\"") {
+		t.Fatalf("want dtype-mismatch error naming an entry, got %v", err)
 	}
 }

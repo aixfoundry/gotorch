@@ -79,3 +79,33 @@ func LoadModule[T gotorch.DType](m *Module[T], r io.Reader) error {
 	}
 	return m.LoadStateDict(sd)
 }
+
+// SavePT writes the module's StateDict as a PyTorch .pt file
+// (torch.save(model.state_dict(), w)); torch.load reads it back.
+func (m *Module[T]) SavePT(w io.Writer) error {
+	sd := m.StateDict()
+	entries := make(map[string]any, len(sd))
+	for k, v := range sd {
+		entries[k] = v
+	}
+	return gotorch.SavePT(w, entries)
+}
+
+// LoadModulePT reads a PyTorch .pt file into m under strict state-dict rules
+// (torch model.load_state_dict(torch.load(path))). Every entry must be a
+// tensor of dtype T; non-tensor entries (extra metadata) error with their key.
+func LoadModulePT[T gotorch.DType](m *Module[T], r io.Reader) error {
+	entries, err := gotorch.LoadPT(r)
+	if err != nil {
+		return err
+	}
+	sd := make(map[string]*gotorch.Tensor[T], len(entries))
+	for k, v := range entries {
+		t, ok := v.(*gotorch.Tensor[T])
+		if !ok {
+			return fmt.Errorf("load module: entry %q is %T, want *Tensor[T]", k, v)
+		}
+		sd[k] = t
+	}
+	return m.LoadStateDict(sd)
+}
