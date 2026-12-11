@@ -57,6 +57,25 @@ type TensorImpl[T DType] struct {
 	GradFn       *Node[T]
 	RequiresGrad bool
 	Version      int
+
+	// gradHooks is the register_hook slot (torch AutogradMeta::hooks).
+	// Read/written only on the engine goroutine, so no sync (P2 rule).
+	// Never serialized: GTCH/PT IO touches only the fields above.
+	gradHooks []*gradHookEntry[T]
+
+	// accumFn caches the leaf's single AccumulateGrad node (torch: one
+	// grad_accumulator per variable), so every consuming edge points at the
+	// same node and the engine's InputBuffer sums multi-branch gradients
+	// before it runs once.
+	accumFn *Node[T]
+}
+
+// gradHookEntry is one registered hook plus its removal flag. Entries are
+// addressed by pointer (Go func values are not comparable), so Remove is
+// idempotent and never mutates the slice during iteration.
+type gradHookEntry[T DType] struct {
+	fn   func(*Tensor[T]) *Tensor[T]
+	gone bool
 }
 
 // newImpl builds an impl over data with the given sizes and default

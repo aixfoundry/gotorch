@@ -3,6 +3,7 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -31,6 +32,7 @@ type Node[T DType] struct {
 	Name      string
 	NextEdges []Edge[T] // one per input slot; gradients flow toward them
 	Leaf      *Tensor[T]
+	Out       *Tensor[T] // the tensor this node produced (nil on AccumulateGrad); hook lookup reads its gradHooks
 	Apply     func(grad *Tensor[T]) ([]*Tensor[T], error)
 }
 
@@ -104,11 +106,17 @@ func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor
 		case in.Impl.GradFn != nil:
 			node.NextEdges[i] = Edge[T]{Fn: in.Impl.GradFn}
 		case in.Impl.RequiresGrad:
-			node.NextEdges[i] = Edge[T]{Fn: newAccumNode(in)}
+			// one AccumulateGrad per leaf (torch grad_accumulator): shared
+			// so multi-branch leaves buffer+sum before firing once.
+			if in.Impl.accumFn == nil {
+				in.Impl.accumFn = newAccumNode(in)
+			}
+			node.NextEdges[i] = Edge[T]{Fn: in.Impl.accumFn}
 		}
 		// default: constant input, its gradient is dropped
 	}
 	node.Apply = func(g *Tensor[T]) ([]*Tensor[T], error) { return backward(g, out) }
+	node.Out = out
 	out.Impl.GradFn = node
 	out.Impl.RequiresGrad = true
 	return out, nil
@@ -167,6 +175,14 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 // several producers are buffered in notReady until its dependency count
 // reaches zero (PyTorch engine's InputBuffer). Leaf gradients land in
 // AccumulateGrad, accumulating into the leaf's Grad.
+//
+// Tensor grad hooks fire when the owning node is dequeued, with the
+// buffered/seed gradient; a non-nil hook return replaces it for both the
+// node's Apply and further propagation (torch 2.4 probes: hooks chain in
+// registration order; a leaf's hook fires once with the accumulated sum and
+// its return becomes .grad). A graph is never freed by Backward (its
+// lifetime is the Tensor's — torch retain_graph semantics hold naturally),
+// so repeated Backward calls re-run every node and re-fire every hook.
 func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 	root := t.Impl.GradFn
 	if root == nil {
@@ -185,7 +201,9 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 		return fmt.Errorf("%w: seed %v for output %v", ErrShapeMismatch, seed.Impl.Sizes, t.Impl.Sizes)
 	}
 
-	// 1) dependency counting: every edge into a non-leaf node counts once.
+	// 1) dependency counting: every edge into a node counts once — leaves
+	// included, so a multi-branch leaf's AccumulateGrad (and its hooks) run
+	// exactly once with the summed gradient, like torch's InputBuffer.
 	deps := map[*Node[T]]int{}
 	visited := map[*Node[T]]bool{}
 	var walk func(n *Node[T])
@@ -195,11 +213,13 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 		}
 		visited[n] = true
 		for _, e := range n.NextEdges {
-			if e.Fn == nil || e.Fn.Leaf != nil {
+			if e.Fn == nil {
 				continue
 			}
 			deps[e.Fn]++
-			walk(e.Fn)
+			if e.Fn.Leaf == nil {
+				walk(e.Fn)
+			}
 		}
 	}
 	walk(root)
@@ -215,6 +235,11 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 			g = buf
 			delete(notReady, n)
 		}
+		// tensor grad hooks fire on the node's incoming gradient, before
+		// Apply; a non-nil return replaces it (torch post-hooks).
+		if owner := n.hookOwner(); owner != nil && len(owner.Impl.gradHooks) > 0 {
+			g = fireGradHooks(owner.Impl.gradHooks, g)
+		}
 		inGrads, err := n.Apply(g)
 		if err != nil {
 			return err
@@ -225,12 +250,6 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 			}
 			fn := n.NextEdges[i].Fn
 			if fn == nil {
-				continue
-			}
-			if fn.Leaf != nil {
-				if _, err := fn.Apply(ig); err != nil {
-					return err
-				}
 				continue
 			}
 			if buf, ok := notReady[fn]; ok {
@@ -249,6 +268,30 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 		}
 	}
 	return nil
+}
+
+// hookOwner returns the tensor whose gradHooks this node fires: the leaf on
+// AccumulateGrad, otherwise the node's own output tensor.
+func (n *Node[T]) hookOwner() *Tensor[T] {
+	if n.Leaf != nil {
+		return n.Leaf
+	}
+	return n.Out
+}
+
+// fireGradHooks chains the tensor's hooks over g in registration order; a
+// nil return keeps the incoming (possibly in-place modified) gradient. A
+// hook panic propagates out of Backward, like torch's hook exceptions.
+func fireGradHooks[T DType](entries []*gradHookEntry[T], g *Tensor[T]) *Tensor[T] {
+	for _, e := range entries {
+		if e.gone {
+			continue
+		}
+		if out := e.fn(g); out != nil {
+			g = out
+		}
+	}
+	return g
 }
 
 // sumToShape reduces grad to sizes by summing broadcast-expanded dims
@@ -401,3 +444,119 @@ func (t *Tensor[T]) SetData(src *Tensor[T]) (*Tensor[T], error) { return t.Set_(
 
 // requiresGradOf is the package-internal spelling of RequiresGradOf.
 func requiresGradOf[T DType](t *Tensor[T]) bool { return RequiresGradOf(t) }
+
+// --- 梯度钩子族（torch.Tensor.register_hook）---
+
+// HookHandle removes one grad hook; Remove is idempotent (torch 2.4 探针:
+// double remove 不报错). Handles are not tied to the tensor's dtype.
+type HookHandle struct {
+	remove func()
+}
+
+// Remove unregisters the hook; the hook no longer fires on later Backward
+// runs. Safe to call multiple times.
+func (h *HookHandle) Remove() {
+	if h != nil && h.remove != nil {
+		h.remove()
+		h.remove = nil
+	}
+}
+
+// RegisterHook attaches hook to t's gradient (torch register_hook; 探针钉值
+// 见 grad_hooks_test.go): it fires when t's node is dequeued in Backward —
+// non-leaf: once per run with the incoming (buffered) gradient, before the
+// node's Apply; leaf: once per run with the final accumulated sum, and the
+// hook's return becomes .grad. Hooks chain in registration order; a non-nil
+// return replaces the gradient for Apply and further propagation, nil keeps
+// it (in-place edits inside the hook then propagate). A hook panic aborts
+// Backward and unwinds to the caller (torch raises out of backward). Hooks
+// live on TensorImpl, fire only on the engine goroutine, and are never
+// serialized.
+func (t *Tensor[T]) RegisterHook(hook func(*Tensor[T]) *Tensor[T]) *HookHandle {
+	entry := &gradHookEntry[T]{fn: hook}
+	t.Impl.gradHooks = append(t.Impl.gradHooks, entry)
+	return &HookHandle{remove: func() { entry.gone = true }}
+}
+
+// --- 梯度裁剪族（torch.nn.utils.clip_grad_norm_，root 放置：仓内 nn 只是
+// module 层，utils 类顶层函数照 reduce/stats 先例落 root）---
+
+// ErrNonFiniteGrad is returned by ClipGradNormWith under errorIfNonfinite
+// when the total norm is NaN or ±Inf (torch RuntimeError message).
+var ErrNonFiniteGrad = errors.New("gotorch: the total norm of gradients is non-finite")
+
+// ClipGradNorm scales params' gradients in place so their joint L2 norm
+// does not exceed maxNorm (torch.nn.utils.clip_grad_norm_ defaults:
+// normType=2, errorIfNonfinite=false) and returns the total norm measured
+// before clipping. Params whose Grad is nil are skipped (torch set_to_none
+// reduction); an empty list or all-nil grads return 0.
+func ClipGradNorm[T DType](params []*Tensor[T], maxNorm float64) (float64, error) {
+	return ClipGradNormWith(params, maxNorm, 2, false)
+}
+
+// ClipGradNormWith is ClipGradNorm with explicit normType (positive number,
+// or +Inf/-Inf for max/min-abs) and the errorIfNonfinite guard. Semantics
+// pinned against torch 2.4 (probe in grad_hooks_test.go): total norm is
+// joint over all params' grads; clipCoef = maxNorm/(total+1e-6) applies only
+// when clipCoef < 1 (total == maxNorm still rescales by m/(m+1e-6)); NaN
+// grads yield NaN total and, like torch, leave grads untouched (NaN < 1 is
+// false); +Inf total gives coef 0 (grads ×0 → Inf slots become NaN, IEEE).
+func ClipGradNormWith[T DType](params []*Tensor[T], maxNorm, normType float64, errorIfNonfinite bool) (float64, error) {
+	if normType <= 0 && !math.IsInf(normType, -1) {
+		return 0, fmt.Errorf("%w: clip norm type %v (need > 0 or ±Inf)", ErrShapeMismatch, normType)
+	}
+	sum := 0.0
+	maxAbs := 0.0
+	minAbs := math.Inf(1)
+	anyGrad := false
+	for _, p := range params {
+		g := p.Impl.Grad
+		if g == nil {
+			continue
+		}
+		anyGrad = true
+		for v := range g.IterSeq() {
+			a := math.Abs(asFloat64(v))
+			switch {
+			case math.IsInf(normType, 1):
+				if a > maxAbs {
+					maxAbs = a
+				}
+			case math.IsInf(normType, -1):
+				if a < minAbs {
+					minAbs = a
+				}
+			default:
+				sum += math.Pow(a, normType)
+			}
+		}
+	}
+	var total float64
+	switch {
+	case math.IsInf(normType, 1):
+		total = maxAbs
+	case math.IsInf(normType, -1):
+		if anyGrad {
+			total = minAbs
+		}
+	default:
+		total = math.Pow(sum, 1/normType)
+	}
+	if errorIfNonfinite && (math.IsInf(total, 0) || math.IsNaN(total)) {
+		return total, fmt.Errorf("%w: norm %v of order %v (torch error_if_nonfinite)", ErrNonFiniteGrad, total, normType)
+	}
+	clipCoef := maxNorm / (total + 1e-6)
+	if clipCoef < 1 {
+		for _, p := range params {
+			if p.Impl.Grad == nil {
+				continue
+			}
+			ng, err := p.Impl.Grad.MulS(fromFloat64[T](clipCoef))
+			if err != nil {
+				return total, err
+			}
+			p.Impl.Grad = ng
+		}
+	}
+	return total, nil
+}
