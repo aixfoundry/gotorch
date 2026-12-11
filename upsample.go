@@ -205,8 +205,8 @@ func addTap[T DType](data []T, i int, v T, add func(T, T) T) {
 	data[i] = add(data[i], v)
 }
 
-// —— R4 half 分支公共件（torch CPU half 上采样内核 f32 域，2.4.0 探针：
-//    nearest/linear/bilinear/trilinear 的 fwd/gx 与 f32 链逐位一致）——
+// half 上采样公共件（torch CPU half 上采样内核为 f32 域，探针：
+// nearest/linear/bilinear/trilinear 的 fwd/gx 与 f32 链逐位一致）。
 
 // upTablesF32 half 分支的 f32 域权重表：src=(dst+0.5)·in/out−0.5（false）或
 // dst·(in−1)/(out−1)（true）全程 f32（ATen area_pixel_compute_source_index
