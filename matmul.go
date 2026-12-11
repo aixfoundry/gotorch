@@ -151,6 +151,63 @@ func transposed[T DType](t *Tensor[T]) *Tensor[T] {
 	return t.withDimsSwapped(n-2, n-1)
 }
 
+// halfDecodeTo widens half-flavor data into dst element-by-element (exact
+// f16/bf16→f32; logical index order is preserved so strides stay valid).
+func halfDecodeTo[T DType](src []T, dst []float32) {
+	switch x := any(src).(type) {
+	case []Float16:
+		for i, v := range x {
+			dst[i] = v.Float32()
+		}
+	case []BFloat16:
+		for i, v := range x {
+			dst[i] = v.Float32()
+		}
+	default:
+		for i, v := range src {
+			dst[i] = float32(asFloat64(v))
+		}
+	}
+}
+
+// halfEncodeFrom RNE-encodes f32 values into the half-flavor dst.
+func halfEncodeFrom[T DType](dst []T, src []float32) {
+	switch x := any(dst).(type) {
+	case []Float16:
+		for i, v := range src {
+			x[i] = F16(v)
+		}
+	case []BFloat16:
+		for i, v := range src {
+			x[i] = BF16(v)
+		}
+	default:
+		for i, v := range src {
+			dst[i] = any(v).(T)
+		}
+	}
+}
+
+// decodeF32Tensor widens a half-flavor tensor into an f32 tensor with the
+// same shape/strides (decode is exact; f32 kernels consume it directly).
+func decodeF32Tensor[T DType](t *Tensor[T]) *Tensor[float32] {
+	dst := make([]float32, len(t.Impl.Data))
+	halfDecodeTo(t.Impl.Data, dst)
+	out := &Tensor[float32]{Impl: &TensorImpl[float32]{Data: dst}}
+	// setSizesAndStrides 不会失败：sizes/strides 复制自合法源。
+	_ = out.Impl.SetSizesAndStrides(t.Impl.Sizes, t.Impl.Strides)
+	out.Impl.Offset = t.Impl.Offset
+	return out
+}
+
+// encodeFromF32Tensor RNE-encodes an f32 tensor into the half flavor T
+// （单次编码——torch half 内核的收口惯例）。
+func encodeFromF32Tensor[T DType](t *Tensor[float32]) (*Tensor[T], error) {
+	dst := make([]T, len(t.Impl.Data))
+	halfEncodeFrom(dst, t.Impl.Data)
+	return tensorFrom(dst, t.Impl.Sizes)
+}
+
 // matmulInto normalizes 1D operands per aten::matmul then runs the ND kernel.
 func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := a.Impl.Sizes, b.Impl.Sizes
@@ -166,6 +223,12 @@ func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	}
 	if len(bs) == 1 {
 		// ND @ 1D: b 视作 [k,1]，结果挤掉末维。
+		if isHalfT[T]() {
+			// torch half mv/matemul ND×1D 内核：逐元素 T 域乘（每积 RNE）
+			// 后按行 f32 顺序累计、单次编码（2.4.0 探针 mul+sum 模型逐位
+			// 一致；f32 GEMV 模型 128 值 39 位差）。f32/f64 维持挤维 GEMM。
+			return matvecHalf(a, b)
+		}
 		b2, err := b.Unsqueeze(1)
 		if err != nil {
 			return nil, err
@@ -189,6 +252,39 @@ func matmulInto[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		return res.Squeeze(-2)
 	}
 	return matmulND(a, b)
+}
+
+// matvecHalf is the half-flavor ND@1D product (torch mv kernel: per-element
+// T-domain multiply, then an f32-sequential row accumulation encoded once).
+func matvecHalf[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	mul := arith[T]().mul
+	n := len(a.Impl.Sizes)
+	k := a.Impl.Sizes[n-1]
+	outer := a.Impl.Numel / k
+	out := make([]T, outer)
+	ad, bd := a.Impl.Data, b.Impl.Data
+	sa := a.Impl.Strides
+	bo, sb := b.Impl.Offset, b.Impl.Strides[0]
+	idx := make([]int, n-1)
+	for o := range outer {
+		base := a.Impl.Offset
+		for j := range n - 1 {
+			base += idx[j] * sa[j]
+		}
+		var acc float32
+		for i := range k {
+			acc += float32(asFloat64(mul(ad[base+i*sa[n-1]], bd[bo+i*sb])))
+		}
+		out[o] = fromFloat64[T](float64(acc))
+		for j := n - 2; j >= 0; j-- {
+			idx[j]++
+			if idx[j] < a.Impl.Sizes[j] {
+				break
+			}
+			idx[j] = 0
+		}
+	}
+	return tensorFrom(out, a.Impl.Sizes[:n-1])
 }
 
 // matmulND handles rank≥2 × rank≥2 with broadcast batch dims:
@@ -227,6 +323,19 @@ func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		}
 	case []int64:
 		mmLoop(any(data).([]int64), ad, any(b.Impl.Data).([]int64), d)
+	case []Float16, []BFloat16:
+		// torch CPU half matmul = decode→f32 GEMM→RNE encode（2.4.0 探针：
+		// 2D/batched/broadcast 连续操作数逐位一致；转置/大 k 时 torch 内部
+		// 分块累加有 ≤1 ulp 差异，见交付报告）。f32 GEMM 复用 mmFast/mmLoop。
+		a32 := make([]float32, len(a.Impl.Data))
+		halfDecodeTo(a.Impl.Data, a32)
+		b32 := make([]float32, len(b.Impl.Data))
+		halfDecodeTo(b.Impl.Data, b32)
+		out32 := make([]float32, len(data))
+		if !mmFast(out32, a32, b32, d) {
+			mmLoop(out32, a32, b32, d)
+		}
+		halfEncodeFrom(data, out32)
 	default:
 		return nil, fmt.Errorf("%w: matmul not supported for bool", ErrShapeMismatch)
 	}
@@ -274,6 +383,13 @@ func dotFull[T DType](a, b *TensorImpl[T]) (T, error) {
 		return any(dotLoop(any(b.Data).([]float64), ad, a.Offset, b.Offset, a.Sizes[0], a.Strides[0], b.Strides[0])).(T), nil
 	case []int64:
 		return any(dotLoop(any(b.Data).([]int64), ad, a.Offset, b.Offset, a.Sizes[0], a.Strides[0], b.Strides[0])).(T), nil
+	case []Float16, []BFloat16:
+		// half：decode→f32 累计→RNE 编码（探针：torch.half dot 200 值逐位一致）。
+		a32 := make([]float32, len(a.Data))
+		halfDecodeTo(a.Data, a32)
+		b32 := make([]float32, len(b.Data))
+		halfDecodeTo(b.Data, b32)
+		return fromFloat64[T](float64(dotLoop(b32, a32, a.Offset, b.Offset, a.Sizes[0], a.Strides[0], b.Strides[0]))), nil
 	default:
 		var zero T
 		return zero, fmt.Errorf("%w: dot not supported for bool", ErrShapeMismatch)
@@ -565,6 +681,15 @@ func (a *Tensor[T]) Bmm(b *Tensor[T]) (*Tensor[T], error) { return Bmm(a, b) }
 // propagate; input never joins the recorded graph). input broadcasts against
 // the matmul result shape.
 func addmmScaled[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	if isHalfT[T]() {
+		// torch half addmm：beta·input + alpha·(gemm) 全程 f32 单次编码
+		//（2.4.0 探针 f32 域模型逐位一致；T 域逐步缩放+加的双舍入 8/56 位差）。
+		mmf, err := matmulND(decodeF32Tensor(m1), decodeF32Tensor(m2))
+		if err != nil {
+			return nil, err
+		}
+		return addmmScaledF32Half(mmf, input, beta, alpha)
+	}
 	mm, err := matmulInto(m1, m2)
 	if err != nil {
 		return nil, err
@@ -581,6 +706,30 @@ func addmmScaled[T DType](input, m1, m2 *Tensor[T], beta, alpha T) (*Tensor[T], 
 		return nil, err
 	}
 	return acc.Add(scaled)
+}
+
+// addmmScaledF32Half applies alpha·acc + beta·input in the f32 domain (input
+// broadcasts against acc) and RNE-encodes once — the shared tail of the
+// fused half addmm/addmv forwards.
+func addmmScaledF32Half[T DType](acc *Tensor[float32], input *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	af := float32(asFloat64(alpha))
+	scaled, err := unary(acc, func(v float32) float32 { return af * v })
+	if err != nil {
+		return nil, err
+	}
+	if beta == zeroTyped[T]() {
+		return encodeFromF32Tensor[T](scaled)
+	}
+	bf := float32(asFloat64(beta))
+	ins, err := unary(decodeF32Tensor(input), func(v float32) float32 { return bf * v })
+	if err != nil {
+		return nil, err
+	}
+	sum, err := scaled.Add(ins)
+	if err != nil {
+		return nil, err
+	}
+	return encodeFromF32Tensor[T](sum)
 }
 
 // Addmm computes beta·input + alpha·(mat1@mat2) (aten::addmm, torch
@@ -745,6 +894,15 @@ func (input *Tensor[T]) AddbmmInplace(b1, b2 *Tensor[T], beta, alpha T) (*Tensor
 
 // baddbmmScaled computes beta·input + alpha·(b1@b2) batchwise ([b,n,p]).
 func baddbmmScaled[T DType](input, b1, b2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
+	if isHalfT[T]() {
+		// torch half baddbmm：f32 批 GEMM + f32 域缩放组合，单次编码
+		//（2.4.0 探针 f32 域模型逐位一致；T 域复合双舍入 ≤11 ulp）。
+		mmf, err := matmulND(decodeF32Tensor(b1), decodeF32Tensor(b2))
+		if err != nil {
+			return nil, err
+		}
+		return addmmScaledF32Half(mmf, input, beta, alpha)
+	}
 	mm, err := matmulND(b1, b2)
 	if err != nil {
 		return nil, err
@@ -826,6 +984,27 @@ func Addmv[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], erro
 	}
 	return record("Addmv", []*Tensor[T]{mat, vec, input},
 		func() (*Tensor[T], error) {
+			if isHalfT[T]() {
+				// torch half addmv：f32 gemv（非 mv 的 mul+sum 内核）+ f32 域
+				// 缩放组合，单次编码（探针 ≤1 ulp）。显式顺序循环——mmFast 的
+				// FMA 快路径随 GOEXPERIMENT 漂移，钉值需确定性。
+				m32 := decodeF32Tensor(mat)
+				v32 := decodeF32Tensor(vec)
+				n, k := mat.Impl.Sizes[0], mat.Impl.Sizes[1]
+				mv := make([]float32, n)
+				for i := range n {
+					var s float32
+					for j := range k {
+						s += m32.Impl.Data[m32.Impl.Offset+i*m32.Impl.Strides[0]+j*m32.Impl.Strides[1]] * v32.Impl.Data[v32.Impl.Offset+j*v32.Impl.Strides[0]]
+					}
+					mv[i] = s
+				}
+				mvs, err := tensorFrom(mv, []int{n})
+				if err != nil {
+					return nil, err
+				}
+				return addmmScaledF32Half(mvs, input, beta, alpha)
+			}
 			mv, err := matmulInto(mat, vec)
 			if err != nil {
 				return nil, err
@@ -873,6 +1052,24 @@ func (input *Tensor[T]) Addmv(mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], e
 // (aten::addmv_). 结果 shape 必须等于 input。
 func AddmvInplace[T DType](input, mat, vec *Tensor[T], beta, alpha T) (*Tensor[T], error) {
 	return inplaceWrite("addmv_", input, func() (*Tensor[T], error) {
+		if isHalfT[T]() {
+			m32 := decodeF32Tensor(mat)
+			v32 := decodeF32Tensor(vec)
+			n, k := mat.Impl.Sizes[0], mat.Impl.Sizes[1]
+			mv := make([]float32, n)
+			for i := range n {
+				var s float32
+				for j := range k {
+					s += m32.Impl.Data[m32.Impl.Offset+i*m32.Impl.Strides[0]+j*m32.Impl.Strides[1]] * v32.Impl.Data[v32.Impl.Offset+j*v32.Impl.Strides[0]]
+				}
+				mv[i] = s
+			}
+			mvs, err := tensorFrom(mv, []int{n})
+			if err != nil {
+				return nil, err
+			}
+			return addmmScaledF32Half(mvs, input, beta, alpha)
+		}
 		mv, err := matmulInto(mat, vec)
 		if err != nil {
 			return nil, err

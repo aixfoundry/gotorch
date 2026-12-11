@@ -15,30 +15,12 @@ func zeroT[T gotorch.DType]() T { var z T; return z }
 
 // fromF64 narrows a float64 computed value into T.
 func fromF64[T gotorch.DType](f float64) T {
-	switch any(zeroT[T]()).(type) {
-	case float32:
-		return any(float32(f)).(T)
-	case float64:
-		return any(f).(T)
-	case int64:
-		return any(int64(f)).(T)
-	default:
-		return zeroT[T]()
-	}
+	return gotorch.FromFloat64[T](f)
 }
 
 // toF64 widens a T value into the float64 math domain.
 func toF64[T gotorch.DType](v T) float64 {
-	switch x := any(v).(type) {
-	case float32:
-		return float64(x)
-	case float64:
-		return x
-	case int64:
-		return float64(x)
-	default:
-		return 0
-	}
+	return gotorch.AsFloat64[T](v)
 }
 
 // scaleT multiplies v by the float64 scalar s (float32 rounds like the
@@ -52,7 +34,8 @@ func scaleT[T gotorch.DType](v T, s float64) T {
 	case int64:
 		return any(int64(float64(x) * s)).(T)
 	default:
-		return v
+		// half flavors：decode→乘→RNE 编码（fromF64/toF64 已接 R1 链）
+		return fromF64[T](toF64(v) * s)
 	}
 }
 
@@ -65,6 +48,10 @@ func tAdd[T gotorch.DType](a, b T) T {
 		return any(x + any(b).(float64)).(T)
 	case int64:
 		return any(x + any(b).(int64)).(T)
+	case gotorch.Float16:
+		return any(gotorch.F16(x.Float32() + any(b).(gotorch.Float16).Float32())).(T)
+	case gotorch.BFloat16:
+		return any(gotorch.BF16(x.Float32() + any(b).(gotorch.BFloat16).Float32())).(T)
 	default:
 		return zeroT[T]()
 	}
@@ -79,6 +66,10 @@ func tMul[T gotorch.DType](a, b T) T {
 		return any(x * any(b).(float64)).(T)
 	case int64:
 		return any(x * any(b).(int64)).(T)
+	case gotorch.Float16:
+		return any(gotorch.F16(x.Float32() * any(b).(gotorch.Float16).Float32())).(T)
+	case gotorch.BFloat16:
+		return any(gotorch.BF16(x.Float32() * any(b).(gotorch.BFloat16).Float32())).(T)
 	default:
 		return zeroT[T]()
 	}
@@ -128,7 +119,8 @@ func gtT[T gotorch.DType](a, b T) bool {
 	case int64:
 		return x > any(b).(int64)
 	default:
-		return false
+		// half flavors：解码后比较（R1 gtAny 语义）
+		return gotorch.AsFloat64[T](a) > gotorch.AsFloat64[T](b)
 	}
 }
 
@@ -142,6 +134,7 @@ func ltT[T gotorch.DType](a, b T) bool {
 	case int64:
 		return x < any(b).(int64)
 	default:
-		return false
+		// half flavors：解码后比较（R1 ltAny 语义）
+		return gotorch.AsFloat64[T](a) < gotorch.AsFloat64[T](b)
 	}
 }

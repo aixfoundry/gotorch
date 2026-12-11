@@ -618,6 +618,7 @@ func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T],
 	return record("BatchNorm", inputs,
 		func() (*Tensor[T], error) {
 			xf := logicalFloats(input)
+			half := isHalfT[T]()
 			var mean, invstd []float64
 			if training {
 				mCount := input.Impl.Numel / c // N·spatial per channel
@@ -636,6 +637,16 @@ func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T],
 				}
 				invstd = make([]float64, c)
 				for ch := range c {
+					if half {
+						// torch half BN：save_mean/save_invstd 落盘即 f16，
+						// invstd 在 f32 域 1/√(var+eps)（探针钉 normalize/
+						// backward 全用 f16 落盘值解码）。f64 全链 14/32 位差。
+						m32 := float32(m2[ch] / float64(mCount))
+						iv32 := 1 / float32(math.Sqrt(float64(m32)+eps))
+						mean[ch] = asFloat64(fromFloat64[T](mean[ch]))
+						invstd[ch] = asFloat64(fromFloat64[T](float64(iv32)))
+						continue
+					}
 					varr := m2[ch] / float64(mCount)
 					invstd[ch] = 1 / math.Sqrt(varr+eps)
 				}
@@ -649,6 +660,14 @@ func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T],
 						if mCount > 1 {
 							bVar *= float64(mCount) / float64(mCount-1)
 						}
+						if half {
+							// half：running 更新 f32 域（探针 unbiased 变体
+							// 残差 1/3 位差——torch 内部 Welford var 源差异）。
+							b32, mo32 := float32(bn), float32(momentum)
+							rm[runningMean.Impl.Offset+ch] = fromFloat64[T](float64(b32*float32(asFloat64(rm[runningMean.Impl.Offset+ch])) + mo32*float32(mean[ch])))
+							rv[runningVar.Impl.Offset+ch] = fromFloat64[T](float64(b32*float32(asFloat64(rv[runningVar.Impl.Offset+ch])) + mo32*float32(bVar)))
+							continue
+						}
 						rm[runningMean.Impl.Offset+ch] = fromFloat64[T](bn*asFloat64(rm[runningMean.Impl.Offset+ch]) + momentum*mean[ch])
 						rv[runningVar.Impl.Offset+ch] = fromFloat64[T](bn*asFloat64(rv[runningVar.Impl.Offset+ch]) + momentum*bVar)
 					}
@@ -659,6 +678,11 @@ func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T],
 				rm, rv := logicalFloats(runningMean), logicalFloats(runningVar)
 				for ch := range c {
 					mean[ch] = rm[ch]
+					if half {
+						v32 := float32(rv[ch])
+						invstd[ch] = float64(1 / float32(math.Sqrt(float64(v32)+eps)))
+						continue
+					}
 					invstd[ch] = 1 / math.Sqrt(rv[ch]+eps)
 				}
 			}
@@ -673,6 +697,13 @@ func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T],
 			}
 			for i, v := range xf {
 				ch := (i / per) % c
+				if half {
+					// half normalize：f32 步进表达式单次编码（探针 0/32；
+					// f64 全链 14/32）。
+					x32, m32 := float32(v), float32(mean[ch])
+					out[i] = float64((x32-m32)*float32(invstd[ch])*float32(w[ch]) + float32(b[ch]))
+					continue
+				}
 				out[i] = (v-mean[ch])*invstd[ch]*w[ch] + b[ch]
 			}
 			// save batch statistics for backward

@@ -100,9 +100,10 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 			data := make([]T, soft.Impl.Numel)
 			strides := contigStrides(soft.Impl.Sizes)
 			lane := make([]int, n)
-			for _, a := range arg {
-				// decode the non-d lane coords of a (row-major over non-d axes)
-				rest := a
+			for i, a := range arg {
+				// decode the non-d lane coords of the SLICE index i (row-major
+				// over non-d axes; a 只编码 d 内位置，不能当 flat 索引解)
+				rest := i
 				for j := n - 1; j >= 0; j-- {
 					if j == d {
 						continue
@@ -116,7 +117,10 @@ func GumbelSoftmax[T DType](logits *Tensor[T], tau float64, hard bool, dim int) 
 						off += lane[j] * strides[j]
 					}
 				}
-				data[off] = oneTyped[T]()
+				// one-hot 落在 a 的 d 坐标上（argmaxAlong 逐切片返回 d 内
+				// 位置；漏加会全部落到列 0——修前探针：arg=[2,2] 时 hot
+				// = [1,0,0,0,0,0]）
+				data[off+a*strides[d]] = oneTyped[T]()
 			}
 			return tensorFrom(data, soft.Impl.Sizes)
 		},

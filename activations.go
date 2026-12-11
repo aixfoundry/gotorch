@@ -44,6 +44,60 @@ func (t *Tensor[T]) GELU() (*Tensor[T], error) {
 // GELU is the function form of (*Tensor[T]).GELU.
 func GELU[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.GELU() }
 
+// GELUApprox is the elementwise GELU with an explicit approximate argument
+// (aten::gelu approximate="none"/"tanh"; F.gelu(x, approximate=...)). "none"
+// routes to the exact erf GELU; "tanh" is the tanh approximation
+// 0.5x(1+tanh(√(2/π)(x+0.044715x³))); other values error like torch.
+// Backward follows aten::gelu_backward for the same approximate (existing
+// GeluBackward formula).
+func (t *Tensor[T]) GELUApprox(approximate string) (*Tensor[T], error) {
+	switch approximate {
+	case "none":
+		return t.GELU()
+	case "tanh":
+	default:
+		return nil, fmt.Errorf("%w: gelu approximate %q: approximate argument must be either none or tanh.", ErrDimInvalid, approximate)
+	}
+	half := isHalfT[T]()
+	return record("GELUApprox", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			if half {
+				// torch half 内核：f32 步进复合 x³→0.044715x³→+x→·c→tanh→
+				// 0.5x·(1+t)，单次编码（2.4.0 探针 200 值逐位一致；f64 复合
+				// 1/200 sleef 边界差）。
+				const c = math.Sqrt2 / math.SqrtPi
+				return unary(t, func(v T) T {
+					x := float32(asFloat64(v))
+					inner := float32(c) * (x + 0.044715*(x*x*x))
+					th := float32(math.Tanh(float64(inner)))
+					return fromFloat64[T](float64(0.5 * x * (1 + th)))
+				})
+			}
+			return unary(t, func(v T) T {
+				return floatKernel(v, func(x float64) float64 {
+					inner := (math.Sqrt2 / math.SqrtPi) * (x + 0.044715*x*x*x)
+					return 0.5 * x * (1 + math.Tanh(inner))
+				})
+			})
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			ga, err := binaryOp(nil, g, t, func(gg, x T) T {
+				return floatKernel2(gg, x, func(gf, xf float64) float64 {
+					const c = math.Sqrt2 / math.SqrtPi
+					inner := c * (xf + 0.044715*xf*xf*xf)
+					th := math.Tanh(inner)
+					return gf * (0.5*(1+th) + xf*0.5*c*(1+3*0.044715*xf*xf)*(1-th*th))
+				})
+			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// GELUApprox is the function form of (*Tensor[T]).GELUApprox.
+func GELUApprox[T DType](t *Tensor[T], approximate string) (*Tensor[T], error) {
+	return t.GELUApprox(approximate)
+}
+
 // geluF is the exact GELU.
 func geluF[T DType](v T) T {
 	return floatKernel(v, func(x float64) float64 {

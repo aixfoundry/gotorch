@@ -58,7 +58,8 @@ func convFlatIdx(idx, sizes []int) int {
 }
 
 // convAddT sums two DType values in the element domain (tAdd twin in the
-// root package, where nn's generic.go is not reachable).
+// root package, where nn's generic.go is not reachable): half flavors decode
+// to f32, add, RNE-encode back (torch half 内核惯例；f32/f64 逐位不变).
 func convAddT[T DType](a, b T) T {
 	switch x := any(a).(type) {
 	case float32:
@@ -67,6 +68,10 @@ func convAddT[T DType](a, b T) T {
 		return any(x + any(b).(float64)).(T)
 	case int64:
 		return any(x + any(b).(int64)).(T)
+	case Float16:
+		return any(F16(x.Float32() + any(b).(Float16).Float32())).(T)
+	case BFloat16:
+		return any(BF16(x.Float32() + any(b).(BFloat16).Float32())).(T)
 	default:
 		var zero T
 		return zero
@@ -242,6 +247,11 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 	return Custom(name, inputs,
 		func() (*Tensor[T], error) {
 			wd := w.Contiguous().Data()
+			half := isHalfT[T]()
+			var bd []T
+			if b != nil {
+				bd = b.Contiguous().Data()
+			}
 			full := make([]T, n*oc*pp)
 			for gi := range groups {
 				xg := convGroupX(x, n, icg, inNumel, gi, gm)
@@ -252,6 +262,32 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 				colsT, err := tensorFrom(convIm2colGroup(xg, n, icg, gm), []int{icg * kprod, n * pp})
 				if err != nil {
 					return nil, err
+				}
+				if half {
+					// torch conv half 前向：f32 GEMM + f32 bias 后单次编码
+					//（2.4.0 探针 0/72；先编码再 half 加 bias 39/72）。
+					mmf, err := matmulND(decodeF32Tensor(wm), decodeF32Tensor(colsT))
+					if err != nil {
+						return nil, err
+					}
+					md := mmf.Impl.Data
+					for o := range ocg {
+						src := md[o*n*pp : (o+1)*n*pp]
+						var bv float32
+						if bd != nil {
+							bv = float32(asFloat64(bd[ocg*gi+o]))
+						}
+						for nI := range n {
+							dst := full[(nI*oc+ocg*gi+o)*pp : (nI*oc+ocg*gi+o+1)*pp]
+							for i, v := range src[nI*pp : (nI+1)*pp] {
+								if bd != nil {
+									v += bv
+								}
+								dst[i] = fromFloat64[T](float64(v))
+							}
+						}
+					}
+					continue
 				}
 				mm, err := matmulND(wm, colsT)
 				if err != nil {
@@ -265,8 +301,7 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 					}
 				}
 			}
-			if b != nil {
-				bd := b.Contiguous().Data()
+			if b != nil && !half {
 				for nI := range n {
 					for ocI := range oc {
 						dst := full[(nI*oc+ocI)*pp : (nI*oc+ocI+1)*pp]
@@ -339,6 +374,23 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 			}
 			if b == nil {
 				return []*Tensor[T]{gxt, gwt, nil}, nil
+			}
+			if isHalfT[T]() {
+				// half：gb 沿 torch 半精度 sum 语义 f32 顺序累计后单次编码
+				//（探针 f32 累计 0/4 位差，T 域链 2/4）。
+				gb32 := make([]float32, oc)
+				for nI := range n {
+					for ocI := range oc {
+						base := (nI*oc + ocI) * pp
+						for i := range pp {
+							gb32[ocI] += float32(asFloat64(gd[base+i]))
+						}
+					}
+				}
+				gb := make([]T, oc)
+				halfEncodeFrom(gb, gb32)
+				gbt, err := tensorFrom(gb, []int{oc})
+				return []*Tensor[T]{gxt, gwt, gbt}, err
 			}
 			gb := make([]T, oc)
 			for nI := range n {
