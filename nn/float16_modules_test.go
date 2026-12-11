@@ -334,3 +334,63 @@ func TestF16ConvModule(t *testing.T) {
 		}
 	}
 }
+
+// TestF16RNNSequencePin: 双向 nn.RNN（in=2,H=2,T=3,N=2,batch_first）整链
+// Float16 前向钉值——序列模块逐时间步 cell + 双向 [fwd;bwd] 拼接 + hN 按
+// [l0_fwd, l0_bwd] 行序堆叠全部走泛型 dtype，与 f32 共用 runSeq。钉值经真
+// torch 2.4.0+cu121（CUDA half）探针：weight w(r,c)=s*(r*cols+c+1)
+// （weight_ih s=0.01、weight_hh s=0.02），bias_ih=0.3-0.1r，bias_hh=0.2-0.1r，
+// x[n,t,c]=0.1*(n*6+t*2+c+1)-0.5。torch CUDA half 累加顺序与 Go half 内核
+// 不同，容差 0.02（|v|≤1 处数个 half ulp）。
+func TestF16RNNSequencePin(t *testing.T) {
+	rnn, err := NewRNN[gotorch.Float16](2, 2, 1, "tanh", true, true, 0, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd := rnn.StateDict()
+	for _, suf := range []string{"", "_reverse"} {
+		for _, p := range []struct {
+			name  string
+			rows  int
+			scale float64
+			bias  bool
+			b     float64
+		}{{"weight_ih_l0" + suf, 2, 0.01, false, 0}, {"weight_hh_l0" + suf, 2, 0.02, false, 0},
+			{"bias_ih_l0" + suf, 2, 0, true, 0.3}, {"bias_hh_l0" + suf, 2, 0, true, 0.2}} {
+			// Direct storage write (setRows pattern); the leaf-parameter
+			// in-place op Set_ would trip the grad guard.
+			d := sd[p.name].Data()
+			for i := range d {
+				if p.bias {
+					d[i] = gotorch.F16(float32(p.b - 0.1*float64(i)))
+					continue
+				}
+				d[i] = gotorch.F16(float32(p.scale * float64(i+1)))
+			}
+		}
+	}
+	x := f16t(t, []float32{
+		0.1*1 - 0.5, 0.1*2 - 0.5, 0.1*3 - 0.5, 0.1*4 - 0.5, 0.1*5 - 0.5, 0.1*6 - 0.5,
+		0.1*7 - 0.5, 0.1*8 - 0.5, 0.1*9 - 0.5, 0.1*10 - 0.5, 0.1*11 - 0.5, 0.1*12 - 0.5,
+	}, 2, 3, 2)
+	out, hn, err := rnn.Forward(x, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOut := []float32{0.4541, 0.269, 0.4719, 0.3191, 0.4746, 0.3264, 0.4753, 0.3286,
+		0.4812, 0.344, 0.4636, 0.2949, 0.4685, 0.3076, 0.4873, 0.3601,
+		0.4897, 0.3667, 0.4907, 0.3689, 0.4963, 0.384, 0.4778, 0.3328}
+	wantHN := []float32{0.4812, 0.344, 0.4963, 0.384, 0.4719, 0.3191, 0.4873, 0.3601}
+	gotOut := out.Contiguous().Data()
+	for i := range wantOut {
+		if d := gotOut[i].Float32() - wantOut[i]; d > 0.02 || d < -0.02 {
+			t.Errorf("out[%d] = %v, want %v (±0.02)", i, gotOut[i].Float32(), wantOut[i])
+		}
+	}
+	gotHN := hn.Contiguous().Data()
+	for i := range wantHN {
+		if d := gotHN[i].Float32() - wantHN[i]; d > 0.02 || d < -0.02 {
+			t.Errorf("hn[%d] = %v, want %v (±0.02)", i, gotHN[i].Float32(), wantHN[i])
+		}
+	}
+}

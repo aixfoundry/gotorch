@@ -75,7 +75,6 @@ _ = h
   不能靠同 seed 复现 torch 随机数。
 - **DataLoader 迭代协议**：用 Go range-over-func（`Batches()`）替代
   torch 的 `__iter__`/`next`，语义等价（map-style、shuffle、drop_last）。
-- **双向 RNN + PackedSequence**：torch 支持，本移植打包管线止步单向。
 - **无 float16/bfloat16**：GradScaler 的溢出跳步逻辑已实现并用注入非有限
   梯度测试，但库内无真 half dtype 可触发自然溢出。
 
