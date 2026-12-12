@@ -580,6 +580,56 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 				increment(idx, sizes)
 			}
 			return []*Tensor[T]{contigLike(t, data)}, nil
+		},
+		// jvp：子向量 norm 链复合（torch 探针 jvp_s3_final.py：rescale 槽
+		// f = maxnorm/(nv+1e-7)——与 backward 的 inv 约定同源，forward 值
+		// 1.7→0.99999994 逐位吻合；dy = t·f + x·(−f²·maxnorm·dnv)，
+		// dnv = 道内 Σ∂nv/∂x·t（p=1 sign 和；p=2 Σx·t/nv；inf 极值位）。
+		// passthrough 槽（nv ≤ maxnorm）切线直通。
+		func(_ []*Tensor[T], tan []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			// 道内 dnv：norm 对 x 的偏导逐元素（normBackward cot=1 公式）
+			slotOf := func(idx []int) int { return outIndex(idx, sizes, drop) }
+			dnv := make([]float64, len(vals))
+			idx := make([]int, n)
+			i := 0
+			tan0 := tan[0]
+			for v := range t.IterSeq() {
+				of := slotOf(idx)
+				gv := asFloat64(flatValue(tan0, i))
+				x := asFloat64(v)
+				switch {
+				case p == 1:
+					dnv[of] += gv * signFloat(x)
+				case p == 2:
+					if nv := vals[of]; nv != 0 {
+						dnv[of] += gv * x / nv
+					}
+				default:
+					if maxAbs[of] > 0 && math.Abs(x) == maxAbs[of] {
+						dnv[of] += gv * signFloat(x)
+					}
+				}
+				increment(idx, sizes)
+				i++
+			}
+			data := make([]T, t.Impl.Numel)
+			idx = make([]int, n)
+			i = 0
+			for x := range t.IterSeq() {
+				of := slotOf(idx)
+				tx := asFloat64(flatValue(tan0, i))
+				if nv := vals[of]; nv > maxnorm {
+					inv := 1 / (nv + 1e-7)
+					f := maxnorm * inv
+					d := -f * inv * dnv[of]
+					data[i] = fromFloat64[T](asFloat64(x)*d + tx*f)
+				} else {
+					data[i] = fromFloat64[T](tx)
+				}
+				increment(idx, sizes)
+				i++
+			}
+			return contigLike(t, data), nil
 		})
 }
 

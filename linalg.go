@@ -4065,6 +4065,47 @@ func (t *Tensor[T]) Dist(other *Tensor[T], p float64) (*Tensor[T], error) {
 			gd := gds[0]
 			gn, err := unary(gd, fnNeg[T])
 			return []*Tensor[T]{gd, gn}, err
+		},
+		// jvp：dist 线性——seed=1 的 normBackward 权重 u 点乘 (ta−tb)
+		// （torch 探针 jvp_s3_red.py：p=2 ΣΔ·tΔ/‖Δ‖、p=1 Σ sign·tΔ、inf
+		// 极值位，f64 逐位）。
+		func(_ []*Tensor[T], tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			seed := scalarTensor(oneTyped[T]())
+			us, err := normBackward(seed, diff, allDropped(diff), vals, maxAbs, p)
+			if err != nil {
+				return nil, err
+			}
+			u := us[0]
+			var acc *Tensor[T]
+			if ta := tans[0]; ta != nil {
+				h, herr := binaryOp(nil, broadcastTensor(diff.Impl.Sizes, ta), u, arith[T]().mul)
+				if herr != nil {
+					return nil, herr
+				}
+				acc = h
+			}
+			if tb := tans[1]; tb != nil {
+				h, herr := binaryOp(nil, broadcastTensor(diff.Impl.Sizes, tb), u, arith[T]().mul)
+				if herr != nil {
+					return nil, herr
+				}
+				h, herr = unary(h, fnNeg[T])
+				if herr != nil {
+					return nil, herr
+				}
+				if acc == nil {
+					acc = h
+				} else {
+					acc, herr = acc.Add(h)
+					if herr != nil {
+						return nil, herr
+					}
+				}
+			}
+			if acc == nil {
+				return scalarTensor(zeroTyped[T]()), nil
+			}
+			return acc.Sum()
 		})
 }
 

@@ -596,7 +596,13 @@ func (t *Tensor[T]) Polygamma(n int) (*Tensor[T], error) {
 	}
 	return record("Polygamma", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, k) }) },
-		zeroGradOf[T])
+		zeroGradOf[T],
+		// jvp：t·ψ⁽ⁿ⁺¹⁾(x)（d/dx ψ⁽ⁿ⁾ = ψ⁽ⁿ⁺¹⁾，torch 探针 polygamma(1)
+		// forward AD 非零；backward 的 zero-grad 约定不跟进——FA/FA 钉值
+		// 零回归红线，分歧入报告）。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return jvpChain1(tans[0], ins[0], func(x float64) float64 { return polygammaK(n+1, x) })
+		})
 }
 
 // Polygamma is the function form of (*Tensor[T]).Polygamma.

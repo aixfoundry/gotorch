@@ -529,6 +529,36 @@ func (t *Tensor[T]) LeakyReLU(negativeSlope T) (*Tensor[T], error) {
 				return gv
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：f'·t = t·(x<0?slope:1) 掩码链（T-slope 变体，record 名
+		// "LeakyReLU"——f64 "LeakyRelu" FA 首期已铺，同核；GradM T4 先例：
+		// torch 探针切线带图且 d(t)/dx ≡ 0，tan 槽同核链、x 槽零）。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			mask, err := unary(t, func(x T) T {
+				if gtAny(any(zeroTyped[T]()), any(x)) {
+					return fromFloat64[T](slope)
+				}
+				return fromFloat64[T](1)
+			})
+			if err != nil {
+				return nil, err
+			}
+			fused := func(g *Tensor[T]) (*Tensor[T], error) {
+				return binaryOp(nil, g, mask, arith[T]().mul)
+			}
+			return Custom[T]("LeakyReLUTan", []*Tensor[T]{tans[0], t},
+				func() (*Tensor[T], error) { return fused(tans[0]) },
+				func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+					gm, err := fused(g2)
+					if err != nil {
+						return nil, err
+					}
+					gz, err := Zeros[T](t.Impl.Sizes...)
+					if err != nil {
+						return nil, err
+					}
+					return []*Tensor[T]{gm, gz}, nil
+				})
 		})
 }
 

@@ -77,27 +77,40 @@ var (
 	jvpVT  = []float64{0.9, 0.7, -0.3, 2.2} // maximum 平局 b
 	jvpPZ  = []float64{0.8, 0.0, 0.4, 2.4}  // prod 零元素
 	// R-next 大宗扩展输入（与 /tmp/opencode/jvp_pins_r3*.py 逐值一致）。
-	jvpPowB   = []float64{1.3, -0.5, 2.0, 0.7}
-	jvpTPowB  = []float64{0.2, 0.4, -0.3, 0.1}
-	jvpLW     = []float64{0.5, 0.25, 0.75, 0.4}
-	jvpTLW    = []float64{0.1, -0.2, 0.3, -0.1}
-	jvpXY     = []float64{1.5, 0.7, 2.5, 1.1}
-	jvpTXY    = []float64{0.3, -0.6, 0.8, -0.2}
-	jvpX1Y    = []float64{0.5, 0.7, -0.3, 1.2}
-	jvpTX1Y   = []float64{0.4, -0.2, 0.6, -0.1}
-	jvpTINP   = []float64{0.4, -0.4, 0.2, 0.6} // addcmul/addcdiv input 切线
-	jvpFMA    = []float64{3.5, -2.5, 1.2, -0.7}
-	jvpTFA    = []float64{0.3, -0.6, 0.8, -0.2}
-	jvpFMB    = []float64{1.5, 1.1, 0.8, 2.0}
-	jvpTFB    = []float64{0.5, -0.5, 0.3, 0.1}
-	jvpEW     = []float64{0.1, 0.2, 0.3, 0.4, -0.1, 0.5, 0.6, 0.7, -0.2, 0.8, 0.9, 0.3}
-	jvpTEW    = []float64{0.01, -0.02, 0.03, 0.04, 0.05, -0.06, 0.07, 0.08, 0.09, -0.1, 0.11, 0.12}
-	jvpEIDX   = []int64{2, 1, 0, 2}
-	jvpIIDX   = []int64{0, 2, 0}
-	jvpIFIDX  = []int64{1}
-	jvpSRC9   = []float64{0.1, -0.2, 0.3, 0.4, 0.5, -0.6, 0.7, -0.8, 0.9}
-	jvpTSRC9  = []float64{0.05, 0.05, -0.05, -0.05, 0.1, 0.1, -0.1, 0.02, 0.02}
-	jvpSAIDX  = []int64{1, 0, 1}
+	jvpPowB  = []float64{1.3, -0.5, 2.0, 0.7}
+	jvpTPowB = []float64{0.2, 0.4, -0.3, 0.1}
+	jvpLW    = []float64{0.5, 0.25, 0.75, 0.4}
+	jvpTLW   = []float64{0.1, -0.2, 0.3, -0.1}
+	jvpXY    = []float64{1.5, 0.7, 2.5, 1.1}
+	jvpTXY   = []float64{0.3, -0.6, 0.8, -0.2}
+	jvpX1Y   = []float64{0.5, 0.7, -0.3, 1.2}
+	jvpTX1Y  = []float64{0.4, -0.2, 0.6, -0.1}
+	jvpTINP  = []float64{0.4, -0.4, 0.2, 0.6} // addcmul/addcdiv input 切线
+	jvpFMA   = []float64{3.5, -2.5, 1.2, -0.7}
+	jvpTFA   = []float64{0.3, -0.6, 0.8, -0.2}
+	jvpFMB   = []float64{1.5, 1.1, 0.8, 2.0}
+	jvpTFB   = []float64{0.5, -0.5, 0.3, 0.1}
+	jvpEW    = []float64{0.1, 0.2, 0.3, 0.4, -0.1, 0.5, 0.6, 0.7, -0.2, 0.8, 0.9, 0.3}
+	jvpTEW   = []float64{0.01, -0.02, 0.03, 0.04, 0.05, -0.06, 0.07, 0.08, 0.09, -0.1, 0.11, 0.12}
+	jvpEIDX  = []int64{2, 1, 0, 2}
+	jvpIIDX  = []int64{0, 2, 0}
+	jvpIFIDX = []int64{1}
+	jvpSRC9  = []float64{0.1, -0.2, 0.3, 0.4, 0.5, -0.6, 0.7, -0.8, 0.9}
+	jvpTSRC9 = []float64{0.05, 0.05, -0.05, -0.05, 0.1, 0.1, -0.1, 0.02, 0.02}
+	jvpSAIDX = []int64{1, 0, 1}
+	// JVP 第三批小件输入（与 /tmp/opencode/jvp_s3_*.py 逐值一致）。
+	jvpNanX   = []float64{1, nanF64(), 2, nanF64()}        // maximum/minimum NaN 对
+	jvpNanY   = []float64{3, 5, nanF64(), nanF64()}        // maximum/minimum NaN 对
+	jvpZLane  = []float64{0.4, 0.0, 1.7, -2.1, 0.6, -0.2}  // cumprod 含零道
+	jvpZL2    = []float64{0.0, 0.0, 1.7}                   // cumprod 双零道
+	jvpKLX    = []float64{-0.2, 0.7, -1.1, 0.4}            // kl_div input
+	jvpKLY    = []float64{0.9, -0.6, 0.3, 1.2}             // kl_div target
+	jvpKLTX   = []float64{0.5, -0.3, 0.8, -1.0}            // kl_div input 切线
+	jvpMRT    = []float64{1, -1, 1, -1}                    // margin ranking target
+	jvpCT     = []float64{1, -1}                           // cosine embedding target
+	jvpNEG6   = []float64{0.2, 1.5, -0.3, -0.7, 0.8, 1.1}  // triplet negative
+	jvpTNEG6  = []float64{-0.4, 0.5, 1.1, 0.9, -1.2, 0.3}  // triplet negative 切线
+	jvpC01    = []float64{0.3, 0.7, 0.45, 0.9}             // ndtri (0,1) 定义域
 	jvpTX23   = []float64{0.1, -0.2, 0.3, -0.4, 0.5, -0.6} // 2x3 通用切线
 	jvpGIDX   = []int64{0, 2, 1, 0}                        // gather 2x2
 	jvpMF     = []bool{true, false, true, false, true, false}
@@ -1515,6 +1528,147 @@ func jvpCases[T DType]() []jvpCase[T] {
 			return []*Tensor[T]{x}, []*Tensor[T]{tx},
 				func() *Tensor[T] { return jvpMust(_PadEnum(x, []int{1, 1, 1, 1}, padConstant, zeroTyped[T]())) }
 		}},
+		// --- JVP 第三批小件（探针 /tmp/opencode/jvp_s3_*.py 逐 case 一致；
+		// NA 列沿 jvpTorchNA）---
+		{"maximum_nan", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpNanX, 4), mk(jvpNanY, 4)
+			tx, ty := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, ty}, func() *Tensor[T] { return jvpMust(x.Maximum(y)) }
+		}},
+		{"minimum_nan", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpNanX, 4), mk(jvpNanY, 4)
+			tx, ty := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, ty}, func() *Tensor[T] { return jvpMust(x.Minimum(y)) }
+		}},
+		{"leakyrelu02", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(x.LeakyReLU(fromFloat64[T](0.2))) }
+		}},
+		{"geluapprox", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(x.GELUApprox("tanh")) }
+		}},
+		{"cumprod", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.CumProd(1)) }
+		}},
+		{"cumprod_dim0", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.CumProd(0)) }
+		}},
+		{"cumprod_zero", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpZLane, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.CumProd(1)) }
+		}},
+		{"cumprod_zero2", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpZL2, 1, 3), mk(jvpTA[:3], 1, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return jvpMust(a.CumProd(1)) }
+		}},
+		{"renorm_pass", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA[:3], 1, 3), mk(jvpTA[:3], 1, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta},
+				func() *Tensor[T] { return jvpMust(a.Renorm(1, 1, 2.0)) }
+		}},
+		{"renorm_scale", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA[:3], 1, 3), mk(jvpTA[:3], 1, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta},
+				func() *Tensor[T] { return jvpMust(a.Renorm(1, 1, 1.0)) }
+		}},
+		{"renorm_scale2", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
+			return []*Tensor[T]{a}, []*Tensor[T]{ta},
+				func() *Tensor[T] { return jvpMust(a.Renorm(2, 1, 1.0)) }
+		}},
+		{"dist_p2", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpA, 2, 3), mk(jvpB, 2, 3)
+			tx, ty := mk(jvpTA, 2, 3), mk(jvpTB, 2, 3)
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, ty},
+				func() *Tensor[T] { return jvpMust(x.Dist(y, 2)) }
+		}},
+		{"bce_logits", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpU, 4), mk(jvpV, 4)
+			tx, ty := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, ty},
+				func() *Tensor[T] { return jvpMust(BceWithLogitsLoss(x, y, ReduceMean)) }
+		}},
+		{"smoothl1", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpU, 4), mk(jvpV, 4)
+			tx, ty := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, ty},
+				func() *Tensor[T] { return jvpMust(SmoothL1Loss(x, y, 0.5, ReduceMean)) }
+		}},
+		{"huber", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpU, 4), mk(jvpV, 4)
+			tx, ty := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, ty},
+				func() *Tensor[T] { return jvpMust(HuberLoss(x, y, 0.5, ReduceNone)) }
+		}},
+		{"kl_div", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, y := mk(jvpKLX, 4), mk(jvpKLY, 4)
+			tx, tz := mk(jvpKLTX, 4), mk(jvpOnes, 4)
+			tz, zerr := tz.MulS(zeroTyped[T]())
+			if zerr != nil {
+				panic(zerr)
+			}
+			return []*Tensor[T]{x, y}, []*Tensor[T]{tx, tz},
+				func() *Tensor[T] { return jvpMust(KLDiv(x, y, "mean")) }
+		}},
+		{"margin_rank", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x1, x2, tg := mk(jvpU, 4), mk(jvpV, 4), mk(jvpMRT, 4)
+			tx1, tx2 := mk(jvpTU, 4), mk(jvpTV, 4)
+			return []*Tensor[T]{x1, x2}, []*Tensor[T]{tx1, tx2},
+				func() *Tensor[T] { return jvpMust(MarginRankingLoss(x1, x2, tg, 0.5, ReduceMean)) }
+		}},
+		{"cosine_emb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, b, ct := mk(jvpA, 2, 3), mk(jvpB, 2, 3), mk(jvpCT, 2)
+			ta, tb := mk(jvpTA, 2, 3), mk(jvpTB, 2, 3)
+			return []*Tensor[T]{a, b}, []*Tensor[T]{ta, tb},
+				func() *Tensor[T] { return jvpMust(CosineEmbeddingLoss(a, b, ct, 0.5, ReduceMean)) }
+		}},
+		{"triplet", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			a, p, n := mk(jvpA, 2, 3), mk(jvpB, 2, 3), mk(jvpNEG6, 2, 3)
+			ta, tp, tn := mk(jvpTA, 2, 3), mk(jvpTB, 2, 3), mk(jvpTNEG6, 2, 3)
+			return []*Tensor[T]{a, p, n}, []*Tensor[T]{ta, tp, tn},
+				func() *Tensor[T] { return jvpMust(TripletMarginLoss(a, p, n, 0.5, 2, false, ReduceMean)) }
+		}},
+		{"sp_i0", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.I0()) }
+		}},
+		{"sp_i0e", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.I0e()) }
+		}},
+		{"sp_i1", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.I1()) }
+		}},
+		{"sp_i1e", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.I1e()) }
+		}},
+		{"sp_digamma", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Digamma()) }
+		}},
+		{"sp_trigamma", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Trigamma()) }
+		}},
+		{"sp_polygamma", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Polygamma(1)) }
+		}},
+		{"sp_polygamma2", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpU, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Polygamma(2)) }
+		}},
+		{"sp_ndtri", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpC01, 4), mk(jvpTU, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx}, func() *Tensor[T] { return jvpMust(x.Ndtri()) }
+		}},
 	}
 }
 
@@ -1550,12 +1704,43 @@ func runJvpPinCases[T DType](t *testing.T, tag string, tolFor func(want float64)
 			t.Fatalf("%s/%s: tangent numel %d, want %d", tag, c.name, len(got), len(want))
 		}
 		for i := range got {
+			// 特例容差（jvpTol：gotorch 特殊函数内核与 torch 的近似差，
+			// 1e-12 钉值纪律仅对多项式/初等内核成立——i1e_pins 1e-6 绝对
+			// 先例；值为 {abs 下限, rel·|want| 系数}，取 max）。
 			tol := tolFor(want[i])
+			if tv, ok := jvpTol[c.name][tag]; ok {
+				if r := math.Max(tv.abs, tv.rel*math.Abs(want[i])); r > tol {
+					tol = r
+				}
+			}
 			if d := math.Abs(got[i] - want[i]); !(d <= tol) {
 				t.Fatalf("%s/%s: tan[%d]=%v want %v (d %v > tol %v)", tag, c.name, i, got[i], want[i], d, tol)
 			}
 		}
 	}
+}
+
+// jvpTolCase 是 special 域特例容差（abs/rel 双下限）。
+type jvpTolCase struct {
+	abs float64
+	rel float64
+}
+
+// jvpTol 逐 case 特例容差：fnI0/fnI1/fnI1e/digamma/polygammaK/ndtri 内核
+// vs torch 的近似差（f64 A&S/渐近内核 ~3e-8 绝对 / ~2e-6 相对，1e-12 钉值
+// 纪律不适用；f32/f16 为 torch 自身 half/f32 内核对 f64 的内核噪声
+// ~1e-6 相对——gotorch 走 f64 忠实 RNE，探针钉值取 torch 内核原值；
+// i1e_pins 1e-6 绝对先例同源）。
+var jvpTol = map[string]map[string]jvpTolCase{
+	"sp_i0":         {"f64": {abs: 1e-7, rel: 2e-7}},
+	"sp_i0e":        {"f64": {abs: 1e-7, rel: 1e-6}},
+	"sp_i1":         {"f64": {abs: 1e-7, rel: 1e-6}},
+	"sp_i1e":        {"f64": {abs: 1e-7, rel: 1e-5}},
+	"sp_digamma":    {"f64": {abs: 1e-8, rel: 1e-9}, "f32": {abs: 5e-5, rel: 1e-6}, "f16": {abs: 0.05, rel: 1e-3}},
+	"sp_trigamma":   {"f64": {abs: 1e-7, rel: 1e-6}, "f32": {abs: 5e-4, rel: 1e-6}, "f16": {abs: 1.0, rel: 3e-3}},
+	"sp_polygamma":  {"f64": {abs: 1e-7, rel: 1e-6}, "f32": {abs: 5e-4, rel: 1e-6}, "f16": {abs: 1.0, rel: 3e-3}},
+	"sp_polygamma2": {"f64": {abs: 1e-6, rel: 1e-6}, "f32": {abs: 1e-2, rel: 1e-6}, "f16": {abs: 20, rel: 4e-3}},
+	"sp_ndtri":      {"f64": {abs: 1e-7, rel: 1e-6}},
 }
 
 func constTol(tol float64) func(float64) float64 { return func(float64) float64 { return tol } }
@@ -1575,6 +1760,16 @@ var jvpTorchNA = map[string]map[string]bool{
 	// "not implemented for 'Half'"，_PadEnum half 守卫同型）。
 	"pad_reflect_tx":   {"f16": true},
 	"pad_replicate_tx": {"f16": true},
+	// JVP 第三批小件：smoothl1 half backward 内核缺失（探针
+	// "smooth_l1_backward_cpu_out not implemented for 'Half'"）；special 域
+	// i0/i0e/i1/i1e/ndtri 的 half jvp 经 i1/i1e/ndtri half 内核（探针
+	// "not implemented for 'Half'"）。
+	"smoothl1": {"f16": true},
+	"sp_i0":    {"f16": true},
+	"sp_i0e":   {"f16": true},
+	"sp_i1":    {"f16": true},
+	"sp_i1e":   {"f16": true},
+	"sp_ndtri": {"f16": true},
 }
 
 func TestJvpPinsF64(t *testing.T) { runJvpPinCases[float64](t, "f64", constTol(1e-12)) }
@@ -1718,6 +1913,32 @@ func TestJvpWhitelistOut(t *testing.T) {
 		if v != 0 {
 			t.Fatalf("unique tangent[%d]=%v, want 0 (graph-free op)", i, v)
 		}
+	}
+	// special 域 bessel/多项式族：torch.func.jvp 静默零切线（探针
+	// jvp_s3_special.py 2026-12：bessel_j0/j1/y0/y1、modified_bessel_k0/k1、
+	// scaled k0/k1、spherical_bessel_j0、airy_ai、chebyshev/shifted/hermite/
+	// laguerre/legendre 全族切线恒 0——forward AD 无公式），gotorch 不注册
+	// 规则（零容忍），切线抵达即 ErrNoJVPRule 列名。
+	bj := jvpFrom[float64](jvpP1, 4)
+	for name, fn := range map[string]func() (*Tensor[float64], error){
+		"BesselJ0":                    func() (*Tensor[float64], error) { return bj.BesselJ0() },
+		"ModifiedBesselK0":            func() (*Tensor[float64], error) { return bj.ModifiedBesselK0() },
+		"ChebyshevPolynomialT":        func() (*Tensor[float64], error) { return bj.ChebyshevPolynomialT(2) },
+		"LegendrePolynomialP":         func() (*Tensor[float64], error) { return bj.LegendrePolynomialP(2) },
+		"AiryAi":                      func() (*Tensor[float64], error) { return bj.AiryAi() },
+		"ScaledModifiedBesselK0e":     func() (*Tensor[float64], error) { return bj.ScaledModifiedBesselK0e() },
+		"ShiftedChebyshevPolynomialU": func() (*Tensor[float64], error) { return bj.ShiftedChebyshevPolynomialU(3) },
+	} {
+		var sopErr error
+		_, _, jerr := Jvp[float64](func() *Tensor[float64] {
+			o, e := fn()
+			sopErr = e
+			return o
+		}, []*Tensor[float64]{bj}, []*Tensor[float64]{jvpFrom[float64](jvpTP, 4)})
+		if !errors.Is(sopErr, ErrNoJVPRule) || !strings.Contains(sopErr.Error(), name) {
+			t.Fatalf("whitelist-out %s: want ErrNoJVPRule listing %s, got %v", name, name, sopErr)
+		}
+		_ = jerr
 	}
 }
 

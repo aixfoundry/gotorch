@@ -1457,6 +1457,59 @@ func (t *Tensor[T]) CumProd(dim int) (*Tensor[T], error) {
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			dx, err := cumprodBackward(t, g, out, d)
 			return []*Tensor[T]{dx}, err
+		},
+		// jvp：零空闲道 out_j·cumSum(t/x)（∂out_j/∂x_i = out_j/x_i 前缀
+		// 累计，探针 jvp_s3_red.py dim0/dim1 逐位）；含零道 cofactor 直算
+		// tan_j = Σ_{i≤j} t_i·Π_{k≤j,k≠i} x_k（零元素语义探针
+		// [0.3,−0.28,−0.476]/双零 [0.3,0,0]——x_i=0 处 cofactor 剔除自身）。
+		func(_ []*Tensor[T], tan []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+			hasZero := false
+			for v := range t.IterSeq() {
+				if v == zeroTyped[T]() {
+					hasZero = true
+					break
+				}
+			}
+			sizes := t.Impl.Sizes
+			xv, tvv, ov := logicalT(t), logicalT(tan[0]), logicalT(out)
+			cs := contigStrides(sizes)
+			sd := cs[d]
+			size := sizes[d]
+			add, mul, div := arith[T]().add, arith[T]().mul, arith[T]().div
+			data := make([]T, len(xv))
+			if !hasZero {
+				for f := range data {
+					pos := (f / sd) % size
+					base := f - pos*sd
+					var acc T
+					for i := range pos + 1 {
+						acc = add(acc, div(tvv[base+i*sd], xv[base+i*sd]))
+					}
+					data[f] = mul(ov[f], acc)
+				}
+				return tensorFrom(data, sizes)
+			}
+			for f := range data {
+				pos := (f / sd) % size
+				base := f - pos*sd
+				var s T
+				for i := range pos + 1 {
+					at := base + i*sd
+					if xv[at] != zeroTyped[T]() {
+						s = add(s, mul(tvv[at], div(ov[f], xv[at])))
+						continue
+					}
+					p := oneTyped[T]()
+					for k := range pos + 1 {
+						if k != i {
+							p = mul(p, xv[base+k*sd])
+						}
+					}
+					s = add(s, mul(tvv[at], p))
+				}
+				data[f] = s
+			}
+			return tensorFrom(data, sizes)
 		})
 }
 

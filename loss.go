@@ -97,6 +97,35 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 				}
 				gt, ferr2 := tensorFrom(gtData, input.Impl.Sizes)
 				return []*Tensor[T]{gi, gt}, firstErr(ferr, ferr2)
+			},
+			// jvp：逐元素 v·(tx−ty)（v = |d|<β ? d/β : sign(d)；β=0 →
+			// sign(d)，torch 探针 jvp_s3_loss*.py；mean/sum 由下游 Mean/Sum
+			// 规则承担——forward 的归约在 record 之外）。f16 torch 内核缺失
+			// → jvpTorchNA。
+			func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+				out := make([]T, n)
+				for i := range out {
+					txv, tyv := 0.0, 0.0
+					if tans[0] != nil {
+						txv = asFloat64(flatValue(tans[0], i))
+					}
+					if len(tans) > 1 && tans[1] != nil {
+						tyv = asFloat64(flatValue(tans[1], i))
+					}
+					d := asFloat64(flatValue(ins[0], i)) - asFloat64(flatValue(ins[1], i))
+					abs := math.Abs(d)
+					var v float64
+					switch {
+					case beta == 0:
+						v = sign64(d)
+					case abs < beta:
+						v = d / beta
+					default:
+						v = sign64(d)
+					}
+					out[i] = fromFloat64[T](v * (txv - tyv))
+				}
+				return tensorFrom(out, input.Impl.Sizes)
 			})
 	}
 	loss, err := elem()
@@ -592,6 +621,38 @@ func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (
 			}
 			gyt, err2 := New(gy, input.Shape()...)
 			return []*Tensor[T]{gxt, gyt}, firstErr(err, err2)
+		},
+		// jvp：tangent = seed·Σᵢ[(σ(xᵢ)−yᵢ)·txᵢ − xᵢ·tyᵢ]（torch 探针
+		// jvp_s3_loss*.py：∂/∂x = σ−y，∂/∂y = −x——注意 torch 的 target
+		// 切线非零，与 gotorch backward 的 labels 零梯度约定不同源）。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			xd, yd := ins[0].Data(), ins[1].Data()
+			out := make([]T, n)
+			var acc float64
+			for i := range xd {
+				txv, tyv := 0.0, 0.0
+				if tans[0] != nil {
+					txv = asFloat64(flatValue(tans[0], i))
+				}
+				if len(tans) > 1 && tans[1] != nil {
+					tyv = asFloat64(flatValue(tans[1], i))
+				}
+				s := 1 / (1 + math.Exp(-asFloat64(xd[i])))
+				v := (s-asFloat64(yd[i]))*txv - asFloat64(xd[i])*tyv
+				if reduction == ReduceNone {
+					out[i] = fromFloat64[T](v)
+					continue
+				}
+				acc += v
+			}
+			switch reduction {
+			case ReduceNone:
+				return New(out, input.Shape()...)
+			case ReduceSum:
+				return scalarTensor(fromFloat64[T](acc)), nil
+			default:
+				return scalarTensor(fromFloat64[T](acc / float64(n))), nil
+			}
 		})
 }
 
@@ -820,6 +881,43 @@ func HuberLoss[T DType](input, target *Tensor[T], delta float64, reduction Reduc
 			gxt, err := New(gx, input.Shape()...)
 			gyt, err2 := New(make([]T, n), input.Shape()...)
 			return []*Tensor[T]{gxt, gyt}, firstErr(err, err2)
+		},
+		// jvp：v = |d|≤δ ? d : δ·sign(d)；tangent = seed·Σ v·(tx−ty)
+		// （torch 探针：∂/∂target = −∂/∂input 非零——与 backward 的 labels
+		// 零梯度不同源；none 逐元素，mean/sum 种子 1/N / 1）。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			xd, yd := ins[0].Data(), ins[1].Data()
+			out := make([]T, n)
+			var acc float64
+			for i := range out {
+				txv, tyv := 0.0, 0.0
+				if tans[0] != nil {
+					txv = asFloat64(flatValue(tans[0], i))
+				}
+				if len(tans) > 1 && tans[1] != nil {
+					tyv = asFloat64(flatValue(tans[1], i))
+				}
+				d := asFloat64(xd[i]) - asFloat64(yd[i])
+				var v float64
+				if math.Abs(d) <= delta {
+					v = d
+				} else {
+					v = delta * signOfF(d, d)
+				}
+				if reduction == ReduceNone {
+					out[i] = fromFloat64[T](v * (txv - tyv))
+					continue
+				}
+				acc += v * (txv - tyv)
+			}
+			switch reduction {
+			case ReduceNone:
+				return New(out, input.Shape()...)
+			case ReduceSum:
+				return scalarTensor(fromFloat64[T](acc)), nil
+			default:
+				return scalarTensor(fromFloat64[T](acc / float64(n))), nil
+			}
 		})
 }
 
@@ -941,6 +1039,53 @@ func KLDiv[T DType](input, target *Tensor[T], reduction string) (*Tensor[T], err
 			gxt, err := New(gx, input.Shape()...)
 			gyt, err2 := New(make([]T, n), input.Shape()...)
 			return []*Tensor[T]{gxt, gyt}, firstErr(err, err2)
+		},
+		// jvp：∂/∂input = −target、∂/∂target = log(target)+1−input（torch
+		// 探针 kl none ty-only [0.5473,nan,0.7168,−0.7823] 逐位——torch 的
+		// target 切线非零，与 backward 的零梯度不同源；negative target 经
+		// log 的 NaN 自然传播，与 forward 同）。reduction mean/sum/batchmean
+		// 种子 1/N / 1 / 1/batch，none 逐元素。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			xd, yd := ins[0].Data(), ins[1].Data()
+			part := func(i int) float64 {
+				txv, tyv := 0.0, 0.0
+				if tans[0] != nil {
+					txv = asFloat64(flatValue(tans[0], i))
+				}
+				if len(tans) > 1 && tans[1] != nil {
+					tyv = asFloat64(flatValue(tans[1], i))
+				}
+				tf, xf := asFloat64(yd[i]), asFloat64(xd[i])
+				v := -tf * txv
+				// torch 探针钉：target 切线为零时 log(target) 项不参与（否则
+				// 负 target 的 NaN 会经 0·NaN 污染 input 项，而探针 kl mean
+				// tx-only 无 NaN）；非零切线经 log 的 NaN 自然传播。
+				if tyv != 0 {
+					v += (math.Log(tf) + 1 - xf) * tyv
+				}
+				return v
+			}
+			if reduction == "none" {
+				out := make([]T, n)
+				for i := range out {
+					out[i] = fromFloat64[T](part(i))
+				}
+				return New(out, input.Shape()...)
+			}
+			var acc float64
+			for i := range xd {
+				acc += part(i)
+			}
+			var seed float64
+			switch reduction {
+			case "sum":
+				seed = 1
+			case "batchmean":
+				seed = 1 / float64(batch)
+			default:
+				seed = 1 / float64(n)
+			}
+			return scalarTensor(fromFloat64[T](seed * acc)), nil
 		})
 }
 
@@ -1075,6 +1220,47 @@ func MarginRankingLoss[T DType](input1, input2, target *Tensor[T], margin float6
 			g1t, err := New(g1, input1.Shape()...)
 			g2t, err2 := New(g2, input2.Shape()...)
 			return []*Tensor[T]{g1t, g2t}, firstErr(err, err2)
+		},
+		// jvp：active（margin−t(x1−x2) > 0）处 seed·(−t·t1 + t·t2)，否则 0
+		// （torch 探针 none [−1.4,0,0,0]、mean −0.35；target 常数无切线）。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			x1, x2, td := ins[0].Data(), ins[1].Data(), target.Data()
+			var acc float64
+			for i := range x1 {
+				tx1, tx2 := 0.0, 0.0
+				if tans[0] != nil {
+					tx1 = asFloat64(flatValue(tans[0], i))
+				}
+				if len(tans) > 1 && tans[1] != nil {
+					tx2 = asFloat64(flatValue(tans[1], i))
+				}
+				if margin-asFloat64(td[i])*(asFloat64(x1[i])-asFloat64(x2[i])) <= 0 {
+					continue
+				}
+				acc += asFloat64(td[i]) * (tx2 - tx1)
+			}
+			switch reduction {
+			case ReduceNone:
+				out := make([]T, n)
+				for i := range out {
+					tx1, tx2 := 0.0, 0.0
+					if tans[0] != nil {
+						tx1 = asFloat64(flatValue(tans[0], i))
+					}
+					if len(tans) > 1 && tans[1] != nil {
+						tx2 = asFloat64(flatValue(tans[1], i))
+					}
+					if margin-asFloat64(td[i])*(asFloat64(x1[i])-asFloat64(x2[i])) <= 0 {
+						continue
+					}
+					out[i] = fromFloat64[T](asFloat64(td[i]) * (tx2 - tx1))
+				}
+				return New(out, input1.Shape()...)
+			case ReduceSum:
+				return scalarTensor(fromFloat64[T](acc)), nil
+			default:
+				return scalarTensor(fromFloat64[T](acc / float64(n))), nil
+			}
 		})
 }
 
@@ -1433,6 +1619,57 @@ func CosineEmbeddingLoss[T DType](input1, input2, target *Tensor[T], margin floa
 			gat, err := New(ga, s1...)
 			gbt, err2 := New(gb, s2...)
 			return []*Tensor[T]{gat, gbt}, firstErr(err, err2)
+		},
+		// jvp：行内 Σ_j (∂cos/∂a·ta + ∂cos/∂b·tb)·sign（sign = target=1 →
+		// −1；target=−1 且 cos>margin → +1；其余 0——torch 探针 none
+		// [0.6563, 0]）。mean/sum 种子 1/N / 1。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			a, b, td := ins[0].Data(), ins[1].Data(), target.Data()
+			seedBase := 1.0
+			if reduction == ReduceMean {
+				seedBase = 1 / float64(n)
+			}
+			row := func(i int) float64 {
+				cos, normA, normB := cosineRowParts(a[i*cn:(i+1)*cn], b[i*cn:(i+1)*cn])
+				var sign float64
+				switch {
+				case asFloat64(td[i]) == 1:
+					sign = -1
+				case asFloat64(td[i]) == -1:
+					if cos-margin <= 0 {
+						return 0
+					}
+					sign = 1
+				}
+				dot := cos * normA * normB
+				var acc float64
+				for j := range cn {
+					aj, bj := asFloat64(a[i*cn+j]), asFloat64(b[i*cn+j])
+					dca := bj/(normA*normB) - aj*dot/(normA*normA*normA*normB)
+					dcb := aj/(normA*normB) - bj*dot/(normA*normB*normB*normB)
+					tav, tbv := 0.0, 0.0
+					if tans[0] != nil {
+						tav = asFloat64(flatValue(tans[0], i*cn+j))
+					}
+					if len(tans) > 1 && tans[1] != nil {
+						tbv = asFloat64(flatValue(tans[1], i*cn+j))
+					}
+					acc += dca*tav + dcb*tbv
+				}
+				return seedBase * sign * acc
+			}
+			if reduction == ReduceNone {
+				out := make([]T, n)
+				for i := range n {
+					out[i] = fromFloat64[T](row(i))
+				}
+				return New(out, n)
+			}
+			var acc float64
+			for i := range n {
+				acc += row(i)
+			}
+			return scalarTensor(fromFloat64[T](acc)), nil
 		})
 }
 
@@ -1557,6 +1794,68 @@ func TripletMarginLoss[T DType](anchor, positive, negative *Tensor[T], margin, p
 			gpt, err2 := New(gp, positive.Shape()...)
 			gnt, err3 := New(gn, negative.Shape()...)
 			return []*Tensor[T]{gat, gpt, gnt}, firstErr(err, err2, err3)
+		},
+		// jvp：行内 Σ_j (ga·ta + gp·tp + gn·tn)（∂row 公式 = backward 的
+		// pnormGrad 链取 seed=1；torch 探针 mean −0.22198 与 swap 一致、
+		// none p1 [0,−1.2]）。active（margin+dp−dn ≤ 0）行为 0；mean/sum
+		// 种子 1/N / 1。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			a, po, ne := ins[0].Data(), ins[1].Data(), ins[2].Data()
+			seedBase := 1.0
+			if reduction == ReduceMean {
+				seedBase = 1 / float64(n)
+			}
+			tv := func(k, i, j int) float64 {
+				if tans[k] == nil {
+					return 0
+				}
+				return asFloat64(flatValue(tans[k], i*dim+j))
+			}
+			row := func(i int) float64 {
+				ar, pr, nr := a[i*dim:(i+1)*dim], po[i*dim:(i+1)*dim], ne[i*dim:(i+1)*dim]
+				dp := pnormRow(ar, pr, p)
+				dn := pnormRow(ar, nr, p)
+				usedSwap := false
+				if swap {
+					if ds := pnormRow(pr, nr, p); ds < dn {
+						dn = ds
+						usedSwap = true
+					}
+				}
+				if margin+dp-dn <= 0 {
+					return 0
+				}
+				var acc float64
+				for j := range dim {
+					dap := asFloat64(ar[j]) - asFloat64(pr[j])
+					dan := asFloat64(ar[j]) - asFloat64(nr[j])
+					var ga, gpf, gnf float64
+					if usedSwap {
+						ga = pnormGrad(dap, p, dp)
+						dpnp := asFloat64(pr[j]) - asFloat64(nr[j])
+						gpf = -pnormGrad(dap, p, dp) - pnormGrad(dpnp, p, dn)
+						gnf = pnormGrad(dpnp, p, dn)
+					} else {
+						ga = pnormGrad(dap, p, dp) - pnormGrad(dan, p, dn)
+						gpf = -pnormGrad(dap, p, dp)
+						gnf = pnormGrad(dan, p, dn)
+					}
+					acc += ga*tv(0, i, j) + gpf*tv(1, i, j) + gnf*tv(2, i, j)
+				}
+				return seedBase * acc
+			}
+			if reduction == ReduceNone {
+				out := make([]T, n)
+				for i := range n {
+					out[i] = fromFloat64[T](row(i))
+				}
+				return New(out, n)
+			}
+			var acc float64
+			for i := range n {
+				acc += row(i)
+			}
+			return scalarTensor(fromFloat64[T](acc)), nil
 		})
 }
 

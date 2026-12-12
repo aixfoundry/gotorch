@@ -405,6 +405,46 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpXlog1py[T], "Xlog1py")
 	registerJVP[T](jvpFmod[T], "Fmod")
 	registerJVP[T](jvpRemainder[T], "Remainder")
+	// JVP 第三批小件（探针 /tmp/opencode/jvp_s3_*.py，2026-12）：
+	// GELUApprox（tanh 近似变体，df = backward 核取 cot=1）+ special 域
+	// torch forward-AD 支持子集（i0/i0e/i1/i1e/ndtri/digamma/trigamma——
+	// bessel/多项式族 torch.func.jvp 静默零切线 → 白名单外零容忍，
+	// jvpTorchNA）。
+	registerJVP[T](jvpGELUApprox[T], "GELUApprox")
+	registerJVP[T](jvpChain1x[T](i0GradF64), "I0")
+	registerJVP[T](jvpChain1x[T](i0eGradF64), "I0e")
+	registerJVP[T](jvpChain1x[T](i1GradF64), "I1")
+	registerJVP[T](jvpChain1x[T](i1eGradF64), "I1e")
+	registerJVP[T](jvpChain1y[T](ndtriGradF64), "Ndtri")
+	registerJVP[T](jvpChain1x[T](trigamma), "Digamma")
+	registerJVP[T](jvpChain1x[T](func(x float64) float64 { return polygammaK(2, x) }), "Trigamma")
+}
+
+// jvpChain1x binds an f'(x) formula into a registry rule (special 域切线 =
+// t·f'(x)，df 复用既有 backward 公式).
+func jvpChain1x[T DType](df func(float64) float64) jvpRuleFn[T] {
+	return func(inputs, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+		return jvpChain1(tans[0], inputs[0], df)
+	}
+}
+
+// jvpChain1y binds an f'(out) formula (ndtri 先例：backward 以 out 求导).
+func jvpChain1y[T DType](df func(float64) float64) jvpRuleFn[T] {
+	return func(_, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+		return jvpChain1(tans[0], out, df)
+	}
+}
+
+// jvpGELUApprox is the tanh-approximation GELU tangent: t·df(x), df = the
+// backward kernel formula taken at cot=1 (torch 探针 gelu approx=tanh).
+func jvpGELUApprox[T DType](inputs, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+	const c = math.Sqrt2 / math.SqrtPi
+	return binaryOp(nil, tans[0], inputs[0], func(l, xv T) T {
+		return floatKernel2(l, xv, func(lf, xf float64) float64 {
+			th := math.Tanh(c * (xf + 0.044715*xf*xf*xf))
+			return lf * (0.5*(1+th) + xf*0.5*c*(1+3*0.044715*xf*xf)*(1-th*th))
+		})
+	})
 }
 
 // --- 算术（线性；AddS/MulS/DivS/RsubS 是带 scalarTensor 常数的 Add/Mul/
@@ -962,12 +1002,24 @@ func jvpAtan2[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], e
 }
 
 // jvpExtremum2 是 Maximum/Minimum 的切线：胜侧全切线、平局两侧均值
-// （探针钉：tie (ta+tb)/2，与 amax 同款 torch 语义）。
+// （探针钉：tie (ta+tb)/2，与 amax 同款 torch 语义）。NaN 位探针裁定
+// （2026-12 jvp_s3_nan*.py）：forward AD 走 where 选择语义——无序对
+// （任一侧 NaN，含 NaN/NaN）不进平局均值分支，a 侧权重恒 0、b 侧恒 1
+// （torch maximum NaN 对 ta-only [0,0,0]、tb-only 全量）；与 backward 的
+// NaN 对双侧全量（p18）不同源，两语义各自探针钉。
 func jvpExtremum2[T DType](inputs, tans []*Tensor[T], wantMax bool) (*Tensor[T], error) {
 	a, b := inputs[0], inputs[1]
 	outShape := inputsOutShape(a, b)
-	// wA：a 侧权重（胜 1 / 平 0.5 / 负 0）；wB 为镜像。
+	// unordered reports an IEEE-unordered pair (either side NaN): forward AD
+	// selects the b-side there (where(x>y, ta, tb) 的 else 支，探针钉)。
+	unordered := func(x, y T) bool {
+		return isNaNAny(any(x)) || isNaNAny(any(y))
+	}
+	// wA：a 侧权重（胜 1 / 平 0.5 / 无序 0）；wB：b 侧（镜像，无序 1）。
 	wA := func(x, y T) T {
+		if unordered(x, y) {
+			return zeroTyped[T]()
+		}
 		gt, lt := gtAny(any(x), any(y)), gtAny(any(y), any(x))
 		switch {
 		case (gt && wantMax) || (lt && !wantMax):
@@ -977,7 +1029,12 @@ func jvpExtremum2[T DType](inputs, tans []*Tensor[T], wantMax bool) (*Tensor[T],
 		}
 		return zeroTyped[T]()
 	}
-	wB := func(x, y T) T { return wA(y, x) }
+	wB := func(x, y T) T {
+		if unordered(x, y) {
+			return oneTyped[T]()
+		}
+		return wA(y, x)
+	}
 	ta, tb := tans[0], tans[1]
 	switch {
 	case tb == nil:
