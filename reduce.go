@@ -239,37 +239,39 @@ func reduceKeep[T DType](t *Tensor[T], dims []int, keep bool, f func(T, T) T) (*
 	}
 	outNumel := product(sizes)
 	data := make([]T, outNumel)
-	first := make([]bool, outNumel)
-	for i := range first {
-		first[i] = true
-	}
-	idx := make([]int, n)
-	flat := 0
-	for v := range t.IterSeq() {
-		// 输入索引 → 输出 flat：仅累计未被 reduce 的维。
-		of := 0
-		mul := 1
-		for i := n - 1; i >= 0; i-- {
-			if !drop[i] {
-				of += idx[i] * mul
-				mul *= t.Impl.Sizes[i]
+	if !reduceParallelInto(data, t.Impl, drop, f) {
+		first := make([]bool, outNumel)
+		for i := range first {
+			first[i] = true
+		}
+		idx := make([]int, n)
+		flat := 0
+		for v := range t.IterSeq() {
+			// 输入索引 → 输出 flat：仅累计未被 reduce 的维。
+			of := 0
+			mul := 1
+			for i := n - 1; i >= 0; i-- {
+				if !drop[i] {
+					of += idx[i] * mul
+					mul *= t.Impl.Sizes[i]
+				}
 			}
-		}
-		if first[of] {
-			data[of] = v
-			first[of] = false
-		} else {
-			data[of] = f(data[of], v)
-		}
-		// odometer increment
-		for i := n - 1; i >= 0; i-- {
-			idx[i]++
-			if idx[i] < t.Impl.Sizes[i] {
-				break
+			if first[of] {
+				data[of] = v
+				first[of] = false
+			} else {
+				data[of] = f(data[of], v)
 			}
-			idx[i] = 0
+			// odometer increment
+			for i := n - 1; i >= 0; i-- {
+				idx[i]++
+				if idx[i] < t.Impl.Sizes[i] {
+					break
+				}
+				idx[i] = 0
+			}
+			flat++
 		}
-		flat++
 	}
 	if sizes == nil {
 		sizes = []int{}

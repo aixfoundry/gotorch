@@ -350,12 +350,12 @@ func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	switch ad := any(a.Impl.Data).(type) {
 	case []float32:
 		out, bd := any(data).([]float32), any(b.Impl.Data).([]float32)
-		if !mmFast(out, ad, bd, d) {
+		if !mmParallel(out, ad, bd, d) && !mmFast(out, ad, bd, d) {
 			mmLoop(out, ad, bd, d)
 		}
 	case []float64:
 		out, bd := any(data).([]float64), any(b.Impl.Data).([]float64)
-		if !mmFast(out, ad, bd, d) {
+		if !mmParallel(out, ad, bd, d) && !mmFast(out, ad, bd, d) {
 			mmLoop(out, ad, bd, d)
 		}
 	case []int64:
@@ -369,7 +369,7 @@ func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		b32 := make([]float32, len(b.Impl.Data))
 		halfDecodeTo(b.Impl.Data, b32)
 		out32 := make([]float32, len(data))
-		if !mmFast(out32, a32, b32, d) {
+		if !mmParallel(out32, a32, b32, d) && !mmFast(out32, a32, b32, d) {
 			mmLoop(out32, a32, b32, d)
 		}
 		halfEncodeFrom(data, out32)
@@ -393,22 +393,7 @@ type mmDims struct {
 
 // mmLoop is the naive stride-aware triple loop over a numeric subset.
 func mmLoop[F float32 | float64 | int64](out, ad, bd []F, d mmDims) {
-	batchNumel := product(d.batch)
-	idx := 0
-	for flat := range batchNumel {
-		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
-		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
-		for i := range d.m {
-			for j := range d.n {
-				var s F
-				for k := range d.k {
-					s += ad[ao+i*d.aM+k*d.aK] * bd[bo+j*d.bN+k*d.bK]
-				}
-				out[idx] = s
-				idx++
-			}
-		}
-	}
+	mmLoopRange(out, ad, bd, d, 0, product(d.batch)*d.m)
 }
 
 // dotFull computes the 1D·1D dot product.

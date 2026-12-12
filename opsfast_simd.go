@@ -120,17 +120,37 @@ func mmFast[F float32 | float64](out, ad, bd []F, d mmDims) bool {
 }
 
 func mmFastF32(out, ad, bd []float32, d mmDims) bool {
+	return mmFastF32Range(out, ad, bd, d, 0, product(d.batch)*d.m)
+}
+
+// mmFastRange dispatches the row-range vectorized kernel for [lo,hi) of the
+// flattened (batch, row) unit space (parallel wrapper entry point).
+func mmFastRange[F float32 | float64](out, ad, bd []F, d mmDims, lo, hi int) bool {
+	switch any(ad).(type) {
+	case []float32:
+		return mmFastF32Range(any(out).([]float32), any(ad).([]float32), any(bd).([]float32), d, lo, hi)
+	case []float64:
+		return mmFastF64Range(any(out).([]float64), any(ad).([]float64), any(bd).([]float64), d, lo, hi)
+	}
+	return false
+}
+
+func mmFastF32Range(out, ad, bd []float32, d mmDims, lo, hi int) bool {
 	if d.bN != 1 {
 		return false
+	}
+	if d.m == 0 || lo >= hi {
+		return true // 空输出：与串行空循环等价
 	}
 	var z simd.Float32s
 	vl := z.Len()
 	m, n, k := d.m, d.n, d.k
-	for flat := range product(d.batch) {
+	u := lo
+	for flat := lo / m; u < hi; flat++ {
 		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
 		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
 		base := flat * m * n
-		for i := range m {
+		for i := u - flat*m; i < m && u < hi; i, u = i+1, u+1 {
 			aRow := ao + i*d.aM
 			row := out[base+i*n : base+(i+1)*n]
 			for j := 0; j < n; j += vl {
@@ -157,17 +177,25 @@ func mmFastF32(out, ad, bd []float32, d mmDims) bool {
 }
 
 func mmFastF64(out, ad, bd []float64, d mmDims) bool {
+	return mmFastF64Range(out, ad, bd, d, 0, product(d.batch)*d.m)
+}
+
+func mmFastF64Range(out, ad, bd []float64, d mmDims, lo, hi int) bool {
 	if d.bN != 1 {
 		return false
+	}
+	if d.m == 0 || lo >= hi {
+		return true // 空输出：与串行空循环等价
 	}
 	var z simd.Float64s
 	vl := z.Len()
 	m, n, k := d.m, d.n, d.k
-	for flat := range product(d.batch) {
+	u := lo
+	for flat := lo / m; u < hi; flat++ {
 		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
 		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
 		base := flat * m * n
-		for i := range m {
+		for i := u - flat*m; i < m && u < hi; i, u = i+1, u+1 {
 			aRow := ao + i*d.aM
 			row := out[base+i*n : base+(i+1)*n]
 			for j := 0; j < n; j += vl {
