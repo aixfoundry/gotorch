@@ -14,9 +14,12 @@ import "fmt"
 //     （参数齐全版，注释注明归并）。
 // 多输出算子按 base 返回顺序给多个 dst。跳过项见报告（3 条：无同核 base）。
 
-// outInto 是本文件统一的 out= 写入：dst 非 nil 时校验形状一致与连续，
-// 拷入数据后返回 dst；nil dst 原样返回 src（惰性分配）。
-func outInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
+// OutInto is the shared out= write-back kernel: nil dst passes src through
+// (lazy allocation); otherwise validate shape match / contiguity / storage
+// size, copy src's storage in and return dst（正本导出以消除 special/linalg
+// 的跨包副本；internal/kernel 持有它会 import root 成环，且哨兵错误
+// ErrShapeMismatch 的身份无法跨包复制）.
+func OutInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 	if dst == nil {
 		return src, nil
 	}
@@ -32,6 +35,10 @@ func outInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 	copy(dst.Impl.Data, src.Impl.Data)
 	return dst, nil
 }
+
+// outInto 是 OutInto 的包内薄别名（out_reduce/out_dual/out_nn 既有调用点
+// 与注释不动）。
+func outInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) { return OutInto(dst, src) }
 
 // --- 激活族 ---
 

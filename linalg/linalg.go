@@ -11,19 +11,12 @@ import (
 	"slices"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/internal/kernel"
 )
 
-// increment advances idx over sizes（与 root reduce.go increment 同款；
-// root 版未导出无法跨包引用，双份需同步）。
-func increment(idx, sizes []int) {
-	for i := len(idx) - 1; i >= 0; i-- {
-		idx[i]++
-		if idx[i] < sizes[i] {
-			break
-		}
-		idx[i] = 0
-	}
-}
+// increment 是 internal/kernel.Increment 的薄别名（正本与 root 归约族共享，
+// 原双份副本已删）。
+var increment = kernel.Increment
 
 // Cholesky is the function form of (*gotorch.Tensor[T]).Cholesky.
 func Cholesky[T gotorch.DType](t *gotorch.Tensor[T], upper bool) (*gotorch.Tensor[T], error) {

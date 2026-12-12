@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"sort"
+
+	"github.com/aixfoundry/gotorch/internal/kernel"
 )
 
 // Sum returns the sum of all elements as a 0-dim tensor, or along dims
@@ -333,16 +335,9 @@ func outIndex(idx, sizes []int, drop []bool) int {
 	return of
 }
 
-// increment advances a row-major odometer.
-func increment(idx, sizes []int) {
-	for i := len(idx) - 1; i >= 0; i-- {
-		idx[i]++
-		if idx[i] < sizes[i] {
-			return
-		}
-		idx[i] = 0
-	}
-}
+// increment 是 internal/kernel.Increment 的薄别名（正本与 linalg 共享，
+// 保本包既有调用点不变）。
+var increment = kernel.Increment
 
 // expandReduced replicates a grad (with reduced dims dropped) back to sizes.
 func expandReduced[T DType](g *Tensor[T], sizes []int, drop []bool) (*Tensor[T], error) {

@@ -12,24 +12,10 @@ import (
 // Pinv 族/Polar/Qr/Svdvals/Slogdet/LdlFactorEx）的 Out 件跟随基核留
 // root。
 
-// outInto 是本包统一的 out= 写入（与 root out_reduce.go outInto 同款；
-// root 版未导出无法跨包引用，双份需同步）：dst 非 nil 时校验形状一致与
-// 连续，拷入数据后返回 dst；nil dst 原样返回 src（惰性分配）。
+// outInto 委托 root 正本 gotorch.OutInto（本地副本已删——内核统一单一
+// 事实源，见 root out_reduce.go OutInto）。
 func outInto[T gotorch.DType](dst, src *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	if dst == nil {
-		return src, nil
-	}
-	if !gotorch.ShapeEq(dst.Impl.Sizes, src.Impl.Sizes) {
-		return nil, fmt.Errorf("%w: out dst %v vs result %v", gotorch.ErrShapeMismatch, dst.Impl.Sizes, src.Impl.Sizes)
-	}
-	if !dst.Impl.Contig {
-		return nil, fmt.Errorf("%w: out dst must be contiguous, got %v", gotorch.ErrShapeMismatch, dst.Impl.Sizes)
-	}
-	if len(dst.Impl.Data) < src.Impl.Numel {
-		return nil, fmt.Errorf("%w: out dst storage %d < %d", gotorch.ErrShapeMismatch, len(dst.Impl.Data), src.Impl.Numel)
-	}
-	copy(dst.Impl.Data, src.Impl.Data)
-	return dst, nil
+	return gotorch.OutInto(dst, src)
 }
 
 // LdlFactorExOut is the thin shell over root LdlFactorExOut（本体留

@@ -1,8 +1,6 @@
 package special
 
 import (
-	"fmt"
-
 	"github.com/aixfoundry/gotorch"
 )
 
@@ -11,24 +9,10 @@ import (
 // root 留守符号（digamma/erfinv/gammaln/i0/i1/logit/sinc/psi/xlogy 族）
 // 的 Special*Out 跟随基核留 root。
 
-// outInto 是本包统一的 out= 写入（与 root out_reduce.go outInto 同款；
-// root 版未导出无法跨包引用，双份需同步）：dst 非 nil 时校验形状一致与
-// 连续，拷入数据后返回 dst；nil dst 原样返回 src（惰性分配）。
+// outInto 委托 root 正本 gotorch.OutInto（本地副本已删——内核统一单一
+// 事实源，见 root out_reduce.go OutInto）。
 func outInto[T gotorch.DType](dst, src *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	if dst == nil {
-		return src, nil
-	}
-	if !gotorch.ShapeEq(dst.Impl.Sizes, src.Impl.Sizes) {
-		return nil, fmt.Errorf("%w: out dst %v vs result %v", gotorch.ErrShapeMismatch, dst.Impl.Sizes, src.Impl.Sizes)
-	}
-	if !dst.Impl.Contig {
-		return nil, fmt.Errorf("%w: out dst must be contiguous, got %v", gotorch.ErrShapeMismatch, dst.Impl.Sizes)
-	}
-	if len(dst.Impl.Data) < src.Impl.Numel {
-		return nil, fmt.Errorf("%w: out dst storage %d < %d", gotorch.ErrShapeMismatch, len(dst.Impl.Data), src.Impl.Numel)
-	}
-	copy(dst.Impl.Data, src.Impl.Data)
-	return dst, nil
+	return gotorch.OutInto(dst, src)
 }
 
 // SpecialAiryAiOut writes Ai(t) into dst (aten::special_airy_ai.out).
@@ -403,8 +387,8 @@ func SpecialZetaOut[T gotorch.DType](dst *gotorch.Tensor[T], x, q *gotorch.Tenso
 }
 
 // ---------------------------------------------------------------------------
-// special 多项式 x_scalar_out 12 条（标量 x × 张量 n；specialPolyXS 为
-// 逐字迁入的共享内核，引用上方 root 同款多项式内核副本）。
+// special 多项式 x_scalar_out 12 条（标量 x × 张量 n；多项式内核正本
+// internal/kernel/poly.go，经 special.go 薄别名引用）。
 // ---------------------------------------------------------------------------
 
 // specialPolyXS is the shared x_scalar kernel: scalar x, tensor degree n
