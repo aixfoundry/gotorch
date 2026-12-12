@@ -21,8 +21,9 @@ import (
 var ErrNotDoubleBackward = errors.New("gotorch: create_graph backward through ops without double-backward formulas")
 
 // ErrUnusedInput is returned by Grad when an input does not participate in
-// the graph (torch: "One of the differentiated Tensors appears to not have
-// been used in the graph"; allow_unused is not exposed yet).
+// the graph and neither AllowUnused nor MaterializeGrads is set (torch's
+// "One of the differentiated Tensors appears to not have been used in the
+// graph"; allow_unused / materialize_grads opt out via GradOpts).
 var ErrUnusedInput = errors.New("gotorch: One of the differentiated Tensors appears to not have been used in the graph")
 
 // doubleGradOK is the phase-1 create_graph whitelist: ops whose backward
@@ -47,6 +48,18 @@ var doubleGradOK = map[string]bool{
 	"Sum": true, "Mean": true, "Max": true, "Min": true,
 	// 归一化
 	"Softmax": true, "LogSoftmax": true,
+	// 二阶子集扩展（R-next 首期，torch 2.12.1 double-backward 逐位探针钉值）：
+	// 掩码族——grad 槽可微（同 fused 内核，掩码因子常数）、掩码槽零贡献
+	//（relu/ReluGradM 先例；clamp/clamp_min/clamp_max 分段线性 → 二阶 0）。
+	"Where": true, "WhereGradM": true,
+	"Clamp": true, "ClampGradM": true, "ClampMin": true, "ClampMinGradM": true,
+	"ClampMax": true, "ClampMaxGradM": true,
+	// 激活族——ELU/SELU 经 ELUGradM/SeluGradM（grad 槽同斜率公式可微、
+	// output 槽严格负支掩码）；Hardswish 经 HardswishGradM（带内 ⅓ 严格开
+	// 区间）；Mish 全 recorded 平滑复合；Pow recorded 复合（PowS 即 b 为
+	// 常数张量的 Pow，同一节点）。
+	"ELU": true, "ELUGradM": true, "Selu": true, "SeluGradM": true,
+	"Hardswish": true, "HardswishGradM": true, "Mish": true, "Pow": true,
 	// 视图族（backward = recorded 自逆视图/求和，线性、值精确）
 	"T": true, "Transpose": true, "Squeeze": true, "Unsqueeze": true,
 	"View": true, "Reshape": true, "Contiguous": true, "Clone": true,
@@ -197,6 +210,13 @@ type GradOpts[T DType] struct {
 	// differentiated again (torch create_graph=True). retain_graph needs no
 	// counterpart: graphs live as long as their tensors.
 	CreateGraph bool
+	// AllowUnused returns nil gradients for inputs absent from the graph
+	// instead of ErrUnusedInput (torch allow_unused=True).
+	AllowUnused bool
+	// MaterializeGrads turns nil (unused) gradients into zero tensors
+	// (torch materialize_grads=True; probe 2.12.1: materialize alone
+	// yields zeros without error, taking precedence over AllowUnused).
+	MaterializeGrads bool
 }
 
 // Grad computes gradients of out w.r.t. inputs (torch.autograd.grad). It does
@@ -204,8 +224,9 @@ type GradOpts[T DType] struct {
 // prior .Grad state is restored). With CreateGraph the returned gradients
 // carry a graph and can be passed to another Grad/Backward call (double
 // backward); the graph ops must all be in the create_graph whitelist
-// (ErrNotDoubleBackward otherwise). Inputs must require grad; an input absent
-// from the graph errors with ErrUnusedInput.
+// (ErrNotDoubleBackward otherwise). Inputs must require grad; an input
+// absent from the graph errors with ErrUnusedInput unless GradOpts
+// AllowUnused (nil gradient) or MaterializeGrads (zero tensor) is set.
 func Grad[T DType](out *Tensor[T], inputs []*Tensor[T], opts ...GradOpts[T]) ([]*Tensor[T], error) {
 	var o GradOpts[T]
 	if len(opts) > 0 {
@@ -283,7 +304,89 @@ func Grad[T DType](out *Tensor[T], inputs []*Tensor[T], opts ...GradOpts[T]) ([]
 	}
 	for i := range res {
 		if res[i] == nil {
-			return nil, fmt.Errorf("%w (index %d)", ErrUnusedInput, i)
+			if o.MaterializeGrads {
+				// torch 探针：materialize_grads=True 单独开启时未使用输入
+				// 物化为零张量、不报错（优先于 allow_unused 的 None）。
+				z, err := Zeros[T](inputs[i].Impl.Sizes...)
+				if err != nil {
+					return nil, err
+				}
+				res[i] = z
+				continue
+			}
+			if !o.AllowUnused {
+				return nil, fmt.Errorf("%w (index %d)", ErrUnusedInput, i)
+			}
+		}
+	}
+	return res, nil
+}
+
+// GradMany computes gradients of several outputs w.r.t. inputs
+// (torch.autograd.grad with a sequence of outputs — the multi-output Grad).
+// Each output needs a grad_fn; Seeds[i] must match outs[i] shape exactly
+// (torch 2.12.1 rejects scalar/broadcast seeds for non-scalar outputs:
+// "Mismatch in shape"); an omitted seed list defaults each output to
+// ones_like (scalar outputs only). Per-input gradients accumulate across
+// outputs (probe: grad([o1, o2]) = Σ single-output grads), the partial sums
+// through recorded Add under CreateGraph so the accumulated gradient keeps
+// a graph. Unused-in-every-run inputs follow the AllowUnused /
+// MaterializeGrads policy. Divergence vs torch (cost only, values pinned):
+// one engine run per output instead of a single multi-root pass.
+func GradMany[T DType](outs []*Tensor[T], inputs []*Tensor[T], opts ...GradOpts[T]) ([]*Tensor[T], error) {
+	var o GradOpts[T]
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if len(outs) == 0 {
+		return nil, fmt.Errorf("%w: grad requires at least one output", ErrShapeMismatch)
+	}
+	if len(o.Seeds) > 0 && len(o.Seeds) != len(outs) {
+		return nil, fmt.Errorf("%w: %d seeds for %d outputs", ErrShapeMismatch, len(o.Seeds), len(outs))
+	}
+	res := make([]*Tensor[T], len(inputs))
+	for k, out := range outs {
+		var seeds []*Tensor[T]
+		if len(o.Seeds) > 0 {
+			seeds = []*Tensor[T]{o.Seeds[k]}
+		}
+		// 部分输出未用某输入不算错：逐轮放行（AllowUnused=true），未使用
+		// 策略在累加后统一裁决。
+		gk, err := Grad(out, inputs, GradOpts[T]{
+			Seeds:       seeds,
+			CreateGraph: o.CreateGraph,
+			AllowUnused: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range inputs {
+			switch {
+			case gk[i] == nil:
+			case res[i] == nil:
+				res[i] = gk[i]
+			default:
+				sum, err := res[i].Add(gk[i])
+				if err != nil {
+					return nil, err
+				}
+				res[i] = sum
+			}
+		}
+	}
+	for i := range res {
+		if res[i] == nil {
+			if o.MaterializeGrads {
+				z, err := Zeros[T](inputs[i].Impl.Sizes...)
+				if err != nil {
+					return nil, err
+				}
+				res[i] = z
+				continue
+			}
+			if !o.AllowUnused {
+				return nil, fmt.Errorf("%w (index %d)", ErrUnusedInput, i)
+			}
 		}
 	}
 	return res, nil

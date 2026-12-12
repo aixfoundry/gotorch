@@ -546,6 +546,46 @@ func (t *Tensor[T]) Pow(b *Tensor[T]) (*Tensor[T], error) {
 	return record("Pow", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnPow[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶 recorded 复合：ga = g·b·t^(b−1)（经 recorded Pow(t, b−1)，
+				// 双变量形态混合偏导经图自动正确——探针 powT d²/da、混合、d²/db
+				// 逐位；负底数 NaN 语义与 raw 一致——探针 pow(−2,3) → [12, NaN]）。
+				// PowS 即 b 为常数张量（无 b 边）的同一节点。
+				pm1, err := b.AddS(fromFloat64[T](-1))
+				if err != nil {
+					return nil, err
+				}
+				p1, err := t.Pow(pm1)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(b)
+				if err != nil {
+					return nil, err
+				}
+				ga, err = ga.Mul(p1)
+				if err != nil {
+					return nil, err
+				}
+				ga, err = sumToShapeG(ga, as)
+				if err != nil {
+					return nil, err
+				}
+				la, err := t.Log()
+				if err != nil {
+					return nil, err
+				}
+				gb, err := g.Mul(out)
+				if err != nil {
+					return nil, err
+				}
+				gb, err = gb.Mul(la)
+				if err != nil {
+					return nil, err
+				}
+				gb, err = sumToShapeG(gb, bs)
+				return []*Tensor[T]{ga, gb}, err
+			}
 			p, err := binaryOp(nil, t, b, func(a, e T) T { return fnPow(a, subOne(e)) })
 			if err != nil {
 				return nil, err
@@ -635,6 +675,21 @@ func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶：maskGrad Custom 节点——梯度槽可微（同闭区间掩码内核，
+				// 掩码因子常数）、t 槽零梯度。探针：clamp 二阶 = 0（分段线性；
+				// torch 直接 double backward 报 g1 不带图，got 沿 hardtanh/
+				// relu 先例给出数学值 0）；上游图情形 g 的链保留——探针
+				// clamp(x·y) 二阶对 y = 掩码路由 [1,0,0]。
+				return maskGrad("ClampGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
+					return binaryOp(nil, gg, xx, func(a, x T) T {
+						if !gtAny(any(min), any(x)) && !gtAny(any(x), any(max)) {
+							return a
+						}
+						return zeroTyped[T]()
+					})
+				})
+			}
 			ga, err := binaryOp(nil, g, t, func(a, x T) T {
 				if !gtAny(any(min), any(x)) && !gtAny(any(x), any(max)) {
 					return a
@@ -1254,6 +1309,17 @@ func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶：maskGrad（同 Clamp；严格 x>min 掩码，二阶 = 0）。
+				return maskGrad("ClampMinGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
+					return binaryOp(nil, gg, xx, func(a, x T) T {
+						if gtAny(any(x), any(min)) {
+							return a
+						}
+						return zeroTyped[T]()
+					})
+				})
+			}
 			ga, err := binaryOp(nil, g, t, func(a, x T) T {
 				if gtAny(any(x), any(min)) {
 					return a
@@ -1280,6 +1346,17 @@ func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶：maskGrad（同 Clamp；严格 x<max 掩码，二阶 = 0）。
+				return maskGrad("ClampMaxGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
+					return binaryOp(nil, gg, xx, func(a, x T) T {
+						if ltAny(any(x), any(max)) {
+							return a
+						}
+						return zeroTyped[T]()
+					})
+				})
+			}
 			ga, err := binaryOp(nil, g, t, func(a, x T) T {
 				if ltAny(any(x), any(max)) {
 					return a

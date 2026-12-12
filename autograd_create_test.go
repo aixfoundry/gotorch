@@ -411,6 +411,79 @@ func TestCreateGraphDoubleBackwardPerOp(t *testing.T) {
 			}
 			return sq.Sum()
 		}, []float64{4.5, 4.5, 4.5}},
+		// 二阶子集扩展（R-next 首期；钉值 torch 2.12.1 探针 probe1/probe5）：
+		{"clamp", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			c, err := x.Clamp(-1.0, 1.5)
+			if err != nil {
+				return nil, err
+			}
+			return c.Sum()
+		},
+			[]float64{0, 0, 0}},
+		{"clampMin", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			c, err := x.ClampMin(-1.0)
+			if err != nil {
+				return nil, err
+			}
+			return c.Sum()
+		},
+			[]float64{0, 0, 0}},
+		{"clampMax", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			c, err := x.ClampMax(1.5)
+			if err != nil {
+				return nil, err
+			}
+			return c.Sum()
+		},
+			[]float64{0, 0, 0}},
+		{"elu", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			e, err := x.ELU(1.5)
+			if err != nil {
+				return nil, err
+			}
+			return e.Sum()
+		},
+			[]float64{0, 0.4517913178683032, 0}},
+		{"eluA1", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			e, err := x.ELU(1.0)
+			if err != nil {
+				return nil, err
+			}
+			return e.Sum()
+		},
+			[]float64{0, 0.30119421191220214, 0}},
+		{"selu", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			e, err := x.Selu()
+			if err != nil {
+				return nil, err
+			}
+			return e.Sum()
+		},
+			[]float64{0, 0.5295293454298876, 0}},
+		{"hardswish", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			e, err := x.Hardswish()
+			if err != nil {
+				return nil, err
+			}
+			return e.Sum()
+		},
+			[]float64{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}},
+		{"mish", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			e, err := x.Mish()
+			if err != nil {
+				return nil, err
+			}
+			return e.Sum()
+		},
+			[]float64{0.3539764156171277, 0.2638560171683234, -0.05772466740829399}},
+		{"powS", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			e, err := x.PowS(3.0)
+			if err != nil {
+				return nil, err
+			}
+			return e.Sum()
+		},
+			[]float64{4.2, -7.2, 12.0}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -424,6 +497,272 @@ func TestCreateGraphDoubleBackwardPerOp(t *testing.T) {
 			cgCheck(t, "d2", h[0].Data(), c.want, 1e-12)
 		})
 	}
+}
+
+// TestCreateGraphActBoundaries：二阶出域/边界钉值（torch 探针 probe5）——
+// hardswish 带内二阶 ⅓ 严格开区间 (−3,3)（一阶边界 x=±3 归带，二阶 ±3 → 0）；
+// elu/selu 二阶负支严格 x<0（x=0 → 0，与一阶 x=0 归负支不同）。
+func TestCreateGraphActBoundaries(t *testing.T) {
+	x := cgLeaf(t, []float64{0, 3, -3, 3.1, -3.1})
+	h, err := x.Hardswish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := h.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g1 := cgGrad(t, y, []*Tensor[float64]{x}, nil, true)
+	d2 := cgGrad(t, cgSumAll(t, g1[0]), []*Tensor[float64]{x}, nil, false)
+	cgCheck(t, "hardswish d2", d2[0].Data(),
+		[]float64{1.0 / 3.0, 0, 0, 0, 0}, 1e-12)
+
+	xe := cgLeaf(t, []float64{0, 0.5})
+	for _, tc := range []struct {
+		name string
+		fn   func(*Tensor[float64]) (*Tensor[float64], error)
+	}{
+		{"elu", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ELU(1.5) }},
+		{"selu", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.Selu() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := tc.fn(xe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ys, err := a.Sum()
+			if err != nil {
+				t.Fatal(err)
+			}
+			g1 := cgGrad(t, ys, []*Tensor[float64]{xe}, nil, true)
+			d2 := cgGrad(t, cgSumAll(t, g1[0]), []*Tensor[float64]{xe}, nil, false)
+			cgCheck(t, tc.name+" d2", d2[0].Data(), []float64{0, 0}, 1e-12)
+		})
+	}
+}
+
+// TestCreateGraphPowTwoVar：双变量 pow 二阶（torch 探针 probe5 powT/powxx/
+// pow(−2,3)）：d²/da = b(b−1)a^(b−2)，混合 = a^(b−1)(1+b·ln a)，
+// d²/db = a^b·ln²a；负底数整数指数对 base 梯度正常（12）、对 exponent NaN
+// （ln(−2)），与 torch 逐位同构。
+func TestCreateGraphPowTwoVar(t *testing.T) {
+	xa := cgLeaf(t, []float64{2.0, 3.0})
+	bb := cgLeaf(t, []float64{2.0, 3.0})
+	p, err := xa.Pow(bb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ys, err := p.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g1 := cgGrad(t, ys, []*Tensor[float64]{xa, bb}, nil, true)
+	ha := cgGrad(t, cgSumAll(t, g1[0]), []*Tensor[float64]{xa, bb}, nil, false)
+	cgCheck(t, "d2/da", ha[0].Data(), []float64{2.0, 18.0}, 1e-12)
+	cgCheck(t, "mixed a", ha[1].Data(), []float64{4.772588722239782, 38.66253179403896}, 1e-12)
+	hb := cgGrad(t, cgSumAll(t, g1[1]), []*Tensor[float64]{xa, bb}, nil, false)
+	cgCheck(t, "mixed b", hb[0].Data(), []float64{4.772588722239782, 38.66253179403897}, 1e-12)
+	cgCheck(t, "d2/db", hb[1].Data(), []float64{1.9218120556728056, 32.58762194193972}, 1e-12)
+
+	// 单 leaf b=x（pow(x,x)）。
+	xs := cgLeaf(t, []float64{1.5, 2.5})
+	pp, err := xs.Pow(xs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ys2, err := pp.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2 := cgGrad(t, ys2, []*Tensor[float64]{xs}, nil, true)
+	d2 := cgGrad(t, cgSumAll(t, g2[0]), []*Tensor[float64]{xs}, nil, false)
+	cgCheck(t, "powxx d2", d2[0].Data(), []float64{4.85366178834622, 40.24166485638746}, 1e-12)
+
+	// 负底数：base 梯度 12，exponent 梯度 NaN（torch pow(−2,3) 探针）。
+	n := cgLeaf(t, []float64{-2.0})
+	e := cgLeaf(t, []float64{3.0})
+	np, err := n.Pow(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g3 := cgGrad(t, np, []*Tensor[float64]{n, e}, nil, false)
+	cgCheck(t, "pow(-2,3) d base", g3[0].Data(), []float64{12.0}, 1e-12)
+	if !math.IsNaN(g3[1].Data()[0]) {
+		t.Fatalf("pow(-2,3) d exponent = %v, want NaN", g3[1].Data()[0])
+	}
+}
+
+// TestCreateGraphWhereThreeBranch：where 三分支二阶（torch 探针 probe3）：
+// f = where(c, x², y²)，g1 = [2x·mask, 2y·(1−mask)]，二阶只经分支公式链
+// 流动（掩码因子常数）：d²/dx = [2,0,2]、d²/dy = [0,2,0]。
+func TestCreateGraphWhereThreeBranch(t *testing.T) {
+	x := cgLeaf(t, cgX)
+	y := cgLeaf(t, []float64{1.5, -0.5, 3.0})
+	cond, err := x.GtS(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x2, err := x.Square()
+	if err != nil {
+		t.Fatal(err)
+	}
+	y2, err := y.Square()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := Where(cond, x2, y2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ys, err := w.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g1 := cgGrad(t, ys, []*Tensor[float64]{x, y}, nil, true)
+	cgCheck(t, "g1 x", g1[0].Data(), []float64{1.4, 0, 4.0}, 1e-12)
+	cgCheck(t, "g1 y", g1[1].Data(), []float64{0, -1.0, 0}, 1e-12)
+	hx := cgGrad(t, cgSumAll(t, g1[0]), []*Tensor[float64]{x, y}, nil, false)
+	cgCheck(t, "d2/dx", hx[0].Data(), []float64{2, 0, 2}, 1e-12)
+	hy := cgGrad(t, cgSumAll(t, g1[1]), []*Tensor[float64]{x, y}, nil, false)
+	cgCheck(t, "d2/dy", hy[1].Data(), []float64{0, 2, 0}, 1e-12)
+}
+
+// TestCreateGraphClampUpstream：clamp 二阶的掩码路由只经 grad 链（torch 探针
+// probe6：clamp(x·y) 二阶对 y = 掩码 [1,0,0]）；对 x 的掩码槽零贡献
+// （torch allow_unused 下为 None，got 为零张量——掩码槽语义一致的形态差）。
+func TestCreateGraphClampUpstream(t *testing.T) {
+	x := cgLeaf(t, cgX)
+	y := cgLeaf(t, []float64{1.0, 2.0, 3.0})
+	xy, err := x.Mul(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := xy.Clamp(-2.0, 2.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ys, err := c.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g1 := cgGrad(t, ys, []*Tensor[float64]{x}, nil, true)
+	cgCheck(t, "g1", g1[0].Data(), []float64{1.0, 0, 0}, 1e-12)
+	hy := cgGrad(t, cgSumAll(t, g1[0]), []*Tensor[float64]{y}, nil, false)
+	cgCheck(t, "d2/dy", hy[0].Data(), []float64{1.0, 0, 0}, 1e-12)
+}
+
+// TestGradUnusedPolicy：GradOpts AllowUnused / MaterializeGrads（torch 探针
+// probe4b：默认报错、allow_unused → None、materialize_grads → 零张量且不
+// 报错、materialize 优先于 allow_unused）。
+func TestGradUnusedPolicy(t *testing.T) {
+	x := cgLeaf(t, []float64{1.5, 3.0})
+	w := cgLeaf(t, []float64{1.0, 2.0})
+	f, err := x.MulS(2.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ys, err := f.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Grad(ys, []*Tensor[float64]{x, w})
+	if !errors.Is(err, ErrUnusedInput) {
+		t.Fatalf("default: want ErrUnusedInput, got %v", err)
+	}
+	g, err := Grad(ys, []*Tensor[float64]{x, w}, GradOpts[float64]{AllowUnused: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g[0] == nil || g[1] != nil {
+		t.Fatalf("allow_unused: got [%v, %v], want [grad, nil]", g[0] != nil, g[1] != nil)
+	}
+	cgCheck(t, "allow_unused grad", g[0].Data(), []float64{2, 2}, 1e-12)
+	g, err = Grad(ys, []*Tensor[float64]{x, w}, GradOpts[float64]{MaterializeGrads: true})
+	if err != nil {
+		t.Fatalf("materialize alone must not error, got %v", err)
+	}
+	cgCheck(t, "materialize grad", g[0].Data(), []float64{2, 2}, 1e-12)
+	cgCheck(t, "materialize unused", g[1].Data(), []float64{0, 0}, 1e-12)
+}
+
+// TestGradMany：多输出 Grad（torch 探针 probe4b/c）：逐输出梯度累加
+// （[5,7] = 3 + 2a² 的 2a 贡献）、seed 加权（[16,26] = 2·3 + 5·2a）、
+// seed 数/形状不符报错（torch "Mismatch in shape"，标量 seed 不广播）。
+func TestGradMany(t *testing.T) {
+	a := cgLeaf(t, []float64{1.0, 2.0})
+	o1, err := a.MulS(3.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o1s, err := o1.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o2, err := a.Square()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o2s, err := o2.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := GradMany([]*Tensor[float64]{o1s, o2s}, []*Tensor[float64]{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cgCheck(t, "multi-out", g[0].Data(), []float64{5, 7}, 1e-12)
+
+	s1, err := Ones[float64]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1w, err := s1.MulS(2.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Ones[float64]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2w, err := s2.MulS(5.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err = GradMany([]*Tensor[float64]{o1s, o2s}, []*Tensor[float64]{a},
+		GradOpts[float64]{Seeds: []*Tensor[float64]{s1w, s2w}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cgCheck(t, "multi-out seeds", g[0].Data(), []float64{16, 26}, 1e-12)
+
+	if _, err := GradMany([]*Tensor[float64]{o1s}, []*Tensor[float64]{a},
+		GradOpts[float64]{Seeds: []*Tensor[float64]{s1w, s2w}}); err == nil {
+		t.Fatal("seed count mismatch must error")
+	}
+	if _, err := GradMany([]*Tensor[float64]{o1}, []*Tensor[float64]{a}); err == nil {
+		t.Fatal("non-scalar out without seed must error")
+	}
+	// 未使用输入走同一 AllowUnused/MaterializeGrads 策略。
+	unused := cgLeaf(t, []float64{9.0, 9.0})
+	g, err = GradMany([]*Tensor[float64]{o1s}, []*Tensor[float64]{a, unused})
+	if !errors.Is(err, ErrUnusedInput) {
+		t.Fatalf("multi-out default unused: want ErrUnusedInput, got %v", err)
+	}
+	g, err = GradMany([]*Tensor[float64]{o1s}, []*Tensor[float64]{a, unused},
+		GradOpts[float64]{MaterializeGrads: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cgCheck(t, "multi-out materialized", g[1].Data(), []float64{0, 0}, 1e-12)
+
+	// 二阶：多输出累积梯度保留图（recorded Add）——d²/da = d(3+2a)/da = 2。
+	g, err = GradMany([]*Tensor[float64]{o1s, o2s}, []*Tensor[float64]{a},
+		GradOpts[float64]{CreateGraph: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2 := cgGrad(t, cgSumAll(t, g[0]), []*Tensor[float64]{a}, nil, false)
+	cgCheck(t, "multi-out d2", d2[0].Data(), []float64{2, 2}, 1e-12)
 }
 
 // TestCreateGraphConstGradErrors：首梯度为常数（无 grad_fn）时的二阶
@@ -660,6 +999,86 @@ func TestCreateGraphF32F16(t *testing.T) {
 			t.Fatalf("f16 sigmoid d2[%d] = %v, want %v", i, asFloat64(h16[0].Data()[i]), want16[i])
 		}
 	}
+
+	// 扩展算子 f32/f16 d2（torch 探针 probe5 f32 / probe7 f16，容差单列）。
+	cases32 := []struct {
+		name string
+		fn   func(*Tensor[float32]) (*Tensor[float32], error)
+		want []float64
+	}{
+		{"elu", func(x *Tensor[float32]) (*Tensor[float32], error) { return x.ELU(1.5) },
+			[]float64{0, 0.45179128646850586, 0}},
+		{"selu", func(x *Tensor[float32]) (*Tensor[float32], error) { return x.Selu() },
+			[]float64{0, 0.5295292735099792, 0}},
+		{"hardswish", func(x *Tensor[float32]) (*Tensor[float32], error) { return x.Hardswish() },
+			[]float64{0.3333333432674408, 0.3333333432674408, 0.3333333432674408}},
+		{"mish", func(x *Tensor[float32]) (*Tensor[float32], error) { return x.Mish() },
+			[]float64{0.35397642850875854, 0.2638559937477112, -0.05772464722394943}},
+	}
+	for _, c := range cases32 {
+		t.Run(c.name+"32", func(t *testing.T) {
+			x := cgLeafF32(t, cgX)
+			y, err := c.fn(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ys, err := y.Sum()
+			if err != nil {
+				t.Fatal(err)
+			}
+			g1 := cgGrad32(t, ys, []*Tensor[float32]{x}, true)
+			s1, err := g1[0].Sum()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := cgGrad32(t, s1, []*Tensor[float32]{x}, false)
+			for i := range c.want {
+				if math.Abs(float64(h[0].Data()[i])-c.want[i]) > 5e-6 {
+					t.Fatalf("f32 %s d2[%d] = %v, want %v", c.name, i, h[0].Data()[i], c.want[i])
+				}
+			}
+		})
+	}
+	cases16 := []struct {
+		name string
+		fn   func(*Tensor[Float16]) (*Tensor[Float16], error)
+		want []float64
+	}{
+		{"elu", func(x *Tensor[Float16]) (*Tensor[Float16], error) { return x.ELU(F16(1.5)) },
+			[]float64{0, 0.45166015625, 0}},
+		{"selu", func(x *Tensor[Float16]) (*Tensor[Float16], error) { return x.Selu() },
+			[]float64{0, 0.529296875, 0}},
+		{"hardswish", func(x *Tensor[Float16]) (*Tensor[Float16], error) { return x.Hardswish() },
+			[]float64{0.333251953125, 0.333251953125, 0.333251953125}},
+		{"mish", func(x *Tensor[Float16]) (*Tensor[Float16], error) { return x.Mish() },
+			[]float64{0.35400390625, 0.263916015625, -0.05767822265625}},
+		{"powS", func(x *Tensor[Float16]) (*Tensor[Float16], error) { return x.PowS(F16(3.0)) },
+			[]float64{4.203125, -7.203125, 12.0}},
+	}
+	for _, c := range cases16 {
+		t.Run(c.name+"16", func(t *testing.T) {
+			x := cgLeafF16(t, cgX)
+			y, err := c.fn(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ys, err := y.Sum()
+			if err != nil {
+				t.Fatal(err)
+			}
+			g1 := cgGrad16(t, ys, []*Tensor[Float16]{x}, true)
+			s1, err := g1[0].Sum()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := cgGrad16(t, s1, []*Tensor[Float16]{x}, false)
+			for i := range c.want {
+				if math.Abs(asFloat64(h[0].Data()[i])-c.want[i]) > 5e-3 {
+					t.Fatalf("f16 %s d2[%d] = %v, want %v", c.name, i, asFloat64(h[0].Data()[i]), c.want[i])
+				}
+			}
+		})
+	}
 }
 
 func cgLeafF32(t *testing.T, data []float64) *Tensor[float32] {
@@ -787,7 +1206,7 @@ func TestCreateGraphUnusedInput(t *testing.T) {
 // create_graph 引擎运行前干净报错并列出算子名（红线）。
 func TestCreateGraphNonSubsetError(t *testing.T) {
 	x := cgLeaf(t, cgX)
-	p2, err := x.PowS(2)
+	p2, err := x.Tanhshrink()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -802,7 +1221,7 @@ func TestCreateGraphNonSubsetError(t *testing.T) {
 	if !errors.Is(err, ErrNotDoubleBackward) {
 		t.Fatalf("want ErrNotDoubleBackward, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "Pow") {
+	if !strings.Contains(err.Error(), "Tanhshrink") {
 		t.Fatalf("error must list the op name, got %v", err)
 	}
 	// 普通路径不受影响。

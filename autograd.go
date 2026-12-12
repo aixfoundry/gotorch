@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 )
 
 // P2 autograd (docs/architecture/03-autograd.md): graph is same-dtype
@@ -119,7 +120,22 @@ func RequiresGradOf[T DType](t *Tensor[T]) bool {
 // 2) false → pure forward (zero graph overhead),
 // 3) true → build the Node, save inputs/output in closures (SavedVariable
 // equivalent), attach it as the output's grad_fn (rebase_history).
+// Record is the profiler dispatch wrapper: profiling off (the default) adds
+// a single bool comparison to the record hot path and calls the
+// implementation directly (no closure/defer); profiling on pairs monotonic
+// time.Now around the whole record call (flat table, nested records count
+// their own rows too).
 func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error), jvp ...jvpRuleFn[T]) (*Tensor[T], error) {
+	if !profilerOn {
+		return recordImpl(opName, inputs, forward, backward, jvp...)
+	}
+	start := time.Now()
+	out, err := recordImpl(opName, inputs, forward, backward, jvp...)
+	profAdd(opName, time.Since(start))
+	return out, err
+}
+
+func recordImpl[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error), jvp ...jvpRuleFn[T]) (*Tensor[T], error) {
 	out, err := forward()
 	if err != nil {
 		return nil, err

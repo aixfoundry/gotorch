@@ -32,6 +32,20 @@ func Where[T DType](cond *Tensor[bool], x, y *Tensor[T]) (*Tensor[T], error) {
 			return out, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶（探针 where(c,x²,y²)：g1=[2x·mask, 2y·(1−mask)]，
+				// d²/dx=[2,0,2]、d²/dy=[0,2,0] 逐位）：两分支各自 WhereGradM
+				// 掩码链——g 槽同掩码核（torch where 的掩码因子常数、g 的图
+				// 保留），x/y 槽零梯度（掩码不依赖分支值），cond 闭包捕获
+				// （bool 非可导，torch 同：cond 槽零贡献）。分支形状回缩经
+				// recorded sumToShapeG（Sum/Unsqueeze/ones-Mul 全白名单）。
+				gx, err := whereGradBranch(g, condSrc, shape, x, y, true)
+				if err != nil {
+					return nil, err
+				}
+				gy, err := whereGradBranch(g, condSrc, shape, x, y, false)
+				return []*Tensor[T]{gx, gy}, err
+			}
 			gx, err := sumToShape(maskedGrad(g, condSrc, shape, true), xs)
 			if err != nil {
 				return nil, err
@@ -39,6 +53,36 @@ func Where[T DType](cond *Tensor[bool], x, y *Tensor[T]) (*Tensor[T], error) {
 			gy, err := sumToShape(maskedGrad(g, condSrc, shape, false), ys)
 			return []*Tensor[T]{gx, gy}, err
 		})
+}
+
+// whereGradBranch routes the gradient through one Where branch as a
+// WhereGradM Custom node (single-input grad slot keeps the upstream graph;
+// x/y zero slots mark the branch inputs non-differentiable in the mask, like
+// torch's where whose second derivatives flow only through the grad chain),
+// then sums back to the branch shape with the recorded sumToShapeG.
+func whereGradBranch[T DType](g *Tensor[T], cond *Tensor[bool], shape []int, x, y *Tensor[T], want bool) (*Tensor[T], error) {
+	sizes := x.Impl.Sizes
+	if !want {
+		sizes = y.Impl.Sizes
+	}
+	routed, err := Custom[T]("WhereGradM", []*Tensor[T]{g, x, y},
+		func() (*Tensor[T], error) { return maskedGrad(g, cond, shape, want), nil },
+		func(h, _ *Tensor[T]) ([]*Tensor[T], error) {
+			hg := maskedGrad(h, cond, shape, want)
+			hx, err := Zeros[T](x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			hy, err := Zeros[T](y.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{hg, hx, hy}, nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	return sumToShapeG(routed, sizes)
 }
 
 // Where is the method form of Where (torch Tensor.where(cond, other); the receiver is x).

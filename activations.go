@@ -320,6 +320,45 @@ func (t *Tensor[T]) Mish() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 { return x * math.Tanh(softplusStable(x)) }))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶全 recorded 平滑复合（无掩码、各阶可微）：F = th + xσ −
+				// xσ·th²（代数同 raw 核 th + xσ(1−th²)），链 Softplus→Tanh、
+				// Sigmoid 全白名单。探针 mish cgX 逐位、mish16 f16。
+				sp, err := t.Softplus()
+				if err != nil {
+					return nil, err
+				}
+				th, err := sp.Tanh()
+				if err != nil {
+					return nil, err
+				}
+				s, err := t.Sigmoid()
+				if err != nil {
+					return nil, err
+				}
+				xs, err := t.Mul(s)
+				if err != nil {
+					return nil, err
+				}
+				tb, err := th.Square()
+				if err != nil {
+					return nil, err
+				}
+				c, err := xs.Mul(tb)
+				if err != nil {
+					return nil, err
+				}
+				f, err := th.Add(xs)
+				if err != nil {
+					return nil, err
+				}
+				f, err = f.Sub(c)
+				if err != nil {
+					return nil, err
+				}
+				ga, err := g.Mul(f)
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				return floatKernel2(gv, x, func(gf, xf float64) float64 {
 					th := math.Tanh(softplusStable(xf))
@@ -345,6 +384,54 @@ func (t *Tensor[T]) Hardswish() (*Tensor[T], error) {
 			}))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶（探针 hardswish_bnd [⅓,0,0,0,0]）：HardswishGradM——
+				// grad 槽同一阶分段斜率（边界 x=±3 归带，与一阶一致）；t 槽
+				// 二阶核 g2·⅓·(−3<x<3 严格开带，边界 ±3 → 0 与 torch 一致；
+				// 带外一阶斜率常数 → 二阶 0）。
+				ga, err := Custom[T]("HardswishGradM", []*Tensor[T]{g, t},
+					func() (*Tensor[T], error) {
+						return binaryOp(nil, g, t, func(gv, x T) T {
+							return floatKernel2(gv, x, func(gf, xf float64) float64 {
+								switch {
+								case xf < -3:
+									return 0
+								case xf <= 3:
+									return gf * (xf/3 + 0.5)
+								default:
+									return gf
+								}
+							})
+						})
+					},
+					func(h, _ *Tensor[T]) ([]*Tensor[T], error) {
+						ht, err := binaryOp(nil, h, t, func(hv, x T) T {
+							return floatKernel2(hv, x, func(hf, xf float64) float64 {
+								if xf > -3 && xf < 3 {
+									return hf / 3
+								}
+								return 0
+							})
+						})
+						if err != nil {
+							return nil, err
+						}
+						hg, err := binaryOp(nil, h, t, func(gv, x T) T {
+							return floatKernel2(gv, x, func(gf, xf float64) float64 {
+								switch {
+								case xf < -3:
+									return 0
+								case xf <= 3:
+									return gf * (xf/3 + 0.5)
+								default:
+									return gf
+								}
+							})
+						})
+						return []*Tensor[T]{hg, ht}, err
+					})
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				return floatKernel2(gv, x, func(gf, xf float64) float64 {
 					switch {
@@ -456,7 +543,29 @@ func (t *Tensor[T]) ELU(alpha T) (*Tensor[T], error) {
 				return a * math.Expm1(x)
 			}))
 		},
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶（探针 elu α=1.5/1.0 逐位，边界 elu0 [0,0]）：ELUGradM
+				// Custom——grad 槽同斜率公式 g·(x>0 ? 1 : out+α) 可微（斜率对
+				// out 可导 ds/do = 1），out 槽 g·(x<0 严格，x=0 → 0 与 torch
+				// 二阶一致)。二阶值 = α·eˣ·(x<0)·g2。
+				ga, err := Custom[T]("ELUGradM", []*Tensor[T]{g, out},
+					func() (*Tensor[T], error) { return eluSlope(g, t, out, a) },
+					func(h, _ *Tensor[T]) ([]*Tensor[T], error) {
+						hs, err := eluSlope(h, t, out, a)
+						if err != nil {
+							return nil, err
+						}
+						ho, err := binaryOp(nil, h, t, func(hv, x T) T {
+							if ltAny(any(x), any(zeroTyped[T]())) {
+								return hv
+							}
+							return zeroTyped[T]()
+						})
+						return []*Tensor[T]{hs, ho}, err
+					})
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				return floatKernel2(gv, x, func(gf, xf float64) float64 {
 					if xf > 0 {
@@ -468,6 +577,26 @@ func (t *Tensor[T]) ELU(alpha T) (*Tensor[T], error) {
 			})
 			return []*Tensor[T]{ga}, err
 		})
+}
+
+// eluSlope is the ELU slope factor g·(x>0 ? 1 : out+α) elementwise — the
+// first-derivative formula reused as the ELUGradM forward and grad-slot
+// kernel (slope differentiable in the grad slot; the mask factor constant).
+// All three operands share the output shape (unary-op family), read through
+// flatValue like maskedGrad (stride-safe).
+func eluSlope[T DType](g, x, out *Tensor[T], alpha float64) (*Tensor[T], error) {
+	data := make([]T, g.Impl.Numel)
+	for i := range data {
+		gv := flatValue(g, i)
+		if asFloat64(flatValue(x, i)) > 0 {
+			data[i] = gv
+			continue
+		}
+		data[i] = fromFloat64[T](asFloat64(gv) * (asFloat64(flatValue(out, i)) + alpha))
+	}
+	o := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = o.Impl.SetSizesAndStrides(g.Impl.Sizes, nil)
+	return o, nil
 }
 
 // ELU is the function form of (*Tensor[T]).ELU.
@@ -696,7 +825,39 @@ func seluGrad(x float64) float64 {
 func (t *Tensor[T]) Selu() (*Tensor[T], error) {
 	return record("Selu", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](seluKernel)) },
-		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			if graphingBackward() {
+				// 二阶（探针 selu 逐位、边界 selu0 [0,0]）：SeluGradM 同 ELU
+				// 形态——斜率 g·(x>0 ? λ : out+λα)（selu 负支 out+λα = λαeˣ），
+				// out 槽 g·(x<0 严格)。二阶值 = λα·eˣ·(x<0)·g2。
+				la := seluLambda * seluAlpha
+				slope := func(src *Tensor[T]) *Tensor[T] {
+					data := make([]T, src.Impl.Numel)
+					for i := range data {
+						gv := flatValue(src, i)
+						if asFloat64(flatValue(t, i)) > 0 {
+							data[i] = fromFloat64[T](asFloat64(gv) * seluLambda)
+							continue
+						}
+						data[i] = fromFloat64[T](asFloat64(gv) * (asFloat64(flatValue(out, i)) + la))
+					}
+					o := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+					_ = o.Impl.SetSizesAndStrides(src.Impl.Sizes, nil)
+					return o
+				}
+				ga, err := Custom[T]("SeluGradM", []*Tensor[T]{g, out},
+					func() (*Tensor[T], error) { return slope(g), nil },
+					func(h, _ *Tensor[T]) ([]*Tensor[T], error) {
+						ho, err := binaryOp(nil, h, t, func(hv, x T) T {
+							if ltAny(any(x), any(zeroTyped[T]())) {
+								return hv
+							}
+							return zeroTyped[T]()
+						})
+						return []*Tensor[T]{slope(h), ho}, err
+					})
+				return []*Tensor[T]{ga}, err
+			}
 			ga, err := binaryOp(nil, g, t, func(gv, x T) T {
 				return floatKernel2(gv, x, func(gf, xf float64) float64 { return gf * seluGrad(xf) })
 			})
