@@ -178,7 +178,8 @@ func fnI1e[T DType](v T) T {
 		ax := math.Abs(x)
 		if ax < asSmallCut {
 			y := x / asSmallCut
-			return math.Exp(-ax) * ax * i1Poly(y*y)
+			// I1e is odd: x carries the sign (ax·poly is non-negative).
+			return math.Exp(-ax) * x * i1Poly(y*y)
 		}
 		y := asSmallCut / ax
 		return math.Copysign(i1Asym(y)/math.Sqrt(ax), x)
