@@ -117,7 +117,249 @@ var (
 		}
 		return v
 	}()
-	jvpP16  = []float64{0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1, 0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6}
+	jvpP16 = []float64{0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1, 0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6}
+	// conv/pad 家族输入（与 /tmp/opencode/probe_conv_jvp2.py 逐值一致）。
+	jvpC1X = []float64{ // X1 n=12
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2,
+	}
+	jvpC1W = []float64{ // W1 n=18
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		-0.8, 0.9,
+	}
+	jvpC1TX = []float64{ // TX1 n=12
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8,
+	}
+	jvpC1TW = []float64{ // TW1 n=18
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.4, -0.2,
+	}
+	jvpC1B = []float64{ // B1 n=3
+		0.1, -0.2, 0.3,
+	}
+	jvpC1TB = []float64{ // TB1 n=3
+		0.3, -0.7, 0.5,
+	}
+	jvpC1GX = []float64{ // XG1 n=24
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+		-0.1, -0.4, -0.7, -1.0, -0.2, -0.5, -0.8, -1.1,
+	}
+	jvpC1GW = []float64{ // WG1 n=24
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		-0.8, 0.9, -0.4, 0.5, -0.6, 0.1, -0.2, 0.3,
+	}
+	jvpC1GTX = []float64{ // TXG1 n=24
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+		0.6, 0.1, -0.9, 0.4, -0.2, 0.8, -0.5, 0.3,
+	}
+	jvpC1GTW = []float64{ // TWG1 n=24
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.4, -0.2, -0.3, 0.5, 0.1, -0.4, 0.2, 0.3,
+	}
+	jvpC2X = []float64{ // X2 n=40
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+		-0.1, -0.4, -0.7, -1.0, -0.2, -0.5, -0.8, -1.1,
+		0.2, -0.3, 0.4, -0.5, 0.6, -0.7, 0.8, -0.9,
+		0.9, -0.8, 0.7, -0.6, 0.5, -0.4, 0.3, -0.2,
+	}
+	jvpC2W = []float64{ // W2 n=54
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		-0.8, 0.9, 0.2, 0.1, -0.3, -0.4, 0.5, -0.6,
+		0.7, 0.8, -0.9, -0.2, 0.3, 0.4, -0.5, 0.6,
+		0.7, -0.8, -0.9, 0.3, 0.3, -0.1, 0.2, 0.4,
+		-0.3, 0.5, -0.4, 0.6, 0.2, 0.1, 0.3, -0.2,
+		0.5, -0.4, 0.2, 0.6, -0.5, 0.4,
+	}
+	jvpC2TX = []float64{ // TX2 n=40
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+		0.6, 0.1, -0.9, 0.4, -0.2, 0.8, -0.5, 0.3,
+		-0.1, 0.7, -0.4, 0.2, -0.6, 0.5, 0.1, -0.3,
+		0.2, -0.2, 0.4, -0.4, 0.1, -0.1, 0.3, -0.3,
+	}
+	jvpC2TW = []float64{ // TW2 n=54
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.4, -0.2, 0.1, -0.3, 0.2, 0.4, -0.1, 0.3,
+		-0.4, 0.2, 0.5, -0.2, 0.3, -0.5, 0.1, 0.4,
+		-0.3, 0.2, -0.1, 0.3, 0.3, 0.1, -0.2, 0.4,
+		0.5, -0.3, 0.2, -0.4, 0.1, -0.1, 0.2, 0.3,
+		-0.5, 0.1, 0.4, -0.3, 0.2, 0.5,
+	}
+	jvpC2GX = []float64{ // XG2 n=16
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+	}
+	jvpC2GW = []float64{ // WG2 n=32
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		0.2, 0.1, -0.3, -0.4, 0.5, -0.6, 0.7, 0.8,
+		-0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8, -0.9,
+	}
+	jvpC2GTX = []float64{ // TXG2 n=16
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+	}
+	jvpC2GTW = []float64{ // TWG2 n=32
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.1, -0.3, 0.2, 0.4, -0.1, 0.3, -0.4, 0.2,
+		-0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2, -0.1,
+	}
+	jvpC3X = []float64{ // X3 n=16
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+	}
+	jvpC3W = []float64{ // W3 n=48
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		0.2, 0.1, -0.3, -0.4, 0.5, -0.6, 0.7, 0.8,
+		-0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8, -0.9,
+		0.3, -0.1, 0.2, 0.4, -0.3, 0.5, -0.4, 0.6,
+		0.1, 0.3, -0.2, 0.5, -0.4, 0.2, 0.6, -0.5,
+	}
+	jvpC3TX = []float64{ // TX3 n=16
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+	}
+	jvpC3TW = []float64{ // TW3 n=48
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.4, 0.1, -0.3, 0.2, 0.5, -0.1, 0.3, -0.4,
+		-0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2, -0.1,
+		0.3, 0.1, -0.2, 0.4, 0.5, -0.3, 0.2, -0.4,
+		-0.1, 0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2,
+	}
+	jvpCT1X = []float64{ // XT1 n=15
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5,
+	}
+	jvpCT1W = []float64{ // WT1 n=36
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		-0.8, 0.9, 0.2, 0.1, -0.3, -0.4, 0.5, -0.6,
+		0.7, 0.8, -0.9, -0.2, 0.3, 0.4, -0.5, 0.6,
+		0.7, -0.8, -0.9, 0.3,
+	}
+	jvpCT1TX = []float64{ // TXT1 n=15
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2,
+	}
+	jvpCT1TW = []float64{ // TWT1 n=36
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.4, -0.2, 0.1, -0.3, 0.2, 0.4, -0.1, 0.3,
+		-0.4, 0.2, 0.5, -0.2, 0.3, -0.5, 0.1, 0.4,
+		-0.3, 0.2, -0.1, 0.3,
+	}
+	jvpCT1GX = []float64{ // XGT1 n=12
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2,
+	}
+	jvpCT1GW = []float64{ // WGT1 n=24
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		-0.8, 0.9, -0.4, 0.5, -0.6, 0.1, -0.2, 0.3,
+	}
+	jvpCT1GTX = []float64{ // TXGT1 n=12
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8,
+	}
+	jvpCT1GTW = []float64{ // TWGT1 n=24
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.4, -0.2, -0.3, 0.5, 0.1, -0.4, 0.2, 0.3,
+	}
+	jvpCT2X = []float64{ // XT2 n=48
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+		-0.1, -0.4, -0.7, -1.0, -0.2, -0.5, -0.8, -1.1,
+		0.2, -0.3, 0.4, -0.5, 0.6, -0.7, 0.8, -0.9,
+		0.9, -0.8, 0.7, -0.6, 0.5, -0.4, 0.3, -0.2,
+		-0.9, 0.8, -0.7, 0.6, -0.5, 0.4, -0.3, 0.2,
+	}
+	jvpCT2W = []float64{ // WT2 n=48
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		0.2, 0.1, -0.3, -0.4, 0.5, -0.6, 0.7, 0.8,
+		-0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8, -0.9,
+		0.3, -0.1, 0.2, 0.4, -0.3, 0.5, -0.4, 0.6,
+		0.1, 0.3, -0.2, 0.5, -0.4, 0.2, 0.6, -0.5,
+	}
+	jvpCT2TX = []float64{ // TXT2 n=48
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+		0.6, 0.1, -0.9, 0.4, -0.2, 0.8, -0.5, 0.3,
+		-0.1, 0.7, -0.4, 0.2, -0.6, 0.5, 0.1, -0.3,
+		0.2, -0.2, 0.4, -0.4, 0.1, -0.1, 0.3, -0.3,
+		-0.5, 0.5, -0.6, 0.6, -0.7, 0.7, -0.8, 0.8,
+	}
+	jvpCT2TW = []float64{ // TWT2 n=48
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.1, -0.3, 0.2, 0.4, -0.1, 0.3, -0.4, 0.2,
+		-0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2, -0.1,
+		0.3, 0.1, -0.2, 0.4, 0.5, -0.3, 0.2, -0.4,
+		-0.1, 0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2,
+	}
+	jvpCT2GW = []float64{ // WG2T n=48
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		0.2, 0.1, -0.3, -0.4, 0.5, -0.6, 0.7, 0.8,
+		-0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8, -0.9,
+		0.3, -0.1, 0.2, 0.4, -0.3, 0.5, -0.4, 0.6,
+		0.1, 0.3, -0.2, 0.5, -0.4, 0.2, 0.6, -0.5,
+	}
+	jvpCT2GTW = []float64{ // TWG2T n=48
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.1, -0.3, 0.2, 0.4, -0.1, 0.3, -0.4, 0.2,
+		-0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2, -0.1,
+		0.3, 0.1, -0.2, 0.4, 0.5, -0.3, 0.2, -0.4,
+		-0.1, 0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2,
+	}
+	jvpCT3X = []float64{ // XT3 n=16
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+	}
+	jvpCT3W = []float64{ // WT3 n=48
+		0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8,
+		0.9, -0.1, 0.2, -0.3, 0.4, -0.5, 0.6, 0.7,
+		0.2, 0.1, -0.3, -0.4, 0.5, -0.6, 0.7, 0.8,
+		-0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8, -0.9,
+		0.3, -0.1, 0.2, 0.4, -0.3, 0.5, -0.4, 0.6,
+		0.1, 0.3, -0.2, 0.5, -0.4, 0.2, 0.6, -0.5,
+	}
+	jvpCT3TX = []float64{ // TXT3 n=16
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+	}
+	jvpCT3TW = []float64{ // TWT3 n=48
+		0.2, 0.4, -0.3, 0.1, -0.5, 0.6, 0.1, -0.2,
+		0.3, -0.4, 0.5, -0.6, 0.7, 0.2, -0.1, 0.3,
+		0.1, -0.3, 0.2, 0.4, -0.1, 0.3, -0.4, 0.2,
+		-0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2, -0.1,
+		0.3, 0.1, -0.2, 0.4, 0.5, -0.3, 0.2, -0.4,
+		-0.1, 0.2, 0.3, -0.5, 0.1, 0.4, -0.3, 0.2,
+	}
+	jvpPX16 = []float64{ // XP n=16
+		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
+		0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6,
+	}
+	jvpTPX16 = []float64{ // TXP n=16
+		0.3, -0.6, 0.8, -0.2, 0.5, -1.1, 0.7, 1.3,
+		-0.4, 0.2, 0.9, -0.8, 1.1, -0.3, 0.2, -0.7,
+	}
+
 	jvpTP16 = []float64{0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7, -0.8, 0.9, -1.0, 1.1, -1.2, 1.3, -1.4, 1.5, -1.6}
 	jvpP6   = []float64{0.1, 0.5, 0.9, 0.2, 0.6, 1.0}
 	jvpTP6  = []float64{0.1, -0.2, 0.3, -0.4, 0.5, -0.6}
@@ -1076,6 +1318,170 @@ func jvpCases[T DType]() []jvpCase[T] {
 			return []*Tensor[T]{x}, []*Tensor[T]{tx},
 				func() *Tensor[T] { return jvpMust(x.UpsampleBicubic2d(4, 5, false)) }
 		}},
+		// conv/pad 家族（T4；探针 /tmp/opencode/probe_conv_jvp2.py——conv 对
+		// x/w 双线性、bias 常数：切线 = 同几何重放 + bias 广播；pad 为线性
+		// gather。torch.func.jvp 对全部 mode/groups 变体支持，f16 内核缺失
+		// 仅 reflect/replicate pad（见 jvpTorchNA））。
+		{"conv1d_tx_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w, b := mk(jvpC1X, 1, 2, 6), mk(jvpC1W, 3, 2, 3), mk(jvpC1B, 3)
+			tx, tb := mk(jvpC1TX, 1, 2, 6), mk(jvpC1TB, 3)
+			return []*Tensor[T]{x, b}, []*Tensor[T]{tx, tb},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, b, 1, 0, 1, 1)) }
+		}},
+		{"conv1d_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC1X, 1, 2, 6), mk(jvpC1W, 3, 2, 3)
+			tx := mk(jvpC1TX, 1, 2, 6)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, nil, 2, 1, 1, 1)) }
+		}},
+		{"conv1d_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC1X, 1, 2, 6), mk(jvpC1W, 3, 2, 3)
+			tw := mk(jvpC1TW, 3, 2, 3)
+			z := mk(make([]float64, 12), 1, 2, 6)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{z, tw},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, nil, 2, 1, 1, 1)) }
+		}},
+		{"conv1d_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w, b := mk(jvpC1X, 1, 2, 6), mk(jvpC1W, 3, 2, 3), mk(jvpC1B, 3)
+			tb := mk(jvpC1TB, 3)
+			return []*Tensor[T]{b}, []*Tensor[T]{tb},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, b, 1, 0, 1, 1)) }
+		}},
+		{"conv1d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC1X, 1, 2, 6), mk(jvpC1W, 3, 2, 3)
+			tx, tw := mk(jvpC1TX, 1, 2, 6), mk(jvpC1TW, 3, 2, 3)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, nil, 1, 0, 1, 1)) }
+		}},
+		{"conv1d_g2_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC1GX, 1, 4, 6), mk(jvpC1GW, 4, 2, 3)
+			tx, tw := mk(jvpC1GTX, 1, 4, 6), mk(jvpC1GTW, 4, 2, 3)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, nil, 1, 0, 1, 2)) }
+		}},
+		{"conv1d_g2_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC1GX, 1, 4, 6), mk(jvpC1GW, 4, 2, 3)
+			tx := mk(jvpC1GTX, 1, 4, 6)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(Conv1d(x, w, nil, 1, 0, 1, 2)) }
+		}},
+		{"conv2d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC2X, 1, 2, 4, 5), mk(jvpC2W, 3, 2, 3, 3)
+			tx, tw := mk(jvpC2TX, 1, 2, 4, 5), mk(jvpC2TW, 3, 2, 3, 3)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] { return jvpMust(Conv2d(x, w, nil, []int{2, 1}, []int{1, 1}, []int{1, 2}, 1)) }
+		}},
+		{"conv2d_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC2X, 1, 2, 4, 5), mk(jvpC2W, 3, 2, 3, 3)
+			tx := mk(jvpC2TX, 1, 2, 4, 5)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(Conv2d(x, w, nil, []int{2, 1}, []int{1, 1}, []int{1, 2}, 1)) }
+		}},
+		{"conv2d_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC2X, 1, 2, 4, 5), mk(jvpC2W, 3, 2, 3, 3)
+			tw := mk(jvpC2TW, 3, 2, 3, 3)
+			z := mk(make([]float64, 40), 1, 2, 4, 5)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{z, tw},
+				func() *Tensor[T] { return jvpMust(Conv2d(x, w, nil, []int{2, 1}, []int{1, 1}, []int{1, 2}, 1)) }
+		}},
+		{"conv2d_same_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC2X, 1, 2, 4, 5), mk(jvpC2W, 3, 2, 3, 3)
+			tx := mk(jvpC2TX, 1, 2, 4, 5)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(Conv2dPaddingMode(x, w, nil, []int{1, 1}, "same", []int{1, 1}, 1)) }
+		}},
+		{"conv2d_g2_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC2GX, 1, 4, 2, 2), mk(jvpC2GW, 4, 2, 2, 2)
+			tx, tw := mk(jvpC2GTX, 1, 4, 2, 2), mk(jvpC2GTW, 4, 2, 2, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] { return jvpMust(Conv2d(x, w, nil, []int{1, 1}, []int{0, 0}, []int{1, 1}, 2)) }
+		}},
+		{"conv3d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC3X, 1, 2, 2, 2, 2), mk(jvpC3W, 3, 2, 2, 2, 2)
+			tx, tw := mk(jvpC3TX, 1, 2, 2, 2, 2), mk(jvpC3TW, 3, 2, 2, 2, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] {
+					return jvpMust(Conv3d(x, w, nil, []int{1, 1, 1}, []int{1, 1, 1}, []int{1, 1, 1}, 1))
+				}
+		}},
+		{"conv3d_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC3X, 1, 2, 2, 2, 2), mk(jvpC3W, 3, 2, 2, 2, 2)
+			tx := mk(jvpC3TX, 1, 2, 2, 2, 2)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] {
+					return jvpMust(Conv3d(x, w, nil, []int{1, 1, 1}, []int{1, 1, 1}, []int{1, 1, 1}, 1))
+				}
+		}},
+		{"convt1d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpCT1X, 1, 3, 5), mk(jvpCT1W, 3, 4, 3)
+			tx, tw := mk(jvpCT1TX, 1, 3, 5), mk(jvpCT1TW, 3, 4, 3)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] { return jvpMust(ConvTranspose1d(x, w, nil, 2, 1, 1, 0, 1)) }
+		}},
+		{"convt1d_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpCT1X, 1, 3, 5), mk(jvpCT1W, 3, 4, 3)
+			tx := mk(jvpCT1TX, 1, 3, 5)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(ConvTranspose1d(x, w, nil, 2, 1, 1, 0, 1)) }
+		}},
+		{"convt1d_g2_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpCT1GX, 1, 4, 3), mk(jvpCT1GW, 4, 3, 2)
+			tx, tw := mk(jvpCT1GTX, 1, 4, 3), mk(jvpCT1GTW, 4, 3, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] { return jvpMust(ConvTranspose1d(x, w, nil, 1, 0, 1, 0, 2)) }
+		}},
+		{"convt2d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpCT2X, 1, 3, 4, 4), mk(jvpCT2W, 3, 4, 2, 2)
+			tx, tw := mk(jvpCT2TX, 1, 3, 4, 4), mk(jvpCT2TW, 3, 4, 2, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] {
+					return jvpMust(ConvTranspose2d(x, w, nil, []int{2, 2}, []int{1, 1}, []int{1, 1}, []int{1, 1}, 1))
+				}
+		}},
+		{"convt2d_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpCT2X, 1, 3, 4, 4), mk(jvpCT2W, 3, 4, 2, 2)
+			tx := mk(jvpCT2TX, 1, 3, 4, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] {
+					return jvpMust(ConvTranspose2d(x, w, nil, []int{2, 2}, []int{1, 1}, []int{1, 1}, []int{1, 1}, 1))
+				}
+		}},
+		{"convt2d_g2_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpC2GX, 1, 4, 2, 2), mk(jvpCT2GW, 4, 3, 2, 2)
+			tx, tw := mk(jvpC2GTX, 1, 4, 2, 2), mk(jvpCT2GTW, 4, 3, 2, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] {
+					return jvpMust(ConvTranspose2d(x, w, nil, []int{1, 1}, []int{0, 0}, []int{0, 0}, []int{1, 1}, 2))
+				}
+		}},
+		{"convt3d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, w := mk(jvpCT3X, 1, 2, 2, 2, 2), mk(jvpCT3W, 2, 3, 2, 2, 2)
+			tx, tw := mk(jvpCT3TX, 1, 2, 2, 2, 2), mk(jvpCT3TW, 2, 3, 2, 2, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{tx, tw},
+				func() *Tensor[T] {
+					return jvpMust(ConvTranspose3d(x, w, nil, []int{1, 1, 1}, []int{1, 1, 1}, []int{0, 0, 0}, []int{1, 1, 1}, 1))
+				}
+		}},
+		{"pad_reflect_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpPX16, 1, 1, 4, 4), mk(jvpTPX16, 1, 1, 4, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(_PadEnum(x, []int{1, 1, 1, 1}, padReflect, zeroTyped[T]())) }
+		}},
+		{"pad_circular_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpPX16, 1, 1, 4, 4), mk(jvpTPX16, 1, 1, 4, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(_PadEnum(x, []int{1, 1, 1, 1}, padCircular, zeroTyped[T]())) }
+		}},
+		{"pad_replicate_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpPX16, 1, 1, 4, 4), mk(jvpTPX16, 1, 1, 4, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(_PadEnum(x, []int{1, 1, 1, 1}, padReplicate, zeroTyped[T]())) }
+		}},
+		{"pad_constant_tx", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x, tx := mk(jvpPX16, 1, 1, 4, 4), mk(jvpTPX16, 1, 1, 4, 4)
+			return []*Tensor[T]{x}, []*Tensor[T]{tx},
+				func() *Tensor[T] { return jvpMust(_PadEnum(x, []int{1, 1, 1, 1}, padConstant, zeroTyped[T]())) }
+		}},
 	}
 }
 
@@ -1132,6 +1538,10 @@ var jvpTorchNA = map[string]map[string]bool{
 	"glu":               {"f16": true},
 	"avgpool3d":         {"f16": true},
 	"adaptivemaxpool3d": {"f16": true},
+	// conv/pad 段：torch CPU reflect/replicate pad 无 half 内核（探针
+	// "not implemented for 'Half'"，_PadEnum half 守卫同型）。
+	"pad_reflect_tx":   {"f16": true},
+	"pad_replicate_tx": {"f16": true},
 }
 
 func TestJvpPinsF64(t *testing.T) { runJvpPinCases[float64](t, "f64", constTol(1e-12)) }

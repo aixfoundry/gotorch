@@ -135,7 +135,12 @@ func MaxPool3dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("MaxPool3dWithIndicesGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) {
+					return jvpPoolGather(g2, arg, []int{pm.n, pm.c, pm.outD, pm.outH, pm.outW}), nil
+				})
 		},
 		// jvp：值位切线 = argmax 位置 gather（indices 通道 int64 无切线）。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -207,7 +212,13 @@ func AvgPool3d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 			return out, err
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{avgPool3dBackward(g, pm, divs, src)}, nil
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("AvgPool3dGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return avgPool3dBackward(gg, pm, divs, src), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) {
+					o, _, err := avgPool3dForward(g2, pm, countIncludePad)
+					return o, err
+				})
 		},
 		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -303,7 +314,12 @@ func AdaptiveMaxPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 			return out, err
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("AdaptiveMaxPool3dGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) {
+					return jvpPoolGather(g2, arg, []int{x.Impl.Sizes[0], x.Impl.Sizes[1], oD, oH, oW}), nil
+				})
 		},
 		// jvp：值位切线 = argmax 位置 gather。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -382,7 +398,10 @@ func AdaptiveAvgPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 	return record("AdaptiveAvgPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPool3dForward(x, oD, oH, oW) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{adaptiveAvgPool3dBackward(g, src, oD, oH, oW)}, nil
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("AdaptiveAvgPool3dGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPool3dBackward(gg, src, oD, oH, oW), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPool3dForward(g2, oD, oH, oW) })
 		},
 		// jvp：线性算子——切线 = 同算子作用于切线。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -489,7 +508,10 @@ func MaxUnpool3d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize [
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{unpoolBackward(g, arg, input.Impl.Sizes)}, nil
+			// 二阶同 MaxUnpool1d：x 槽 nil（未使用），grad 槽散射加。
+			return unpoolGradM("MaxUnpool3dGradM", g, input,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return unpoolBackward(gg, arg, input.Impl.Sizes), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) { return unpoolScatterAdd(g2, arg, sizes) })
 		})
 	return out, err
 }
