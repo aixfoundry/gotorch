@@ -8,14 +8,14 @@ import (
 
 // adagradState is the per-param Adagrad state (adagrad.py:83-99: step, sum).
 // The sum starts at initial_accumulator_value, not 0.
-type adagradState[T realFloat] struct {
+type adagradState[T numFloat] struct {
 	Step int
 	Sum  *gotorch.Tensor[T]
 }
 
 // Adagrad is adaptive subgradient descent, transcribed from
 // torch/optim/adagrad.py (_single_tensor_adagrad, adagrad.py:364-430).
-type Adagrad[T realFloat] struct {
+type Adagrad[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adagradState[T]
 }
@@ -23,13 +23,13 @@ type Adagrad[T realFloat] struct {
 // NewAdagrad wraps params into one group, overriding the adagrad.py defaults
 // (adagrad.py:33-37) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdagrad[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adagrad[T] {
+func NewAdagrad[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adagrad[T] {
 	return NewAdagradGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdagradGroups builds Adagrad over several groups with distinct
 // hyperparameters.
-func NewAdagradGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adagrad[T] {
+func NewAdagradGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *Adagrad[T] {
 	base := adagradDefaults().overlay(defaults)
 	o := &Adagrad[T]{State: map[*gotorch.Tensor[T]]adagradState[T]{}}
 	for _, g := range groups {
@@ -73,14 +73,40 @@ func (o *Adagrad[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adagrad update to p. Params without a
 // grad are skipped (adagrad.py:146).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *Adagrad[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		adagradStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]adagradState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		adagradStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]adagradState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		adagradStepReal(any(o.State).(map[*gotorch.Tensor[float32]]adagradState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		adagradStepReal(any(o.State).(map[*gotorch.Tensor[float64]]adagradState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// adagradStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_adagrad update to p. Params without a
+// grad are skipped (adagrad.py:146).
+func adagradStepReal[T realFloat](stm map[*gotorch.Tensor[T]]adagradState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	if st.Sum == nil {
 		// state["sum"] = full_like(p, initial_accumulator_value)
 		// (adagrad.py:92-99, 173-183).
@@ -91,7 +117,7 @@ func (o *Adagrad[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 		st.Sum = sum
 	}
 	st.Step++ // step_t += 1 (adagrad.py:391)
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())

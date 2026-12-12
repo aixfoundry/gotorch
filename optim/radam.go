@@ -8,7 +8,7 @@ import (
 
 // radamState is the per-param RAdam state (radam.py:105-125: step, exp_avg,
 // exp_avg_sq).
-type radamState[T realFloat] struct {
+type radamState[T numFloat] struct {
 	Step     int
 	ExpAvg   *gotorch.Tensor[T]
 	ExpAvgSq *gotorch.Tensor[T]
@@ -16,7 +16,7 @@ type radamState[T realFloat] struct {
 
 // RAdam is Adam with variance rectification, transcribed from
 // torch/optim/radam.py (_single_tensor_radam, radam.py:257-361).
-type RAdam[T realFloat] struct {
+type RAdam[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]radamState[T]
 }
@@ -24,13 +24,13 @@ type RAdam[T realFloat] struct {
 // NewRAdam wraps params into one group, overriding the radam.py defaults
 // (radam.py:36-40) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewRAdam[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *RAdam[T] {
+func NewRAdam[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *RAdam[T] {
 	return NewRAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRAdamGroups builds RAdam over several groups with distinct
 // hyperparameters.
-func NewRAdamGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *RAdam[T] {
+func NewRAdamGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *RAdam[T] {
 	base := adamDefaults().overlay(defaults)
 	o := &RAdam[T]{State: map[*gotorch.Tensor[T]]radamState[T]{}}
 	for _, g := range groups {
@@ -69,20 +69,46 @@ func (o *RAdam[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_radam update to p. Params without a
 // grad are skipped (radam.py grad collection filters on p.grad is None).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *RAdam[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		radamStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]radamState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		radamStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]radamState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		radamStepReal(any(o.State).(map[*gotorch.Tensor[float32]]radamState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		radamStepReal(any(o.State).(map[*gotorch.Tensor[float64]]radamState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// radamStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_radam update to p. Params without a
+// grad are skipped (radam.py grad collection filters on p.grad is None).
+func radamStepReal[T realFloat](stm map[*gotorch.Tensor[T]]radamState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	st.Step++ // step_t += 1 (radam.py:302)
 	if st.ExpAvg == nil {
 		st.ExpAvg = zerosLike[T](p)   // radam.py:114-116
 		st.ExpAvgSq = zerosLike[T](p) // radam.py:117-119
 	}
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())

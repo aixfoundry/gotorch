@@ -6,20 +6,31 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-// realFloat constrains the raw-arithmetic optimizers (Adagrad/Adadelta step
-// kernels use T operators and T conversions valid only for concrete float
-// types). 根包 Float 约束拓宽加入 half 味道后，这两个优化器改挂本约束
-// ——实例化面与拓宽前完全一致（Float16/BFloat16 本就不满足原 Float），
-// f32/f64 语义零变化。
+// realFloat constrains the raw-arithmetic kernels that use T operators
+// directly (LBFGS line search, optimizer real kernels). 只含具体 float 类型。
 type realFloat interface {
 	~float32 | ~float64
 }
 
+// numFloat is the optimizer parameter surface: float32/float64 plus the half
+// flavors（Float16/BFloat16）。torch CPU 优化器接受 half 参数（2.4.0 探针：
+// SGD/Adam/AdamW/Adagrad/RMSprop/Adadelta/Adamax/ASGD/NAdam/RAdam/Rprop 全族
+// 可用），状态张量跟参数 dtype；half 步进走 optimizer_half.go 的逐 op
+// decode→f32→encode 路径，float32/float64 沿用 realFloat 内核位级不变。
+type numFloat interface {
+	~float32 | ~float64 | gotorch.Float16 | gotorch.BFloat16
+}
+
+// halfLike constrains the two half storage flavors sharing the decode→f32
+// compute→RNE encode semantics.
+type halfLike interface {
+	gotorch.Float16 | gotorch.BFloat16
+}
+
 // Float constrains the float dtypes optimizers operate on. It re-exports the
-// root package constraint so `Optimizer[T realFloat]` reads without an
-// extra import cycle concern; realFloat and optim.Float are identical
-// constraint sets.
-type Float = realFloat
+// optimizer surface so `Optimizer[T optim.Float]` reads without an import
+// cycle concern; Float = numFloat。
+type Float = numFloat
 
 // Optimizer is the uniform surface over the eleven group-based optimizers
 // (optimizer.py Optimizer: step/zero_grad/state_dict/load_state_dict, plus a
@@ -29,7 +40,7 @@ type Float = realFloat
 // interface's "closure may be nil, loss 0" convention (sgd.py:116-119,
 // adam.py:216-228) does not hold for it. Drive LBFGS through its concrete
 // type.
-type Optimizer[T realFloat] interface {
+type Optimizer[T numFloat] interface {
 	// Step performs one update and returns the closure's loss, or 0 when
 	// closure is nil.
 	Step(closure func() float64) float64
@@ -84,7 +95,7 @@ type Hyper struct {
 
 // ParamGroup is one optimizer parameter group: the dtype-parameterized
 // parameter list plus the shared hyperparameters.
-type ParamGroup[T realFloat] struct {
+type ParamGroup[T numFloat] struct {
 	Params []*gotorch.Tensor[T]
 	Hyper  // embedded; g.LR etc. work unchanged
 
@@ -230,7 +241,7 @@ func Defaults(opts ...GroupOption) Hyper {
 }
 
 // Group wraps params into a single group, overriding only opts.
-func Group[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) ParamGroup[T] {
+func Group[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) ParamGroup[T] {
 	g := ParamGroup[T]{Hyper: Defaults(opts...), Params: params}
 	return g
 }
@@ -302,7 +313,7 @@ func (h Hyper) overlay(o Hyper) Hyper {
 
 // zeroGrad resets every group's gradients to nil (optimizer.py:1109-1113,
 // set_to_none=True).
-func zeroGrad[T realFloat](groups []ParamGroup[T]) {
+func zeroGrad[T numFloat](groups []ParamGroup[T]) {
 	for _, g := range groups {
 		for _, p := range g.Params {
 			p.ZeroGrad()
@@ -312,7 +323,7 @@ func zeroGrad[T realFloat](groups []ParamGroup[T]) {
 
 // checkGroups rejects a param appearing in more than one group
 // (optimizer.py:1271-1272), which would otherwise be stepped twice.
-func checkGroups[T realFloat](groups []ParamGroup[T]) {
+func checkGroups[T numFloat](groups []ParamGroup[T]) {
 	seen := map[*gotorch.Tensor[T]]bool{}
 	for _, g := range groups {
 		for _, p := range g.Params {
@@ -326,7 +337,7 @@ func checkGroups[T realFloat](groups []ParamGroup[T]) {
 
 // mustTensor wraps gotorch.New for a shape taken from a live tensor, where the
 // only possible error is a length bug.
-func mustTensor[T realFloat](data []T, shape []int) *gotorch.Tensor[T] {
+func mustTensor[T numFloat](data []T, shape []int) *gotorch.Tensor[T] {
 	t, err := gotorch.New(data, shape...)
 	if err != nil {
 		panic("optim: " + err.Error())
@@ -334,7 +345,7 @@ func mustTensor[T realFloat](data []T, shape []int) *gotorch.Tensor[T] {
 	return t
 }
 
-func zerosLike[T realFloat](p *gotorch.Tensor[T]) *gotorch.Tensor[T] {
+func zerosLike[T numFloat](p *gotorch.Tensor[T]) *gotorch.Tensor[T] {
 	t, err := gotorch.Zeros[T](p.Shape()...)
 	if err != nil {
 		panic("optim: " + err.Error())
@@ -353,17 +364,30 @@ func checkRate(what string, v float64) {
 // Interface conformance for the eleven group-based optimizers. LBFGS is
 // intentionally absent — see the Optimizer doc comment.
 var (
-	_ Optimizer[float32] = (*SGD[float32])(nil)
-	_ Optimizer[float32] = (*Adam[float32])(nil)
-	_ Optimizer[float32] = (*AdamW[float32])(nil)
-	_ Optimizer[float32] = (*Adagrad[float32])(nil)
-	_ Optimizer[float32] = (*RMSProp[float32])(nil)
-	_ Optimizer[float32] = (*Adadelta[float32])(nil)
-	_ Optimizer[float32] = (*Adamax[float32])(nil)
-	_ Optimizer[float32] = (*ASGD[float32])(nil)
-	_ Optimizer[float32] = (*NAdam[float32])(nil)
-	_ Optimizer[float32] = (*RAdam[float32])(nil)
-	_ Optimizer[float32] = (*Rprop[float32])(nil)
-	_ Optimizer[float64] = (*SGD[float64])(nil)
-	_ Optimizer[float64] = (*Adam[float64])(nil)
+	_ Optimizer[float32]          = (*SGD[float32])(nil)
+	_ Optimizer[float32]          = (*Adam[float32])(nil)
+	_ Optimizer[float32]          = (*AdamW[float32])(nil)
+	_ Optimizer[float32]          = (*Adagrad[float32])(nil)
+	_ Optimizer[float32]          = (*RMSProp[float32])(nil)
+	_ Optimizer[float32]          = (*Adadelta[float32])(nil)
+	_ Optimizer[float32]          = (*Adamax[float32])(nil)
+	_ Optimizer[float32]          = (*ASGD[float32])(nil)
+	_ Optimizer[float32]          = (*NAdam[float32])(nil)
+	_ Optimizer[float32]          = (*RAdam[float32])(nil)
+	_ Optimizer[float32]          = (*Rprop[float32])(nil)
+	_ Optimizer[float64]          = (*SGD[float64])(nil)
+	_ Optimizer[float64]          = (*Adam[float64])(nil)
+	_ Optimizer[gotorch.Float16]  = (*SGD[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*Adam[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*AdamW[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*Adagrad[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*RMSProp[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*Adadelta[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*Adamax[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*ASGD[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*NAdam[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*RAdam[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.Float16]  = (*Rprop[gotorch.Float16])(nil)
+	_ Optimizer[gotorch.BFloat16] = (*SGD[gotorch.BFloat16])(nil)
+	_ Optimizer[gotorch.BFloat16] = (*Adam[gotorch.BFloat16])(nil)
 )

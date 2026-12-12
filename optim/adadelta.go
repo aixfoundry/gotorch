@@ -8,7 +8,7 @@ import (
 
 // adadeltaState is the per-param Adadelta state (adadelta.py:108-120: step,
 // square_avg, acc_delta).
-type adadeltaState[T realFloat] struct {
+type adadeltaState[T numFloat] struct {
 	Step      int
 	SquareAvg *gotorch.Tensor[T]
 	AccDelta  *gotorch.Tensor[T]
@@ -16,7 +16,7 @@ type adadeltaState[T realFloat] struct {
 
 // Adadelta is the Adadelta algorithm, transcribed from
 // torch/optim/adadelta.py (_single_tensor_adadelta, adadelta.py:246-303).
-type Adadelta[T realFloat] struct {
+type Adadelta[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adadeltaState[T]
 }
@@ -24,13 +24,13 @@ type Adadelta[T realFloat] struct {
 // NewAdadelta wraps params into one group, overriding the adadelta.py defaults
 // (adadelta.py:33-36) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdadelta[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adadelta[T] {
+func NewAdadelta[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adadelta[T] {
 	return NewAdadeltaGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdadeltaGroups builds Adadelta over several groups with distinct
 // hyperparameters.
-func NewAdadeltaGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adadelta[T] {
+func NewAdadeltaGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *Adadelta[T] {
 	base := adadeltaDefaults().overlay(defaults)
 	o := &Adadelta[T]{State: map[*gotorch.Tensor[T]]adadeltaState[T]{}}
 	for _, g := range groups {
@@ -76,20 +76,46 @@ func (o *Adadelta[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adadelta update to p. Params without a
 // grad are skipped (adadelta.py:97-98).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *Adadelta[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		adadeltaStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]adadeltaState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		adadeltaStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]adadeltaState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		adadeltaStepReal(any(o.State).(map[*gotorch.Tensor[float32]]adadeltaState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		adadeltaStepReal(any(o.State).(map[*gotorch.Tensor[float64]]adadeltaState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// adadeltaStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_adadelta update to p. Params without a
+// grad are skipped (adadelta.py:97-98).
+func adadeltaStepReal[T realFloat](stm map[*gotorch.Tensor[T]]adadeltaState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	if st.SquareAvg == nil {
 		st.SquareAvg = zerosLike[T](p) // adadelta.py:115-117
 		st.AccDelta = zerosLike[T](p)  // adadelta.py:118-120
 	}
 	st.Step++ // adadelta.py:282
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())

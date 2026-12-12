@@ -8,7 +8,7 @@ import (
 
 // rpropState is the per-param Rprop state (rprop.py:95-110: step, prev,
 // step_size — the per-coordinate step size starts at lr, not at 0).
-type rpropState[T realFloat] struct {
+type rpropState[T numFloat] struct {
 	Step     int
 	Prev     *gotorch.Tensor[T]
 	StepSize *gotorch.Tensor[T]
@@ -19,7 +19,7 @@ type rpropState[T realFloat] struct {
 // coordinate keeps its own step size, grown by etaplus on same-sign gradient
 // steps, shrunk by etaminus on sign flips (with the step skipped and prev
 // zeroed), and clamped to [step_size_min, step_size_max].
-type Rprop[T realFloat] struct {
+type Rprop[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]rpropState[T]
 }
@@ -27,13 +27,13 @@ type Rprop[T realFloat] struct {
 // NewRprop wraps params into one group, overriding the rprop.py defaults
 // (rprop.py:33-37: lr 1e-2, etas (0.5, 1.2), step_sizes (1e-6, 50)) with
 // opts. It panics on invalid hyperparameters, mirroring PyTorch's ValueError.
-func NewRprop[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Rprop[T] {
+func NewRprop[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Rprop[T] {
 	return NewRpropGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRpropGroups builds Rprop over several groups with distinct
 // hyperparameters.
-func NewRpropGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Rprop[T] {
+func NewRpropGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *Rprop[T] {
 	base := rpropDefaults().overlay(defaults)
 	o := &Rprop[T]{State: map[*gotorch.Tensor[T]]rpropState[T]{}}
 	for _, g := range groups {
@@ -76,14 +76,40 @@ func (o *Rprop[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_rprop update to p. Params without a
 // grad are skipped. Rprop has no weight_decay term (rprop.py defaults).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *Rprop[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		rpropStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]rpropState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		rpropStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]rpropState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		rpropStepReal(any(o.State).(map[*gotorch.Tensor[float32]]rpropState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		rpropStepReal(any(o.State).(map[*gotorch.Tensor[float64]]rpropState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// rpropStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_rprop update to p. Params without a
+// grad are skipped. Rprop has no weight_decay term (rprop.py defaults).
+func rpropStepReal[T realFloat](stm map[*gotorch.Tensor[T]]rpropState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	if st.Prev == nil {
 		st.Prev = zerosLike[T](p) // state["prev"] = zeros_like(p) (rprop.py:102)
 		// state["step_size"] = full_like(grad, lr) (rprop.py:106-110).
@@ -94,7 +120,7 @@ func (o *Rprop[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 		st.StepSize = mustTensor(full, p.Shape())
 	}
 	st.Step++ // step += 1 (rprop.py:257)
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())
