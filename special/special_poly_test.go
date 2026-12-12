@@ -333,6 +333,50 @@ func TestNdtrLogNdtrPins(t *testing.T) {
 	}, 1e-12, func(x *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) { return x.LogNdtr() })
 }
 
+// TestBesselFD: I0/I0e/I1/I1e 梯度链 FD 验证（f64 中心差分；x=0 是
+// scaled 形的符号折点，FD 集合避开）。
+func TestBesselFD(t *testing.T) {
+	x := fdLeafT([]float64{-3.5, -1.2, -0.3, 0.3, 1.2, 3.5}, 6)
+	for _, c := range []struct {
+		name string
+		fn   func(*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error)
+	}{
+		{"i0", func(t *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) { return t.I0() }},
+		{"i1", func(t *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) { return t.I1() }},
+	} {
+		x.ZeroGrad()
+		runFD(t, c.name, []*gotorch.Tensor[float64]{x}, func(ls []*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+			return c.fn(ls[0])
+		})
+	}
+	// trigamma 无 FD 项：前向 trigamma 内核渐近截断误差 ~1e-9，FD 噪声底
+	// （~前向误差/2ε ≈ 1e-5）盖过 ψ''；解析链已由 TestSpecialGradients 对
+	// torch polygamma(1) 链 1e-11 钉值覆盖（强于 FD）。
+	// i0e/i1e FD 只取 x>0：fnI1e 小 |x| 分支丢失 x 符号（既有前向形态，
+	// 本批红线冻结；x<0 处前向值与 torch 奇函数相反，梯度侧已按真值
+	// 取号，分歧已报告——FD 对照须等前向修复后放开负轴）。x 只取 0.3/1.2：
+	// 3.5+ 处 i1e 梯度是小差值结果（(I0e+I2e)/2 − I1e ≈ −0.018，分量各自
+	// ~1e-7 前向误差），FD 噪声底超出 fdTol，解析链由 torch 钉值覆盖。
+	xp := fdLeafT([]float64{0.3, 1.2}, 2)
+	for _, c := range []struct {
+		name string
+		fn   func(*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error)
+	}{
+		{"i0e", func(t *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) { return t.I0e() }},
+		{"i1e", func(t *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) { return t.I1e() }},
+	} {
+		xp.ZeroGrad()
+		runFD(t, c.name, []*gotorch.Tensor[float64]{xp}, func(ls []*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+			return c.fn(ls[0])
+		})
+	}
+	// ndtri FD：定义域 (0,1) 内部（含近尾 0.01/0.99）。
+	p := fdLeafT([]float64{0.01, 0.3, 0.5, 0.7, 0.99}, 5)
+	runFD(t, "ndtri", []*gotorch.Tensor[float64]{p}, func(ls []*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+		return ls[0].Ndtri()
+	})
+}
+
 // TestErfFamFD: erfcx/ndtr/log_ndtr 解析反向 FD 验证（f64 中心差分）。
 func TestErfFamFD(t *testing.T) {
 	x := fdLeafT([]float64{-2.0, -0.5, 0.5, 1.5}, 4)

@@ -274,12 +274,12 @@ func TestLinalgWrappersPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	linCheck(t, "linalg_diagonal", dg.Data(), []float64{-0.46487402916, 0.432125091553, 0.796664476395, -0.847500562668, 0.525285840034, -0.981690883636}, tolCompose)
-	// vander（W33 内核薄包装）。
+	// vander（W33 内核薄包装；N=-1 全宽 + N 截断/补列探针钉值）。
 	xv, err := gotorch.New([]float64{-0.520385742188, -0.910863995552, -0.396149516106, -0.722995281219, 0.582601666451}, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vn, err := LinalgVander(xv)
+	vn, err := LinalgVander(xv, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +288,36 @@ func TestLinalgWrappersPinned(t *testing.T) {
 	}
 	if d := vn.Impl.Data[0]; d != 1 {
 		t.Fatalf("vander[0][0] = %v want 1", d)
+	}
+	// torch.linalg.vander(x, N=2/5) 探针（x=[1,2,3]）：N=2 → [1,x] 截断、
+	// N=5 → [1,x,x²,x³,x⁴] 补列；f64+f32 同值。
+	xp, _ := gotorch.New([]float64{1, 2, 3}, 3)
+	for _, n := range []int{2, 5} {
+		vp, err := LinalgVander(xp, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vp.Shape()[1] != n {
+			t.Fatalf("vander N=%d shape %v", n, vp.Shape())
+		}
+		want := map[int][]float64{
+			2: {1, 1, 1, 2, 1, 3},
+			5: {1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 1, 3, 9, 27, 81},
+		}[n]
+		for i, w := range want {
+			if vp.Impl.Data[i] != w {
+				t.Fatalf("vander N=%d [%d] = %v, want %v", n, i, vp.Impl.Data[i], w)
+			}
+		}
+	}
+	// ldl_factor_ex 函数态三元（torch 探针 [[4,1],[1,3]] 同源钉值）。
+	bx, _ := gotorch.New([]float64{4, 1, 1, 3}, 2, 2)
+	ldx, pivx, infox, err := LdlFactorEx(bx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(ldx.Data(), []float64{4, 0, 0.25, 2.75}, 1e-12) || pivx.Data()[0] != 1 || infox.Data()[0] != 0 {
+		t.Fatalf("ldl_factor_ex func form = %v / %v / %v", ldx.Data(), pivx.Data(), infox.Data())
 	}
 	// adjoint（实转置 + 复共轭；torch adjoint_in 钉值）。
 	xadj, err := gotorch.New([]float64{

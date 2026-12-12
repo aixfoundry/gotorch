@@ -139,3 +139,55 @@ func TestSpecialMoreDualForm(t *testing.T) {
 		t.Fatalf("polygamma_n dual form mismatch: %v/%v", errM, errF)
 	}
 }
+
+// TestTorchSpecialAliases: torch.special 命名薄壳与其 root 本体逐字一致
+// （本批重导出审计收口；modified_bessel_i0e/i1e 在 torch.special 无符号，
+// 探针 N/A 不落）。
+func TestTorchSpecialAliases(t *testing.T) {
+	x, _ := gotorch.New([]float64{-0.7, 0.3, 1.9}, 3)
+	for _, c := range []struct {
+		name string
+		anon func() (*gotorch.Tensor[float64], error)
+		ref  func() (*gotorch.Tensor[float64], error)
+	}{
+		{"psi", func() (*gotorch.Tensor[float64], error) {
+			return NoGradErr(func() (*gotorch.Tensor[float64], error) { return Psi(x) })
+		}, func() (*gotorch.Tensor[float64], error) {
+			return NoGradErr(func() (*gotorch.Tensor[float64], error) { return Digamma(x) })
+		}},
+	} {
+		a, errA := c.anon()
+		r, errR := c.ref()
+		if errA != nil || errR != nil || a.Data()[0] != r.Data()[0] {
+			t.Fatalf("%s alias mismatch: %v/%v", c.name, errA, errR)
+		}
+	}
+	m0, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return ModifiedBesselI0(x) })
+	r0, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return I0(x) })
+	m1, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return ModifiedBesselI1(x) })
+	r1, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return I1(x) })
+	if m0.Data()[2] != r0.Data()[2] || m1.Data()[2] != r1.Data()[2] {
+		t.Fatal("modified_bessel alias mismatch")
+	}
+	er, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Erf(x) })
+	err_, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return gotorch.Erf(x) })
+	if er.Data()[1] != err_.Data()[1] {
+		t.Fatal("erf alias mismatch")
+	}
+	_, errErfc := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Erfc(x) })
+	_, errExp2 := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Exp2(x) })
+	_, errExpm1 := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Expm1(x) })
+	_, errLog1p := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Log1p(x) })
+	_, errRound := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Round(x) })
+	if errErfc != nil || errExp2 != nil || errExpm1 != nil || errLog1p != nil || errRound != nil {
+		t.Fatal("unary torch.special shells errored")
+	}
+	sm, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Softmax(x, 0) })
+	lsm, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return LogSoftmax(x, 0) })
+	lse, _ := NoGradErr(func() (*gotorch.Tensor[float64], error) { return Logsumexp(x, []int{0}, false) })
+	// torch 语义交叉：softmax 和为 1；log_softmax = x − logsumexp。
+	sum := sm.Data()[0] + sm.Data()[1] + sm.Data()[2]
+	if math.Abs(sum-1) > 1e-12 || math.Abs(lsm.Data()[2]-(x.Data()[2]-lse.Data()[0])) > 1e-12 {
+		t.Fatalf("softmax family shells mismatch: %v %v %v", sm.Data(), lsm.Data(), lse.Data())
+	}
+}

@@ -101,6 +101,19 @@ func (t *Tensor[T]) LdlFactor() (*Tensor[T], *Tensor[int64], error) {
 	return out, pivT, nil
 }
 
+// LdlFactorEx is the check_errors=False LDLᵀ factorization
+// (aten::linalg_ldl_factor_ex): returns (LD, piv, info); zero pivot →
+// info=k+1（LdlFactor 同况报错）；不定阵仍报错（Bunch–Kaufman 未实现，
+// LdlFactor 同款 shortcut，报告注明）。
+func (t *Tensor[T]) LdlFactorEx() (*Tensor[T], *Tensor[int64], *Tensor[int64], error) {
+	return ldlFactorExImpl(t)
+}
+
+// LdlFactorEx is the function form of (*Tensor[T]).LdlFactorEx.
+func LdlFactorEx[T DType](t *Tensor[T]) (*Tensor[T], *Tensor[int64], *Tensor[int64], error) {
+	return t.LdlFactorEx()
+}
+
 // LdlSolve solves A·X = B given packed LD + piv (aten::linalg_ldl_solve):
 // L y = B, D z = y, Lᵀ x = z. Composition-free float64 kernel; no backward
 // (LU-family stance).

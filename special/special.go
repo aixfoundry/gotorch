@@ -368,3 +368,70 @@ func PolygammaN[T gotorch.DType](n, t *gotorch.Tensor[T]) (*gotorch.Tensor[T], e
 func PolygammaNFn[T gotorch.DType](n, t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return gotorch.PolygammaNFn(n, t)
 }
+
+// --- torch.special 命名薄壳（纯重导出；实现即 root 同名同核函数） ---
+// 探针裁定（torch 2.12.1）：torch.special 有 psi/modified_bessel_i0/
+// modified_bessel_i1，无 modified_bessel_i0e/i1e（后者报 N/A，不落非
+// torch 符号）。
+
+// Psi 对齐 torch.special.psi（=digamma 别名）；root Digamma 薄壳。
+func Psi[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Digamma(t)
+}
+
+// ModifiedBesselI0 对齐 torch.special.modified_bessel_i0（=i0 别名）；
+// root I0 薄壳。
+func ModifiedBesselI0[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.I0(t)
+}
+
+// ModifiedBesselI1 对齐 torch.special.modified_bessel_i1（=i1 别名）；
+// root I1 薄壳。
+func ModifiedBesselI1[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.I1(t)
+}
+
+// Erf 对齐 torch.special.erf；root 留守基核薄壳。
+func Erf[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Erf(t)
+}
+
+// Erfc 对齐 torch.special.erfc；root 留守基核薄壳。
+func Erfc[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Erfc(t)
+}
+
+// Exp2 对齐 torch.special.exp2；root 留守基核薄壳。
+func Exp2[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Exp2(t)
+}
+
+// Expm1 对齐 torch.special.expm1；root 留守基核薄壳。
+func Expm1[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Expm1(t)
+}
+
+// Log1p 对齐 torch.special.log1p；root 留守基核薄壳。
+func Log1p[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Log1p(t)
+}
+
+// Round 对齐 torch.special.round；root 留守基核薄壳。
+func Round[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return gotorch.Round(t)
+}
+
+// Softmax 对齐 torch.special.softmax（dtype= 关键字无 Go 对应，T 即 dtype）。
+func Softmax[T gotorch.DType](t *gotorch.Tensor[T], dim int) (*gotorch.Tensor[T], error) {
+	return gotorch.Softmax(t, dim)
+}
+
+// LogSoftmax 对齐 torch.special.log_softmax（dtype= 同上）。
+func LogSoftmax[T gotorch.DType](t *gotorch.Tensor[T], dim int) (*gotorch.Tensor[T], error) {
+	return gotorch.LogSoftmax(t, dim)
+}
+
+// Logsumexp 对齐 torch.special.logsumexp（dim 取整序列，单元素即单 dim）。
+func Logsumexp[T gotorch.DType](t *gotorch.Tensor[T], dims []int, keepdim bool) (*gotorch.Tensor[T], error) {
+	return gotorch.LogSumExp(t, dims, keepdim)
+}

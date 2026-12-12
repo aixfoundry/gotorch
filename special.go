@@ -7,10 +7,11 @@ import (
 )
 
 // torch.special 转录（float32/float64）：Lgamma、Digamma（可微，
-// backward=Trigamma）、Trigamma、I0/I0e/I1/I1e、Logit、Sinc（可微）。
+// backward=Trigamma）、Trigamma（可微，backward=ψ''）、I0/I0e/I1/I1e
+// （可微，I2 内核见 fnI2）、Ndtri（可微）、Logit、Sinc（可微）。
 // int64 输入按 floatKernel 惯例返回零（P2 autograd 只针对 float dtype）。
-// 可微性：Lgamma/Logit/Sinc/Digamma 建图（derivatives.yaml）；Bessel 系列
-// forward-only（其反向是 I0±I2 等超出本批范围，见各函数注释）。
+// 可微性：Lgamma/Logit/Sinc/Digamma/Trigamma/I0/I0e/I1/I1e/Ndtri 建图
+// （derivatives.yaml 或 torch 探针钉值，见各函数注释）。
 
 // fnLgamma returns ln|Γ(x)|, the forward of aten::lgamma (math.Lgamma,
 // whose sign result is dropped like torch does for positive reals).
@@ -87,11 +88,15 @@ func (t *Tensor[T]) Digamma() (*Tensor[T], error) {
 func Digamma[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Digamma() }
 
 // Trigamma returns ψ'(t) elementwise (aten::special_polygamma(1),
-// torch.special.polygamma(1)); the ATen trigamma kernel above.
+// torch.special.polygamma(1)); the ATen trigamma kernel above. 可微
+// （torch.special.polygamma(1) 探针可微）：backward = grad × ψ”(self)，
+// ψ” 复用 polygammaK(2) 内核。
 func (t *Tensor[T]) Trigamma() (*Tensor[T], error) {
 	return record("Trigamma", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, trigamma) }) },
-		zeroGradOf[T])
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return specialGrad(g, t, func(x float64) float64 { return polygammaK(2, x) })
+		})
 }
 
 // Trigamma is the function form of (*Tensor[T]).Trigamma.
@@ -180,30 +185,151 @@ func fnI1e[T DType](v T) T {
 	})
 }
 
-// I0 returns I0(t) elementwise. Forward-only: dI0/dx = I1(x) would drag in
-// the unscaled I1 (overflow for large |x|), out of scope for this batch.
+// i2Series evaluates I2(x) = (x/2)²·Σ_{k≥0} ((x/2)²)^k/(k!(k+2)!) for any
+// x（全正项无相消；~|x|/2 步收敛，mpmath 对照 <2e-27 相对误差）。
+func i2Series(x float64) float64 {
+	h := (x / 2) * (x / 2)
+	s, term := 0.5, 0.5
+	for k := 1; ; k++ {
+		term *= h / float64(k*(k+2))
+		s += term
+		if term < s*1e-17 {
+			break
+		}
+	}
+	return s * h
+}
+
+// i2Asym is the general I_ν asymptote S = 1 + Σ_{k≥1} (−1)^k·
+// Π_{j≤k}(4ν²−(2j−1)²)/(k!(8x)^k) with ν=2 (DLMF 10.17.3)；截断 k=14，
+// |x|=12 处相对误差 ~2.6e-10（mpmath 对照），随 |x| 增大迅速改善。
+func i2Asym(x float64) float64 {
+	s, fact, prod := 1.0, 1.0, 1.0
+	for k := 1; k <= 14; k++ {
+		prod *= float64(16 - (2*k-1)*(2*k-1))
+		fact *= float64(k)
+		term := prod / (fact * math.Pow(8*x, float64(k)))
+		if k%2 == 0 {
+			s += term
+		} else {
+			s -= term
+		}
+	}
+	return s
+}
+
+// i2Seam splits the fnI2/fnI2e branches: below it the exact series, above
+// the asymptote（DLMF 10.17.3 在 12 以下发散，12 以上收敛足够）。
+const i2Seam = 12.0
+
+// fnI2 computes I2(x) (order-2 modified Bessel of the first kind; torch
+// 2.12.1 has no torch.special 导出，对照值经 mpmath besseli(2,·) 钉值——
+// 见 special_test.go TestI2Values)：小 |x| 全正项级数，大 |x| 渐近式。
+// 偶函数。
+func fnI2[T DType](v T) T {
+	return floatKernel(v, func(x float64) float64 {
+		ax := math.Abs(x)
+		if ax < i2Seam {
+			return i2Series(ax)
+		}
+		return math.Exp(ax) / math.Sqrt(2*math.Pi*ax) * i2Asym(ax)
+	})
+}
+
+// fnI2e computes exp(−|x|)·I2(x), the scaled counterpart of fnI2（大 |x|
+// 不经 exp 保持量程，与 fnI0e 同款结构）.
+func fnI2e[T DType](v T) T {
+	return floatKernel(v, func(x float64) float64 {
+		ax := math.Abs(x)
+		if ax < i2Seam {
+			return math.Exp(-ax) * i2Series(ax)
+		}
+		return i2Asym(ax) / math.Sqrt(2*math.Pi*ax)
+	})
+}
+
+// signF64 is torch's sign for the scaled-Bessel backward formulas: ±1 off
+// zero, 0 at zero（torch i0e/i1e grad 探针在 x=0 给 0）。
+func signF64(x float64) float64 {
+	switch {
+	case x > 0:
+		return 1
+	case x < 0:
+		return -1
+	default:
+		return 0
+	}
+}
+
+// i1eValF64 is I1e(x) with the true odd sign. fnI1e 的小 |x| 分支丢掉了
+// x 的符号（既有前向形态，红线冻结不动）；梯度侧经本包装按奇函数取号
+// （torch i1e(−x) = −i1e(x) 探针一致；分歧已报告）。
+func i1eValF64(x float64) float64 {
+	return math.Copysign(fnI1e[float64](math.Abs(x)), x)
+}
+
+// i0GradF64 is dI0/dx = I1(x)（derivatives.yaml/探针一致）。
+func i0GradF64(x float64) float64 { return fnI1[float64](x) }
+
+// i0eGradF64 is d/dx[exp(−|x|)·I0(x)] = I1e(x) − sign(x)·I0e(x).
+func i0eGradF64(x float64) float64 {
+	return i1eValF64(x) - signF64(x)*fnI0e[float64](x)
+}
+
+// i1GradF64 is dI1/dx = (I0+I2)/2（torch.special.i1 探针一致）。
+func i1GradF64(x float64) float64 { return (fnI0[float64](x) + fnI2[float64](x)) / 2 }
+
+// i1eGradF64 is d/dx[exp(−|x|)·I1(x)] = (I0e+I2e)/2 − sign(x)·I1e.
+func i1eGradF64(x float64) float64 {
+	return (fnI0e[float64](x)+fnI2e[float64](x))/2 - signF64(x)*i1eValF64(x)
+}
+
+// ndtriGradF64 is dΦ⁻¹/dp = √(2π)·e^{Φ⁻¹(p)²/2}；out=±Inf 时自然给出
+// ±Inf（torch p=0/1 探针一致），NaN 传播。
+func ndtriGradF64(y float64) float64 { return math.Sqrt(2*math.Pi) * math.Exp(y*y/2) }
+
+// I0 returns I0(t) elementwise. 可微（derivatives.yaml i0）：
+// backward = grad × I1(self)。
 func (t *Tensor[T]) I0() (*Tensor[T], error) {
 	return record("I0", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnI0[T]) },
-		zeroGradOf[T])
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return specialGrad(g, t, i0GradF64)
+		})
+}
+
+// specialGrad is the shared multiply-by-derivative backward for the
+// elementwise special ops: grad × f(self)，与 Lgamma/Digamma 同款闭包。
+func specialGrad[T DType](g, t *Tensor[T], df func(float64) float64) ([]*Tensor[T], error) {
+	ga, err := unary(t, func(v T) T { return floatKernel(v, df) })
+	if err != nil {
+		return nil, err
+	}
+	ga, err = binaryOp(nil, g, ga, arith[T]().mul)
+	return []*Tensor[T]{ga}, err
 }
 
 // I0 is the function form of (*Tensor[T]).I0.
 func I0[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.I0() }
 
-// I0e returns exp(−|t|)·I0(t) elementwise. Forward-only (same I1 reason).
+// I0e returns exp(−|t|)·I0(t) elementwise. 可微：backward =
+// grad × (I1e − sign·I0e)（torch special_i0e 探针一致）。
 func (t *Tensor[T]) I0e() (*Tensor[T], error) {
 	return record("I0e", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnI0e[T]) },
-		zeroGradOf[T])
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return specialGrad(g, t, i0eGradF64)
+		})
 }
 
-// I1e returns exp(−|t|)·I1(t) elementwise. Forward-only: the backward is
-// (I0+I2)/2 scaled — trigamma-level scope, not in this batch.
+// I1e returns exp(−|t|)·I1(t) elementwise. 可微：backward =
+// grad × ((I0e+I2e)/2 − sign·I1e)（torch special_i1e 探针一致）。
 func (t *Tensor[T]) I1e() (*Tensor[T], error) {
 	return record("I1e", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnI1e[T]) },
-		zeroGradOf[T])
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return specialGrad(g, t, i1eGradF64)
+		})
 }
 
 // fnI1 computes I1(x) (modified Bessel of the first kind, order 1; scipy
@@ -222,11 +348,14 @@ func fnI1[T DType](v T) T {
 	})
 }
 
-// I1 returns I1(t) elementwise. Forward-only（同 I1e：backward 要 I0±I2）。
+// I1 returns I1(t) elementwise. 可微：backward = grad × (I0+I2)/2
+// （torch.special.i1 探针一致；I2 内核见 fnI2）。
 func (t *Tensor[T]) I1() (*Tensor[T], error) {
 	return record("I1", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnI1[T]) },
-		zeroGradOf[T])
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return specialGrad(g, t, i1GradF64)
+		})
 }
 
 // I1 is the function form of (*Tensor[T]).I1.
@@ -405,8 +534,9 @@ func (t *Tensor[T]) Erfinv() (*Tensor[T], error) {
 func Erfinv[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Erfinv() }
 
 // special batch14：Polygamma（n≥1；n=1 复用 trigamma，n=2/3 递推+渐近式）
-// 与 Ndtri（正态分位数，Acklam 有理近似 + Halley 校正）。两者
-// forward-only（zeroGradOf），与 Trigamma/I0 同批惯例。
+// 与 Ndtri（正态分位数，Acklam 有理近似 + Halley 校正）。Trigamma（=n=1）
+// 已可微（ψ'' 链）；Ndtri 可微（√(2π)·e^{out²/2} 链）。Polygamma 本体仍
+// forward-only（torch derivatives.yaml 对 polygamma(n>1) 无反向）。
 
 // polygammaK evaluates ψ⁽ᵐ⁾(x) for x > 0 (m ≥ 2; m=1 走 trigamma):
 // 先用高阶递推（对 ψ(x+1) = ψ(x) + 1/x 求 m 次导）
@@ -472,11 +602,14 @@ func (t *Tensor[T]) Polygamma(n int) (*Tensor[T], error) {
 func Polygamma[T DType](n int, t *Tensor[T]) (*Tensor[T], error) { return t.Polygamma(n) }
 
 // Ndtri returns Φ⁻¹(t) elementwise (aten::special_ndtri,
-// torch.special.ndtri), the ndtriKernel above. Forward-only like Polygamma.
+// torch.special.ndtri), the ndtriKernel above. 可微：backward = grad ×
+// √(2π)·e^{out²/2}（torch 探针一致；out=±Inf/NaN 自然传播）。
 func (t *Tensor[T]) Ndtri() (*Tensor[T], error) {
 	return record("Ndtri", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, ndtriKernel) }) },
-		zeroGradOf[T])
+		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
+			return specialGrad(g, out, ndtriGradF64)
+		})
 }
 
 // Acklam 系数：Peter Acklam 的正态分位数分段有理近似（相对误差 <1.15e-9，

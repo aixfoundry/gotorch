@@ -164,10 +164,13 @@ func LinalgDiagonal[T gotorch.DType](t *gotorch.Tensor[T], offset, dim1, dim2 in
 }
 
 // LinalgVander wraps the existing Vander kernel (W33, decreasing powers)
-// and flips columns: torch.linalg.vander (2.12.1, no N arg) uses INCREASING
-// powers — unlike torch.vander's default (probe-pinned).
-func LinalgVander[T gotorch.Float](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	dec, err := gotorch.Vander(x, -1)
+// and flips columns: torch.linalg.vander (2.12.1) uses INCREASING powers
+// columns x⁰..x^{N−1} — unlike torch.vander's default (probe-pinned).
+// N 是 torch.linalg.vander 的 keyword-only 实参的定位映射：N<0（None）=
+// 全宽 numel（既有形态）；N=2 → 截断 [1, x]；N=5 → 补列 x³/x⁴
+// （torch.linalg.vander(x, N=2/5) 探针钉值）。
+func LinalgVander[T gotorch.Float](x *gotorch.Tensor[T], N int) (*gotorch.Tensor[T], error) {
+	dec, err := gotorch.Vander(x, N)
 	if err != nil {
 		return nil, err
 	}
@@ -443,6 +446,13 @@ func otherOffset[T gotorch.DType](t *gotorch.Tensor[T], idx []int, d int) int {
 		}
 	}
 	return off
+}
+
+// LdlFactorEx is the function form of (*gotorch.Tensor[T]).LdlFactorEx
+// (aten::linalg_ldl_factor_ex): returns the (LD, piv, info) triple —
+// cholesky_ex/inv_ex 同款 info 姿态（cholesky_ex/inv_ex 先例签名）.
+func LdlFactorEx[T gotorch.DType](t *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[int64], *gotorch.Tensor[int64], error) {
+	return t.LdlFactorEx()
 }
 
 // LdlFactor is the function form of (*gotorch.Tensor[T]).LdlFactor.

@@ -268,6 +268,33 @@ func TestLinalgEighPinned(t *testing.T) {
 	_ = vf
 }
 
+// TestLdlFactorExPinned: ldl_factor_ex 函数态三元（torch 探针 [[4,1],[1,3]]
+// → LD [[4,0],[0.25,2.75]]、piv [1,2]、info 0；零矩阵 → info=1
+// check_errors=False 姿态；LdlFactorExOut 同源探针）。
+func TestLdlFactorExPinned(t *testing.T) {
+	b, _ := New([]float64{4, 1, 1, 3}, 2, 2)
+	ld, piv, info, err := LdlFactorEx(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linCheck(t, "ldl_factor_ex LD", ld.Data(), []float64{4, 0, 0.25, 2.75}, 1e-12)
+	if piv.Data()[0] != 1 || piv.Data()[1] != 2 {
+		t.Fatalf("ldl_factor_ex piv %v", piv.Data())
+	}
+	if info.Data()[0] != 0 {
+		t.Fatalf("ldl_factor_ex info %v", info.Data())
+	}
+	// 零主元 → info=k+1，不报错。
+	z, _ := Zeros[float64](2, 2)
+	_, _, infoZ, err := LdlFactorEx(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if infoZ.Data()[0] != 1 {
+		t.Fatalf("ldl_factor_ex zero pivot info %v, want 1", infoZ.Data())
+	}
+}
+
 // TestLinalgEigPinned: 一般实矩阵特征分解（torch 钉值；复输出 complex128）。
 func TestLinalgPolarPinned(t *testing.T) {
 	m33 := linMat(t, pinM33)

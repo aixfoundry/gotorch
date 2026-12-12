@@ -135,29 +135,206 @@ func TestSincValues(t *testing.T) {
 	}
 }
 
-// TestForwardOnlyNoGraph: I0/I0e/I1/I1e 是 forward-only——梯度恒零，不把
-// I0±I2 之类拖进图（注释见 special.go）。Digamma 已升级可微（Trigamma）。
-func TestForwardOnlyNoGraph(t *testing.T) {
-	x, _ := New([]float64{1.0}, 1)
-	_ = x.SetRequiresGrad(true)
-	out, err := x.I1()
+// TestSpecialGradients: I0/I0e/I1/I1e/Trigamma 梯度链钉值（torch 2.12.1
+// autograd.grad 探针，f64+f32；本批前这些算子 forward-only 零梯度，审计
+// 结论落地）。梯度内核：I0→I1、I0e→I1e−sign·I0e、I1→(I0+I2)/2、
+// I1e→(I0e+I2e)/2−sign·I1e、Trigamma→ψ”（polygammaK(2)）。
+func TestSpecialGradients(t *testing.T) {
+	xs := []float64{-3.5, -1.2, -0.3, 0.0, 0.3, 1.2, 3.5, 10.0}
+	type gradCase struct {
+		name   string
+		fn64   func(*Tensor[float64]) (*Tensor[float64], error)
+		fn32   func(*Tensor[float32]) (*Tensor[float32], error)
+		want64 []float64
+		want32 []float64
+		tol64  float64
+		tol32  float64
+	}
+	cases := []gradCase{
+		{
+			name: "I0", fn64: func(x *Tensor[float64]) (*Tensor[float64], error) { return x.I0() },
+			fn32:   func(x *Tensor[float32]) (*Tensor[float32], error) { return x.I0() },
+			want64: []float64{-6.205834922258364, -0.7146779415526429, -0.15169384000359282, 0, 0.15169384000359282, 0.7146779415526429, 6.205834922258364, 2670.988303701255},
+			want32: []float64{-6.205835819244385, -0.7146778702735901, -0.15169386565685272, 0, 0.15169386565685272, 0.7146778702735901, 6.205835819244385, 2670.988037109375},
+			tol64:  2e-5, tol32: 1e-3,
+		},
+		{
+			name: "I0e", fn64: func(x *Tensor[float64]) (*Tensor[float64], error) { return x.I0e() },
+			fn32:   func(x *Tensor[float32]) (*Tensor[float32], error) { return x.I0e() },
+			want64: []float64{0.03540246140772921, 0.20452521955814987, 0.6452030645427088, 0, -0.6452030645427088, -0.20452521955814987, -0.03540246140772921, -0.006570655778973089},
+			want32: []float64{0.035402461886405945, 0.20452527701854706, 0.6452029943466187, 0, -0.6452029943466187, -0.20452527701854706, -0.035402461886405945, -0.00657065212726593},
+			tol64:  1e-6, tol32: 1e-4,
+		},
+		{
+			name: "I1", fn64: func(x *Tensor[float64]) (*Tensor[float64], error) { return x.I1() },
+			fn32:   func(x *Tensor[float32]) (*Tensor[float32], error) { return x.I1() },
+			want64: []float64{5.605107740151661, 0.798160632840195, 0.5169807460062873, 0.5, 0.5169807460062873, 0.798160632840195, 5.605107740151661, 2548.6177980961284},
+			want32: []float64{5.605108261108398, 0.79816073179245, 0.5169806480407715, 0.5, 0.5169806480407715, 0.79816073179245, 5.605108261108398, 2548.617431640625},
+			tol64:  2e-5, tol32: 1e-3,
+		},
+		{
+			name: "I1e", fn64: func(x *Tensor[float64]) (*Tensor[float64], error) { return x.I1e() },
+			fn32:   func(x *Tensor[float32]) (*Tensor[float32], error) { return x.I1e() },
+			want64: []float64{-0.018140389050285033, 0.025144503410663932, 0.2706111957432461, 0.5, 0.2706111957432461, 0.025144503410663932, -0.018140389050285033, -0.005555612359472467},
+			want32: []float64{-0.018140390515327454, 0.025144606828689575, 0.27061113715171814, 0.5, 0.27061113715171814, 0.025144606828689575, -0.018140390515327454, -0.0055556148290634155},
+			tol64:  1e-6, tol32: 1e-4,
+		},
+	}
+	for _, tc := range cases {
+		f64Leaf, _ := New(append([]float64{}, xs...), len(xs))
+		_ = f64Leaf.SetRequiresGrad(true)
+		out64, err := tc.fn64(f64Leaf)
+		if err != nil {
+			t.Fatalf("%s f64 forward: %v", tc.name, err)
+		}
+		sum64, _ := out64.Sum()
+		if err := sum64.Backward(nil); err != nil {
+			t.Fatalf("%s f64 backward: %v", tc.name, err)
+		}
+		g64 := f64Leaf.Grad()
+		if g64 == nil {
+			t.Fatalf("%s f64: no grad", tc.name)
+		}
+		for i, want := range tc.want64 {
+			got := g64.Impl.Data[g64.Impl.Offset+i]
+			if math.Abs(got-want) > tc.tol64 {
+				t.Fatalf("%s f64 grad[%d] (x=%v) = %v, want %v (tol %v)", tc.name, i, xs[i], got, want, tc.tol64)
+			}
+		}
+		f32Leaf, _ := New([]float32{float32(xs[0]), float32(xs[1]), float32(xs[2]), float32(xs[3]), float32(xs[4]), float32(xs[5]), float32(xs[6]), float32(xs[7])}, len(xs))
+		_ = f32Leaf.SetRequiresGrad(true)
+		out32, err := tc.fn32(f32Leaf)
+		if err != nil {
+			t.Fatalf("%s f32 forward: %v", tc.name, err)
+		}
+		sum32, _ := out32.Sum()
+		if err := sum32.Backward(nil); err != nil {
+			t.Fatalf("%s f32 backward: %v", tc.name, err)
+		}
+		g32 := f32Leaf.Grad()
+		if g32 == nil {
+			t.Fatalf("%s f32: no grad", tc.name)
+		}
+		for i, want := range tc.want32 {
+			got := float64(g32.Impl.Data[g32.Impl.Offset+i])
+			if math.Abs(got-want) > tc.tol32 {
+				t.Fatalf("%s f32 grad[%d] (x=%v) = %v, want %v (tol %v)", tc.name, i, xs[i], got, want, tc.tol32)
+			}
+		}
+	}
+	// Trigamma backward = ψ''（torch.special.polygamma(1) 探针钉值）。
+	tLeaf, _ := New([]float64{0.4, 1.3, 2.1}, 3)
+	_ = tLeaf.SetRequiresGrad(true)
+	tOut, err := tLeaf.Trigamma()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Impl.GradFn == nil {
-		t.Fatal("grad-on I1 should build a (zero-grad) node")
+	tSum, _ := tOut.Sum()
+	if err := tSum.Backward(nil); err != nil {
+		t.Fatal(err)
 	}
-	sum, err := out.Sum()
+	tg := tLeaf.Grad()
+	tWant := []float64{-32.23912862357837, -1.1984625146519565, -0.3588277765408507}
+	for i, want := range tWant {
+		if math.Abs(tg.Impl.Data[i]-want) > 1e-11 {
+			t.Fatalf("Trigamma grad[%d] = %v, want %v", i, tg.Impl.Data[i], want)
+		}
+	}
+}
+
+// TestNdtriGradient: dΦ⁻¹/dp = √(2π)·e^{out²/2}（torch 探针钉值）；p=0/1 →
+// ±Inf、p 出界/NaN → NaN 传播（torch 一致）。
+func TestNdtriGradient(t *testing.T) {
+	ps := []float64{0.01, 0.3, 0.5, 0.7, 0.99}
+	p, _ := New(append([]float64{}, ps...), len(ps))
+	_ = p.SetRequiresGrad(true)
+	out, err := p.Ndtri()
 	if err != nil {
 		t.Fatal(err)
 	}
+	sum, _ := out.Sum()
 	if err := sum.Backward(nil); err != nil {
-		t.Fatalf("backward over forward-only I1: %v", err)
+		t.Fatal(err)
 	}
-	if g := x.Grad(); g == nil {
-		t.Fatal("expected zero grad tensor")
-	} else if gi, _ := g.Item(); gi != 0 {
-		t.Fatalf("forward-only grad = %v, want 0", gi)
+	g := p.Grad()
+	want := []float64{37.52043615729513, 2.876103659264292, 2.5066282746310002, 2.876103659264292, 37.52043615729513}
+	for i, w := range want {
+		if math.Abs(g.Impl.Data[i]-w) > 1e-9 {
+			t.Fatalf("ndtri grad[%d] = %v, want %v", i, g.Impl.Data[i], w)
+		}
+	}
+	// f32 钉值。
+	pf, _ := New([]float32{0.01, 0.3, 0.5, 0.7, 0.99}, 5)
+	_ = pf.SetRequiresGrad(true)
+	outf, err := pf.Ndtri()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumf, _ := outf.Sum()
+	if err := sumf.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	gf := pf.Grad()
+	want32 := []float64{37.52043533325195, 2.876103639602661, 2.5066282749176025, 2.876103639602661, 37.520469665527344}
+	for i, w := range want32 {
+		if math.Abs(float64(gf.Impl.Data[i])-w) > 1e-4 {
+			t.Fatalf("ndtri f32 grad[%d] = %v, want %v", i, gf.Impl.Data[i], w)
+		}
+	}
+	// 边界：0/1 → ±Inf、出界/NaN → NaN（torch 探针）。
+	edge, _ := New([]float64{-0.5, 0, 1, 1.5, math.NaN()}, 5)
+	_ = edge.SetRequiresGrad(true)
+	eOut, err := edge.Ndtri()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eSum, _ := eOut.Sum()
+	if err := eSum.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	eg := edge.Grad().Impl.Data
+	if !math.IsNaN(eg[0]) || !math.IsInf(eg[1], 1) || !math.IsInf(eg[2], 1) || !math.IsNaN(eg[3]) || !math.IsNaN(eg[4]) {
+		t.Fatalf("ndtri edge grads = %v", eg)
+	}
+}
+
+// TestI2Values: fnI2/fnI2e 内核钉值（torch 2.12.1 无 I2 导出，对照值经
+// mpmath 2.25 位 besseli(2,·) 生成、scipy.special.iv 交叉一致）；同时覆盖
+// 级数/渐近两分支（seam=12）与偶函数对称性。
+func TestI2Values(t *testing.T) {
+	type i2Case struct {
+		x            float64
+		want, wantE  float64
+		tol64, tol32 float64
+	}
+	cases := []i2Case{
+		{0.3, 0.011334612660978455, 0.0083968875836225304, 1e-14, 1e-7},
+		{1.2, 0.2025956815463259, 0.061020646640161098, 1e-13, 1e-6},
+		{3.5, 3.8320120480778422, 0.1157167370947506, 1e-12, 1e-5},
+		{3.75, 4.9696044049382116, 0.11687389340024024, 1e-12, 1e-5},
+		{12, 15925.36721902317, 0.09784883799841028, 1e-9, 1e-5},
+		{50, 2.8164306402451941e+20, 0.054321901691738377, 1e-6, 1e-5},
+	}
+	for _, tc := range cases {
+		got := fnI2[float64](tc.x)
+		if rel := math.Abs(got-tc.want) / math.Abs(tc.want); rel > tc.tol64 {
+			t.Fatalf("fnI2(%v) = %v, want %v (rel %v > %v)", tc.x, got, tc.want, rel, tc.tol64)
+		}
+		gotE := fnI2e[float64](tc.x)
+		if rel := math.Abs(gotE-tc.wantE) / math.Abs(tc.wantE); rel > tc.tol64 {
+			t.Fatalf("fnI2e(%v) = %v, want %v (rel %v > %v)", tc.x, gotE, tc.wantE, rel, tc.tol64)
+		}
+		got32 := float64(fnI2[float32](float32(tc.x)))
+		if rel := math.Abs(got32-float64(float32(tc.want))) / math.Abs(tc.want); rel > tc.tol32 {
+			t.Fatalf("fnI2 f32(%v) = %v, want %v", tc.x, got32, tc.want)
+		}
+		// 偶函数（I2(−x) = I2(x)）。
+		if fnI2[float64](-tc.x) != got || fnI2e[float64](-tc.x) != gotE {
+			t.Fatalf("fnI2 not even at %v", tc.x)
+		}
+	}
+	if v := fnI2[float64](0); v != 0 {
+		t.Fatalf("fnI2(0) = %v, want 0", v)
 	}
 }
 
