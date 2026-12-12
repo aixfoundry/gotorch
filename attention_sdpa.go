@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// attention_sdpa.go (W67): F.scaled_dot_product_attention 的数学路径实现。
+// attention_sdpa.go: F.scaled_dot_product_attention 的数学路径实现。
 // softmax(qkᵀ/scale + mask)·v，scale 默认 1/√E（E = q 末维；torch SDPA
 // 探针钉值）；isCausal 用 triu(1) 下三角 −Inf 加性掩码（L≠S 时列 0..S-L
 // 允许 — torch 探针 is_causal 等价 plain triu(1)，非 triu(1+S-L)）；float

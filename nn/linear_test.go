@@ -8,7 +8,7 @@ import (
 	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
-// Linear hand-check with fixed weights (P3 spec: small tensors, hardcoded
+// Linear hand-check with fixed weights (small tensors, hardcoded
 // expectations, float32 tol 1e-5) and ReLU/ReLU6/Sigmoid activation values.
 func TestLinearForward(t *testing.T) {
 	l, err := NewLinear[float32](2, 3, true)

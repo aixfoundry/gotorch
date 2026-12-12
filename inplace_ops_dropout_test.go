@@ -13,7 +13,7 @@ import (
 // scale·x+shift）。eval 态恒等；p 出界报错；叶子 guard。
 func TestInplaceAlphaDropout(t *testing.T) {
 	// eval 恒等（torch F.alpha_dropout(training=False) 原样返回）。
-	x := ipNew(t, []float64{-1, 0.5, 2, -3}, 4)
+	x := outF64(t, []float64{-1, 0.5, 2, -3}, 4)
 	orig := append([]float64(nil), x.Data()...)
 	if r, err := x.AlphaDropoutInplace(0.25, false); err != nil || r != x {
 		t.Fatalf("eval: %v", err)
@@ -21,7 +21,7 @@ func TestInplaceAlphaDropout(t *testing.T) {
 	ipWant(t, x.Data(), orig, 0, "eval identity")
 	// train：值域 = {scale·x+shift} ∪ {drop}，且一次 draw 一元素。
 	Seed(11)
-	y := ipNew(t, []float64{-1, 0.5, 2, -3, 4, 0}, 6)
+	y := outF64(t, []float64{-1, 0.5, 2, -3, 4, 0}, 6)
 	if _, err := y.AlphaDropoutInplace(0.25, true); err != nil {
 		t.Fatalf("train: %v", err)
 	}
@@ -61,22 +61,22 @@ func TestInplaceAlphaDropout(t *testing.T) {
 	}
 }
 
-// TestW58DropoutInplace：dropout_ 语义（eval 恒等返回 self；train p=1 全零、
+// TestDropoutInplace：dropout_ 语义（eval 恒等返回 self；train p=1 全零、
 // p=0 恒等；train 值域 ⊆ {0, scale·x}；p 越界报错 torch 文案）。
-func TestW58DropoutInplace(t *testing.T) {
+func TestDropoutInplace(t *testing.T) {
 	in := []float64{1, 2, 3, 4}
-	x := ipNew(t, in, 4)
+	x := outF64(t, in, 4)
 	if r, err := x.DropoutInplace(0.5, false); err != nil || r != x {
 		t.Fatalf("eval: %v", err)
 	}
 	ipWant(t, x.Data(), in, 0, "eval identity")
 	Seed(5)
-	y := ipNew(t, in, 4)
+	y := outF64(t, in, 4)
 	if _, err := y.DropoutInplace(0, true); err != nil {
 		t.Fatalf("p=0: %v", err)
 	}
 	ipWant(t, y.Data(), in, 0, "p=0 identity")
-	z := ipNew(t, in, 4)
+	z := outF64(t, in, 4)
 	if _, err := z.DropoutInplace(1, true); err != nil {
 		t.Fatalf("p=1: %v", err)
 	}
@@ -92,17 +92,17 @@ func TestW58DropoutInplace(t *testing.T) {
 		}
 	}
 	// p 越界（torch 文案钉）。
-	if _, err := ipNew(t, in, 4).DropoutInplace(1.5, true); err == nil {
+	if _, err := outF64(t, in, 4).DropoutInplace(1.5, true); err == nil {
 		t.Fatal("p>1: want error")
 	}
-	if _, err := ipNew(t, in, 4).DropoutInplace(-0.1, true); err == nil {
+	if _, err := outF64(t, in, 4).DropoutInplace(-0.1, true); err == nil {
 		t.Fatal("p<0: want error")
 	}
 }
 
-// TestW58FeatureDropoutInplace：feature_dropout_ 通道语义（整 (n,c) 平面
+// TestFeatureDropoutInplace：feature_dropout_ 通道语义（整 (n,c) 平面
 // 一致置零/放大；eval 恒等；rank<2 报错 torch 文案；p 越界报错）。
-func TestW58FeatureDropoutInplace(t *testing.T) {
+func TestFeatureDropoutInplace(t *testing.T) {
 	x, _ := Ones[float64](2, 3, 2, 2)
 	orig := append([]float64(nil), x.Data()...)
 	if r, err := x.FeatureDropoutInplace(0.5, false); err != nil || r != x {
@@ -127,7 +127,7 @@ func TestW58FeatureDropoutInplace(t *testing.T) {
 			}
 		}
 	}
-	if _, err := ipNew(t, []float64{1, 2}, 2).FeatureDropoutInplace(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
+	if _, err := outF64(t, []float64{1, 2}, 2).FeatureDropoutInplace(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
 		t.Fatalf("rank1: want rank error, got %v", err)
 	}
 	yy, _ := Ones[float64](2, 2)
@@ -136,9 +136,9 @@ func TestW58FeatureDropoutInplace(t *testing.T) {
 	}
 }
 
-// TestW58FeatureAlphaDropoutInplace：feature_alpha_dropout_ 通道语义（整
+// TestFeatureAlphaDropoutInplace：feature_alpha_dropout_ 通道语义（整
 // 平面置换为 scale·α′+shift 饱和值或过仿射；eval 恒等；rank<2 / p 越界报错）。
-func TestW58FeatureAlphaDropoutInplace(t *testing.T) {
+func TestFeatureAlphaDropoutInplace(t *testing.T) {
 	in := []float64{1, -1, 2, 0, -2, 3, 0.5, 4}
 	x, _ := New(append([]float64(nil), in...), 2, 2, 2)
 	orig := append([]float64(nil), x.Data()...)
@@ -172,7 +172,7 @@ func TestW58FeatureAlphaDropoutInplace(t *testing.T) {
 			}
 		}
 	}
-	if _, err := ipNew(t, []float64{1, 2}, 2).FeatureAlphaDropoutInplace(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
+	if _, err := outF64(t, []float64{1, 2}, 2).FeatureAlphaDropoutInplace(0.5, true); err == nil || !strings.Contains(err.Error(), "2 dimensions") {
 		t.Fatalf("rank1: want rank error, got %v", err)
 	}
 	zz, _ := Ones[float64](2, 2)
@@ -183,10 +183,10 @@ func TestW58FeatureAlphaDropoutInplace(t *testing.T) {
 
 // --- activations_misc.go：Dropout/FeatureDropout 函数态 + SmoothL1Loss base ---
 
-// TestW58FunctionalDropout：Dropout 函数态（train 值域 ⊆ {0, scale·x}、掩码
+// TestFunctionalDropout：Dropout 函数态（train 值域 ⊆ {0, scale·x}、掩码
 // 进图 backward 幸存位 ×1/(1−p)（torch dropout grad 探针）；eval 恒等返回
 // self；p 越界报错）；FeatureDropout 平面一致性 + rank≥2。
-func TestW58FunctionalDropout(t *testing.T) {
+func TestFunctionalDropout(t *testing.T) {
 	in := []float64{1, 2, 3, 4}
 	// eval 恒等（torch F.dropout(training=False) 原样返回）。
 	x, _ := New(append([]float64(nil), in...), 4)

@@ -11,7 +11,7 @@ import (
 // TestInplaceSeluPinned：selu_ 钉值（torch 2.12.1 F.selu(inplace=True)）：
 // [-1,0,2] → [-1.1113307476043701, 0, 2.1014020442962646]。
 func TestInplaceSeluPinned(t *testing.T) {
-	x := ipNew(t, []float64{-1, 0, 2}, 3)
+	x := outF64(t, []float64{-1, 0, 2}, 3)
 	if r, err := x.SeluInplace(); err != nil || r != x {
 		t.Fatalf("selu_: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestInplaceUnaryPinned(t *testing.T) {
 			[]float64{1.5, 2, 2.5, 3, 4},
 			[]float64{0.9624236501192069, 1.3169578969248166, 1.566799236972411, 1.762747174039086, 2.0634370688955608}},
 		{"atan2_", func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.Atan2Inplace(ipNew(t, []float64{2, 1, -0.5, 4, 1}, 5))
+			return x.Atan2Inplace(outF64(t, []float64{2, 1, -0.5, 4, 1}, 5))
 		},
 			[]float64{1, -2, 0.5, 3, -1},
 			[]float64{0.4636476090008061, -1.1071487177940904, 2.356194490192345, 0.6435011087932844, -0.7853981633974483}},
@@ -112,7 +112,7 @@ func TestInplaceUnaryPinned(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			x := ipNew(t, c.in, len(c.in))
+			x := outF64(t, c.in, len(c.in))
 			r, err := c.run(x)
 			if err != nil {
 				t.Fatalf("%s: %v", c.name, err)
@@ -130,7 +130,7 @@ func TestInplaceUnaryPinned(t *testing.T) {
 	}
 }
 
-// TestInplaceUnaryGradGuard：一元族 guard 抽查（沿 W50 requiresGradOf 判据）。
+// TestInplaceUnaryGradGuard：一元族 guard 抽查（沿 requiresGradOf 判据）。
 func TestInplaceUnaryGradGuard(t *testing.T) {
 	leaf, _ := Ones[float64](2)
 	if err := leaf.SetRequiresGrad(true); err != nil {
@@ -150,7 +150,7 @@ func TestInplaceUnaryGradGuard(t *testing.T) {
 			return x.AddCDivInplace(x, x, 2)
 		},
 		"clampT_": func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.ClampTInplace(ipNew(t, []float64{0, 0}, 2), nil)
+			return x.ClampTInplace(outF64(t, []float64{0, 0}, 2), nil)
 		},
 		"frac_": func(x *Tensor[float64]) (*Tensor[float64], error) { return x.FracInplace() },
 	} {
@@ -160,14 +160,14 @@ func TestInplaceUnaryGradGuard(t *testing.T) {
 	}
 }
 
-// TestW58ActivationInplacePinned：激活 in-place 钉值（torch 2.12.1 f64 探针，
+// TestActivationInplacePinned：激活 in-place 钉值（torch 2.12.1 f64 探针，
 // 输入 [-2,-0.5,0.25,3]）：
 // gelu_=[-0.04550026389635842,-0.15426876936299344,0.14967658142073093,2.99595030590511]
 // silu_=[-0.2384058440442351,-0.1887703343990727,0.14054412522144952,2.8577223804672998]
 // leaky_relu_(0.2)=[-0.4,-0.1,0.25,3]；hardtanh_(-0.5,1)=[-0.5,-0.5,0.25,1]
 // hardsigmoid_=[1/6,5/12,13/24,1]；hardswish_=[-1/3,-5/24,0.13541666666666666,3]
 // elu_(1.5)=[-1.296997075145081,-0.5902040104310499,0.25,3]
-func TestW58ActivationInplacePinned(t *testing.T) {
+func TestActivationInplacePinned(t *testing.T) {
 	in := []float64{-2, -0.5, 0.25, 3}
 	type c struct {
 		name string
@@ -194,7 +194,7 @@ func TestW58ActivationInplacePinned(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// New 不复制输入切片（视图语义）：in-place 写进共享底层数组，
 			// 每例必须复制，避免污染后续用例的输入。
-			x := ipNew(t, append([]float64(nil), in...), len(in))
+			x := outF64(t, append([]float64(nil), in...), len(in))
 			r, err := tc.run(x)
 			if err != nil || r != x {
 				t.Fatalf("%s: err %v, self %v", tc.name, err, r == x)
@@ -202,8 +202,8 @@ func TestW58ActivationInplacePinned(t *testing.T) {
 			ipWant(t, x.Data(), tc.want, 1e-12, tc.name)
 		})
 	}
-	// celu_ 已由 W55 提供（回归抽查：F.celu(α=1.5,inplace) f64 探针）。
-	x := ipNew(t, append([]float64(nil), in...), len(in))
+	// celu_ 内核此前已提供（回归抽查：F.celu(α=1.5,inplace) f64 探针）。
+	x := outF64(t, append([]float64(nil), in...), len(in))
 	if _, err := x.CeluInplace(1.5); err != nil {
 		t.Fatalf("celu_: %v", err)
 	}
@@ -211,15 +211,15 @@ func TestW58ActivationInplacePinned(t *testing.T) {
 	// Hardtanh 的 min>max：torch clamp 语义 min(max(x,min),max) → 全 max
 	// （torch 探针钉 [0.5]→[-1]）；本仓库 Hardtanh 分支序（minVal 优先）给
 	// minVal——记录 divergence，回归钉本仓库行为。
-	y := ipNew(t, []float64{0.5}, 1)
+	y := outF64(t, []float64{0.5}, 1)
 	if _, err := y.HardtanhInplace(1, -1); err != nil {
 		t.Fatalf("hardtanh_ min>max: %v", err)
 	}
 	ipWant(t, y.Data(), []float64{1}, 0, "hardtanh_ min>max (divergence pinned)")
 }
 
-// TestW58ActivationInplaceGradGuard：激活 in-place 全族 grad 叶子 guard。
-func TestW58ActivationInplaceGradGuard(t *testing.T) {
+// TestActivationInplaceGradGuard：激活 in-place 全族 grad 叶子 guard。
+func TestActivationInplaceGradGuard(t *testing.T) {
 	leaf, _ := Ones[float64](2)
 	if err := leaf.SetRequiresGrad(true); err != nil {
 		t.Fatalf("SetRequiresGrad: %v", err)
@@ -254,10 +254,10 @@ func TestW58ActivationInplaceGradGuard(t *testing.T) {
 	}
 }
 
-// TestW58HardsigmoidBase：Hardsigmoid base 钉值 + 梯度三态（torch：公式
+// TestHardsigmoidBase：Hardsigmoid base 钉值 + 梯度三态（torch：公式
 // clamp(x/6+1/2,0,1)；f64 探针 [-3,0,3]→[0,0.5,1]；边界 ±3 grad=0）。
-func TestW58HardsigmoidBase(t *testing.T) {
-	x := ipNew(t, []float64{-3, 0, 0.25, 3}, 4)
+func TestHardsigmoidBase(t *testing.T) {
+	x := outF64(t, []float64{-3, 0, 0.25, 3}, 4)
 	y, err := x.Hardsigmoid()
 	if err != nil {
 		t.Fatalf("hardsigmoid: %v", err)
@@ -293,42 +293,42 @@ func TestW58HardsigmoidBase(t *testing.T) {
 	}
 }
 
-// TestW58UnaryTailPinned：一元尾巴钉值（torch 2.12.1 f64 探针，输入
+// TestUnaryTailPinned：一元尾巴钉值（torch 2.12.1 f64 探针，输入
 // [-2,-0.5,0.25,3]；digamma/lgamma 用 [0.5,1,2,3]）。
-func TestW58UnaryTailPinned(t *testing.T) {
-	x := ipNew(t, []float64{-2, -0.5, 0.25, 3}, 4)
+func TestUnaryTailPinned(t *testing.T) {
+	x := outF64(t, []float64{-2, -0.5, 0.25, 3}, 4)
 	if r, err := x.CosInplace(); err != nil || r != x {
 		t.Fatalf("cos_: %v", err)
 	}
 	ipWant(t, x.Data(), []float64{-0.4161468365471424, 0.8775825618903728, 0.9689124217106447, -0.9899924966004454}, 1e-12, "cos_")
-	y := ipNew(t, []float64{-2, -0.5, 0.25, 3}, 4)
+	y := outF64(t, []float64{-2, -0.5, 0.25, 3}, 4)
 	if _, err := y.CoshInplace(); err != nil {
 		t.Fatalf("cosh_: %v", err)
 	}
 	ipWant(t, y.Data(), []float64{3.7621956910836314, 1.1276259652063807, 1.0314130998795732, 10.067661995777765}, 1e-12, "cosh_")
-	d := ipNew(t, []float64{0.5, 1, 2, 3}, 4)
+	d := outF64(t, []float64{0.5, 1, 2, 3}, 4)
 	if _, err := d.DigammaInplace(); err != nil {
 		t.Fatalf("digamma_: %v", err)
 	}
 	ipWant(t, d.Data(), []float64{-1.9635100260214229, -0.5772156649015328, 0.422784335098467, 0.922784335098467}, 1e-8, "digamma_")
-	l := ipNew(t, []float64{0.5, 1, 2, 3}, 4)
+	l := outF64(t, []float64{0.5, 1, 2, 3}, 4)
 	if _, err := l.LgammaInplace(); err != nil {
 		t.Fatalf("lgamma_: %v", err)
 	}
 	ipWant(t, l.Data(), []float64{0.5723649429247001, 0, 0, 0.6931471805599453}, 1e-12, "lgamma_")
-	e := ipNew(t, []float64{0, 0.5, -0.9}, 3)
+	e := outF64(t, []float64{0, 0.5, -0.9}, 3)
 	if _, err := e.ErfinvInplace(); err != nil {
 		t.Fatalf("erfinv_: %v", err)
 	}
 	ipWant(t, e.Data(), []float64{0, 0.4769362762044699, -1.1630871536766743}, 1e-12, "erfinv_")
-	p := ipNew(t, []float64{0.5, 2, -1}, 3)
+	p := outF64(t, []float64{0.5, 2, -1}, 3)
 	if _, err := p.Exp2Inplace(); err != nil {
 		t.Fatalf("exp2_: %v", err)
 	}
 	ipWant(t, p.Data(), []float64{1.4142135623730951, 4, 0.5}, 1e-12, "exp2_")
 	// float_power_：torch 探针 [2,4,0.25]^0.5 = [√2,2,0.5]（f64）；f32 T 的
 	// 写回截断是 FloatPowerS 的文档化 divergence。
-	z := ipNew(t, []float64{2, 4, 0.25}, 3)
+	z := outF64(t, []float64{2, 4, 0.25}, 3)
 	if r, err := z.FloatPowerSInplace(0.5); err != nil || r != z {
 		t.Fatalf("float_power_: %v", err)
 	}
@@ -341,27 +341,27 @@ func TestW58UnaryTailPinned(t *testing.T) {
 	}
 }
 
-// TestW58CumInplacePinned：cumsum_/cumprod_ 钉值（torch 2.12.1 f64 探针：
+// TestCumInplacePinned：cumsum_/cumprod_ 钉值（torch 2.12.1 f64 探针：
 // [[1,2],[3,4]] cumsum_(0)=[[1,2],[4,6]]、cumsum_(-1)=[[1,3],[3,7]]、
 // cumprod_(0)=[[1,2],[3,8]]、cumprod_(-1)=[[1,2],[3,12]]）；越界 dim 报错。
-func TestW58CumInplacePinned(t *testing.T) {
+func TestCumInplacePinned(t *testing.T) {
 	base := []float64{1, 2, 3, 4}
-	cs := ipNew(t, append([]float64(nil), base...), 2, 2)
+	cs := outF64(t, append([]float64(nil), base...), 2, 2)
 	if r, err := cs.CumSumInplace(0); err != nil || r != cs {
 		t.Fatalf("cumsum_: %v", err)
 	}
 	ipWant(t, cs.Data(), []float64{1, 2, 4, 6}, 1e-12, "cumsum_ 0")
-	cs2 := ipNew(t, append([]float64(nil), base...), 2, 2)
+	cs2 := outF64(t, append([]float64(nil), base...), 2, 2)
 	if _, err := cs2.CumSumInplace(-1); err != nil {
 		t.Fatalf("cumsum_ -1: %v", err)
 	}
 	ipWant(t, cs2.Data(), []float64{1, 3, 3, 7}, 1e-12, "cumsum_ -1")
-	cp := ipNew(t, append([]float64(nil), base...), 2, 2)
+	cp := outF64(t, append([]float64(nil), base...), 2, 2)
 	if _, err := cp.CumProdInplace(0); err != nil {
 		t.Fatalf("cumprod_: %v", err)
 	}
 	ipWant(t, cp.Data(), []float64{1, 2, 3, 8}, 1e-12, "cumprod_ 0")
-	cp2 := ipNew(t, append([]float64(nil), base...), 2, 2)
+	cp2 := outF64(t, append([]float64(nil), base...), 2, 2)
 	if _, err := cp2.CumProdInplace(-1); err != nil {
 		t.Fatalf("cumprod_ -1: %v", err)
 	}
@@ -375,9 +375,9 @@ func TestW58CumInplacePinned(t *testing.T) {
 	}
 }
 
-// TestW58ExponentialInplace：exponential_ 统计断言（Exp(λ)：均值 1/λ、
+// TestExponentialInplace：exponential_ 统计断言（Exp(λ)：均值 1/λ、
 // std 1/λ、非负；torch 探钉 lam=-1/0 报错文案）；float-only 校验。
-func TestW58ExponentialInplace(t *testing.T) {
+func TestExponentialInplace(t *testing.T) {
 	Seed(3)
 	x, _ := Zeros[float64](200000)
 	if _, err := x.ExponentialInplace(2.0); err != nil {
@@ -423,7 +423,7 @@ func TestW58ExponentialInplace(t *testing.T) {
 // [-0.30340146137410895, 0, 0.8650983882673103]；rad2deg_ [0.5,1] →
 // [28.64788975654116, 57.29577951308232]；nextafter_ f64 1→2 = 1+2⁻⁵²。
 func TestThresholdMishRad2DegNextAfterInplace(t *testing.T) {
-	a := mfF(t, []float64{-2, 0.5, 3}, 3)
+	a := f64T(t, []float64{-2, 0.5, 3}, 3)
 	ret, err := a.ThresholdInplace(-0.5, -1)
 	if err != nil || ret != a || !slices.Equal(a.Data(), []float64{-1, 0.5, 3}) {
 		t.Fatalf("threshold_ %v self=%v err=%v", a.Data(), ret == a, err)
@@ -438,22 +438,22 @@ func TestThresholdMishRad2DegNextAfterInplace(t *testing.T) {
 	if !slices.Equal(ai.Data(), []int64{-1, 5}) {
 		t.Fatalf("threshold_ int %v", ai.Data())
 	}
-	m := mfF(t, []float64{-1, 0, 1}, 3)
+	m := f64T(t, []float64{-1, 0, 1}, 3)
 	if _, err := m.MishInplace(); err != nil {
 		t.Fatal(err)
 	}
 	if !approxF(m.Data(), []float64{-0.30340146137410895, 0, 0.8650983882673103}, 1e-12) {
 		t.Fatalf("mish_ %v", m.Data())
 	}
-	r := mfF(t, []float64{0.5, 1}, 2)
+	r := f64T(t, []float64{0.5, 1}, 2)
 	if _, err := r.Rad2DegInplace(); err != nil {
 		t.Fatal(err)
 	}
 	if !approxF(r.Data(), []float64{28.64788975654116, 57.29577951308232}, 1e-9) {
 		t.Fatalf("rad2deg_ %v", r.Data())
 	}
-	na := mfF(t, []float64{1}, 1)
-	nb := mfF(t, []float64{2}, 1)
+	na := f64T(t, []float64{1}, 1)
+	nb := f64T(t, []float64{2}, 1)
 	if _, err := na.NextAfterInplace(nb); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestThresholdMishRad2DegNextAfterInplace(t *testing.T) {
 		t.Fatalf("nextafter_ %v", na.Data())
 	}
 	// renorm_ 复用 base（base 已 FD+钉值），仅断言写回 self。
-	rr := mfF(t, []float64{3, 4, 1, 1}, 2, 2)
+	rr := f64T(t, []float64{3, 4, 1, 1}, 2, 2)
 	if _, err := rr.RenormInplace(2, 1, 2.5); err != nil {
 		t.Fatal(err)
 	}

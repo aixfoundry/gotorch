@@ -28,19 +28,6 @@ func cgLeaf(t *testing.T, data []float64, size ...int) *Tensor[float64] {
 	}
 	return x
 }
-
-func cgConst(t *testing.T, data []float64, size ...int) *Tensor[float64] {
-	t.Helper()
-	if len(size) == 0 {
-		size = []int{len(data)}
-	}
-	x, err := New(append([]float64{}, data...), size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 func cgCheck(t *testing.T, name string, got, want []float64, tol float64) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -120,7 +107,7 @@ func cgGrad(t *testing.T, out *Tensor[float64], ins []*Tensor[float64], seed *Te
 
 var cgX = []float64{0.7, -1.2, 2.0}
 
-// TestCreateGraphHessianDiag：f=Σx³ 的 Hessian 对角（torch 探针 P1）。
+// TestCreateGraphHessianDiag：f=Σx³ 的 Hessian 对角（torch 探针）。
 // g1 = 3x²，H_diag = 6x。
 func TestCreateGraphHessianDiag(t *testing.T) {
 	x := cgLeaf(t, cgX)
@@ -136,9 +123,9 @@ func TestCreateGraphHessianDiag(t *testing.T) {
 }
 
 // TestCreateGraphHessianDense：f=(W@x).square().sum() 的稠密 Hessian
-// （torch 探针 P2，非对角元非零——验证跨分量混洗的二阶正确性）。
+// （torch 探针，非对角元非零——验证跨分量混洗的二阶正确性）。
 func TestCreateGraphHessianDense(t *testing.T) {
-	w := cgConst(t, []float64{0.5, -0.3, 0.9, 0.2, 0.8, -0.4}, 2, 3)
+	w := f64leaf(t, []float64{0.5, -0.3, 0.9, 0.2, 0.8, -0.4}, 2, 3)
 	x := cgLeaf(t, cgX)
 	wx := cgMatMul(t, w, x)
 	y := cgSumAll(t, cgMul(t, wx, wx))
@@ -158,16 +145,16 @@ func cgDenseH(t *testing.T, g1, x *Tensor[float64]) []float64 {
 	for i := range n {
 		e := make([]float64, n)
 		e[i] = 1
-		seed := cgConst(t, e, sizes...)
+		seed := f64leaf(t, e, sizes...)
 		hi := cgGrad(t, g1, []*Tensor[float64]{x}, seed, false)
 		out = append(out, hi[0].Data()...)
 	}
 	return out
 }
 
-// TestCreateGraphSigmoidComposite：f=Σ sigmoid(W@x) 的 Hessian（探针 P3）。
+// TestCreateGraphSigmoidComposite：f=Σ sigmoid(W@x) 的 Hessian（torch 探针）。
 func TestCreateGraphSigmoidComposite(t *testing.T) {
-	w := cgConst(t, []float64{0.5, -0.3, 0.9, 0.2, 0.8, -0.4}, 2, 3)
+	w := f64leaf(t, []float64{0.5, -0.3, 0.9, 0.2, 0.8, -0.4}, 2, 3)
 	x := cgLeaf(t, cgX)
 	wx := cgMatMul(t, w, x)
 	sig, err := wx.Sigmoid()
@@ -186,7 +173,7 @@ func TestCreateGraphSigmoidComposite(t *testing.T) {
 
 // TestCreateGraphGradPenalty：WGAN-GP 形态端到端——两层 sigmoid 网（含 bias
 // 广播，走 recorded Sum(0) 归约支），grad→(‖g‖−1)²→backward 对 torch
-// （探针 P4）。f64。
+// （torch 探针）。f64。
 func TestCreateGraphGradPenalty(t *testing.T) {
 	l1w := cgLeaf(t, []float64{0.3, -0.2, 0.5, 0.7, 0.4, -0.6, -0.1, 0.9, 0.2, 0.5, 0.5, -0.5}, 4, 3)
 	l1b := cgLeaf(t, []float64{0.1, -0.2, 0.3, 0.0}, 4)
@@ -246,10 +233,10 @@ func TestCreateGraphGradPenalty(t *testing.T) {
 }
 
 // TestCreateGraphMAML：一步内循环（参数在 inner loss 反向中被微分）对 torch
-// （探针 P5）：inner=Σ(w·x)²，g1=2w·x²，outer=Σ g1·w，d_outer/dw=[2,−4.8]。
+// （torch 探针）：inner=Σ(w·x)²，g1=2w·x²，outer=Σ g1·w，d_outer/dw=[2,−4.8]。
 func TestCreateGraphMAML(t *testing.T) {
 	w := cgLeaf(t, []float64{0.5, -0.3})
-	xd := cgConst(t, []float64{1.0, 2.0})
+	xd := f64leaf(t, []float64{1.0, 2.0})
 	wx := cgMul(t, w, xd)
 	inner := cgSumAll(t, cgMul(t, wx, wx))
 	g1 := cgGrad(t, inner, []*Tensor[float64]{w}, nil, true)
@@ -263,7 +250,7 @@ func TestCreateGraphMAML(t *testing.T) {
 }
 
 // TestCreateGraphDoubleBackwardPerOp：子集算子逐个 double-backward 钉值
-// （探针 P7；log/sqrt/rsqrt/recip 用正域 x=|X|+0.5=[1.2,1.7,2.5]；relu/
+// （torch 探针；log/sqrt/rsqrt/recip 用正域 x=|X|+0.5=[1.2,1.7,2.5]；relu/
 // leaky 走 maskGrad Custom——torch 探针 double backward = 零）。
 func TestCreateGraphDoubleBackwardPerOp(t *testing.T) {
 	type tc struct {
@@ -412,7 +399,7 @@ func TestCreateGraphDoubleBackwardPerOp(t *testing.T) {
 			}
 			return sq.Sum()
 		}, []float64{4.5, 4.5, 4.5}},
-		// 二阶子集扩展（R-next 首期；钉值 torch 2.12.1 探针 probe1/probe5）：
+		// 二阶子集扩展（钉值 torch 2.12.1 探针）：
 		{"clamp", cgX, func(x *Tensor[float64]) (*Tensor[float64], error) {
 			c, err := x.Clamp(-1.0, 1.5)
 			if err != nil {
@@ -767,7 +754,7 @@ func TestGradMany(t *testing.T) {
 }
 
 // TestCreateGraphConstGradErrors：首梯度为常数（无 grad_fn）时的二阶
-// backward 与 torch 同样干净报错（探针 P7：neg/mulS/divS/addS/mean/max/min
+// backward 与 torch 同样干净报错（torch 探针：neg/mulS/divS/addS/mean/max/min
 // 在 torch 报 "does not require grad"）。
 func TestCreateGraphConstGradErrors(t *testing.T) {
 	forms := map[string]func(*Tensor[float64]) (*Tensor[float64], error){
@@ -831,10 +818,10 @@ func TestCreateGraphConstGradErrors(t *testing.T) {
 }
 
 // TestCreateGraphSoftmaxLogSoftmax：加权归约的 softmax/logsoftmax Hessian
-// （探针 P9b；逐行块对角）。
+// （torch 探针；逐行块对角）。
 func TestCreateGraphSoftmaxLogSoftmax(t *testing.T) {
 	wData := []float64{0.5, -0.3, 0.9, 0.2, 0.8, -0.4}
-	smW := cgConst(t, wData, 2, 3)
+	smW := f64leaf(t, wData, 2, 3)
 	xs := cgLeaf(t, []float64{0.7, -1.2, 2.0, 0.4, 0.9, -0.3}, 2, 3)
 	sm, err := xs.Softmax(1)
 	if err != nil {
@@ -874,7 +861,7 @@ func TestCreateGraphSoftmaxLogSoftmax(t *testing.T) {
 		0, 0, 0, 0.030117515851542202, 0.049655389005085905, -0.07977290485662811}, 1e-12)
 }
 
-// TestCreateGraphMatmulFamily：mm/addmm 的 d2 连通性钉值（探针 P13：
+// TestCreateGraphMatmulFamily：mm/addmm 的 d2 连通性钉值（torch 探针：
 // 线性因子 d2 = 权重回传；f64 逐位）。
 func TestCreateGraphMatmulFamily(t *testing.T) {
 	a := cgLeaf(t, []float64{0.5, -0.3, 0.9, 0.2, 0.8, -0.4}, 2, 3)
@@ -907,7 +894,7 @@ func TestCreateGraphMatmulFamily(t *testing.T) {
 	cgCheck(t, "mm d2A", h[0].Data(), []float64{1.4, 1.4, 1.4, 1.4, 1.4, 1.4}, 1e-12)
 	cgCheck(t, "mm d2B", h[1].Data(), []float64{1.4, 1.4, 1.4, 1.4, 1.4, 1.4}, 1e-12)
 
-	// addmm 三向一阶 + input/a 的二阶常数路径（探针 P13c）。
+	// addmm 三向一阶 + input/a 的二阶常数路径（torch 探针）。
 	inp := cgLeaf(t, []float64{0.4, -0.3, 0.6, 0.2}, 2, 2)
 	y3, err := Addmm(inp, a, b, 1, 1)
 	if err != nil {
@@ -932,7 +919,7 @@ func TestCreateGraphMatmulFamily(t *testing.T) {
 // Unsqueeze、(c) expand）在 create_graph 下连通且值正确（解析模型）。
 func TestCreateGraphSumToShapeGBranches(t *testing.T) {
 	// (b): x2 (3,5) + b (3,1)：L=Σ(x2+b)² → g1=10b → h = 200b。
-	x2 := cgConst(t, make([]float64, 15), 3, 5)
+	x2 := f64leaf(t, make([]float64, 15), 3, 5)
 	b := cgLeaf(t, []float64{1, 2, 3}, 3, 1)
 	y, err := x2.Add(b)
 	if err != nil {
@@ -954,7 +941,7 @@ func TestCreateGraphSumToShapeGBranches(t *testing.T) {
 }
 
 // TestCreateGraphF32F16：f32 钉值（容差 5e-6）；f16 半精度单列（容差 5e-3，
-// torch 探针 P10/P11）。
+// torch 探针）。
 func TestCreateGraphF32F16(t *testing.T) {
 	g32 := cgLeafF32(t, cgX)
 	sig32, err := g32.Sigmoid()
@@ -1134,7 +1121,7 @@ func cgGrad16(t *testing.T, out *Tensor[Float16], ins []*Tensor[Float16], create
 
 // TestCreateGraphZeroGradRetain：create_graph 后的组合语义——.grad 保留图、
 // ZeroGrad 复位、普通 backward 不断图、三阶 d(Σg²)/dx = 36x³（解析，torch
-// P12 语义：zero_grad(set_to_none) 后重新 accumulate）。
+// torch 语义：zero_grad(set_to_none) 后重新 accumulate）。
 func TestCreateGraphZeroGradRetain(t *testing.T) {
 	x := cgLeaf(t, cgX)
 	x3 := cgMul(t, cgMul(t, x, x), x)
@@ -1185,7 +1172,7 @@ func TestCreateGraphGradDoesNotTouchGrad(t *testing.T) {
 	}
 }
 
-// TestCreateGraphUnusedInput：图外输入干净报错（torch 探针 P6 消息对齐）。
+// TestCreateGraphUnusedInput：图外输入干净报错（torch 探针消息对齐）。
 func TestCreateGraphUnusedInput(t *testing.T) {
 	x := cgLeaf(t, cgX)
 	z := cgLeaf(t, []float64{1, 1, 1})
@@ -1253,8 +1240,7 @@ func TestCreateGraphFirstOrderDetached(t *testing.T) {
 	}
 }
 
-// TestCreateGraphPoolGradM：pool 全族二阶白名单收官（探针
-// /tmp/opencode/probe_pool_pins.py，torch wrapper 逐值钉值）：backward 对 g
+// TestCreateGraphPoolGradM：pool 全族二阶白名单（torch wrapper 逐值钉值）：backward 对 g
 // 线性、与 x 无关——grad 槽导数 = 转置核（spread↔forward 平均、scatter↔
 // gather；maxunpool 重复索引累加），d²/dx² = 0（maxunpool 的 x 未使用 →
 // nil，torch allow_unused=None 同型）。f16 探针 NA：torch CPU avg_pool3d/

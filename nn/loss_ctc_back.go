@@ -4,7 +4,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-// loss_ctc_back.go：aten::_ctc_loss_backward.Tensor 薄壳（W85 misc-backward
+// loss_ctc_back.go：aten::_ctc_loss_backward.Tensor 薄壳（misc-backward
 // lane）。复用 loss_ctc.go 既有的非导出 alpha/beta DP 内核 ctcDP——CTCLoss
 // 图反向闭包里就是同一套递推；本函数只做入参校验 + 逐行 seed 装配，
 // 语义对齐 torch 2.12.1（探针：torch.ops.aten._ctc_loss_backward）。

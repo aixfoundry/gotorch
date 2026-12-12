@@ -62,7 +62,7 @@ var (
 	jvpTV3  = []float64{0.7, -0.4, 1.9}
 	jvpTAv  = []float64{0.5, -1.3}
 	jvpOnes = []float64{1, 1, 1, 1}
-	// R-next 扩展输入（与 /tmp/opencode/jvp_pins_ext.py 逐值一致）。
+	// 扩展输入（torch.func.jvp 探针逐值一致）。
 	jvpS4 = []float64{0.3, -0.6, 0.8, -0.2}               // asin/acos 定义域
 	jvpC4 = []float64{0.4, -1.1, 2.3, -0.7}               // cbrt 变号
 	jvpN4 = []float64{0.3, nanF64(), infF64(), -infF64()} // nan_to_num
@@ -76,7 +76,7 @@ var (
 	jvpMT2 = []float64{0.9, 0.9, 2.0, -0.5} // maximum 平局 a
 	jvpVT  = []float64{0.9, 0.7, -0.3, 2.2} // maximum 平局 b
 	jvpPZ  = []float64{0.8, 0.0, 0.4, 2.4}  // prod 零元素
-	// R-next 大宗扩展输入（与 /tmp/opencode/jvp_pins_r3*.py 逐值一致）。
+	// 大宗扩展输入（torch.func.jvp 探针逐值一致）。
 	jvpPowB  = []float64{1.3, -0.5, 2.0, 0.7}
 	jvpTPowB = []float64{0.2, 0.4, -0.3, 0.1}
 	jvpLW    = []float64{0.5, 0.25, 0.75, 0.4}
@@ -98,7 +98,7 @@ var (
 	jvpSRC9  = []float64{0.1, -0.2, 0.3, 0.4, 0.5, -0.6, 0.7, -0.8, 0.9}
 	jvpTSRC9 = []float64{0.05, 0.05, -0.05, -0.05, 0.1, 0.1, -0.1, 0.02, 0.02}
 	jvpSAIDX = []int64{1, 0, 1}
-	// JVP 第三批小件输入（与 /tmp/opencode/jvp_s3_*.py 逐值一致）。
+	// JVP 小件扩展输入（torch.func.jvp 探针逐值一致）。
 	jvpNanX   = []float64{1, nanF64(), 2, nanF64()}        // maximum/minimum NaN 对
 	jvpNanY   = []float64{3, 5, nanF64(), nanF64()}        // maximum/minimum NaN 对
 	jvpZLane  = []float64{0.4, 0.0, 1.7, -2.1, 0.6, -0.2}  // cumprod 含零道
@@ -131,7 +131,7 @@ var (
 		return v
 	}()
 	jvpP16 = []float64{0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1, 0.3, 0.6, 0.9, 1.2, 1.3, 1.4, 1.5, 1.6}
-	// conv/pad 家族输入（与 /tmp/opencode/probe_conv_jvp2.py 逐值一致）。
+	// conv/pad 家族输入（torch.func.jvp 探针逐值一致）。
 	jvpC1X = []float64{ // X1 n=12
 		0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1,
 		0.3, 0.6, 0.9, 1.2,
@@ -636,7 +636,7 @@ func jvpCases[T DType]() []jvpCase[T] {
 			a, ta := mk(jvpA, 2, 3), mk(jvpTA, 2, 3)
 			return []*Tensor[T]{a}, []*Tensor[T]{ta}, func() *Tensor[T] { return a.Clone() }
 		}},
-		// --- R-next 扩展（与 /tmp/opencode/jvp_pins_ext.py 逐 case 一致）---
+		// --- 扩展段（与 jvpCases 扩展段逐 case 一致）---
 		{"neg", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			u, tu := mk(jvpU, 4), mk(jvpTU, 4)
 			return []*Tensor[T]{u}, []*Tensor[T]{tu}, func() *Tensor[T] { return jvpMust(u.Neg()) }
@@ -931,8 +931,8 @@ func jvpCases[T DType]() []jvpCase[T] {
 			return []*Tensor[T]{a}, []*Tensor[T]{ta},
 				func() *Tensor[T] { return jvpMust(CrossEntropyLoss(a, []int64{1, 2}, ReduceNone)) }
 		}},
-		// --- R-next 白名单大宗扩展（与 /tmp/opencode/jvp_pins_r3*.py 逐 case
-		// 一致；f16 列 N/A 沿 jvpTorchNA）---
+		// --- 白名单大宗扩展段（与 jvpCases 对应段逐 case 一致；f16 列 N/A
+		// 沿 jvpTorchNA）---
 		// 一元补全
 		{"pow_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			x, tx := mk(jvpP1, 4), mk(jvpTP, 4)
@@ -1331,7 +1331,7 @@ func jvpCases[T DType]() []jvpCase[T] {
 			return []*Tensor[T]{x}, []*Tensor[T]{tx},
 				func() *Tensor[T] { return jvpMust(x.UpsampleBicubic2d(4, 5, false)) }
 		}},
-		// conv/pad 家族（T4；探针 /tmp/opencode/probe_conv_jvp2.py——conv 对
+		// conv/pad 家族（torch 探针——conv 对
 		// x/w 双线性、bias 常数：切线 = 同几何重放 + bias 广播；pad 为线性
 		// gather。torch.func.jvp 对全部 mode/groups 变体支持，f16 内核缺失
 		// 仅 reflect/replicate pad（见 jvpTorchNA））。
@@ -1426,7 +1426,7 @@ func jvpCases[T DType]() []jvpCase[T] {
 				}
 		}},
 		// conv_tbc（time-major 薄壳）jvp：节点对 out 线性，切线 = 同物化
-		// 作用于切线；torch 探针 p10/p14（conv1d permute 复合 fwd-AD，
+		// 作用于切线；torch 探针（conv1d permute 复合 fwd-AD，
 		// conv_tbc 自身无 forward 公式）2026-12 钉值。
 		{"convtbc_tx_tw_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			x := mk([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 2, 3)
@@ -1439,7 +1439,7 @@ func jvpCases[T DType]() []jvpCase[T] {
 				func() *Tensor[T] { return jvpMust(ConvTBC(x, w, b, 1)) }
 		}},
 		// _conv_depthwise3d（Conv3d groups=inC 薄壳）：切线经 Conv3d 规则
-		// 免费；torch 探针 p10/p14（conv3d g=inC 复合 fwd-AD）钉值。
+		// 免费；torch 探针（conv3d g=inC 复合 fwd-AD）钉值。
 		{"depthwise3d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			x := mk([]float64{
 				0, 1, 2, 3, 4, 5, 6, 7,
@@ -1528,8 +1528,7 @@ func jvpCases[T DType]() []jvpCase[T] {
 			return []*Tensor[T]{x}, []*Tensor[T]{tx},
 				func() *Tensor[T] { return jvpMust(_PadEnum(x, []int{1, 1, 1, 1}, padConstant, zeroTyped[T]())) }
 		}},
-		// --- JVP 第三批小件（探针 /tmp/opencode/jvp_s3_*.py 逐 case 一致；
-		// NA 列沿 jvpTorchNA）---
+		// --- JVP 小件扩展（torch 探针逐 case 一致；NA 列沿 jvpTorchNA）---
 		{"maximum_nan", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			x, y := mk(jvpNanX, 4), mk(jvpNanY, 4)
 			tx, ty := mk(jvpTU, 4), mk(jvpTV, 4)
@@ -1760,7 +1759,7 @@ var jvpTorchNA = map[string]map[string]bool{
 	// "not implemented for 'Half'"，_PadEnum half 守卫同型）。
 	"pad_reflect_tx":   {"f16": true},
 	"pad_replicate_tx": {"f16": true},
-	// JVP 第三批小件：smoothl1 half backward 内核缺失（探针
+	// JVP 小件扩展：smoothl1 half backward 内核缺失（探针
 	// "smooth_l1_backward_cpu_out not implemented for 'Half'"）；special 域
 	// i0/i0e/i1/i1e/ndtri 的 half jvp 经 i1/i1e/ndtri half 内核（探针
 	// "not implemented for 'Half'"）。
@@ -1884,7 +1883,7 @@ func TestJvpErrors(t *testing.T) {
 // 规则（torch 探针 "Trying to use forward AD with aten::floor_divide that
 // does not support it"）→ 切线抵达即 ErrNoJVPRule 列名。Unique torch 探针
 // 同报错，但 gotorch Unique 无 record 节点（图外算子），切线不入表 → torch
-// 常数语义零切线（torch 硬报错 vs gotorch 零切线的分歧入 R-next 报告）。
+// 常数语义零切线（torch 硬报错 vs gotorch 零切线的已知分歧）。
 func TestJvpWhitelistOut(t *testing.T) {
 	x := jvpFrom[float64](jvpU, 4)
 	tx := jvpFrom[float64](jvpTU, 4)
@@ -1914,8 +1913,8 @@ func TestJvpWhitelistOut(t *testing.T) {
 			t.Fatalf("unique tangent[%d]=%v, want 0 (graph-free op)", i, v)
 		}
 	}
-	// special 域 bessel/多项式族：torch.func.jvp 静默零切线（探针
-	// jvp_s3_special.py 2026-12：bessel_j0/j1/y0/y1、modified_bessel_k0/k1、
+	// special 域 bessel/多项式族：torch.func.jvp 静默零切线（torch 探针
+	// 2026-12：bessel_j0/j1/y0/y1、modified_bessel_k0/k1、
 	// scaled k0/k1、spherical_bessel_j0、airy_ai、chebyshev/shifted/hermite/
 	// laguerre/legendre 全族切线恒 0——forward AD 无公式），gotorch 不注册
 	// 规则（零容忍），切线抵达即 ErrNoJVPRule 列名。
@@ -2124,7 +2123,7 @@ func TestJvpMatmulBroadcastShape(t *testing.T) {
 }
 
 // TestJvpActTangentGraphConnected：relu/gelu/leaky 的 jvp 切线带图且可对
-// Backward 可微（torch 2.12.1 探针 p5/p14 2026-12：三者切线 grad_fn 非
+// Backward 可微（torch 2.12.1 探针 2026-12：三者切线 grad_fn 非
 // nil；relu/leaky d(t)/dx ≡ 0，gelu d(t)/dx = gelu”·v）。
 func TestJvpActTangentGraphConnected(t *testing.T) {
 	xs := []float64{-2, -1, 0, 1, 2}
@@ -2156,7 +2155,7 @@ func TestJvpActTangentGraphConnected(t *testing.T) {
 		got := x.Grad().Impl.Data
 		var want []float64
 		switch a.name {
-		case "gelu": // torch p14：gelu''·v
+		case "gelu": // torch 探针：gelu''·v
 			want = []float64{-0.10798193302637613, 0.24197072451914337, 0.7978845608028654, 0.24197072451914337, -0.10798193302637613}
 		default: // relu/leaky：掩码因子常数（torch 钉 0）
 			want = []float64{0, 0, 0, 0, 0}

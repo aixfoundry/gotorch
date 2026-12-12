@@ -48,7 +48,7 @@ var doubleGradOK = map[string]bool{
 	"Sum": true, "Mean": true, "Max": true, "Min": true,
 	// 归一化
 	"Softmax": true, "LogSoftmax": true,
-	// 二阶子集扩展（R-next 首期，torch 2.12.1 double-backward 逐位探针钉值）：
+	// 二阶子集扩展（torch 2.12.1 double-backward 逐位探针钉值）：
 	// 掩码族——grad 槽可微（同 fused 内核，掩码因子常数）、掩码槽零贡献
 	//（relu/ReluGradM 先例；clamp/clamp_min/clamp_max 分段线性 → 二阶 0）。
 	"Where": true, "WhereGradM": true,
@@ -64,7 +64,7 @@ var doubleGradOK = map[string]bool{
 	"T": true, "Transpose": true, "Squeeze": true, "Unsqueeze": true,
 	"View": true, "Reshape": true, "Contiguous": true, "Clone": true,
 	"Expand": true,
-	// pool 二阶收官（T4；探针 probe_pool_dd*.py：torch 2.12.1 avg/max/
+	// pool 二阶（torch 2.12.1 探针：avg/max/
 	// adaptive/frac/unpool 全族 double backward = 0——backward 对 input 无
 	// 依赖、对 grad 槽线性可微，d²/dx²=0（lp_pool 非线性除外，不收））。
 	// 经 poolGradM/unpoolGradM 模板：forward = 原 backward 公式（raw 路径
@@ -439,7 +439,7 @@ func maskGrad[T DType](name string, g, t *Tensor[T], fused func(g, t *Tensor[T])
 	return []*Tensor[T]{ga}, err
 }
 
-// poolGradM is the pool create_graph template (probe probe_pool_dd*.py):
+// poolGradM is the pool create_graph template (torch 2.12.1 probe):
 // the pool backward is linear in g and independent of x, so torch's double
 // backward is zeros for x and the transposed kernel on the grad slot (avg
 // spread ↔ forward average, max/unpool scatter ↔ gather). The Custom node's

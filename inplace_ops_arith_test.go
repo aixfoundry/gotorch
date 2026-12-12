@@ -11,17 +11,6 @@ import (
 // gotorch-py3），探针脚本输出见 PR 报告；随机族按区间/统计断言（rootRand 采样
 // 非确定）。每个函数一组：原地生效 + 返回 self + grad 叶子报错；错误路径单独
 // 用例；末尾链式调用示例。
-
-// f64 new 帮助函数（表驱动用）。
-func ipNew(t *testing.T, vals []float64, sizes ...int) *Tensor[float64] {
-	t.Helper()
-	tt, err := New(vals, sizes...)
-	if err != nil {
-		t.Fatalf("fixture %v: %v", vals, err)
-	}
-	return tt
-}
-
 func ipWant(t *testing.T, got, want []float64, tol float64, ctx string) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -49,22 +38,22 @@ func TestInplaceArithPinned(t *testing.T) {
 	}
 	cases := []ipCase{
 		{"add_T", func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.AddInplace(ipNew(t, []float64{10, 20}, 2))
+			return x.AddInplace(outF64(t, []float64{10, 20}, 2))
 		}, []float64{1, 2}, []float64{11, 22}},
 		{"add_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.AddSInplace(3) },
 			[]float64{1, 2}, []float64{4, 5}},
 		{"sub_T", func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.SubInplace(ipNew(t, []float64{10, 20}, 2))
+			return x.SubInplace(outF64(t, []float64{10, 20}, 2))
 		}, []float64{1, 2}, []float64{-9, -18}},
 		{"sub_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.SubSInplace(3) },
 			[]float64{1, 2}, []float64{-2, -1}},
 		{"mul_T", func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.MulInplace(ipNew(t, []float64{10, 20}, 2))
+			return x.MulInplace(outF64(t, []float64{10, 20}, 2))
 		}, []float64{1, 2}, []float64{10, 40}},
 		{"mul_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.MulSInplace(3) },
 			[]float64{1, 2}, []float64{3, 6}},
 		{"div_T", func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.DivInplace(ipNew(t, []float64{4, 8}, 2))
+			return x.DivInplace(outF64(t, []float64{4, 8}, 2))
 		}, []float64{10, 20}, []float64{2.5, 2.5}},
 		{"div_S", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.DivSInplace(4) },
 			[]float64{10, 20}, []float64{2.5, 5}},
@@ -75,14 +64,14 @@ func TestInplaceArithPinned(t *testing.T) {
 		{"zero", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ZeroInplace() },
 			[]float64{1, 2}, []float64{0, 0}},
 		{"copysign", func(x *Tensor[float64]) (*Tensor[float64], error) {
-			return x.CopysignInplace(ipNew(t, []float64{-3, 4}, 2))
+			return x.CopysignInplace(outF64(t, []float64{-3, 4}, 2))
 		}, []float64{1, -2}, []float64{-1, 2}},
 		{"relu", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.ReluInplace() },
 			[]float64{-1, 0, 2}, []float64{0, 0, 2}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			x := ipNew(t, c.in, len(c.in))
+			x := outF64(t, c.in, len(c.in))
 			r, err := c.run(x)
 			if err != nil {
 				t.Fatalf("%s: %v", c.name, err)
@@ -97,7 +86,7 @@ func TestInplaceArithPinned(t *testing.T) {
 
 // TestInplaceNonContigView：非连续视图写回走逻辑序（torch in-place 保视图语义）。
 func TestInplaceNonContigView(t *testing.T) {
-	a := ipNew(t, []float64{1, 2, 3, 4}, 2, 2)
+	a := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
 	v, err := a.Transpose(0, 1)
 	if err != nil {
 		t.Fatalf("transpose: %v", err)
@@ -112,22 +101,22 @@ func TestInplaceNonContigView(t *testing.T) {
 // TestInplaceClampPinned：clamp 族（torch：[0,5,10]→clamp(2,8)=[2,5,8]；
 // clamp_min(3)=[3,5,10]；clamp_max(6)=[0,5,6]；clip_ 与 clamp_ 同实现）。
 func TestInplaceClampPinned(t *testing.T) {
-	x := ipNew(t, []float64{0, 5, 10}, 3)
+	x := outF64(t, []float64{0, 5, 10}, 3)
 	if r, err := x.ClampInplace(2, 8); err != nil || r != x {
 		t.Fatalf("clamp_: %v", err)
 	}
 	ipWant(t, x.Data(), []float64{2, 5, 8}, 1e-12, "clamp_")
-	y := ipNew(t, []float64{0, 5, 10}, 3)
+	y := outF64(t, []float64{0, 5, 10}, 3)
 	if _, err := y.ClipInplace(2, 8); err != nil {
 		t.Fatalf("clip_: %v", err)
 	}
 	ipWant(t, y.Data(), []float64{2, 5, 8}, 1e-12, "clip_")
-	mn := ipNew(t, []float64{0, 5, 10}, 3)
+	mn := outF64(t, []float64{0, 5, 10}, 3)
 	if _, err := mn.ClampMinInplace(3); err != nil {
 		t.Fatalf("clamp_min_: %v", err)
 	}
 	ipWant(t, mn.Data(), []float64{3, 5, 10}, 1e-12, "clamp_min_")
-	mx := ipNew(t, []float64{0, 5, 10}, 3)
+	mx := outF64(t, []float64{0, 5, 10}, 3)
 	if _, err := mx.ClampMaxInplace(6); err != nil {
 		t.Fatalf("clamp_max_: %v", err)
 	}
@@ -241,7 +230,7 @@ func TestInplaceGradSafety(t *testing.T) {
 // TestInplaceErrors：错误路径（shape 不保形广播、bitwise float、越界 index）。
 func TestInplaceErrors(t *testing.T) {
 	x, _ := Ones[float64](2)
-	if _, err := x.MulInplace(ipNew(t, []float64{1, 2, 3}, 3)); err == nil {
+	if _, err := x.MulInplace(outF64(t, []float64{1, 2, 3}, 3)); err == nil {
 		t.Fatal("mul_ shape change: want error")
 	} else if !errors.Is(err, ErrShapeMismatch) {
 		t.Fatalf("mul_ shape change: %v", err)
@@ -271,7 +260,7 @@ func TestInplaceErrors(t *testing.T) {
 	if _, err := x.ScatterInplace(0, oob, src); err == nil {
 		t.Fatal("scatter_ oob: want error")
 	}
-	if _, err := x.ScatterInplace(0, ind, ipNew(t, []float64{1, 2}, 2)); err == nil {
+	if _, err := x.ScatterInplace(0, ind, outF64(t, []float64{1, 2}, 2)); err == nil {
 		t.Fatal("scatter_ bad src: want error")
 	}
 }
@@ -298,29 +287,27 @@ func TestInplaceChain(t *testing.T) {
 	ipWant(t, x.Data(), []float64{4, 4, 4}, 1e-12, "chain")
 }
 
-// --- W55 追加测试 ---
-
 // TestInplaceAddCMulDivPinned：addcmul_/addcdiv_ 钉值（torch 2.12.1：
 // [1,2].addcmul_([10,20],[3,4],value=0.5)=[16,42]；
 // [1,2].addcdiv_([10,20],[4,8],value=0.5)=[2.25,3.25]；广播保形）。
 func TestInplaceAddCMulDivPinned(t *testing.T) {
-	x := ipNew(t, []float64{1, 2}, 2)
-	t1 := ipNew(t, []float64{10, 20}, 2)
-	t2 := ipNew(t, []float64{3, 4}, 2)
+	x := outF64(t, []float64{1, 2}, 2)
+	t1 := outF64(t, []float64{10, 20}, 2)
+	t2 := outF64(t, []float64{3, 4}, 2)
 	r, err := x.AddCMulInplace(t1, t2, 0.5)
 	if err != nil || r != x {
 		t.Fatalf("addcmul_: %v", err)
 	}
 	ipWant(t, x.Data(), []float64{16, 42}, 1e-12, "addcmul_")
-	y := ipNew(t, []float64{1, 2}, 2)
-	d1 := ipNew(t, []float64{10, 20}, 2)
-	d2 := ipNew(t, []float64{4, 8}, 2)
+	y := outF64(t, []float64{1, 2}, 2)
+	d1 := outF64(t, []float64{10, 20}, 2)
+	d2 := outF64(t, []float64{4, 8}, 2)
 	if _, err := y.AddCDivInplace(d1, d2, 0.5); err != nil {
 		t.Fatalf("addcdiv_: %v", err)
 	}
 	ipWant(t, y.Data(), []float64{2.25, 3.25}, 1e-12, "addcdiv_")
 	// 广播保形：[1,2] 行向量 += value*t1*t2 with t1,t2 列广播。
-	m := ipNew(t, []float64{1, 2, 3, 4}, 2, 2)
+	m := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
 	col1, _ := New([]float64{10, 20}, 2, 1)
 	col2, _ := New([]float64{1, 2}, 2, 1)
 	if _, err := m.AddCMulInplace(col1, col2, 0.5); err != nil {
@@ -357,8 +344,8 @@ func TestInplaceBitwiseNotPinned(t *testing.T) {
 // 探针钉：[0,5,10] clamp(min=[2,3,6])=[2,5,10]；clamp(min=None,max=7)=
 // [0,5,7]；clamp(min=2,max=[7,6,8])=[2,5,8]；双 nil 报错）。
 func TestClampTensorBounds(t *testing.T) {
-	x := ipNew(t, []float64{0, 5, 10}, 3)
-	mn := ipNew(t, []float64{2, 3, 6}, 3)
+	x := outF64(t, []float64{0, 5, 10}, 3)
+	mn := outF64(t, []float64{2, 3, 6}, 3)
 	r, err := ClampT(x, mn, nil)
 	if err != nil || r == x {
 		t.Fatalf("clampT min: %v", err)
@@ -373,7 +360,7 @@ func TestClampTensorBounds(t *testing.T) {
 	ipWant(t, r2.Data(), []float64{0, 5, 7}, 1e-12, "clampT max")
 	// 双界混合广播。
 	mnS, _ := New([]float64{2}, 1)
-	mxV := ipNew(t, []float64{7, 6, 8}, 3)
+	mxV := outF64(t, []float64{7, 6, 8}, 3)
 	r3, err := ClipT(x, mnS, mxV)
 	if err != nil {
 		t.Fatalf("clipT both: %v", err)
@@ -384,7 +371,7 @@ func TestClampTensorBounds(t *testing.T) {
 		t.Fatal("clampT both nil: want error")
 	}
 	// in-place。
-	y := ipNew(t, []float64{0, 5, 10}, 3)
+	y := outF64(t, []float64{0, 5, 10}, 3)
 	ry, err := y.ClampTInplace(mnS, mxV)
 	if err != nil || ry != y {
 		t.Fatalf("clampT_: %v", err)
@@ -428,12 +415,12 @@ func TestClampTFDBroadcast(t *testing.T) {
 		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].ClampT(nil, ls[1]) })
 }
 
-// TestW58LerpVariants：lerp 变体钉值（torch 2.12.1 f64 探针：lerp(s,e,0.25)
+// TestLerpVariants：lerp 变体钉值（torch 2.12.1 f64 探针：lerp(s,e,0.25)
 // 标量 = [0.25,12.5]；lerp_ 张量权重 0.75 = [0.75,17.5]；语义
 // start+(end−start)·w；梯度探针 dstart=0.75, dend=0.25）。
-func TestW58LerpVariants(t *testing.T) {
-	s := ipNew(t, []float64{0, 10}, 2)
-	e := ipNew(t, []float64{1, 20}, 2)
+func TestLerpVariants(t *testing.T) {
+	s := outF64(t, []float64{0, 10}, 2)
+	e := outF64(t, []float64{1, 20}, 2)
 	r, err := LerpS(s, e, 0.25)
 	if err != nil {
 		t.Fatalf("lerpS: %v", err)
@@ -446,20 +433,20 @@ func TestW58LerpVariants(t *testing.T) {
 	}
 	ipWant(t, r2.Data(), []float64{0.25, 12.5}, 1e-12, "LerpS method")
 	// in-place 标量。
-	s1 := ipNew(t, []float64{0, 10}, 2)
+	s1 := outF64(t, []float64{0, 10}, 2)
 	if rr, err := s1.LerpSInplace(e, 0.25); err != nil || rr != s1 {
 		t.Fatalf("lerp_ S: %v", err)
 	}
 	ipWant(t, s1.Data(), []float64{0.25, 12.5}, 1e-12, "lerp_.Scalar")
 	// in-place 张量权重。
-	s2 := ipNew(t, []float64{0, 10}, 2)
+	s2 := outF64(t, []float64{0, 10}, 2)
 	w := scalarTensor(0.75)
 	if _, err := s2.LerpInplace(e, w); err != nil {
 		t.Fatalf("lerp_ T: %v", err)
 	}
 	ipWant(t, s2.Data(), []float64{0.75, 17.5}, 1e-12, "lerp_.Tensor")
 	// 广播保形失败：end 2 元素广播不成 [2] start? end 更大不保形。
-	big := ipNew(t, []float64{1, 2, 3, 4}, 2, 2)
+	big := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
 	if _, err := s2.LerpInplace(big, w); err == nil {
 		t.Fatal("lerp_ expanding: want error")
 	}
@@ -504,7 +491,7 @@ func TestInplaceCompareScalarFamily(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			x := ipNew(t, append([]float64(nil), tc.in...), len(tc.in))
+			x := outF64(t, append([]float64(nil), tc.in...), len(tc.in))
 			r, err := tc.run(x)
 			if err != nil || r != x {
 				t.Fatalf("%s: err %v self %v", tc.name, err, r == x)
@@ -513,13 +500,13 @@ func TestInplaceCompareScalarFamily(t *testing.T) {
 		})
 	}
 	// Tensor 形态补全：ne_/lt_（torch: ne_ [0,1]、lt_ [1,0]）。
-	ne := ipNew(t, []float64{1, 3}, 2)
-	other := ipNew(t, []float64{1, 2}, 2)
+	ne := outF64(t, []float64{1, 3}, 2)
+	other := outF64(t, []float64{1, 2}, 2)
 	if _, err := ne.NeInplace(other); err != nil || !slices.Equal(ne.Data(), []float64{0, 1}) {
 		t.Fatalf("ne_ pin [0,1]: %v %v", ne.Data(), err)
 	}
-	lt := ipNew(t, []float64{1, 3}, 2)
-	if _, err := lt.LtInplace(ipNew(t, []float64{2, 2}, 2)); err != nil || !slices.Equal(lt.Data(), []float64{1, 0}) {
+	lt := outF64(t, []float64{1, 3}, 2)
+	if _, err := lt.LtInplace(outF64(t, []float64{2, 2}, 2)); err != nil || !slices.Equal(lt.Data(), []float64{1, 0}) {
 		t.Fatalf("lt_ pin [1,0]: %v %v", lt.Data(), err)
 	}
 	// bool self（torch 探针：ne_ bool [false,true]）。
@@ -535,8 +522,8 @@ func TestInplaceCompareScalarFamily(t *testing.T) {
 	}
 	// self-shrink 报错（torch 文案 `output with shape [1] doesn't match the
 	// broadcast shape [2]`）。
-	sh := ipNew(t, []float64{1}, 1)
-	big := ipNew(t, []float64{2, 3}, 2)
+	sh := outF64(t, []float64{1}, 1)
+	big := outF64(t, []float64{2, 3}, 2)
 	if _, err := sh.LtInplace(big); err == nil {
 		t.Fatal("lt_ self-shrink must error")
 	}

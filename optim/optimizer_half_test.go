@@ -2,7 +2,7 @@ package optim
 
 // optimizer_half_test.go：half 参数（Float16/BFloat16）优化器位型钉值。
 // 期望值来自真 torch 2.4.0+cu121 CPU（wrapper /home/pana/.local/share/
-// gotorch-pylibs/gotorch-py3，探针 optim_half_probe.py）：同一 p0 与逐步
+// gotorch-pylibs/gotorch-py3 探针）：同一 p0 与逐步
 // 梯度喂 torch.optim.*，3 步演化的参数与状态张量以原始位型（uint16）钉死，
 // 全部位级比对（非容差）。52 case 覆盖 11 个优化器 × {f16, bf16} × 多超参
 // 态（weight_decay 三形态、momentum/dampening、amsgrad、centered、

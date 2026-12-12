@@ -231,7 +231,7 @@ func TestScatterValueFamily(t *testing.T) {
 		if !approxF(out.Data(), []float64{0, 4, 0, 0}, 0) {
 			t.Fatalf("value_reduce add %v", out.Data())
 		}
-		// 与 W38 ScatterReduce(sum, inc=true) 的单元素版本探针 torch.equal
+		// 与 ScatterReduce(sum, inc=true) 的单元素版本探针 torch.equal
 		// 等价（值由 valueReduce add 用例本身钉住：[0,4,0,0]）。
 		// torch: [1,2].scatter(0, [0], 5.0, reduce='multiply') = [5,2]
 		xm, _ := New([]float64{1, 2}, 2)

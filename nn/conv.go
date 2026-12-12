@@ -8,7 +8,7 @@ import (
 	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
-// Conv2d is the P3 im2col+matmul transcription of torch/nn/modules/conv.py:
+// Conv2d is the im2col+matmul transcription of torch/nn/modules/conv.py:
 // weight [outC, inC/groups, kH, kW], stride/dilation/zero-padding. One Custom
 // node computes gx/gw for x and weight; bias joins the graph through the plain
 // broadcast Add afterwards, so its gradient uses the root AccumulateGrad.

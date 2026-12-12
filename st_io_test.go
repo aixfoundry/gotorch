@@ -393,7 +393,7 @@ func craftSTRaw(t *testing.T, hdr string, datalen int) []byte {
 }
 
 // TestLoadSTMeta：__metadata__ 头条目独立读取（HF safe_open.metadata()
-// 对齐）。探针 p11（2026-12）：python save_file(metadata=…) → safe_open
+// 对齐）。探针（2026-12）：python save_file(metadata=…) → safe_open
 // metadata() 读回 {'format':'pt', …,'note':'héllo'}，gotorch LoadSTMeta
 // 对同文件逐键一致；无 metadata 文件 safe_open 返回 None ↔ gotorch nil。
 func TestLoadSTMeta(t *testing.T) {

@@ -162,7 +162,7 @@ func TestMultilabelMarginLossPins(t *testing.T) {
 	if err := lg.Backward(nil); err != nil {
 		t.Fatalf("mlm backward: %v", err)
 	}
-	checkW67F64(t, "mlm grad", xg.Grad().Data(), []float64{0.5, -0.5, -0.5, 0.5}, 1e-6)
+	checkPinsF64(t, "mlm grad", xg.Grad().Data(), []float64{0.5, -0.5, -0.5, 0.5}, 1e-6)
 	// FD（none 逐样本 — 每叶独立 FD 走 sum 封口）。
 	xf := fdLeafT([]float64{0.1, 0.2, 0.3, 0.4}, 1, 4)
 	y1f64, y1err := tensorFrom([]float64{0, -1, -1, -1}, []int{1, 4})
@@ -198,9 +198,9 @@ func TestMultilabelMarginLossPins(t *testing.T) {
 
 // TestPoissonStats: Knuth（λ<30）与 PTRS（λ≥30）分域统计断言。
 
-// W67 attention/loss/RNG/杂项 tests. All pins come from torch 2.12.1 probe
+// attention/loss/RNG/杂项 tests. All pins come from torch 2.12.1 probe
 // runs (wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3, probe
-// scripts under /tmp/opencode/probe67*.py); random samplers use statistical
+// scripts); random samplers use statistical
 // assertions over the root RNG.
 
 func f32T(data []float64, size ...int) *Tensor[float32] {

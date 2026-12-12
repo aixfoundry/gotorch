@@ -107,6 +107,6 @@ func kaiserI0(x float64) float64 {
 	return s
 }
 
-// 窗口函数按 W17 特例规则保持仅函数形态：T 约束为 Float（torch dtype 由类型
+// 窗口函数按特例规则保持仅函数形态：T 约束为 Float（torch dtype 由类型
 // 参数选择），Go 方法无法把 *Tensor[T]（T: DType）的接收器再约束到 Float，
 // 方法版会把误用从编译期推迟到运行期。

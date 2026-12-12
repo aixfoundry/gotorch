@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// out_math_test.go：out= 变体族代表测试（机械放大批次，按家族抽样——二元/
+// out_math_test.go：out= 变体族代表测试（按家族抽样——二元/
 // 标量变体/一元/归约/位运算/池化（FFT 段迁 gotorch/fft）/拼接/创建；torch 2.12.1 探针钉值注明）。
 // 公共错误路径（nil dst、shape 不匹配、非连续 dst 拒绝、链式复用）由
 // outErrors/outChaining 集中覆盖——全部函数共享同一 outWrite 主体。

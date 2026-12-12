@@ -212,7 +212,7 @@ func (x *Tensor[T]) FeatureAlphaDropout(p float64) (*Tensor[T], error) {
 	return FeatureAlphaDropout(x, p)
 }
 
-// W58 非图 in-place 补缺（根包函数态）：Dropout（逐元素，aten::dropout，
+// 非图 in-place 补缺（根包函数态）：Dropout（逐元素，aten::dropout，
 // F.dropout functional 形态——nn.Dropout 模块已有，根包函数态缺）、
 // FeatureDropout（aten::feature_dropout 的 [N,C,...] 通道形态函数态）。
 // 钉值与常数对齐 torch 2.12.1；掩码经 record 进图（native_dropout backward

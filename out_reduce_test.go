@@ -9,20 +9,9 @@ import (
 // out_reduce_test.go：out= 写入变体系统批·第 2 段测试。每家族抽 ≥2 代表
 // （激活/特殊函数/归约统计/比较/损失/linalg/形状索引），覆盖写入断言 +
 // 三类错误（dst nil 惰性分配不算错误——三类指：形状不一致、非连续、dst
-// 存储不足）+ dst 复用；其余函数经 TestOutBatch2Compile 全量编译与抽样
+// 存储不足）+ dst 复用；其余 out= 变体由各家族测试抽样覆盖
 // 冒烟（值钉 torch 2.12.1，wrapper /home/pana/.local/share/gotorch-pylibs/
 // gotorch-py3）。
-
-// outF64 makes a float64 tensor (test helper, torch 钉值断言用).
-func outR64(t *testing.T, data []float64, size ...int) *Tensor[float64] {
-	t.Helper()
-	x, err := New(data, size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 // outWant asserts dst data equals want.
 func outRWant(t *testing.T, got []float64, want []float64, name string) {
 	t.Helper()
@@ -89,7 +78,7 @@ func errorsIs(err, target error) bool {
 // --- 激活族代表：GELUOut / HardtanhOut ---
 
 func TestOutActivations(t *testing.T) {
-	x := outR64(t, []float64{0.5, 1.0, -1.0, 2.0}, 4)
+	x := f64X(t, []float64{0.5, 1.0, -1.0, 2.0}, 4)
 	// torch F.gelu([0.5,1,-1,2]) 探针钉值
 	dst, _ := Zeros[float64](4)
 	if err := GELUOut(dst, x); err != nil {
@@ -107,7 +96,7 @@ func TestOutActivations(t *testing.T) {
 	}
 	checkOutErrors(t, "gelu.out", func(d *Tensor[float64]) error { return GELUOut(d, x) }, []int{4}, 4)
 
-	xt := outR64(t, []float64{-2.0, 0.5, 3.0}, 3)
+	xt := f64X(t, []float64{-2.0, 0.5, 3.0}, 3)
 	dst2, _ := Zeros[float64](3)
 	if err := HardtanhOut(dst2, xt, -1.0, 1.0); err != nil {
 		t.Fatal(err)
@@ -119,15 +108,15 @@ func TestOutActivations(t *testing.T) {
 // --- 特殊函数族代表：LgammaOut / IgammaOut / NextAfterOut ---
 
 func TestOutSpecial(t *testing.T) {
-	x := outR64(t, []float64{1.5, 3.0}, 2)
+	x := f64X(t, []float64{1.5, 3.0}, 2)
 	dst, _ := Zeros[float64](2)
 	if err := LgammaOut(dst, x); err != nil {
 		t.Fatal(err)
 	}
 	outRWant(t, dst.Data(), []float64{-0.1207822, 0.6931472}, "lgamma.out") // torch 探针
 
-	tt := outR64(t, []float64{3.0, 5.0}, 2)
-	a := outR64(t, []float64{2.0, 4.0}, 2)
+	tt := f64X(t, []float64{3.0, 5.0}, 2)
+	a := f64X(t, []float64{2.0, 4.0}, 2)
 	dst2, _ := Zeros[float64](2)
 	if err := IgammaOut(dst2, tt, a); err != nil {
 		t.Fatal(err)
@@ -135,8 +124,8 @@ func TestOutSpecial(t *testing.T) {
 	outRWant(t, dst2.Data(), []float64{0.3233237, 0.371163}, "igamma.out") // torch 探针
 
 	dst3, _ := Zeros[float64](1)
-	one := outR64(t, []float64{1.0}, 1)
-	two := outR64(t, []float64{2.0}, 1)
+	one := f64X(t, []float64{1.0}, 1)
+	two := f64X(t, []float64{2.0}, 1)
 	if err := NextAfterOut(dst3, one, two); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +138,7 @@ func TestOutSpecial(t *testing.T) {
 // --- 归约/统计族代表：MeanOut / LogSumExpOut / HistcOut / NanMeanOut ---
 
 func TestOutReduceStats(t *testing.T) {
-	x := outR64(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	x := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	dst, _ := Zeros[float64](2)
 	if err := MeanOut(dst, x, 1); err != nil {
 		t.Fatal(err)
@@ -163,7 +152,7 @@ func TestOutReduceStats(t *testing.T) {
 	outRWant(t, dst2.Data(), []float64{6.4561934}, "logsumexp.out") // torch 探针 all dims
 
 	h, _ := Zeros[int64](2)
-	if err := HistcOut(h, outR64(t, []float64{0.2, 0.5, 0.9, 1.5}, 4), 2, 0, 1); err != nil {
+	if err := HistcOut(h, f64X(t, []float64{0.2, 0.5, 0.9, 1.5}, 4), 2, 0, 1); err != nil {
 		t.Fatal(err)
 	}
 	// torch histc(...,bins=2,min=0,max=1) = [1,2]（1.5 落界外不计）
@@ -171,7 +160,7 @@ func TestOutReduceStats(t *testing.T) {
 		t.Fatalf("histc.out %v want [1 2]", h.Data())
 	}
 
-	nan := outR64(t, []float64{1, math.NaN(), 3, 4}, 2, 2)
+	nan := f64X(t, []float64{1, math.NaN(), 3, 4}, 2, 2)
 	nm, _ := Zeros[float64](2)
 	if err := NanMeanOut(nm, nan, []int{0}); err != nil {
 		t.Fatal(err)
@@ -183,8 +172,8 @@ func TestOutReduceStats(t *testing.T) {
 // --- 比较族代表（bool dst 特例）：GtOut / LtSOut / LogicalAndOut ---
 
 func TestOutCompare(t *testing.T) {
-	a := outR64(t, []float64{1, 5, 2}, 3)
-	b := outR64(t, []float64{2, 3, 2}, 3)
+	a := f64X(t, []float64{1, 5, 2}, 3)
+	b := f64X(t, []float64{2, 3, 2}, 3)
 	dst, _ := Zeros[bool](3)
 	if err := GtOut(dst, a, b); err != nil {
 		t.Fatal(err)
@@ -201,8 +190,8 @@ func TestOutCompare(t *testing.T) {
 	if !dst2.Data()[0] || dst2.Data()[1] || !dst2.Data()[2] {
 		t.Fatalf("lt.Scalar_out %v", dst2.Data())
 	}
-	lb := outR64(t, []float64{1, 0}, 2)
-	rb := outR64(t, []float64{1, 1}, 2)
+	lb := f64X(t, []float64{1, 0}, 2)
+	rb := f64X(t, []float64{1, 1}, 2)
 	dst3, _ := Zeros[bool](2)
 	if err := LogicalAndOut(dst3, lb, rb); err != nil {
 		t.Fatal(err)
@@ -221,8 +210,8 @@ func TestOutCompare(t *testing.T) {
 // --- 损失族代表：MseLossOut / HuberLossOut / MultilabelMarginLossOut ---
 
 func TestOutLosses(t *testing.T) {
-	x := outR64(t, []float64{1, 2}, 1, 2)
-	y := outR64(t, []float64{0, 4}, 1, 2)
+	x := f64X(t, []float64{1, 2}, 1, 2)
+	y := f64X(t, []float64{0, 4}, 1, 2)
 	dst, _ := Zeros[float64]()
 	if err := MseLossOut(dst, x, y, ReduceSum); err != nil {
 		t.Fatal(err)
@@ -246,8 +235,8 @@ func TestOutLosses(t *testing.T) {
 	if err := HuberLossOut(nil, x, y, 0, ReduceSum); err == nil {
 		t.Fatal("huber delta=0 must error")
 	}
-	ml := outR64(t, []float64{0.1, 0.2, 0.3, 0.4}, 1, 4)
-	mt := outR64(t, []float64{1, 2, -1, -1}, 1, 4)
+	ml := f64X(t, []float64{0.1, 0.2, 0.3, 0.4}, 1, 4)
+	mt := f64X(t, []float64{1, 2, -1, -1}, 1, 4)
 	dst4, _ := Zeros[float64](1)
 	if err := MultilabelMarginLossOut(dst4, ml, mt, ReduceSum); err != nil {
 		t.Fatal(err)
@@ -260,14 +249,14 @@ func TestOutLosses(t *testing.T) {
 
 func TestOutLinalg(t *testing.T) {
 	s, _ := Zeros[float64](2)
-	if err := SvdvalsOut(s, outR64(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)); err != nil {
+	if err := SvdvalsOut(s, f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)); err != nil {
 		t.Fatal(err)
 	}
 	outRWant(t, s.Data(), []float64{9.5080320, 0.7728696}, "linalg_svdvals.out") // torch 探针（Jacobi vs LAPACK 1e-7 级差，容差 1e-6 兜底）
 
 	dstQ, _ := Zeros[float64](2, 2)
 	dstR, _ := Zeros[float64](2, 2)
-	if err := QrOut(dstQ, dstR, outR64(t, []float64{1, 2, 3, 4}, 2, 2), false); err != nil {
+	if err := QrOut(dstQ, dstR, f64X(t, []float64{1, 2, 3, 4}, 2, 2), false); err != nil {
 		t.Fatal(err)
 	}
 	// torch qr: |Q| 各元素 0.3162/0.9487，R 对角 -3.1623/-0.6325（符号约定；
@@ -282,7 +271,7 @@ func TestOutLinalg(t *testing.T) {
 // --- 形状/索引族代表：IndexSelectOut / NarrowCopyOut / MsortOut / HStackOut ---
 
 func TestOutShapeIndex(t *testing.T) {
-	x := outR64(t, []float64{1, 2, 3, 4}, 2, 2)
+	x := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
 	dst, _ := Zeros[float64](2, 2)
 	idx, _ := New([]int64{1, 0}, 2)
 	if err := IndexSelectOut(dst, x, 0, idx); err != nil {
@@ -291,19 +280,19 @@ func TestOutShapeIndex(t *testing.T) {
 	outRWant(t, dst.Data(), []float64{3, 4, 1, 2}, "index_select.out") // torch 探针
 
 	dst2, _ := Zeros[float64](2)
-	if err := NarrowCopyOut(dst2, outR64(t, []float64{1, 2, 3, 4}, 4), 0, 1, 2); err != nil {
+	if err := NarrowCopyOut(dst2, f64X(t, []float64{1, 2, 3, 4}, 4), 0, 1, 2); err != nil {
 		t.Fatal(err)
 	}
 	outRWant(t, dst2.Data(), []float64{2, 3}, "narrow_copy.out")
 
 	dst3, _ := Zeros[float64](3, 1)
-	if err := MsortOut(dst3, outR64(t, []float64{3, 1, 2}, 3, 1)); err != nil {
+	if err := MsortOut(dst3, f64X(t, []float64{3, 1, 2}, 3, 1)); err != nil {
 		t.Fatal(err)
 	}
 	outRWant(t, dst3.Data(), []float64{1, 2, 3}, "msort.out")
 
-	c1 := outR64(t, []float64{1, 2}, 2)
-	c2 := outR64(t, []float64{3, 4}, 2)
+	c1 := f64X(t, []float64{1, 2}, 2)
+	c2 := f64X(t, []float64{3, 4}, 2)
 	dst4, _ := Zeros[float64](4)
 	if err := HStackOut(dst4, []*Tensor[float64]{c1, c2}); err != nil {
 		t.Fatal(err)
@@ -315,7 +304,7 @@ func TestOutShapeIndex(t *testing.T) {
 // --- 变长输出代表：MaskedSelectOut / NonZeroOut ---
 
 func TestOutVariableLength(t *testing.T) {
-	x := outR64(t, []float64{1, 2, 3, 4}, 2, 2)
+	x := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
 	mask, _ := New([]bool{true, false, false, true}, 2, 2)
 	// dst 容量按上界预分配（torch out= 对变长输出要求同形状 — 此处
 	// 按 base 结果形状分配）
@@ -329,12 +318,12 @@ func TestOutVariableLength(t *testing.T) {
 	}
 	outRWant(t, dst.Data(), []float64{1, 4}, "masked_select.out") // torch 探针
 
-	nz, err := NonZero(outR64(t, []float64{1, 0, 0, 2}, 2, 2))
+	nz, err := NonZero(f64X(t, []float64{1, 0, 0, 2}, 2, 2))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dst2, _ := Zeros[int64](nz.Shape()...)
-	if err := NonZeroOut(dst2, outR64(t, []float64{1, 0, 0, 2}, 2, 2)); err != nil {
+	if err := NonZeroOut(dst2, f64X(t, []float64{1, 0, 0, 2}, 2, 2)); err != nil {
 		t.Fatal(err)
 	}
 	// torch nonzero([[1,0],[0,2]]) = [[0,0],[1,1]]
@@ -346,8 +335,8 @@ func TestOutVariableLength(t *testing.T) {
 // --- 创建族代表：LinspaceTOut / LogspaceTOut / OnesOut ---
 
 func TestOutCreation(t *testing.T) {
-	s := outR64(t, []float64{1}, 1)
-	e := outR64(t, []float64{3}, 1)
+	s := f64X(t, []float64{1}, 1)
+	e := f64X(t, []float64{3}, 1)
 	dst, _ := Zeros[float64](3)
 	if err := LinspaceTOut(dst, s, e, 3); err != nil {
 		t.Fatal(err)
@@ -355,7 +344,7 @@ func TestOutCreation(t *testing.T) {
 	outRWant(t, dst.Data(), []float64{1, 2, 3}, "linspace.Tensor_Tensor_out") // torch 探针
 
 	dst2, _ := Zeros[float64](3)
-	if err := LogspaceTOut(dst2, outR64(t, []float64{0}, 1), outR64(t, []float64{2}, 1), 3, 2); err != nil {
+	if err := LogspaceTOut(dst2, f64X(t, []float64{0}, 1), f64X(t, []float64{2}, 1), 3, 2); err != nil {
 		t.Fatal(err)
 	}
 	outRWant(t, dst2.Data(), []float64{1, 2, 4}, "logspace.Tensor_Tensor_out") // torch 探针
@@ -372,7 +361,7 @@ func TestOutCreation(t *testing.T) {
 
 func TestOutIndexScatter(t *testing.T) {
 	z, _ := Zeros[float64](2, 2)
-	src := outR64(t, []float64{5, 6, 7, 8}, 2, 2)
+	src := f64X(t, []float64{5, 6, 7, 8}, 2, 2)
 	idx, _ := New([]int64{1, 0}, 2)
 	dst, _ := Zeros[float64](2, 2)
 	if err := IndexAddOut(dst, z, 0, idx, src); err != nil {
@@ -403,7 +392,7 @@ func TestOutIndexScatter(t *testing.T) {
 // --- 池化代表：MaxPool2dWithIndicesOut / MaxUnpool2dOut ---
 
 func TestOutPool(t *testing.T) {
-	x := outR64(t, []float64{0, 1, 2, 3}, 1, 1, 2, 2)
+	x := f64X(t, []float64{0, 1, 2, 3}, 1, 1, 2, 2)
 	dst, _ := Zeros[float64](1, 1, 1, 1)
 	dstIdx, _ := Zeros[int64](1, 1, 1, 1)
 	if err := MaxPool2dWithIndicesOut(dst, dstIdx, x, []int{2, 2}, []int{2, 2}, 0, 1); err != nil {
@@ -414,28 +403,18 @@ func TestOutPool(t *testing.T) {
 		t.Fatalf("max_pool2d_with_indices.out %v %v", dst.Data(), dstIdx.Data())
 	}
 	dst2, _ := Zeros[float64](1, 1, 2, 2)
-	if err := MaxUnpool2dOut(dst2, outR64(t, []float64{2}, 1, 1, 1, 1), NewMust(t, []int64{0}, 1, 1, 1, 1), []int{2, 2}); err != nil {
+	if err := MaxUnpool2dOut(dst2, f64X(t, []float64{2}, 1, 1, 1, 1), int64T(t, []int64{0}, 1, 1, 1, 1), []int{2, 2}); err != nil {
 		t.Fatal(err)
 	}
 	// torch max_unpool2d([[[[2]]]],[[[[0]]]],(2,2),output_size=(1,1,2,2)) = [2,0,0,0]
 	outRWant(t, dst2.Data(), []float64{2, 0, 0, 0}, "max_unpool2d.out")
 }
 
-// NewMust is New but fatal on error (test helper).
-func NewMust(t *testing.T, data []int64, size ...int) *Tensor[int64] {
-	t.Helper()
-	x, err := New(data, size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 // --- 抽样冒烟：其余函数每族至少过一遍编译 + 值/形状断言 ---
 
-func TestOutBatch2Smoke(t *testing.T) {
-	x := outR64(t, []float64{0.5, -1.0, 2.0}, 3)
-	y := outR64(t, []float64{1.0, 4.0, 2.0}, 3)
+func TestOutSmoke(t *testing.T) {
+	x := f64X(t, []float64{0.5, -1.0, 2.0}, 3)
+	y := f64X(t, []float64{1.0, 4.0, 2.0}, 3)
 	d3 := func() *Tensor[float64] { d, _ := Zeros[float64](3); return d }()
 
 	// 数学/特殊函数抽样
@@ -447,11 +426,11 @@ func TestOutBatch2Smoke(t *testing.T) {
 	}
 	must(LogAddExpOut(d3, x, y))
 	must(LogAddExp2Out(d3, x, y))
-	must(Log1pOut(d3, outR64(t, []float64{0.1, 0.2, 0.3}, 3)))
+	must(Log1pOut(d3, f64X(t, []float64{0.1, 0.2, 0.3}, 3)))
 	must(Log2Out(d3, y))
 	must(Log10Out(d3, y))
 	must(LogOut(d3, y))
-	must(LogitOut(d3, outR64(t, []float64{0.2, 0.7, 0.5}, 3)))
+	must(LogitOut(d3, f64X(t, []float64{0.2, 0.7, 0.5}, 3)))
 	must(LogSigmoidOut(d3, x))
 	must(MishOut(d3, x))
 	must(HardswishOut(d3, x))
@@ -461,22 +440,22 @@ func TestOutBatch2Smoke(t *testing.T) {
 	must(LogCumSumExpOut(d3, x, 0))
 	must(LogSoftmaxOut(d3, x, 0))
 	gluD, _ := Zeros[float64](3, 1)
-	must(GLUOut(gluD, outR64(t, []float64{1, 2, 3, 4, 5, 6}, 3, 2), 1))
+	must(GLUOut(gluD, f64X(t, []float64{1, 2, 3, 4, 5, 6}, 3, 2), 1))
 	must(HeavisideOut(d3, x, y))
 	must(HypotOut(d3, x, y))
-	must(I0Out(d3, outR64(t, []float64{0.5, 2.0, 1.0}, 3)))
-	must(IgammacOut(d3, outR64(t, []float64{3, 5, 2}, 3), outR64(t, []float64{2, 4, 1}, 3)))
+	must(I0Out(d3, f64X(t, []float64{0.5, 2.0, 1.0}, 3)))
+	must(IgammacOut(d3, f64X(t, []float64{3, 5, 2}, 3), f64X(t, []float64{2, 4, 1}, 3)))
 	zLcmOut, _ := Zeros[int64](2)
-	must(LcmOut(zLcmOut, NewMust(t, []int64{4, 6}, 2), NewMust(t, []int64{6, 8}, 2)))
+	must(LcmOut(zLcmOut, int64T(t, []int64{4, 6}, 2), int64T(t, []int64{6, 8}, 2)))
 	zMvLgammaOut, _ := Zeros[float64](1)
-	must(MvLgammaOut(zMvLgammaOut, outR64(t, []float64{1.5}, 1), 2))
-	must(NanToNumOut(d3, outR64(t, []float64{math.NaN(), 1, 2}, 3), nil, nil, nil))
+	must(MvLgammaOut(zMvLgammaOut, f64X(t, []float64{1.5}, 1), 2))
+	must(NanToNumOut(d3, f64X(t, []float64{math.NaN(), 1, 2}, 3), nil, nil, nil))
 	must(NegOut(d3, x))
 	must(NegativeOut(d3, x))
 	zIsNeginfOut, _ := Zeros[bool](1)
-	must(IsNeginfOut(zIsNeginfOut, outR64(t, []float64{math.Inf(-1)}, 1)))
+	must(IsNeginfOut(zIsNeginfOut, f64X(t, []float64{math.Inf(-1)}, 1)))
 	zIsPosinfOut, _ := Zeros[bool](1)
-	must(IsPosinfOut(zIsPosinfOut, outR64(t, []float64{math.Inf(1)}, 1)))
+	must(IsPosinfOut(zIsPosinfOut, f64X(t, []float64{math.Inf(1)}, 1)))
 	for _, e := range []func() error{
 		func() error { d, _ := Zeros[bool](3); return LogicalNotOut(d, y) },
 		func() error { d, _ := Zeros[bool](3); return LogicalOrOut(d, x, y) },
@@ -499,54 +478,54 @@ func TestOutBatch2Smoke(t *testing.T) {
 	must(MaximumOut(d3, x, y))
 	must(MinimumOut(d3, x, y))
 	zNanSumOut, _ := Zeros[float64]()
-	must(NanSumOut(zNanSumOut, outR64(t, []float64{1, math.NaN()}, 2), nil))
+	must(NanSumOut(zNanSumOut, f64X(t, []float64{1, math.NaN()}, 2), nil))
 	zNanQuantileOut, _ := Zeros[float64]()
-	must(NanQuantileOut(zNanQuantileOut, outR64(t, []float64{1, math.NaN(), 3}, 3), []float64{0.5}, -1))
+	must(NanQuantileOut(zNanQuantileOut, f64X(t, []float64{1, math.NaN(), 3}, 3), []float64{0.5}, -1))
 	zNuclearNormOut, _ := Zeros[float64]()
-	must(NuclearNormOut(zNuclearNormOut, outR64(t, []float64{3, 0, 0, 4}, 2, 2), nil, false))
+	must(NuclearNormOut(zNuclearNormOut, f64X(t, []float64{3, 0, 0, 4}, 2, 2), nil, false))
 	zNonZeroOut, _ := Zeros[int64](2, 2)
-	must(NonZeroOut(zNonZeroOut, outR64(t, []float64{1, 0, 0, 2}, 2, 2)))
-	nn, err := Multinomial(outR64(t, []float64{0.5, 0.5}, 2), 1, true)
+	must(NonZeroOut(zNonZeroOut, f64X(t, []float64{1, 0, 0, 2}, 2, 2)))
+	nn, err := Multinomial(f64X(t, []float64{0.5, 0.5}, 2), 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dstM, _ := Zeros[int64](nn.Shape()...)
-	must(MultinomialOut(dstM, outR64(t, []float64{0.5, 0.5}, 2), 1, true))
+	must(MultinomialOut(dstM, f64X(t, []float64{0.5, 0.5}, 2), 1, true))
 
 	// matmul/linalg 抽样
-	a2 := outR64(t, []float64{1, 2, 3, 4}, 2, 2)
-	b2 := outR64(t, []float64{5, 6, 7, 8}, 2, 2)
+	a2 := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
+	b2 := f64X(t, []float64{5, 6, 7, 8}, 2, 2)
 	zMMOut, _ := Zeros[float64](2, 2)
 	must(MMOut(zMMOut, a2, b2))
 	zMatMulOut, _ := Zeros[float64](2, 2)
 	must(MatMulOut(zMatMulOut, a2, b2))
 	zMvOut, _ := Zeros[float64](2)
-	must(MvOut(zMvOut, a2, outR64(t, []float64{1, 2}, 2)))
+	must(MvOut(zMvOut, a2, f64X(t, []float64{1, 2}, 2)))
 	zInnerOut, _ := Zeros[float64]()
-	must(InnerOut(zInnerOut, outR64(t, []float64{1, 2}, 2), outR64(t, []float64{3, 4}, 2)))
+	must(InnerOut(zInnerOut, f64X(t, []float64{1, 2}, 2), f64X(t, []float64{3, 4}, 2)))
 	zOuterOut, _ := Zeros[float64](2, 2)
-	must(OuterOut(zOuterOut, outR64(t, []float64{1, 2}, 2), outR64(t, []float64{3, 4}, 2)))
+	must(OuterOut(zOuterOut, f64X(t, []float64{1, 2}, 2), f64X(t, []float64{3, 4}, 2)))
 	zGerOut, _ := Zeros[float64](2, 2)
-	must(GerOut(zGerOut, outR64(t, []float64{1, 2}, 2), outR64(t, []float64{3, 4}, 2)))
+	must(GerOut(zGerOut, f64X(t, []float64{1, 2}, 2), f64X(t, []float64{3, 4}, 2)))
 	zKronOut, _ := Zeros[float64](2, 2)
-	must(KronOut(zKronOut, outR64(t, []float64{1, 2}, 1, 2), outR64(t, []float64{3, 4}, 2, 1)))
+	must(KronOut(zKronOut, f64X(t, []float64{1, 2}, 1, 2), f64X(t, []float64{3, 4}, 2, 1)))
 	zLinearOut, _ := Zeros[float64](1, 2)
-	must(LinearOut(zLinearOut, outR64(t, []float64{1, 2}, 1, 2),
-		outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{0.5, 0.5}, 2)))
+	must(LinearOut(zLinearOut, f64X(t, []float64{1, 2}, 1, 2),
+		f64X(t, []float64{1, 0, 0, 1}, 2, 2), f64X(t, []float64{0.5, 0.5}, 2)))
 	zDetOut, _ := Zeros[float64](1, 1)
-	must(DetOut(zDetOut, outR64(t, []float64{4, 1, 2, 3}, 2, 2)))
+	must(DetOut(zDetOut, f64X(t, []float64{4, 1, 2, 3}, 2, 2)))
 	zLuOut, _ := Zeros[float64](2, 2)
 	z2LuOut, _ := Zeros[float64](2, 2)
 	z3LuOut, _ := Zeros[float64](2, 2)
-	must(LuOut(zLuOut, z2LuOut, z3LuOut, outR64(t, []float64{4, 1, 2, 3}, 2, 2)))
+	must(LuOut(zLuOut, z2LuOut, z3LuOut, f64X(t, []float64{4, 1, 2, 3}, 2, 2)))
 	zLuFactorOut, _ := Zeros[float64](2, 2)
 	z2LuFactorOut, _ := Zeros[int64](2)
-	must(LuFactorOut(zLuFactorOut, z2LuFactorOut, outR64(t, []float64{4, 1, 2, 3}, 2, 2)))
+	must(LuFactorOut(zLuFactorOut, z2LuFactorOut, f64X(t, []float64{4, 1, 2, 3}, 2, 2)))
 	zLuFactorExOut, _ := Zeros[float64](2, 2)
 	z2LuFactorExOut, _ := Zeros[int64](2)
 	z3LuFactorExOut, _ := Zeros[int64]()
-	must(LuFactorExOut(zLuFactorExOut, z2LuFactorExOut, z3LuFactorExOut, outR64(t, []float64{4, 1, 2, 3}, 2, 2)))
-	luf, piv, lerr := LuFactor(outR64(t, []float64{4, 1, 2, 3}, 2, 2))
+	must(LuFactorExOut(zLuFactorExOut, z2LuFactorExOut, z3LuFactorExOut, f64X(t, []float64{4, 1, 2, 3}, 2, 2)))
+	luf, piv, lerr := LuFactor(f64X(t, []float64{4, 1, 2, 3}, 2, 2))
 	if lerr != nil {
 		t.Fatal(lerr)
 	}
@@ -555,30 +534,30 @@ func TestOutBatch2Smoke(t *testing.T) {
 		t.Fatal(perr)
 	}
 	zLuSolveOut, _ := Zeros[float64](2, 1)
-	must(LuSolveOut(zLuSolveOut, luf, pivF, outR64(t, []float64{1, 2}, 2, 1)))
+	must(LuSolveOut(zLuSolveOut, luf, pivF, f64X(t, []float64{1, 2}, 2, 1)))
 	zLuUnpackOut, _ := Zeros[float64](2, 2)
 	z2LuUnpackOut, _ := Zeros[float64](2, 2)
 	z3LuUnpackOut, _ := Zeros[float64](2, 2)
 	must(LuUnpackOut(zLuUnpackOut, z2LuUnpackOut, z3LuUnpackOut, luf, pivF))
 	zMultiDotOut, _ := Zeros[float64](1, 1)
-	must(MultiDotOut(zMultiDotOut, []*Tensor[float64]{outR64(t, []float64{1, 0}, 1, 2), outR64(t, []float64{1, 0, 0, 1}, 2, 2), outR64(t, []float64{1, 2}, 2, 1)}))
+	must(MultiDotOut(zMultiDotOut, []*Tensor[float64]{f64X(t, []float64{1, 0}, 1, 2), f64X(t, []float64{1, 0, 0, 1}, 2, 2), f64X(t, []float64{1, 2}, 2, 1)}))
 	zPinvOut, _ := Zeros[float64](2, 2)
-	must(PinvOut(zPinvOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2)))
+	must(PinvOut(zPinvOut, f64X(t, []float64{4, 0, 0, 2}, 2, 2)))
 	zPinvAtolRtolFloatOut, _ := Zeros[float64](2, 2)
-	must(PinvAtolRtolFloatOut(zPinvAtolRtolFloatOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2), 1e-6, 0, false))
+	must(PinvAtolRtolFloatOut(zPinvAtolRtolFloatOut, f64X(t, []float64{4, 0, 0, 2}, 2, 2), 1e-6, 0, false))
 	zPinvAtolRtolTensorOut, _ := Zeros[float64](2, 2)
-	must(PinvAtolRtolTensorOut(zPinvAtolRtolTensorOut, outR64(t, []float64{4, 0, 0, 2}, 2, 2), outR64(t, []float64{1e-6}, 1), outR64(t, []float64{0}, 1)))
+	must(PinvAtolRtolTensorOut(zPinvAtolRtolTensorOut, f64X(t, []float64{4, 0, 0, 2}, 2, 2), f64X(t, []float64{1e-6}, 1), f64X(t, []float64{0}, 1)))
 	zPolarOut, _ := Zeros[float64](2, 2)
 	z2PolarOut, _ := Zeros[float64](2, 2)
-	must(PolarOut(zPolarOut, z2PolarOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2)))
+	must(PolarOut(zPolarOut, z2PolarOut, f64X(t, []float64{4, 0, 0, 9}, 2, 2)))
 	zSlogdetOut, _ := Zeros[float64]()
 	z2SlogdetOut, _ := Zeros[float64]()
-	must(SlogdetOut(zSlogdetOut, z2SlogdetOut, outR64(t, []float64{4, 0, 0, 9}, 2, 2)))
+	must(SlogdetOut(zSlogdetOut, z2SlogdetOut, f64X(t, []float64{4, 0, 0, 9}, 2, 2)))
 
 	// 损失/索引/池化余项
-	li := outR64(t, []float64{1, 2, 3, 4}, 2, 2)
+	li := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
 	zIm2colOut, _ := Zeros[float64](1, 4, 1)
-	must(Im2colOut(zIm2colOut, outR64(t, []float64{0, 1, 2, 3}, 1, 1, 2, 2), []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1}))
+	must(Im2colOut(zIm2colOut, f64X(t, []float64{0, 1, 2, 3}, 1, 1, 2, 2), []int{2, 2}, []int{1, 1}, []int{0, 0}, []int{1, 1}))
 	ii, _ := New([]int64{0}, 1)
 	zIndexTensorOut, _ := Zeros[float64](1, 2)
 	must(IndexTensorOut(zIndexTensorOut, li, []*Tensor[int64]{ii}))
@@ -589,24 +568,24 @@ func TestOutBatch2Smoke(t *testing.T) {
 	}()))
 	zNllLossForwardOut, _ := Zeros[float64](1)
 	z2NllLossForwardOut, _ := Zeros[float64](1)
-	must(NllLossForwardOut(zNllLossForwardOut, z2NllLossForwardOut, outR64(t, []float64{-0.1, -2.2, -3.1, -0.2}, 2, 2), outR64(t, []float64{1, 0}, 2), nil, 0, -100))
-	nllIn := outR64(t, []float64{-0.1, -2.2, -3.1, -0.2}, 2, 2)
+	must(NllLossForwardOut(zNllLossForwardOut, z2NllLossForwardOut, f64X(t, []float64{-0.1, -2.2, -3.1, -0.2}, 2, 2), f64X(t, []float64{1, 0}, 2), nil, 0, -100))
+	nllIn := f64X(t, []float64{-0.1, -2.2, -3.1, -0.2}, 2, 2)
 	zNllLossOut, _ := Zeros[float64](1)
-	must(NllLossOut(zNllLossOut, nllIn, outR64(t, []float64{1, 0}, 2), nil, -100, ReduceSum))
+	must(NllLossOut(zNllLossOut, nllIn, f64X(t, []float64{1, 0}, 2), nil, -100, ReduceSum))
 	zNllLoss2dOut, _ := Zeros[float64](1)
-	must(NllLoss2dOut(zNllLoss2dOut, outR64(t, []float64{-0.1, -2.2, -3.1, -0.2, -1, -2, -3, -4}, 2, 2, 1, 2), outR64(t, []float64{1, 0, 1, 0}, 2, 1, 2), nil, -100, ReduceSum))
+	must(NllLoss2dOut(zNllLoss2dOut, f64X(t, []float64{-0.1, -2.2, -3.1, -0.2, -1, -2, -3, -4}, 2, 2, 1, 2), f64X(t, []float64{1, 0, 1, 0}, 2, 1, 2), nil, -100, ReduceSum))
 
 	// 创建余项
 	zLogspaceOut, _ := Zeros[float64](3)
 	must(LogspaceOut(zLogspaceOut, 0, 2, 3, 2))
 	zNrm, _ := Zeros[float64](2)
-	must(NormalTensorFloatOut(zNrm, outR64(t, []float64{0, 0}, 2), 0)) // std=0 确定性
+	must(NormalTensorFloatOut(zNrm, f64X(t, []float64{0, 0}, 2), 0)) // std=0 确定性
 }
 
 // TestOutErrorsUniform 汇总断言三类错误在代表性的 5 个函数上行为一致。
 func TestOutErrorsUniform(t *testing.T) {
-	x := outR64(t, []float64{1, 2, 3, 4}, 2, 2)
-	y := outR64(t, []float64{5, 6, 7, 8}, 2, 2)
+	x := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
+	y := f64X(t, []float64{5, 6, 7, 8}, 2, 2)
 	cases := []struct {
 		name  string
 		shape []int
@@ -654,7 +633,7 @@ func TestOutErrorsUniform(t *testing.T) {
 // TestOutReuse Writes into the same dst twice and verifies idempotency of
 // the copy (out= 复用约定).
 func TestOutReuse(t *testing.T) {
-	x := outR64(t, []float64{1, 4, 9}, 3)
+	x := f64X(t, []float64{1, 4, 9}, 3)
 	dst, _ := Zeros[float64](3)
 	for range 2 {
 		if err := Log1pOut(dst, x); err != nil {

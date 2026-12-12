@@ -11,14 +11,14 @@ import (
 // torch：[1,2,3].scatter_(0,[2,0],[9,8])=[8,2,9]（重复 index 最后写赢：
 // zeros(4).scatter_(0,[1,1],[5,7])=[0,7,0,0]）；index_add_ 重复 index 累加。
 func TestInplaceScatterPinned(t *testing.T) {
-	x := ipNew(t, []float64{1, 2, 3}, 3)
+	x := outF64(t, []float64{1, 2, 3}, 3)
 	ind, _ := New([]int64{2, 0}, 2)
 	src, _ := New([]float64{9, 8}, 2)
 	if r, err := x.ScatterInplace(0, ind, src); err != nil || r != x {
 		t.Fatalf("scatter_: %v", err)
 	}
 	ipWant(t, x.Data(), []float64{8, 2, 9}, 1e-12, "scatter_")
-	y := ipNew(t, []float64{1, 2, 3}, 3)
+	y := outF64(t, []float64{1, 2, 3}, 3)
 	if _, err := y.IndexAddInplace(0, ind, src); err != nil {
 		t.Fatalf("index_add_: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestNuclearNormPinned(t *testing.T) {
 		t.Fatalf("nuclear 2x2: %v != %v", s, s5)
 	}
 	// batch 固定矩阵：手算两片 3x4/2x4…… 用 svdvals 等价断言（同内核）。
-	b := ipNew(t, []float64{
+	b := outF64(t, []float64{
 		-0.21774879177876416, 0.1466771298110492, 0.6690811213485476, -0.5141241139283437,
 		-1.5859705131070332, -0.7477303158580806, 0.653905739227061, 0.9104898970780404,
 		1.0784352439814244, 0.34363379791442283, 0.7198251676658504, 0.8306180904619974,
@@ -241,12 +241,12 @@ func TestNuclearNormGrad(t *testing.T) {
 		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return NuclearNorm(ls[0], []int{0, 1}, false) })
 }
 
-// --- W58：激活 in-place / dropout in-place / 一元尾巴 / cum_ / lerp_ / exponential_ ---
+// --- 激活 in-place / dropout in-place / 一元尾巴 / cum_ / lerp_ / exponential_ ---
 
-// TestW58SmoothL1LossBase：根包 SmoothL1Loss 钉值（torch 2.12.1 f32 探针：
+// TestSmoothL1LossBase：根包 SmoothL1Loss 钉值（torch 2.12.1 f32 探针：
 // inp=[0.1,1,2], tgt=0：β=1 none=[0.005,0.5,1.5]、β=0.5 none=[0.01,0.75,1.75]；
 // β=1 mean=0.6683333516120911 grad=[0.03333334,1/3,1/3]；β<0 报错文案）。
-func TestW58SmoothL1LossBase(t *testing.T) {
+func TestSmoothL1LossBase(t *testing.T) {
 	in, _ := New([]float64{0.1, 1, 2}, 3)
 	tg, _ := New([]float64{0, 0, 0}, 3)
 	l1, err := SmoothL1Loss(in, tg, 1.0, ReduceNone)
@@ -320,10 +320,10 @@ func TestW58SmoothL1LossBase(t *testing.T) {
 	ipWant(t, m.Data(), []float64{0.005000000353902578, 0.5, 1.5}, 1e-9, "sl1 method")
 }
 
-func TestInplaceMathShellsW64(t *testing.T) {
+func TestInplaceMathShells(t *testing.T) {
 	// heaviside_（torch: [0,1,-1] heaviside_ [7,2,3] → [7,1,0]）。
-	h := ipNew(t, []float64{0, 1, -1}, 3)
-	v := ipNew(t, []float64{7, 2, 3}, 3)
+	h := outF64(t, []float64{0, 1, -1}, 3)
+	v := outF64(t, []float64{7, 2, 3}, 3)
 	ret, err := h.HeavisideInplace(v)
 	if err != nil || ret != h {
 		t.Fatalf("heaviside_: err %v self %v", err, ret == h)
@@ -336,7 +336,7 @@ func TestInplaceMathShellsW64(t *testing.T) {
 		t.Fatalf("heaviside_ int pin [5,1,0]: %v %v", hi.Data(), err)
 	}
 	// deg2rad_（torch: [180,90] → [π/2·2, π/2] f64 逐位）。
-	d := ipNew(t, []float64{180, 90}, 2)
+	d := outF64(t, []float64{180, 90}, 2)
 	if _, err := d.Deg2RadInplace(); err != nil {
 		t.Fatalf("deg2rad_: %v", err)
 	}
@@ -344,19 +344,19 @@ func TestInplaceMathShellsW64(t *testing.T) {
 	// i0_（torch: [1,2] → [1.2660658777520082, 2.279585302336067]；本仓库
 	// i0Poly 近似在 1e-7 相对误差内与 torch 一致——特殊函数近似精度，见
 	// special.go 探针注释）。
-	i0 := ipNew(t, []float64{1, 2}, 2)
+	i0 := outF64(t, []float64{1, 2}, 2)
 	if _, err := i0.I0Inplace(); err != nil {
 		t.Fatalf("i0_: %v", err)
 	}
 	ipWant(t, i0.Data(), []float64{1.2660658777520082, 2.279585302336067}, 1e-6, "i0_")
 	// nan_to_num_ 默认值（f64: nan→0、±inf→±MaxFloat64；torch 探针一致）。
-	n := ipNew(t, []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1}, 4)
+	n := outF64(t, []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1}, 4)
 	nan, pos, neg := 0.0, 5.0, -5.0
 	if _, err := n.NanToNumInplace(&nan, &pos, &neg); err != nil {
 		t.Fatalf("nan_to_num_: %v", err)
 	}
 	ipWant(t, n.Data(), []float64{0, 5, -5, 1}, 0, "nan_to_num_ args")
-	n2 := ipNew(t, []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1}, 4)
+	n2 := outF64(t, []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1}, 4)
 	if _, err := n2.NanToNumInplace(nil, nil, nil); err != nil {
 		t.Fatalf("nan_to_num_ default: %v", err)
 	}
@@ -373,14 +373,14 @@ func TestInplaceMathShellsW64(t *testing.T) {
 		t.Fatal("i0_ on grad-tracked tensor must error")
 	}
 	// 缩形报错（heaviside_ 广播 [1]→[3] 合法、[3] self 搭 [2] other 报错）。
-	h2 := ipNew(t, []float64{0, 0, 0}, 3)
-	v1 := ipNew(t, []float64{7}, 1)
+	h2 := outF64(t, []float64{0, 0, 0}, 3)
+	v1 := outF64(t, []float64{7}, 1)
 	if _, err := h2.HeavisideInplace(v1); err != nil {
 		t.Fatalf("heaviside_ broadcast [1]→[3]: %v", err)
 	}
 	ipWant(t, h2.Data(), []float64{7, 7, 7}, 0, "heaviside_ bcast")
-	h3 := ipNew(t, []float64{0, 0, 0}, 3)
-	v2 := ipNew(t, []float64{7, 8}, 2)
+	h3 := outF64(t, []float64{0, 0, 0}, 3)
+	v2 := outF64(t, []float64{7, 8}, 2)
 	if _, err := h3.HeavisideInplace(v2); err == nil {
 		t.Fatal("heaviside_ shrink must error")
 	}

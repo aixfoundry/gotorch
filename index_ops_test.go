@@ -382,21 +382,12 @@ func mustZeros(size ...int) *Tensor[float64] {
 	return x
 }
 
-func mfIdx(t *testing.T, data []int64, size ...int) *Tensor[int64] {
-	t.Helper()
-	x, err := New(data, size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 // TestIndexFillTDim: 探针 index_fill_.int_Tensor dim0 idx=[1] v=7 →
 // [[1,1,1],[7,7,7]]；rank-1 value 报错；.int_Scalar 薄壳与 IndexFill 一致。
 func TestIndexFillTDim(t *testing.T) {
-	x := mfF(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
+	x := f64T(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
 	v := Scalar(7.0)
-	out, err := x.IndexFillTDim(0, mfIdx(t, []int64{1}, 1), v)
+	out, err := x.IndexFillTDim(0, int64T(t, []int64{1}, 1), v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,10 +395,10 @@ func TestIndexFillTDim(t *testing.T) {
 		t.Fatalf("index_fill_.int_Tensor %v", out.Data())
 	}
 	v1, _ := New([]float64{7}, 1)
-	if _, err := x.IndexFillTDim(0, mfIdx(t, []int64{1}, 1), v1); err == nil {
+	if _, err := x.IndexFillTDim(0, int64T(t, []int64{1}, 1), v1); err == nil {
 		t.Fatal("rank-1 value must error")
 	}
-	sd, err := x.IndexFillSDim(1, mfIdx(t, []int64{0, 2}, 2), -1)
+	sd, err := x.IndexFillSDim(1, int64T(t, []int64{0, 2}, 2), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,9 +412,9 @@ func TestIndexFillTDim(t *testing.T) {
 // 越界报 "out of range: tried to access index 7 on a tensor of 6 elements."；
 // values numel 失配报错；backward torch pin x=[1,0,1,…]（FD 只验未写位）。
 func TestPutPins(t *testing.T) {
-	x := mfF(t, []float64{0, 1, 2, 3, 4, 5}, 6)
-	idx := mfIdx(t, []int64{1, 3}, 2)
-	v := mfF(t, []float64{10, 20}, 2)
+	x := f64T(t, []float64{0, 1, 2, 3, 4, 5}, 6)
+	idx := int64T(t, []int64{1, 3}, 2)
+	v := f64T(t, []float64{10, 20}, 2)
 	out, err := x.Put(idx, v, false)
 	if err != nil {
 		t.Fatal(err)
@@ -435,8 +426,8 @@ func TestPutPins(t *testing.T) {
 		t.Fatal("put must return a copy")
 	}
 	// accumulate：重复位累加（探针 [1,1]+[10,20] → 31）。
-	xa := mfF(t, []float64{0, 1, 2, 3, 4, 5}, 6)
-	oa, err := xa.Put(mfIdx(t, []int64{1, 1}, 2), mfF(t, []float64{10, 20}, 2), true)
+	xa := f64T(t, []float64{0, 1, 2, 3, 4, 5}, 6)
+	oa, err := xa.Put(int64T(t, []int64{1, 1}, 2), f64T(t, []float64{10, 20}, 2), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,8 +435,8 @@ func TestPutPins(t *testing.T) {
 		t.Fatalf("put acc %v", oa.Data())
 	}
 	// 负索引折叠（探针 [-1] → 99 在末位）。
-	xn := mfF(t, []float64{0, 1, 2, 3, 4, 5}, 6)
-	on, err := xn.Put(mfIdx(t, []int64{-1}, 1), mfF(t, []float64{99}, 1), false)
+	xn := f64T(t, []float64{0, 1, 2, 3, 4, 5}, 6)
+	on, err := xn.Put(int64T(t, []int64{-1}, 1), f64T(t, []float64{99}, 1), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,15 +444,15 @@ func TestPutPins(t *testing.T) {
 		t.Fatalf("put neg %v", on.Data())
 	}
 	// 越界/失配报错（torch 文本）。
-	if _, err := x.Put(mfIdx(t, []int64{7}, 1), mfF(t, []float64{1}, 1), false); err == nil {
+	if _, err := x.Put(int64T(t, []int64{7}, 1), f64T(t, []float64{1}, 1), false); err == nil {
 		t.Fatal("put oob must error")
 	}
-	if _, err := x.Put(idx, mfF(t, []float64{10}, 1), false); err == nil {
+	if _, err := x.Put(idx, f64T(t, []float64{10}, 1), false); err == nil {
 		t.Fatal("put vlen must error")
 	}
 	// 2-D flat 索引（探针 [1,4] → [[0,-1,2],[3,-2,5]]）。
-	p2 := mfF(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
-	o2, err := p2.Put(mfIdx(t, []int64{1, 4}, 2), mfF(t, []float64{-1, -2}, 2), false)
+	p2 := f64T(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	o2, err := p2.Put(int64T(t, []int64{1, 4}, 2), f64T(t, []float64{-1, -2}, 2), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,20 +460,20 @@ func TestPutPins(t *testing.T) {
 		t.Fatalf("put 2d %v", o2.Data())
 	}
 	// put_ 返回 self。
-	xp := mfF(t, []float64{0, 1, 2}, 3)
-	ret, err := xp.PutInplace(mfIdx(t, []int64{0}, 1), mfF(t, []float64{9}, 1), false)
+	xp := f64T(t, []float64{0, 1, 2}, 3)
+	ret, err := xp.PutInplace(int64T(t, []int64{0}, 1), f64T(t, []float64{9}, 1), false)
 	if err != nil || ret != xp || xp.Data()[0] != 9 {
 		t.Fatalf("put_ self=%v data=%v err=%v", ret == xp, xp.Data(), err)
 	}
 	// FD：values 与 x 的未写位（torch pin [1,0,1,…]）。
 	leaf := fdLeafT([]float64{0.3, 1.4, -0.2, 0.8, -0.5, 2.1}, 6)
 	runFDAll(t, "put", []*Tensor[float64]{leaf, fdLeafT([]float64{0.7, 1.9}, 2)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
-		return Put(ls[0], mfIdx(t, []int64{1, 3}, 2), ls[1], false)
+		return Put(ls[0], int64T(t, []int64{1, 3}, 2), ls[1], false)
 	})
 }
 
 // TestIndexFillBackwardOffsetSeed：backward 收到连续 offset-view 梯度种子时
-// 必须加 Offset 读（torch 2.12.1 探针 p8.py：全 1 offset 种子 → 每行
+// 必须加 Offset 读（torch 2.12.1 探针：全 1 offset 种子 → 每行
 // [1,0,1,0,1,1]——mask 列 1/3，其余透传种子；修复前读错位得哨兵值）。
 func TestIndexFillBackwardOffsetSeed(t *testing.T) {
 	ones, err := Zeros[float64](8, 6)
@@ -505,7 +496,7 @@ func TestIndexFillBackwardOffsetSeed(t *testing.T) {
 		12, 13, 14, 15, 16, 17,
 		18, 19, 20, 21, 22, 23,
 	}, 4, 6)
-	idx := mfIdx(t, []int64{1, 3}, 2)
+	idx := int64T(t, []int64{1, 3}, 2)
 	y, err := x.IndexFill(1, idx, -7.0)
 	if err != nil {
 		t.Fatal(err)

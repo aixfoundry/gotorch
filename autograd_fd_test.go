@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Finite-difference gradient checking (P2 acceptance): central difference
+// Finite-difference gradient checking (acceptance): central difference
 // vs analytic backward, relative error < 1e-5 (explicit in each case).
 
 const (

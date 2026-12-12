@@ -933,7 +933,7 @@ func ForEachClampMaxList[T DType](ts, maxs []*Tensor[T]) ([]*Tensor[T], error) {
 }
 
 // ForEachClampMaxListInplace is the in-place form of ForEachClampMaxList
-// (torch._foreach_clamp_max_.List; already provided by W46, kept for symmetry).
+// (torch._foreach_clamp_max_.List; kept for symmetry with the scalar in-place form).
 func ForEachClampMaxListInplace[T DType](ts, maxs []*Tensor[T]) error {
 	return forEachZipInplace("foreach_clamp_max", ts, maxs, "max list", Minimum[T])
 }

@@ -1459,7 +1459,7 @@ func (t *Tensor[T]) CumProd(dim int) (*Tensor[T], error) {
 			return []*Tensor[T]{dx}, err
 		},
 		// jvp：零空闲道 out_j·cumSum(t/x)（∂out_j/∂x_i = out_j/x_i 前缀
-		// 累计，探针 jvp_s3_red.py dim0/dim1 逐位）；含零道 cofactor 直算
+		// 累计，torch 探针 dim0/dim1 逐位）；含零道 cofactor 直算
 		// tan_j = Σ_{i≤j} t_i·Π_{k≤j,k≠i} x_k（零元素语义探针
 		// [0.3,−0.28,−0.476]/双零 [0.3,0,0]——x_i=0 处 cofactor 剔除自身）。
 		func(_ []*Tensor[T], tan []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {

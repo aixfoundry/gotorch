@@ -65,7 +65,7 @@ func FrexpOut[T DType](dstM *Tensor[T], dstE *Tensor[int64], t *Tensor[T]) error
 
 // FractionalMaxPool3dOut writes the (values, indices) fractional pool pair
 // into dstV/dstI (aten::fractional_max_pool3d.out; indices per-plane flat
-// int64；W42 内核 FractionalMaxPool3dWithIndices).
+// int64；内核 FractionalMaxPool3dWithIndices).
 func FractionalMaxPool3dOut[T DType](dstV *Tensor[T], dstI *Tensor[int64], x *Tensor[T], kernel, outputSize []int, randomSamples *Tensor[T]) error {
 	v, i, err := FractionalMaxPool3dWithIndices(x, kernel, outputSize, randomSamples)
 	if err != nil {

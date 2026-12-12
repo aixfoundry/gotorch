@@ -92,9 +92,9 @@ func TestReductions(t *testing.T) {
 	})
 }
 
-// TestKeepDimsP1 note: P1 reduce drops dims (PyTorch keepdims 默认 False)；
-// keepdims 变体随 P2 的 out 机制一并补。
-func TestKeepDimsP1(t *testing.T) {
+// TestKeepDims note: reduce drops dims (PyTorch keepdims 默认 False)；
+// keepdims 变体暂未提供。
+func TestKeepDims(t *testing.T) {
 	x, _ := New([]float64{1, 2, 3, 4}, 2, 2)
 	s, _ := x.Sum(0)
 	if len(s.Shape()) != 1 || s.Shape()[0] != 2 {
@@ -102,8 +102,8 @@ func TestKeepDimsP1(t *testing.T) {
 	}
 }
 
-// TestBatch10Reduce amax/amin/median forward, tie scatter, and FD.
-func TestBatch10Reduce(t *testing.T) {
+// TestReduce amax/amin/median forward, tie scatter, and FD.
+func TestReduce(t *testing.T) {
 	t.Run("amax amin dims", func(t *testing.T) {
 		x := f64T(t, []float64{1, 5, 3, 2, 5, 0}, 2, 3)
 		mx, err := x.Amax([]int{1}, false)
@@ -521,7 +521,7 @@ func TestGradientForms(t *testing.T) {
 
 func TestTrapezoidForms(t *testing.T) {
 	y := f64X(t, []float64{1, 4, 9, 16}, 4)
-	// T1: dx=2 (torch 43)
+	// dx=2 (torch 43)
 	t1, err := y.Trapezoid(nil, 2, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -529,30 +529,30 @@ func TestTrapezoidForms(t *testing.T) {
 	if !approxF(t1.Data(), []float64{43}, 1e-12) || !slices.Equal(t1.Shape(), []int{}) {
 		t.Fatalf("trapz dx=2 %v %v", t1.Data(), t1.Shape())
 	}
-	// T2: coordinates x=[0,1,3,6] (torch 53)
+	// coordinates x=[0,1,3,6] (torch 53)
 	x := f64X(t, []float64{0, 1, 3, 6}, 4)
 	t2, _ := y.Trapezoid(x, 0, 0)
 	if !approxF(t2.Data(), []float64{53}, 1e-12) {
 		t.Fatalf("trapz x %v", t2.Data())
 	}
-	// T3: dim=1 on 2x3 dx=1 (torch [9, 6.5])
+	// dim=1 on 2x3 dx=1 (torch [9, 6.5])
 	y2 := f64X(t, []float64{1, 4, 9, 2, 3, 5}, 2, 3)
 	t3, _ := y2.Trapezoid(nil, 1, 1)
 	if !approxF(t3.Data(), []float64{9, 6.5}, 1e-12) || !slices.Equal(t3.Shape(), []int{2}) {
 		t.Fatalf("trapz dim1 %v %v", t3.Data(), t3.Shape())
 	}
-	// T4: dim=0 dx=2 (torch [3, 7, 14])
+	// dim=0 dx=2 (torch [3, 7, 14])
 	t4, _ := y2.Trapezoid(nil, 2, 0)
 	if !approxF(t4.Data(), []float64{3, 7, 14}, 1e-12) {
 		t.Fatalf("trapz dim0 %v", t4.Data())
 	}
-	// T5: 1-D x shared across lanes dim=1 (torch [15.5, 10.5])
+	// 1-D x shared across lanes dim=1 (torch [15.5, 10.5])
 	x3 := f64X(t, []float64{0, 1, 3}, 3)
 	t5, _ := y2.Trapezoid(x3, 0, 1)
 	if !approxF(t5.Data(), []float64{15.5, 10.5}, 1e-12) {
 		t.Fatalf("trapz x1d %v", t5.Data())
 	}
-	// T6: per-lane x (torch [15.5, 17])
+	// per-lane x (torch [15.5, 17])
 	x2 := f64X(t, []float64{0, 1, 3, 0, 2, 5}, 2, 3)
 	t6, _ := y2.Trapezoid(x2, 0, 1)
 	if !approxF(t6.Data(), []float64{15.5, 17}, 1e-12) {
@@ -887,29 +887,29 @@ func TestSegmentReducePins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("segment sum: %v", err)
 	}
-	checkW67F64(t, "segment sum", s.Data(), []float64{3, 3, 9}, 0)
+	checkPinsF64(t, "segment sum", s.Data(), []float64{3, 3, 9}, 0)
 	mx, err := SegmentReduce(data, "max", lengths, nil, 0)
 	if err != nil {
 		t.Fatalf("segment max: %v", err)
 	}
-	checkW67F64(t, "segment max", mx.Data(), []float64{2, 3, 5}, 0)
+	checkPinsF64(t, "segment max", mx.Data(), []float64{2, 3, 5}, 0)
 	mn, err := SegmentReduce(data, "mean", lengths, nil, 0)
 	if err != nil {
 		t.Fatalf("segment mean: %v", err)
 	}
-	checkW67F64(t, "segment mean", mn.Data(), []float64{1.5, 3, 4.5}, 0)
+	checkPinsF64(t, "segment mean", mn.Data(), []float64{1.5, 3, 4.5}, 0)
 	offsets, _ := tensorFrom([]int64{0, 2, 3}, []int{3})
 	so, err := SegmentReduce(data, "sum", nil, offsets, 0)
 	if err != nil {
 		t.Fatalf("segment offsets: %v", err)
 	}
-	checkW67F64(t, "segment offsets", so.Data(), []float64{3, 3}, 0)
+	checkPinsF64(t, "segment offsets", so.Data(), []float64{3, 3}, 0)
 	// initial 值语义（sum 加 initial）。
 	si, err := SegmentReduce(data, "sum", lengths, nil, 10)
 	if err != nil {
 		t.Fatalf("segment initial: %v", err)
 	}
-	checkW67F64(t, "segment initial", si.Data(), []float64{13, 13, 19}, 0)
+	checkPinsF64(t, "segment initial", si.Data(), []float64{13, 13, 19}, 0)
 	// 错误路径：非法 reduction、双参、越界。
 	if _, err := SegmentReduce(data, "prod", lengths, nil, 0); err == nil {
 		t.Fatal("bad reduction should error")

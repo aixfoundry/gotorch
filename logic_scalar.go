@@ -504,7 +504,7 @@ func zeroGradTo[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 }
 
 // ---------------------------------------------------------------------------
-// W64 位移标量族补缺（aten::bitwise_left_shift.Scalar_Tensor 标量底数形态 +
+// 位移标量族补缺（aten::bitwise_left_shift.Scalar_Tensor 标量底数形态 +
 // bitwise_*_ in-place 形态；.Tensor / .Scalar / .Scalar_Tensor 与两个 `_`
 // 变体收口）。
 // ---------------------------------------------------------------------------

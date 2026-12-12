@@ -407,8 +407,8 @@ func TestRmsNormPinsFD(t *testing.T) {
 		return RmsNorm(ls[0], []int{3}, ls[1], nil)
 	})
 	// 钉值（torch 2.12.1）：x=[1,2,3] w=[1,.5,2]。
-	x := mfF(t, []float64{1, 2, 3}, 3)
-	wt := mfF(t, []float64{1, 0.5, 2}, 3)
+	x := f64T(t, []float64{1, 2, 3}, 3)
+	wt := f64T(t, []float64{1, 0.5, 2}, 3)
 	y, err := RmsNorm(x, []int{3}, wt, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -437,13 +437,13 @@ func TestRmsNormPinsFD(t *testing.T) {
 		t.Fatalf("rms_norm eps %v", y3.Data())
 	}
 	// 多维 normalized_shape 形状校验。
-	if _, err := RmsNorm(mfF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3), []int{3}, nil, nil); err != nil {
+	if _, err := RmsNorm(f64T(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3), []int{3}, nil, nil); err != nil {
 		t.Fatalf("rms (3,) on (2,3) legal: %v", err)
 	}
-	if _, err := RmsNorm(mfF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3), []int{2}, nil, nil); err == nil {
+	if _, err := RmsNorm(f64T(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3), []int{2}, nil, nil); err == nil {
 		t.Fatal("normalized_shape mismatch must error")
 	}
-	w2 := mfF(t, []float64{1, 2}, 2)
+	w2 := f64T(t, []float64{1, 2}, 2)
 	if _, err := RmsNorm(x, []int{3}, w2, nil); err == nil {
 		t.Fatal("weight shape mismatch must error")
 	}
@@ -457,7 +457,7 @@ func TestRmsNormPinsFD(t *testing.T) {
 // TestRmsNormEpsDefaultPin: 探针 [1e-7] eps=nil → 0.9890793030567286（f64
 // dtype eps 默认）。
 func TestRmsNormEpsDefaultPin(t *testing.T) {
-	x := mfF(t, []float64{1e-7}, 1)
+	x := f64T(t, []float64{1e-7}, 1)
 	y, err := RmsNorm(x, []int{1}, nil, nil)
 	if err != nil {
 		t.Fatal(err)

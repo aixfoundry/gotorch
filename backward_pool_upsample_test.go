@@ -313,25 +313,25 @@ func TestGridSamplerBackwardPins(t *testing.T) {
 // （非 AA；AA 版在 backward_pool_test.go）。
 func TestUpsampleLinearFamilyBackwardPins(t *testing.T) {
 	t.Run("linear1d", func(t *testing.T) {
-		self := bfLeaf(t, []float64{1, 2, 4}, 1, 1, 3)
-		grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 0.5, -0.5, 2.0}, 1, 1, 8)
+		self := f64leaf(t, []float64{1, 2, 4}, 1, 1, 3)
+		grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 0.5, -0.5, 2.0}, 1, 1, 8)
 		o, err := UpsampleLinear1dBackward(grad, self, []int{8}, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		// torch: aten::upsample_linear1d_backward align_corners=False
 		bfCheck(t, "ul1d acF", o.Data(), []float64{0.859375, 0.765625, 1.625})
-		g5 := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0}, 1, 1, 5)
+		g5 := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0}, 1, 1, 5)
 		o, _ = UpsampleLinear1dBackward(g5, self, []int{5}, true, nil)
 		bfCheck(t, "ul1d acT", o.Data(), []float64{0.0, 2.125, -0.875})
-		gS := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 0.5, -0.5, 2.0}, 1, 1, 8)
-		o, _ = UpsampleLinear1dBackward(gS, bfLeaf(t, []float64{1, 2, 3, 4}, 1, 1, 4), nil, false, []float64{2.0})
+		gS := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 0.5, -0.5, 2.0}, 1, 1, 8)
+		o, _ = UpsampleLinear1dBackward(gS, f64leaf(t, []float64{1, 2, 3, 4}, 1, 1, 4), nil, false, []float64{2.0})
 		// torch: F.interpolate(scale_factor=2, linear) autograd
 		bfCheck(t, "ul1d scales", o.Data(), []float64{0.25, 1.6875, -0.4375, 1.75})
 	})
 	t.Run("bilinear2d", func(t *testing.T) {
-		self := bfLeaf(t, iotaRange(30), 1, 1, 5, 6)
-		grad := bfLeaf(t, iotaRange(12), 1, 1, 3, 4)
+		self := f64leaf(t, iotaRange(30), 1, 1, 5, 6)
+		grad := f64leaf(t, iotaRange(12), 1, 1, 3, 4)
 		o, err := UpsampleBilinear2dBackward(grad, self, []int{3, 4}, true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -345,15 +345,15 @@ func TestUpsampleLinearFamilyBackwardPins(t *testing.T) {
 			8.0, 2.999999999999999, 6.000000000000001, 6.666666666666665,
 			3.333333333333335, 11.0,
 		})
-		self2 := bfLeaf(t, []float64{1, 2, 3, 4}, 1, 1, 2, 2)
-		grad2 := bfLeaf(t, iotaRange(30), 1, 1, 5, 6)
+		self2 := f64leaf(t, []float64{1, 2, 3, 4}, 1, 1, 2, 2)
+		grad2 := f64leaf(t, iotaRange(30), 1, 1, 5, 6)
 		o, _ = UpsampleBilinear2dBackward(grad2, self2, []int{5, 6}, false, nil, nil)
 		// torch: 2x2→5x6 align_corners=False
 		bfCheck(t, "ub2d acF", o.Data(), []float64{47.933333333333316, 68.76666666666665, 148.73333333333332, 169.5666666666667})
 	})
 	t.Run("trilinear3d", func(t *testing.T) {
-		self := bfLeaf(t, []float64{1, 2, 3, 4}, 1, 1, 1, 2, 2)
-		grad := bfLeaf(t, iotaRange(40), 1, 1, 2, 4, 5)
+		self := f64leaf(t, []float64{1, 2, 3, 4}, 1, 1, 1, 2, 2)
+		grad := f64leaf(t, iotaRange(40), 1, 1, 2, 4, 5)
 		o, err := UpsampleTrilinear3dBackward(grad, self, []int{2, 4, 5}, false, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -362,8 +362,8 @@ func TestUpsampleLinearFamilyBackwardPins(t *testing.T) {
 		bfCheck(t, "ut3d", o.Data(), []float64{140.05, 162.45, 227.54999999999998, 249.95})
 	})
 	t.Run("bicubic2d", func(t *testing.T) {
-		self := bfLeaf(t, iotaRange(30), 1, 1, 5, 6)
-		grad := bfLeaf(t, iotaRange(48), 1, 1, 6, 8)
+		self := f64leaf(t, iotaRange(30), 1, 1, 5, 6)
+		grad := f64leaf(t, iotaRange(48), 1, 1, 6, 8)
 		o, err := UpsampleBicubic2dBackward(grad, self, []int{6, 8}, false, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -381,8 +381,8 @@ func TestUpsampleLinearFamilyBackwardPins(t *testing.T) {
 		})
 	})
 	t.Run("errPath", func(t *testing.T) {
-		self := bfLeaf(t, []float64{1, 2, 3, 4, 5, 6}, 1, 2, 3)
-		grad := bfLeaf(t, iotaRange(6), 1, 2, 3)
+		self := f64leaf(t, []float64{1, 2, 3, 4, 5, 6}, 1, 2, 3)
+		grad := f64leaf(t, iotaRange(6), 1, 2, 3)
 		if _, err := UpsampleLinear1dBackward(grad, self, nil, false, nil); err == nil {
 			t.Fatal("no output_size/scales should error")
 		}

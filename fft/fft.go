@@ -795,7 +795,7 @@ func Hfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string, s 
 			for _, d := range slices.Backward(ds) {
 				cur = fftRows(cur, d, false)
 			}
-			// torch pin（探针17 全 norm 钉定，ifft_norm 基准）：backward = w·ifft_un、
+			// torch pin（探针 全 norm 钉定，ifft_norm 基准）：backward = w·ifft_un、
 			// ortho/forward = w·ifft_un·fwdScale（√n / n 缩放随 norm 正向因子）。
 			cur = oneSidedAdjointTrunc(cur, last)
 			cur = scaleAll(cur, fwdScale)
@@ -871,7 +871,7 @@ func IHfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (
 	return gotorch.Record("IHfftn", []*gotorch.Tensor[C]{sink},
 		forward,
 		func(g, _ *gotorch.Tensor[C]) ([]*gotorch.Tensor[C], error) {
-			// ihfft backward（torch 2.12.1 探针34/钉值）：
+			// ihfft backward（torch 2.12.1 探针/钉值）：
 			// grad = Re(Σₖ gₖ·e^{-2πijk/n})·{backward:1, ortho:√n, forward:n}。
 			// 截断核（m×n 矩阵）非方阵 → 1-D 沿 last dim 直接矩阵乘实现。
 			cur := promoteComplex(g)
@@ -879,7 +879,7 @@ func IHfftn[T, C gotorch.DType](x *gotorch.Tensor[T], dims []int, norm string) (
 				cur = fftRows(cur, ds[i], true)
 			}
 			cur = fftTruncAdjoint(cur, last)
-			// torch（探针35 全 norm 钉定）：grad = Re(Σ)/n，norm 乘
+			// torch（探针 全 norm 钉定）：grad = Re(Σ)/n，norm 乘
 			// {bw:1, ortho:√n, fwd:n} = ·1/fwdScale… 实测 backward 钉值 = Σ·bwdScale
 			//（1/n）；ortho/forward 的 n·/√n 因子由 bwdScale 覆盖（b: 1/n,1/√n,1）。
 			cur = scaleAll(cur, bwdScale)

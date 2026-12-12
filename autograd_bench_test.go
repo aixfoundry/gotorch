@@ -11,7 +11,7 @@ func BenchmarkAdd(b *testing.B) {
 }
 
 // BenchmarkBackward exercises the engine: mm → mul chain backward under
-// grad mode, P2 acceptance bench for the ready-queue executor.
+// grad mode, acceptance bench for the ready-queue executor.
 func BenchmarkBackward(b *testing.B) {
 	a, _ := Zeros[float64](64, 64)
 	w, _ := Ones[float64](64, 64)

@@ -7,7 +7,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-// Loss hand-checks (P3 spec: fixed expectations, float32 tol 1e-5) plus
+// Loss hand-checks (fixed expectations, float32 tol 1e-5) plus
 // reduction variants and one backward sanity per fused loss.
 func TestLosses(t *testing.T) {
 	t.Run("mse", func(t *testing.T) {

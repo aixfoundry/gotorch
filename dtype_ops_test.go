@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// dtype_ops_test.go：W47 复数/dtype 域算子。钉值全部来自真 PyTorch 2.12.1
+// dtype_ops_test.go：复数/dtype 域算子。钉值全部来自真 PyTorch 2.12.1
 //（wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3，torch 2.12.1+cu130，
-// 生成脚本 /tmp/opencode/gen_w47_pins*.py，torch.float64/complex128）。
+// torch.float64/complex128）。
 // 复数以 [re, im] 对表示（沿用 fft_test.go 惯例）。
 
 // eqPair 比较复数与 [re,im] 钉值。

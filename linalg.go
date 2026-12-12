@@ -6,8 +6,7 @@ package gotorch
 // 同步提供。可微性逐算子注明（record/闭式 vs no-record，后者在报告汇总）。
 //
 // 钉值来源：真 PyTorch 2.12.1（wrapper /home/pana/.local/share/gotorch-pylibs/
-// gotorch-py3，f64，seed 20261209；生成脚本 /tmp/opencode/pins2_full.py +
-// pins2_grads.py，表 pins2.json / grads2.json）。语义探针结论（钉进测试）：
+// gotorch-py3，f64，seed 20261209 探针生成）。语义探针结论（钉进测试）：
 //   - lu ipiv 1-based：step k 交换行 k ↔ piv[k]-1；torch.linalg.lu 的 P 使
 //     A = P·L·U。
 //   - ldl SPD：piv 全正 1-based；不定阵 torch 走 Bunch–Kaufman 2x2 块
@@ -4067,7 +4066,7 @@ func (t *Tensor[T]) Dist(other *Tensor[T], p float64) (*Tensor[T], error) {
 			return []*Tensor[T]{gd, gn}, err
 		},
 		// jvp：dist 线性——seed=1 的 normBackward 权重 u 点乘 (ta−tb)
-		// （torch 探针 jvp_s3_red.py：p=2 ΣΔ·tΔ/‖Δ‖、p=1 Σ sign·tΔ、inf
+		// （torch 探针：p=2 ΣΔ·tΔ/‖Δ‖、p=1 Σ sign·tΔ、inf
 		// 极值位，f64 逐位）。
 		func(_ []*Tensor[T], tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
 			seed := scalarTensor(oneTyped[T]())

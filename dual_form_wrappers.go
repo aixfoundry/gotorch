@@ -1,8 +1,8 @@
 package gotorch
 
 // 方法侧缺口补齐：这些算子此前只有包级函数形态，按「算子双形态」约定补一行体
-// 方法包装（对齐 FractionalMaxPool2d/MaxPool3d 等批次的惯例）。
-// All/Any（bool 专属）与 Bincount/OneHot（int64 专属）按 W17 特例规则保持
+// 方法包装（对齐 FractionalMaxPool2d/MaxPool3d 等同域算子的惯例）。
+// All/Any（bool 专属）与 Bincount/OneHot（int64 专属）按特例规则保持
 // 仅函数形态：Go 方法无法约束元素类型，方法版会把误用从编译期推迟到运行期。
 
 // NonZero is the method form of NonZero (aten::nonzero).

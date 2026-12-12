@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// float16_test.go：f16/bf16 地基批次钉值测试。全部数值经真 torch 2.4.0+cu121
+// float16_test.go：f16/bf16 基础钉值测试。全部数值经真 torch 2.4.0+cu121
 // wrapper 逐位探针（见本文件各表注释）；bit 级断言用 0x%04x 字面量。
 
 func f16b(t *testing.T, v float32) uint16 {

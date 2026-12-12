@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// view_ops_test.go：W65 view/split/形状 in-place+copy 家族。钉值来源：torch
+// view_ops_test.go：view/split/形状 in-place+copy 家族。钉值来源：torch
 // 2.12.1（wrapper gotorch-py3），探针脚本输出见 PR 报告。每函数：探针钉值 +
 // 形状断言 + 图守卫（in-place 类）+ 双形态。
 
@@ -17,17 +17,6 @@ func voLogical(t *Tensor[float64]) []float64 {
 	}
 	return out
 }
-
-// newView fixture helper.
-func voNew(t *testing.T, vals []float64, sizes ...int) *Tensor[float64] {
-	t.Helper()
-	tt, err := New(vals, sizes...)
-	if err != nil {
-		t.Fatalf("fixture %v: %v", vals, err)
-	}
-	return tt
-}
-
 func voWant(t *testing.T, ctx string, got *Tensor[float64], wantShape []int, want []float64) {
 	t.Helper()
 	if !slices.Equal(got.Shape(), wantShape) {
@@ -45,7 +34,7 @@ func voWant(t *testing.T, ctx string, got *Tensor[float64], wantShape []int, wan
 // 元数据 in-place 而非数值写回——本仓库按探针返回重排后的 self。
 func TestViewInplaceTransposeFamily(t *testing.T) {
 	t.Run("transpose_", func(t *testing.T) {
-		x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		r, err := x.TransposeInplace(0, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -56,7 +45,7 @@ func TestViewInplaceTransposeFamily(t *testing.T) {
 		voWant(t, "transpose_", r, []int{3, 2}, []float64{0, 3, 1, 4, 2, 5})
 	})
 	t.Run("t_", func(t *testing.T) {
-		x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		r, err := TInplace(x)
 		if err != nil {
 			t.Fatal(err)
@@ -66,25 +55,25 @@ func TestViewInplaceTransposeFamily(t *testing.T) {
 		}
 		voWant(t, "t_", r, []int{3, 2}, []float64{0, 3, 1, 4, 2, 5})
 		// torch 钉：3-D 报错
-		x3 := voNew(t, []float64{0, 1, 2, 3}, 2, 2, 1)
+		x3 := outF64(t, []float64{0, 1, 2, 3}, 2, 2, 1)
 		if _, err := TInplace(x3); err == nil {
 			t.Fatal("t_ on 3D must error")
 		}
 	})
 	t.Run("swapaxes_swapdims", func(t *testing.T) {
-		x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		r, err := x.SwapaxesInplace(0, 1)
 		if err != nil || r.Impl.Sizes[0] != 3 {
 			t.Fatalf("swapaxes_: %v %v", r.Impl.Sizes, err)
 		}
-		x2 := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x2 := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		r2, err := x2.SwapdimsInplace(1, 0)
 		if err != nil || r2.Impl.Sizes[0] != 3 {
 			t.Fatalf("swapdims_: %v %v", r2.Impl.Sizes, err)
 		}
 	})
 	t.Run("squeeze_unsqueeze", func(t *testing.T) {
-		x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 1, 2, 3)
+		x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 1, 2, 3)
 		r, err := x.SqueezeInplace(0)
 		if err != nil {
 			t.Fatal(err)
@@ -112,7 +101,7 @@ func TestViewInplaceTransposeFamily(t *testing.T) {
 		}
 	})
 	t.Run("gradGuard", func(t *testing.T) {
-		x := voNew(t, []float64{1, 2, 3, 4}, 2, 2)
+		x := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
 		if err := x.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +119,7 @@ func TestViewInplaceTransposeFamily(t *testing.T) {
 
 // TestViewInplaceTrilTriu：真原地遮罩（torch 探针钉：数据被改、返回 self）。
 func TestViewInplaceTrilTriu(t *testing.T) {
-	x := voNew(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
+	x := outF64(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
 	r, err := TrilInplace(x, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -139,19 +128,19 @@ func TestViewInplaceTrilTriu(t *testing.T) {
 		t.Fatal("tril_ must return self")
 	}
 	voWant(t, "tril_ diag1", r, []int{3, 3}, []float64{1, 1, 0, 1, 1, 1, 1, 1, 1})
-	y := voNew(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
+	y := outF64(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
 	r2, err := y.TriuInplace(-1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	voWant(t, "triu_ diag-1", r2, []int{3, 3}, []float64{1, 1, 1, 1, 1, 1, 0, 1, 1})
 	// rank-1 报错（torch 文案钉）
-	v := voNew(t, []float64{1, 2, 3}, 3)
+	v := outF64(t, []float64{1, 2, 3}, 3)
 	if _, err := TrilInplace(v, 0); err == nil {
 		t.Fatal("tril_ rank1 must error")
 	}
 	// 图守卫
-	g := voNew(t, []float64{1, 1, 1, 1}, 2, 2)
+	g := outF64(t, []float64{1, 1, 1, 1}, 2, 2)
 	if err := g.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -159,9 +148,9 @@ func TestViewInplaceTrilTriu(t *testing.T) {
 		t.Fatal("triu_ on grad leaf must error")
 	}
 	// 双形态一致
-	x2 := voNew(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
+	x2 := outF64(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
 	m, _ := x2.TrilInplace(0)
-	x3 := voNew(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
+	x3 := outF64(t, []float64{1, 1, 1, 1, 1, 1, 1, 1, 1}, 3, 3)
 	f, errF := TrilInplace(x3, 0)
 	if errF != nil || !slices.Equal(m.Impl.Data, f.Impl.Data) {
 		t.Fatal("TrilInplace dual form mismatch")
@@ -173,7 +162,7 @@ func TestViewInplaceTrilTriu(t *testing.T) {
 // TestViewCopyFamily：torch 探针钉值（view_copy [[0,1],[2,3],[4,5]] 连续、
 // squeeze/unsqueeze/slice/select/unbind/permute/narrow/unfold/t_copy）。
 func TestViewCopyFamily(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	vc, err := x.ViewCopy(3, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -195,13 +184,13 @@ func TestViewCopyFamily(t *testing.T) {
 	}
 	voWant(t, "view_copy noncontig", vc3, []int{3, 2}, []float64{0, 3, 1, 4, 2, 5})
 
-	sc, err := voNew(t, []float64{1, 2, 3}, 1, 3).SqueezeCopyDims(0)
+	sc, err := outF64(t, []float64{1, 2, 3}, 1, 3).SqueezeCopyDims(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	voWant(t, "squeeze_copy", sc, []int{3}, []float64{1, 2, 3})
 	// dims 变体
-	x3 := voNew(t, []float64{1, 2, 3}, 1, 3, 1)
+	x3 := outF64(t, []float64{1, 2, 3}, 1, 3, 1)
 	scD, err := x3.SqueezeCopyDims(0, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +279,7 @@ func TestViewCopyFamily(t *testing.T) {
 
 // TestViewAsCopyFamily：ViewAsRealCopy / ViewAsComplexCopy 薄壳复用探针。
 func TestViewAsCopyFamily(t *testing.T) {
-	r := voNew(t, []float64{1, 2, 3, 4}, 2, 2)
+	r := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
 	// real→complex（view_as_complex_copy：torch 探针 shape [2]）
 	c, err := ViewAsComplexCopy[float64, complex128](r)
 	if err != nil {
@@ -318,8 +307,8 @@ func TestViewAsCopyFamily(t *testing.T) {
 // [9,7]）；backward：self 写位清零透传、src 收集（torch 探针 gself
 // [[1,0,1],[1,0,1]] gsrc [1,1]）。
 func TestSelectScatterPinned(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
-	src := voNew(t, []float64{9, 7}, 2)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	src := outF64(t, []float64{9, 7}, 2)
 	y, err := x.SelectScatter(src, 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -330,14 +319,14 @@ func TestSelectScatterPinned(t *testing.T) {
 		t.Fatal("select_scatter must not modify self")
 	}
 	// dim0（torch 钉 [0,1,2],[7,8,9]）
-	src0 := voNew(t, []float64{7, 8, 9}, 3)
+	src0 := outF64(t, []float64{7, 8, 9}, 3)
 	y0, _ := x.SelectScatter(src0, 0, 1)
 	voWant(t, "select_scatter dim0", y0, []int{2, 3}, []float64{0, 1, 2, 7, 8, 9})
 	// 负 index
 	yn, _ := x.SelectScatter(src0, 0, -1)
 	voWant(t, "select_scatter negidx", yn, []int{2, 3}, []float64{0, 1, 2, 7, 8, 9})
 	// src 形状错误（torch 文案钉）
-	bad := voNew(t, []float64{9, 8, 7}, 3)
+	bad := outF64(t, []float64{9, 8, 7}, 3)
 	if _, err := x.SelectScatter(bad, 1, 1); err == nil {
 		t.Fatal("select_scatter wrong src shape must error")
 	}
@@ -357,8 +346,8 @@ func TestSelectScatterPinned(t *testing.T) {
 // [[5,5],[6,6]]）；step2 钉 [[7,1,7],[8,4,8]] 不适用（本内核 step=1，见 doc）；
 // backward：gself 区间清零、gsrc 收集（torch 钉 [[0,0,1],[0,0,1]] / 全 1）。
 func TestSliceScatterPinned(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
-	src := voNew(t, []float64{5, 5, 6, 6}, 2, 2)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	src := outF64(t, []float64{5, 5, 6, 6}, 2, 2)
 	y, err := x.SliceScatter(src, 1, 0, 2, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -368,11 +357,11 @@ func TestSliceScatterPinned(t *testing.T) {
 		t.Fatal("slice_scatter must not modify self")
 	}
 	// 负 start（torch 钉 start=-2, end 缺省=维长 → [0,7,7],[3,8,8]）
-	srcN := voNew(t, []float64{7, 7, 8, 8}, 2, 2)
+	srcN := outF64(t, []float64{7, 7, 8, 8}, 2, 2)
 	yn, _ := x.SliceScatter(srcN, 1, -2, 3, 1)
 	voWant(t, "slice_scatter negstart", yn, []int{2, 3}, []float64{0, 7, 7, 3, 8, 8})
 	// src 形状错误（torch 文案钉）
-	bad := voNew(t, []float64{1, 2}, 1, 2)
+	bad := outF64(t, []float64{1, 2}, 1, 2)
 	if _, err := x.SliceScatter(bad, 1, 0, 2, 1); err == nil {
 		t.Fatal("slice_scatter wrong src shape must error")
 	}
@@ -392,7 +381,7 @@ func TestSliceScatterPinned(t *testing.T) {
 // storage 按 src 形状重读（视图元数据操作）。self = big[1:3]（共享 storage）
 // + src = big → 输出 big 全值。
 func TestSliceInversePinned(t *testing.T) {
-	big := voNew(t, []float64{0, 1, 2, 3, 4, 5, 6, 7}, 4, 2)
+	big := outF64(t, []float64{0, 1, 2, 3, 4, 5, 6, 7}, 4, 2)
 	sl, err := big.Narrow(0, 1, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -403,8 +392,8 @@ func TestSliceInversePinned(t *testing.T) {
 	}
 	voWant(t, "slice_inverse", inv, []int{4, 2}, []float64{0, 1, 2, 3, 4, 5, 6, 7})
 	// 独立 storage 的 self（torch setStorage 越界报错语义）
-	fresh := voNew(t, []float64{1, 2, 3, 4}, 2, 2)
-	big22 := voNew(t, []float64{0, 0, 0, 0, 0, 0, 0, 0}, 4, 2)
+	fresh := outF64(t, []float64{1, 2, 3, 4}, 2, 2)
+	big22 := outF64(t, []float64{0, 0, 0, 0, 0, 0, 0, 0}, 4, 2)
 	if _, err := SliceInverse(fresh, big22); err == nil {
 		t.Fatal("slice_inverse on detached storage must error")
 	}
@@ -413,7 +402,7 @@ func TestSliceInversePinned(t *testing.T) {
 // TestIndexTensorPinned：torch 探针钉 index.Tensor(t,[1,0]) = [[3,4,5],[0,1,2]]、
 // 多索引 [1],[2] → [5]、空索引报错；backward scatter-add（探针全 1）。
 func TestIndexTensorPinned(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	i0, _ := New([]int64{1, 0}, 2)
 	y, err := IndexTensor(x, []*Tensor[int64]{i0})
 	if err != nil {
@@ -445,7 +434,7 @@ func TestIndexTensorPinned(t *testing.T) {
 // TestRot90Pinned：torch 探针钉（2x3 k=1 [[2,5],[1,4],[0,3]]、k=-1
 // [[3,0],[4,1],[5,2]]、k=2 [[5,4,3],[2,1,0]]、k=4 恒等、3x4 k=1/2/3 值钉）。
 func TestRot90Pinned(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	r1, err := x.Rot90(1, []int{0, 1})
 	if err != nil {
 		t.Fatal(err)
@@ -460,7 +449,7 @@ func TestRot90Pinned(t *testing.T) {
 	rn5, _ := x.Rot90(-5, []int{0, 1})
 	voWant(t, "rot90 k-5", rn5, []int{3, 2}, []float64{3, 0, 4, 1, 5, 2})
 	// 3x4 全 k 钉值
-	big := voNew(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 3, 4)
+	big := outF64(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 3, 4)
 	b1, _ := big.Rot90(1, []int{0, 1})
 	voWant(t, "rot90 3x4 k1", b1, []int{4, 3}, []float64{3, 7, 11, 2, 6, 10, 1, 5, 9, 0, 4, 8})
 	b2, _ := big.Rot90(2, []int{0, 1})
@@ -468,7 +457,7 @@ func TestRot90Pinned(t *testing.T) {
 	b3, _ := big.Rot90(3, []int{0, 1})
 	voWant(t, "rot90 3x4 k3", b3, []int{4, 3}, []float64{8, 4, 0, 9, 5, 1, 10, 6, 2, 11, 7, 3})
 	// 非矩形平面（torch 3-D dims(1,2) shape 钉 [2,2,3]）
-	t3 := voNew(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 3, 2)
+	t3 := outF64(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 3, 2)
 	r3, err := t3.Rot90(1, []int{1, 2})
 	if err != nil {
 		t.Fatal(err)
@@ -501,7 +490,7 @@ func TestRot90Pinned(t *testing.T) {
 // TestUnflattenIntPinned：torch 探针钉 unflatten.int(t,1,[3,1]) shape [2,3,1]；
 // -1 sizes 推断；积不等报错。
 func TestUnflattenIntPinned(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	y, err := x.UnflattenInt(1, []int{3, 1})
 	if err != nil {
 		t.Fatal(err)
@@ -544,7 +533,7 @@ func TestRepeatInterleaveTPinned(t *testing.T) {
 		t.Fatal("negative repeats must error")
 	}
 
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	rp, _ := New([]int64{2, 1}, 2)
 	y, err := RepeatInterleaveSelfT(x, rp, 0)
 	if err != nil {
@@ -574,8 +563,8 @@ func TestRepeatInterleaveTPinned(t *testing.T) {
 // TestResizeAsNarrowTensor：resize_as_ 复用 Resize_（缩保头/扩零尾）；探针钉
 // narrow.Tensor 边界/负长度文案。
 func TestResizeAsNarrowTensor(t *testing.T) {
-	a := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
-	b := voNew(t, make([]float64, 6), 3, 2)
+	a := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	b := outF64(t, make([]float64, 6), 3, 2)
 	r, err := a.ResizeAs_(b)
 	if err != nil {
 		t.Fatal(err)
@@ -587,7 +576,7 @@ func TestResizeAsNarrowTensor(t *testing.T) {
 		t.Fatalf("resize_as_ shape %v", r.Impl.Sizes)
 	}
 	// 图守卫（torch: cannot resize variables that require grad）
-	g := voNew(t, []float64{1, 2}, 2)
+	g := outF64(t, []float64{1, 2}, 2)
 	if err := g.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +584,7 @@ func TestResizeAsNarrowTensor(t *testing.T) {
 		t.Fatal("resize_as_ on grad leaf must error")
 	}
 
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	s, _ := New([]int64{1}, 1)
 	l, _ := New([]int64{2}, 1)
 	nt, err := x.NarrowTensor(1, s, l)
@@ -629,7 +618,7 @@ func TestResizeAsNarrowTensor(t *testing.T) {
 // split_with_sizes（[1,2] dim1）、unsafe 系列=安全系列同值、tensor_split 两
 // 重载（索引 [1] → [[0,1,2]],[[3,4,5]]；sections 12 于 size8 → 8 单元+4 空）。
 func TestSplitAuditPinned(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	// split.Tensor：splitSize 超维长 → 单块全值（torch 钉）
 	p1, err := x.SplitTensor(5, 0)
 	if err != nil {
@@ -676,7 +665,7 @@ func TestSplitAuditPinned(t *testing.T) {
 		t.Fatalf("tensor_split arr: %d parts", len(tsi))
 	}
 	// tensor_split sections 变体（torch 钉 arange(8) 12 → 8 单元 + 4 空）
-	v8 := voNew(t, []float64{0, 1, 2, 3, 4, 5, 6, 7}, 8)
+	v8 := outF64(t, []float64{0, 1, 2, 3, 4, 5, 6, 7}, 8)
 	tss, err := v8.TensorSplitSections(12, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -714,9 +703,9 @@ func TestSplitAuditPinned(t *testing.T) {
 	}
 }
 
-// TestViewOpsDualFormAudit：本批次双形态抽样（方法 vs 包级逐位一致）。
+// TestViewOpsDualFormAudit：双形态抽样（方法 vs 包级逐位一致）。
 func TestViewOpsDualFormAudit(t *testing.T) {
-	x := voNew(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+	x := outF64(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 	// ViewCopy
 	f, errF := ViewCopy(x, 3, 2)
 	m, errM := x.ViewCopy(3, 2)
@@ -730,14 +719,14 @@ func TestViewOpsDualFormAudit(t *testing.T) {
 		t.Fatal("NarrowCopy dual form mismatch")
 	}
 	// SelectScatter
-	src := voNew(t, []float64{9, 7}, 2)
+	src := outF64(t, []float64{9, 7}, 2)
 	sf, errF := SelectScatter(x, src, 1, 1)
 	sm, errM := x.SelectScatter(src, 1, 1)
 	if errF != nil || errM != nil || !slices.Equal(sf.Impl.Data, sm.Impl.Data) {
 		t.Fatal("SelectScatter dual form mismatch")
 	}
 	// SliceScatter
-	src2 := voNew(t, []float64{5, 5, 6, 6}, 2, 2)
+	src2 := outF64(t, []float64{5, 5, 6, 6}, 2, 2)
 	sf2, errF := SliceScatter(x, src2, 1, 0, 2, 1)
 	sm2, errM := x.SliceScatter(src2, 1, 0, 2, 1)
 	if errF != nil || errM != nil || !slices.Equal(sf2.Impl.Data, sm2.Impl.Data) {
@@ -757,8 +746,8 @@ func TestViewOpsDualFormAudit(t *testing.T) {
 		t.Fatal("UnflattenInt dual form mismatch")
 	}
 	// ResizeAs_
-	rf2, errF := ResizeAs_(voNew(t, []float64{1, 2, 3, 4}, 2, 2), voNew(t, make([]float64, 4), 4))
-	rm2, errM := voNew(t, []float64{1, 2, 3, 4}, 2, 2).ResizeAs_(voNew(t, make([]float64, 4), 4))
+	rf2, errF := ResizeAs_(outF64(t, []float64{1, 2, 3, 4}, 2, 2), outF64(t, make([]float64, 4), 4))
+	rm2, errM := outF64(t, []float64{1, 2, 3, 4}, 2, 2).ResizeAs_(outF64(t, make([]float64, 4), 4))
 	if errF != nil || errM != nil || !slices.Equal(rf2.Impl.Sizes, rm2.Impl.Sizes) {
 		t.Fatal("ResizeAs_ dual form mismatch")
 	}
@@ -834,15 +823,6 @@ func TestTile(t *testing.T) {
 	})
 }
 
-func mfF(t *testing.T, data []float64, size ...int) *Tensor[float64] {
-	t.Helper()
-	x, err := New(append([]float64{}, data...), size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 // logicalData reads the tensor's logical-order elements (Data() returns the
 // whole shared storage for contiguous views, so tests need this).
 func logicalData[T DType](t *Tensor[T]) []T {
@@ -858,7 +838,7 @@ func logicalData[T DType](t *Tensor[T]) []T {
 // 1-D 报 "requires a tensor with at least 2 dimension"；不整除报
 // "not divisible by the split_size"。
 func TestVSplitPins(t *testing.T) {
-	x := mfF(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 3)
+	x := f64T(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 3)
 	parts, err := x.VSplitInt(2)
 	if err != nil {
 		t.Fatal(err)
@@ -878,10 +858,10 @@ func TestVSplitPins(t *testing.T) {
 	if len(arr) != 3 || !slices.Equal(arr[1].Shape(), []int{0, 3}) {
 		t.Fatalf("vsplit array shapes %v %v", len(arr), shapesOf(arr))
 	}
-	if _, err := mfF(t, []float64{1, 2, 3, 4}, 4).VSplitInt(2); err == nil {
+	if _, err := f64T(t, []float64{1, 2, 3, 4}, 4).VSplitInt(2); err == nil {
 		t.Fatal("vsplit 1-D must error")
 	}
-	if _, err := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, 4, 3).VSplitInt(3); err == nil {
+	if _, err := f64T(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, 4, 3).VSplitInt(3); err == nil {
 		t.Fatal("vsplit indivisible must error")
 	}
 	// 双形态：包级 vs 方法（形状断言已覆盖语义）。

@@ -132,7 +132,7 @@ func MaxPool2dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶（探针 probe_pool_dd*.py）：scatter 对 g 线性、与 x 无关 →
+			// 二阶（torch 探针）：scatter 对 g 线性、与 x 无关 →
 			// grad 槽 = arg 位置 gather、x 槽零（torch d²/dx² = 0）。
 			return poolGradM("MaxPool2dWithIndicesGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
@@ -221,7 +221,7 @@ func AvgPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// 二阶：spread 对 g 线性、与 x 无关 → grad 槽 = 同几何 forward、
-			// x 槽零（探针 probe_pool_dd*.py）。
+			// x 槽零（torch 探针）。
 			return poolGradM("AvgPool2dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return avgPoolBackward(gg, pm, divs, src), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -321,7 +321,7 @@ func AdaptiveAvgPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	return record("AdaptiveAvgPool2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPoolForward(x, oH, oW) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（torch 探针）。
 			return poolGradM("AdaptiveAvgPool2dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPoolBackward(gg, src, oH, oW), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPoolForward(g2, oH, oW) })
@@ -419,7 +419,7 @@ func AdaptiveMaxPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 			return out, err
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("AdaptiveMaxPool2dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -791,7 +791,7 @@ func MaxUnpool1d[T DType](input *Tensor[T], indices *Tensor[int64], outputSize [
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶（探针 probe_pool_dd*.py：d²/dx² = 未使用）：gather 与 input
+			// 二阶（torch 探针：d²/dx² = 未使用）：gather 与 input
 			// 无依赖 → x 槽 nil（torch allow_unused=None）；grad 槽 = 位置散射加
 			// （重复索引累加）。
 			return unpoolGradM("MaxUnpool1dGradM", g, input,

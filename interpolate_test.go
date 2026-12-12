@@ -89,7 +89,7 @@ func TestInterpolate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := y.Shape(); !eqInts(got, []int{1, 1, 4, 4, 4}) {
+		if got := y.Shape(); !slicesEq(got, []int{1, 1, 4, 4, 4}) {
 			t.Fatalf("scale shape %v", got)
 		}
 		// src=floor(d·2/4)=floor(d/2): each 2×2×2 block replicates one input
@@ -146,18 +146,6 @@ func TestInterpolate(t *testing.T) {
 			return Interpolate(ls[0], "bilinear", []int{3, 4}, nil, false, false)
 		})
 	})
-}
-
-func eqInts(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // TestUpsample1dPins: 1D nearest vs nearest-exact torch pins (torch 2.12.1

@@ -305,7 +305,7 @@ func (t *Tensor[T]) Sqrt() (*Tensor[T], error) {
 func Sqrt[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Sqrt() }
 
 // mulHalf scales every element by 0.5 (float) or truncating int division
-// by 2 for int64 (P2 autograd targets float dtypes anyway). Half flavors
+// by 2 for int64 (autograd targets float dtypes anyway). Half flavors
 // scale in f32 and round back RNE.
 func mulHalf[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return unary(t, func(v T) T {
@@ -889,7 +889,7 @@ func gradTieSplit2[T DType](g, a, b *Tensor[T], wantMax, selfIsA bool) *Tensor[T
 	ib := broadcastImpls(shape, b)
 	ig := broadcastImpls(shape, g)
 	wA := func(x, y any) float64 {
-		// NaN 对（任一侧）：两侧全量（torch 探针 p18 2026-12：maximum/
+		// NaN 对（任一侧）：两侧全量（torch 探针 2026-12：maximum/
 		// minimum backward NaN 位双份全量——比较无序位 torch 按 tie 全量
 		// 处理；NaN≠NaN 排除严格相等位）。
 		if isNaNAny(x) || isNaNAny(y) {

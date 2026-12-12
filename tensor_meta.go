@@ -217,7 +217,7 @@ func (t *Tensor[T]) CopyFromAndResize(src *Tensor[T]) (*Tensor[T], error) {
 }
 
 // AsStridedInplace re-strides t in place (aten::as_strided_; probe: 数据
-// 指针不变、返回 self、越界报 setStorage 错). 复用 W45 as_strided 校验判据。
+// 指针不变、返回 self、越界报 setStorage 错). 复用 as_strided 校验判据。
 func AsStridedInplace[T DType](t *Tensor[T], sizes, strides []int, offset int) (*Tensor[T], error) {
 	if err := asStridedCheck(t, sizes, strides, offset); err != nil {
 		return nil, err
@@ -601,7 +601,7 @@ func LeInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
 func (t *Tensor[T]) LeInplace(other *Tensor[T]) (*Tensor[T], error) { return LeInplace(t, other) }
 
 // ---------------------------------------------------------------------------
-// W64 in-place 比较族补全（aten::ne_/lt_/gt_.Scalar/greater_equal_…——W60 已
+// in-place 比较族补全（aten::ne_/lt_/gt_.Scalar/greater_equal_…——此前已
 // 提供 eq_/ge_/gt_.Tensor/le_.Tensor，本组补齐剩余重载）。写回 self dtype 的
 // 0/1（bool self 合法，torch 2.12.1 探针钉），广播缩形报错与图守卫在
 // inplaceWrite。
@@ -723,7 +723,7 @@ func LeSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
 func (t *Tensor[T]) LeSInplace(s T) (*Tensor[T], error) { return LeSInplace(t, s) }
 
 // ---------------------------------------------------------------------------
-// W64 in-place 数学薄壳（heaviside_/deg2rad_/i0_/nan_to_num_）。arccos_ 不另设：
+// in-place 数学薄壳（heaviside_/deg2rad_/i0_/nan_to_num_）。arccos_ 不另设：
 // aten arccos_ 即 acos_ 的别名（native_functions.yaml `arccos, alias of acos`），
 // 已有 AcosInplace 覆盖。
 // ---------------------------------------------------------------------------

@@ -36,9 +36,9 @@ func TestOutLinalg(t *testing.T) {
 	checkOutErrors(t, "inverse.out", func(d *gotorch.Tensor[float64]) error { return InvOut(d, m) }, []int{2, 2}, 4)
 }
 
-// --- out_reduce_test.go TestOutBatch2Smoke 迁入段（linalg 抽样 must 行）---
+// --- out_reduce_test.go TestOutSmoke 迁入段（linalg 抽样 must 行）---
 
-func TestOutBatch2SmokeLinalg(t *testing.T) {
+func TestOutSmokeLinalg(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -161,7 +161,7 @@ func TestOutCholSolveInverse(t *testing.T) {
 // TestOrmqrRectPins: 矩形 geqrf(4×2) + ormqr 裁定钉值（torch 2.12.1 探针：
 // a=[[1.541,-0.2934],[-2.1788,0.5684],[-1.0845,-1.3986],[0.4033,0.8380]]，
 // g/tau 见 TestOutFinalOrmqr 段同源；LAPACK 只施加 k=tau.numel 个反射，
-// HouseholderProduct 的全 m×m Q 与其数学等价——探针 r1-r4 逐值一致，
+// HouseholderProduct 的全 m×m Q 与其数学等价——探针逐值一致，
 // 裁定为一致，钉值收口）。f64 四方向 + f32 left/no-transpose。
 func TestOrmqrRectPins(t *testing.T) {
 	a, _ := gotorch.New([]float64{

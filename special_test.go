@@ -13,7 +13,7 @@ import (
 // trigamma/sinc/logit/erfinv/xlogy 族/gammaln/mvlgamma/igamma(c)/polygamma/
 // polygamma_n/i0/i1/masked_fill）。迁入 special 包的纯件测试见 special/ 包；
 // 本文件由原 special_{gamma,poly,misc,bessel}_test.go 的留守测试并入。
-// NoGradErr/pinTol/runPins/slices2Equal 与 special/ 包内同名 helper 双份
+// NoGradErr/pinTol/runPins 与 special/ 包内同名 helper 双份（切片相等走根包 slicesEq）
 // （按使用面两侧都引用，需同步）。
 
 // NoGradErr runs an op returning (*Tensor[float64], error) with recording off.
@@ -59,20 +59,6 @@ func runPins(t *testing.T, name string, cases []struct {
 			}
 		}
 	}
-}
-
-// slices2Equal is a local helper（避免引入 slices 到本测试文件的依赖声明
-// 差异；special.go 已用 slices.Equal，这里内联）。
-func slices2Equal(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // TestFDSinc: d/dx sinc(x) = (πx·cos(πx) − sin(πx))/(πx²) against FD（避开 0）。
@@ -467,9 +453,9 @@ func TestTrigammaValues(t *testing.T) {
 		{0.5, math.Pi * math.Pi / 2, 1e-9},
 		// torch 2.12.1 polygamma(1, 10) = 0.1051663356816857
 		{10, 0.1051663356816857, 1e-10},
-		// 大 x 探针钉值（torch 2.12.1 polygamma(1)，p14 2026-12）：
+		// 大 x 探针钉值（torch 2.12.1 polygamma(1)，2026-12）：
 		// gotorch ATen 同源内核与 torch 逐位一致至 1e-12 级（50/100 处
-		// ≤3.5e-18；L2 报告的 ~1e-9 前向偏差实为 ATen 内核小 x 固有误差，
+		// ≤3.5e-18；前次审计报告的 ~1e-9 前向偏差实为 ATen 内核小 x 固有误差，
 		// torch 自身同量级，内核无需升级）。
 		{10, 0.10516633568216657, 5e-12},
 		{50, 0.02020133322669713, 5e-12},
@@ -596,7 +582,7 @@ func TestPolygammaNTensor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices2Equal(got.Impl.Sizes, []int{2, 2}) {
+	if !slicesEq(got.Impl.Sizes, []int{2, 2}) {
 		t.Fatalf("polygamma broadcast shape = %v, want [2 2]", got.Impl.Sizes)
 	}
 	// torch: polygamma(2,0.5)=-16.828796644234316, polygamma(2,1)=-2.4041138063191888,
@@ -1043,8 +1029,8 @@ func TestXlogyScalarInplaceVariants(t *testing.T) {
 		})
 	})
 	t.Run("inplace", func(t *testing.T) {
-		x := ipNew(t, []float64{0.0, 1.0, 2.5}, 3)
-		y := ipNew(t, []float64{0.5, 1.0, 3.0}, 3)
+		x := outF64(t, []float64{0.0, 1.0, 2.5}, 3)
+		y := outF64(t, []float64{0.5, 1.0, 3.0}, 3)
 		r, err := XlogyInplace(x, y)
 		if err != nil || r != x {
 			t.Fatalf("xlogy_ %v", err)
@@ -1052,13 +1038,13 @@ func TestXlogyScalarInplaceVariants(t *testing.T) {
 		// torch: [0,1,2.5].xlogy_([0.5,1,3]) = [0, 0, 2.7465…]
 		ipWant(t, x.Data(), []float64{0, 0, 2.7465307216702746}, 1e-14, "xlogy_")
 		// 方法形态与标量 other 的 in-place
-		x2 := ipNew(t, []float64{1.0, 2.0}, 2)
-		y2 := ipNew(t, []float64{0.5, 1.0}, 2)
+		x2 := outF64(t, []float64{1.0, 2.0}, 2)
+		y2 := outF64(t, []float64{0.5, 1.0}, 2)
 		r2, err := x2.XlogyInplace(y2)
 		if err != nil || r2 != x2 {
 			t.Fatalf("xlogy_ method %v", err)
 		}
-		x3 := ipNew(t, []float64{1.0, 2.0}, 2)
+		x3 := outF64(t, []float64{1.0, 2.0}, 2)
 		if _, err := XlogySOtherInplace(x3, 3.0); err != nil {
 			t.Fatal(err)
 		}
@@ -1071,13 +1057,13 @@ func TestXlogyScalarInplaceVariants(t *testing.T) {
 	t.Run("inplaceErrors", func(t *testing.T) {
 		// 图安全：requiresGrad 叶子拒绝（torch 同文案）。
 		leaf := fdLeafT([]float64{1, 2}, 2)
-		y := ipNew(t, []float64{4, 5}, 2)
+		y := outF64(t, []float64{4, 5}, 2)
 		if _, err := XlogyInplace(leaf, y); !errors.Is(err, ErrInplaceGrad) {
 			t.Fatalf("xlogy_ on leaf: want ErrInplaceGrad, got %v", err)
 		}
 		// 广播改形拒绝（torch "output with shape … doesn't match"）。
-		x := ipNew(t, []float64{1, 2}, 2)
-		bc := ipNew(t, []float64{4, 5}, 2, 1)
+		x := outF64(t, []float64{1, 2}, 2)
+		bc := outF64(t, []float64{4, 5}, 2, 1)
 		if _, err := XlogyInplace(x, bc); !errors.Is(err, ErrShapeMismatch) {
 			t.Fatalf("xlogy_ shape change: want ErrShapeMismatch, got %v", err)
 		}

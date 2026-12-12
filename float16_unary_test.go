@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// float16_unary_test.go：R2 铺面——f16/bf16 一元数学/激活/softmax/Float 约束
+// float16_unary_test.go：f16/bf16 一元数学/激活/softmax/Float 约束
 // 构造族的逐位钉值。全部数值经真 torch 2.4.0+cu121 wrapper 探针；前向模型
 // = decode→f64 内核→RNE encode（floatKernel 链），backward 沿各 repo 闭包
 // 公式；softsign/tanhshrink 前向与 softmax/log_softmax backward 按探针钉

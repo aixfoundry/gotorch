@@ -7,8 +7,7 @@ import (
 
 // linalg_test.go：torch.linalg 分解族测试。钉值全部来自真 PyTorch 2.12.1
 // （wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3，f64，
-// seed 20261209；生成脚本 /tmp/opencode/pins2_full.py 与 pins2_grads.py，
-// 表 pins2.json / grads2.json）。SVD 特征向量符号按 svdFixSigns 的约定
+// seed 20261209 探针生成）。SVD 特征向量符号按 svdFixSigns 的约定
 // （Vh 行最大 |·| 取正）对齐 torch 因子后再钉值。
 
 // linMat builds a f64 matrix test tensor from rows.

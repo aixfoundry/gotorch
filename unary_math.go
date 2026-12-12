@@ -6,10 +6,10 @@ import (
 	"math/cmplx"
 )
 
-// 一元数学族（W31 大批量）：三角/双曲/反三角、cbrt/frac/trunc、square、
+// 一元数学族：三角/双曲/反三角、cbrt/frac/trunc、square、
 // deg/rad 换算、nan_to_num、logical_not/bitwise_not、±inf 判定、signbit。
 // 双形态（方法+包级函数）同步共享同一实现。floatKernel 惯例：int64 输入
-// 走 float 核时返回零（P2 autograd 只针对 float dtype）；torch 会升型到
+// 走 float 核时返回零（autograd 仅挂 float dtype 图）；torch 会升型到
 // float 的输入（如 deg2rad(int)）此处保持 DType 不变，见各函数注释。
 
 // chainGrad multiplies the upstream grad by f(x) elementwise — the shared
@@ -583,8 +583,8 @@ func (t *Tensor[T]) Fix() (*Tensor[T], error) {
 // Fix is the function form of (*Tensor[T]).Fix.
 func Fix[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Fix() }
 
-// --- W67 追加（文件尾）：Sgn / RoundDecimals / Relu6 / Tensordot /
-// 杂项 in-place 尾巴 / EmbeddingRenorm_ / SegmentReduce / FlattenDense ---
+// Sgn / RoundDecimals / Relu6 / Tensordot / 杂项 in-place 尾巴 /
+// EmbeddingRenorm_ / SegmentReduce / FlattenDense（文件尾追加组）。
 
 // fnSgn computes z/|z| for complex（0/NaN → 0/NaN 探针钉：sgn(complex 0)=0、
 // sgn(NaN)=NaN 但 sgn(real NaN)=0 — torch sgn 复数路径 cmul(z, 1/|z|) NaN

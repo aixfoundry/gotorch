@@ -80,14 +80,14 @@ func TestEmbeddingRenorm(t *testing.T) {
 		t.Fatalf("renorm: %v", err)
 	}
 	// 行 0：‖(3,4)‖=5 不超（torch 探针恰好 5 不缩 — >maxNorm 才缩）。
-	checkW67F64(t, "row0 kept", []float64{w.Data()[0], w.Data()[1]}, []float64{3, 4}, 0)
+	checkPinsF64(t, "row0 kept", []float64{w.Data()[0], w.Data()[1]}, []float64{3, 4}, 0)
 	// p=1 探针：[3,4] 1-范数 7 > 5 → ×5/7。
 	w1, _ := tensorFrom([]float64{3, 4}, []int{1, 2})
 	idx1, _ := tensorFrom([]int64{0, 0}, []int{2})
 	if _, err := EmbeddingRenorm_(w1, idx1, 5, 1); err != nil {
 		t.Fatalf("renorm p1: %v", err)
 	}
-	checkW67F64(t, "p1 row", []float64{w1.Data()[0], w1.Data()[1]}, []float64{2.142857, 2.857143}, 1e-5)
+	checkPinsF64(t, "p1 row", []float64{w1.Data()[0], w1.Data()[1]}, []float64{2.142857, 2.857143}, 1e-5)
 	// 错误路径。
 	bad, _ := tensorFrom([]float64{1, 1}, []int{1, 2})
 	if _, err := EmbeddingRenorm_(bad, idx1, 0, 2); err == nil {

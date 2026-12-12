@@ -180,7 +180,7 @@ func SampleDirichlet[T DType](alpha *Tensor[T]) (*Tensor[T], error) {
 func (t *Tensor[T]) SampleDirichlet() (*Tensor[T], error) { return SampleDirichlet(t) }
 
 // BernoulliTensorInplace draws Bernoulli(p[i]) per element in place with a
-// tensor p broadcast against t (aten::bernoulli_.Tensor；W50 只做了标量版)。
+// tensor p broadcast against t (aten::bernoulli_.Tensor；此前只做了标量版)。
 // p 超出 [0,1] 报 torch 文案。
 func BernoulliTensorInplace[T DType](t, p *Tensor[T]) (*Tensor[T], error) {
 	if err := inplaceGuard("bernoulli_", t); err != nil {

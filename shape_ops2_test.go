@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// shape_ops2_test.go：W33 形状/组合/索引族。forward 钉值与可微梯度表全部
-// 来自真 PyTorch 2.12.1（wrapper gotorch-py3，float64；生成脚本
-// /tmp/opencode/gen_ref_shape.py），FD 抽样走 runFDAll。
+// shape_ops2_test.go：形状/组合/索引族。forward 钉值与可微梯度表全部
+// 来自真 PyTorch 2.12.1（wrapper gotorch-py3，float64 探针生成，
+// 钉值直接写死），FD 抽样走 runFDAll。
 
 // arangeT builds arange(n) reshaped to size.
 func arangeT(t *testing.T, n int, size ...int) *Tensor[float64] {
@@ -422,7 +422,7 @@ func TestVander(t *testing.T) {
 	}
 	// 无梯度构造器（torch vander autograd 断链）：幂次解析手算断言替代
 	// backward——d/dx Σ_k x^(N-1-k) = 3x²+2x+1 在 x=[1.1,-0.7], N=4 →
-	// [6.83, 1.07]（torch 2.12.1 pow 组合 pin，/tmp/opencode/gen_ref_shape.py）。
+	// [6.83, 1.07]（torch 2.12.1 pow 组合 pin）。
 	d1 := 3*1.1*1.1 + 2*1.1 + 1
 	d2 := 3*(-0.7)*(-0.7) + 2*(-0.7) + 1
 	if math.Abs(d1-6.83) > 1e-9 || math.Abs(d2-1.07) > 1e-9 {
@@ -572,7 +572,7 @@ func TestDiagEmbed(t *testing.T) {
 	})
 }
 
-// TestShapeOps2DualForm: 每域抽 1-2 例断言侧函数 vs 方法一致（W30 审计惯例）。
+// TestShapeOps2DualForm: 每域抽 1-2 例断言侧函数 vs 方法一致（沿双形态审计惯例）。
 func TestShapeOps2DualForm(t *testing.T) {
 	x := arangeT(t, 6, 2, 3)
 	o := arangeT(t, 6, 3, 2)

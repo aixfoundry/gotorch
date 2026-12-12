@@ -245,7 +245,7 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 		inputs = append(inputs, b)
 	}
 	// jvp：conv 对 x/w 双线性、bias 常数——切线 = conv(tx, w, nil-b) +
-	// conv(x, tw, nil-b) + bias 切线广播（torch.func.jvp 探针 conv_jvp*.py：
+	// conv(x, tw, nil-b) + bias 切线广播（torch.func.jvp 探针：
 	// x/w/bias 三向、groups 变体一致；同几何重放，规则层经 jvpRuleFloor 抑制）。
 	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
 		return jvpConvTangent(tans, o,
@@ -740,7 +740,7 @@ func (x *Tensor[T]) ConvTBC(w, b *Tensor[T], padding int) (*Tensor[T], error) {
 
 // ConvDepthwise3d computes the depthwise 3-D convolution (aten::
 // _conv_depthwise3d): groups=inC 语义，weight [C,1,kD,kH,kW]。薄壳校验
-// groups==inC 后转发 Conv3d 内核（W42 已支持 groups>1）。
+// groups==inC 后转发 Conv3d 内核（内核已支持 groups>1）。
 func ConvDepthwise3d[T DType](x, w, b *Tensor[T], strides, paddings, dilations []int) (*Tensor[T], error) {
 	if len(x.Impl.Sizes) != 5 {
 		return nil, fmt.Errorf("%w: _conv_depthwise3d expects input rank 5, got %v", ErrShapeMismatch, x.Impl.Sizes)
@@ -762,7 +762,7 @@ func (x *Tensor[T]) ConvDepthwise3d(w, b *Tensor[T], strides, paddings, dilation
 // out[n,oc,y,x] = Σ_{ic,kh,kw} x[n,ic,i,j]·W[ic,oc,kh,kw] where
 // i·sH−pH+kh·dH=y, j·sW−pW+kw·dW=x; 尺寸公式 (H−1)·s − 2p + d·(k−1) +
 // outputPadding + 1；groups>1 沿通道分组建组产出。函数态内核（ConvTranspose1d
-// W63 先例：显式 gather 循环，nn 模块态持随机初始化权重、out= 语义需要
+// 先例：显式 gather 循环，nn 模块态持随机初始化权重、out= 语义需要
 // 显式权重入参）。Backward 三向（gather 转置，output_padding 边带不进 tap）。
 func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
 	xs, ws := x.Impl.Sizes, w.Impl.Sizes
@@ -939,7 +939,7 @@ func (x *Tensor[T]) ConvTranspose2d(w, b *Tensor[T], strides, paddings, outputPa
 // ConvTranspose3d computes the strided transposed 3-D convolution
 // (aten::conv_transpose3d / slow_conv_transpose3d, F.conv_transpose3d):
 // ConvTranspose2d generalized to (D,H,W) with groups support（ConvTranspose1d
-// W63 先例 + ConvTranspose3d 模块态尺寸公式）.
+// 先例 + ConvTranspose3d 模块态尺寸公式）.
 func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
 	xs, ws := x.Impl.Sizes, w.Impl.Sizes
 	if len(xs) != 5 || len(ws) != 5 {

@@ -439,7 +439,7 @@ func TestAutocastBackwardCastGrad(t *testing.T) {
 	nearF32(t, "grad_b", b.Grad().Impl.Data, []float32{15.0625, -21.75, -40.0, 109.5})
 }
 
-// 探针4：bf16 区内两步 SGD(lr=0.1) 训练冒烟（CPU bf16 无 GradScaler：bf16
+// 探针：bf16 区内两步 SGD(lr=0.1) 训练冒烟（CPU bf16 无 GradScaler：bf16
 // 指数域与 f32 同宽，无 overflow→inf 风险）；区内嵌 NoGrad 推理（probe:
 // 输出 bf16 且无 grad_fn）。losses=[5.7868…,1.6952…]，step1 梯度钉值
 // （f32 容差 1e-4）。

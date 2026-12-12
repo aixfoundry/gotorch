@@ -7,8 +7,8 @@ import (
 	gotorch "github.com/aixfoundry/gotorch"
 )
 
-// float16_modules_test.go：R3——nn 模块以 Float16 实例化跑通（Module[T]
-// 约束自 R1 起即 gotorch.DType，含 half，零扩展）+ 端到端 Linear+ReLU+
+// float16_modules_test.go：nn 模块以 Float16 实例化跑通（Module[T]
+// 约束为 gotorch.DType，含 half）+ 端到端 Linear+ReLU+
 // Linear 前向/反向冒烟，与 f32 参照（同结构 f32 图）对照。
 
 func f16t(t *testing.T, vals []float32, dims ...int) *gotorch.Tensor[gotorch.Float16] {
@@ -257,8 +257,8 @@ func TestF16E2ESmoke(t *testing.T) {
 }
 
 // TestF16ConvModule: nn.Conv2d[Float16]（forward 走 root MatMul，backward
-// 走 nn 自有 convGradInput/convWeightGrad 内核——generic.go 助手接 R1
-// decode 链后与 root Conv2d 反向一致）。
+// 走 nn 自有 convGradInput/convWeightGrad 内核——generic.go 助手接
+// asFloat64/fromFloat64 decode 链后与 root Conv2d 反向一致）。
 func TestF16ConvModule(t *testing.T) {
 	c, err := NewConv2d[gotorch.Float16](2, 3, [2]int{3, 3}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, true, 1)
 	if err != nil {

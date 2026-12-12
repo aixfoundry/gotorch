@@ -13,7 +13,7 @@ import (
 // TestMaxPool3dForward: [1,1,2,3,4] k=2 s=2 → torch output [18,20],
 // indices [17,19] (flat within each [1,1] plane of volume 24).
 func TestMaxPool3dForward(t *testing.T) {
-	x, _ := New(arange64(24), 1, 1, 2, 3, 4)
+	x, _ := New(iota64(24), 1, 1, 2, 3, 4)
 	y, err := MaxPool3d(x, []int{2, 2, 2}, nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestMaxPool3dDilatedPad(t *testing.T) {
 // TestAvgPool3dForward: countIncludePad semantics on [1,1,2,2,2] k=2 s=1
 // p=1 (torch 2.12.1 reference) and a random 2-output case.
 func TestAvgPool3dForward(t *testing.T) {
-	x, _ := New(arange64(8), 1, 1, 2, 2, 2)
+	x, _ := New(iota64(8), 1, 1, 2, 2, 2)
 	inc, err := AvgPool3d(x, []int{2, 2, 2}, []int{1, 1, 1}, 1, 0, true)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestAvgPool3dForward(t *testing.T) {
 // TestAdaptivePool3d: torch 2.12.1 pinned values on [1,1,2,2,2] arange(8):
 // avg (1,1,1) → [4.5]; avg (1,1,2) → [4,5]; max (1,2,2) → [5,6,7,8].
 func TestAdaptivePool3d(t *testing.T) {
-	x, _ := New(arange64(8), 1, 1, 2, 2, 2)
+	x, _ := New(iota64(8), 1, 1, 2, 2, 2)
 	avg, err := AdaptiveAvgPool3d(x, 1, 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestAdaptivePool3d(t *testing.T) {
 		t.Fatalf("adaptive max %v", mx.Data())
 	}
 	// non-divisible upsample path: [1,1,4,4,4] arange(64) → (2,3,3)
-	x4, _ := New(arange64(64), 1, 1, 4, 4, 4)
+	x4, _ := New(iota64(64), 1, 1, 4, 4, 4)
 	a4, err := AdaptiveAvgPool3d(x4, 2, 3, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +281,7 @@ func TestFDAdaptivePool3d(t *testing.T) {
 // sparse source positions (torch reference for arange(24) reshaped
 // [1,1,2,3,4]: values 18/20 back at flats 17/19).
 func TestMaxUnpool3dRoundtrip(t *testing.T) {
-	x, _ := New(arange64(24), 1, 1, 2, 3, 4)
+	x, _ := New(iota64(24), 1, 1, 2, 3, 4)
 	o, idx, err := MaxPool3dWithIndices(x, []int{2, 2, 2}, nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestFDMaxUnpool3d(t *testing.T) {
 // adaptive output <1, unpool indices/outputSize mismatch and out-of-range
 // index (torch rejects indices ≥ plane volume).
 func TestPool3dErrors(t *testing.T) {
-	x, _ := New(arange64(8), 1, 1, 2, 2, 2)
+	x, _ := New(iota64(8), 1, 1, 2, 2, 2)
 	tiny, _ := New([]float64{1}, 1, 1, 1, 1, 1)
 	if _, err := MaxPool3d(tiny, []int{2, 2, 2}, nil, 0, 0); err == nil {
 		t.Fatal("max_pool3d output size <1 must error")
@@ -357,7 +357,7 @@ func TestPool3dErrors(t *testing.T) {
 	if _, err := MaxPool3d(tiny, []int{2, 2, 2}, nil, 2, 0); err == nil {
 		t.Fatal("padding too large must error")
 	}
-	x3, _ := New(arange64(8), 2, 2, 2)
+	x3, _ := New(iota64(8), 2, 2, 2)
 	if _, err := MaxPool3d(x3, []int{1, 1, 1}, nil, 0, 0); err == nil {
 		t.Fatal("non-5D input must error")
 	}
@@ -396,13 +396,4 @@ func TestPool3dErrors(t *testing.T) {
 	if _, err := MaxUnpool3d(o, oob, []int{1, 2, 3}); err == nil {
 		t.Fatal("index out of plane volume must error")
 	}
-}
-
-// arange64 is float64 1..n for pinned-tensor construction.
-func arange64(n int) []float64 {
-	out := make([]float64, n)
-	for i := range out {
-		out[i] = float64(i + 1)
-	}
-	return out
 }

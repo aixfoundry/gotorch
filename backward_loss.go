@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// backward_loss.go (W84): 显式 backward 公式算子根包函数态 — torch 的
+// backward_loss.go: 显式 backward 公式算子根包函数态 — torch 的
 // *_backward aten 原语（给定上游梯度种子，直接返回输入梯度，不建图）。
 // 全部数值对照 torch 2.12.1 autograd.grad 探针钉值（值内嵌测试文件）。
 //

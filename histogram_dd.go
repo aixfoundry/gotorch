@@ -7,7 +7,7 @@ import (
 	"sort"
 )
 
-// histogram_dd.go：histogramdd 族 + 统计 dim 变体第三批（torch 2.12.1 语义）。
+// histogram_dd.go：histogramdd 族 + 统计 dim 变体（torch 2.12.1 语义）。
 // 结构沿用 reduce_stats.go：可微走 record（weight 方向），非可微直算；
 // 双形态（方法 + 包级函数）同步。torch CPU 对 histogramdd 的反向
 // （derivative for _histogramdd_from_bin_cts is not implemented）未实现，
@@ -92,8 +92,8 @@ func histddLinspace(lo, hi float64, n int) []float64 {
 	return e
 }
 
-// histddBinOf maps one coordinate value to its bin index with the W34
-// Histogram edge convention: interior edges go to the higher bin (value ==
+// histddBinOf maps one coordinate value to its bin index with the Histogram
+// edge convention: interior edges go to the higher bin (value ==
 // edge → right of the edge), the last edge is right-closed. Out-of-range
 // values return −1 (skipped).
 func histddBinOf(x float64, e []float64) int {
@@ -181,7 +181,7 @@ func histogramddForward[T DType](x *Tensor[T], spec *histddSpec, weight *Tensor[
 // provided) or a *Tensor[float64] of explicit edges. weight rescales each
 // sample's contribution; density normalizes each bin by
 // sum(weights)·∏_d(bin width on dim d) (torch CPU 钉值). Interior edge
-// values go to the higher bin; the last edge is right-closed (W34 Histogram
+// values go to the higher bin; the last edge is right-closed (Histogram
 // convention). Differentiable through weight only (torch implements no
 // histogramdd backward; the closed-form weight gradient is FD-pinned):
 // plain d hist[b]/d w_k = [k's sample in b]; density adds the
@@ -373,10 +373,10 @@ func (t *Tensor[T]) HistogramddFromBinTensors(bins []*Tensor[float64], weight *T
 	return HistogramddFromBinTensors(t, bins, weight, density)
 }
 
-// ---------- histogram（1-D bins 变体，W34 Histogram 薄壳） ----------
+// ---------- histogram（1-D bins 变体，Histogram 薄壳） ----------
 
 // HistogramBins returns the bin counts and the evenly spaced edges over
-// [lo, hi] (aten::histogram with int bins + range; W34 Histogram 薄壳：
+// [lo, hi] (aten::histogram with int bins + range; Histogram 薄壳：
 // edges 由 linspace 均分生成后走同一内核).
 func HistogramBins[T DType](t *Tensor[T], bins int, lo, hi float64) (*Tensor[float64], *Tensor[float64], error) {
 	if bins <= 0 {

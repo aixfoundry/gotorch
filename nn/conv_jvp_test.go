@@ -1,7 +1,7 @@
 package nn
 
-// nn.Conv* 模块节点 jvp 探针钉值（torch 2.12.1 torch.func.jvp，p12/p13/p16
-// 2026-12）：线性算子切线 = 同核作用于切线；torch CPU 侧 conv_transpose
+// nn.Conv* 模块节点 jvp 探针钉值（torch 2.12.1 torch.func.jvp，2026-12）：
+// 线性算子切线 = 同核作用于切线；torch CPU 侧 conv_transpose
 // 模块探针带 f32 噪底（末位 ~1e-7），钉值容差 1e-6 吸收。
 
 import (
@@ -72,7 +72,7 @@ func TestConvModulesJvp(t *testing.T) {
 		copy(c.bias.Data(), []float64{0.05, -0.05, 0.1})
 		x, _ := gotorch.New(xv, 1, 2, 2, 2)
 		vx, _ := gotorch.New(tan, 1, 2, 2, 2)
-		// torch p12：conv2d tan = [3.325, 0.375, 3.6875]（out [16.85,-1.65,18.3]）
+		// torch 探针：conv2d tan = [3.325, 0.375, 3.6875]（out [16.85,-1.65,18.3]）
 		jvpTanNN(t, "nn.Conv2d", c.Forward, x, vx, []float64{3.325000047683716, 0.3749999552965164, 3.687499962747097}, 1e-6)
 	})
 	t.Run("conv3d", func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestConvModulesJvp(t *testing.T) {
 		copy(c.bias.Data(), []float64{0.05, -0.05})
 		x, _ := gotorch.New(xv, 1, 2, 1, 2, 2)
 		vx, _ := gotorch.New(tan, 1, 2, 1, 2, 2)
-		// torch p13：conv3d tan = [3.325, 0.375]
+		// torch 探针：conv3d tan = [3.325, 0.375]
 		jvpTanNN(t, "nn.Conv3d", c.Forward, x, vx, []float64{3.325000047683716, 0.3749999552965164}, 1e-6)
 	})
 	t.Run("convTranspose2d", func(t *testing.T) {

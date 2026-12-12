@@ -8,7 +8,7 @@ import (
 
 // 单张量 in-place 数学族（aten `_` 后缀变体）：add_/sub_/mul_/div_/pow_/fill_/
 // zero_/copysign_/clamp_ 族/bitwise_ 族/bernoulli_/uniform_/normal_/random_/
-// relu_/selu_/scatter_/index_add_。foreach.go 的 _foreach_* 列表族归 W49，本文件
+// relu_/selu_/scatter_/index_add_。foreach.go 的 _foreach_* 列表族独立成文件，本文件
 // 只做单张量。命名 XxxInplace（Go 标识符不能以 `_` 结尾对齐 torch），方法+包级
 // 双形态，全部返回 self 便于链式（torch 2.12.1 探针：所有 `_` 变体返回 self）。
 
@@ -471,7 +471,7 @@ func (t *Tensor[T]) IndexAddInplace(dim int, indices *Tensor[int64], source *Ten
 	return IndexAddInplace(t, dim, indices, source)
 }
 
-// --- W55 追加：一元 in-place 补全（内核复用 out-of-place 同名函数） ---
+// 一元 in-place 补全（内核复用 out-of-place 同名函数）。
 //
 // 全部走 inplaceWrite：guard → out-of-place 内核 → shape 保形校验 → 逻辑序写回。
 // 领域校验（asin/acos/atanh/acosh）由 out-of-place 前置检查承担，in-place 与
@@ -719,7 +719,7 @@ func FracInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // FracInplace is the method form of FracInplace.
 func (t *Tensor[T]) FracInplace() (*Tensor[T], error) { return FracInplace(t) }
 
-// --- W55 追加：addcmul_/addcdiv_ 单张量 ---
+// addcmul_/addcdiv_ 单张量。
 
 // AddCMulInplace adds value·t1·t2 in place (aten::addcmul_)。语义与 foreach
 // 版（AddCMul）一致：self + value·t1·t2（探针钉 [1,2].addcmul_([10,20],[3,4],
@@ -744,7 +744,7 @@ func (t *Tensor[T]) AddCDivInplace(t1, t2 *Tensor[T], value T) (*Tensor[T], erro
 	return AddCDivInplace(t, t1, t2, value)
 }
 
-// --- W55 追加：bitwise_not_ ---
+// bitwise_not_。
 
 // BitwiseNotInplace applies ~t in place (aten::bitwise_not_)；仅 int64/bool
 // （float 沿 BitwiseNot 报错，torch 同）。
@@ -755,9 +755,9 @@ func BitwiseNotInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // BitwiseNotInplace is the method form of BitwiseNotInplace.
 func (t *Tensor[T]) BitwiseNotInplace() (*Tensor[T], error) { return BitwiseNotInplace(t) }
 
-// --- W55 追加：clamp Tensor 边界（域注明：本文件只做 in-place，非 in-place
+// clamp Tensor 边界（域注明：本文件只做 in-place，非 in-place
 // 的 ClampT/ClipT 亦置于此，因 ops.go 已有标量版本、Tensor 边界版本与
-// in-place 版语义同族） ---
+// in-place 版语义同族）。
 
 // ClampT clamps with Tensor bounds (aten::clamp.Tensor): nil min/max 不设界
 // （torch clamp(None, max) 语义；双 nil 报错，torch 文案钉）。min/max 各自
@@ -920,7 +920,7 @@ func (t *Tensor[T]) ClipTInplace(min, max *Tensor[T]) (*Tensor[T], error) {
 	return ClipTInplace(t, min, max)
 }
 
-// --- W55 追加：alpha_dropout_ ---
+// alpha_dropout_。
 
 // AlphaDropoutInplace applies SELU-native alpha dropout in place
 // (aten::alpha_dropout_)。train 态按 dropout_more.go 的 alphaDropoutTransform
@@ -954,7 +954,7 @@ func (t *Tensor[T]) AlphaDropoutInplace(p float64, train bool) (*Tensor[T], erro
 	return AlphaDropoutInplace(t, p, train)
 }
 
-// --- W58 追加：激活 in-place / dropout in-place / 一元尾巴 / cum_ / lerp_ ---
+// 激活 in-place / dropout in-place / 一元尾巴 / cum_ / lerp_。
 
 // GeluInplace applies exact GELU in place (aten::gelu_). torch 无 Tensor.gelu_
 // Python 绑定（探针 AttributeError），钉值经 aten gelu_ / F.gelu 取得；内核复用
@@ -1191,7 +1191,7 @@ func (t *Tensor[T]) ExponentialInplace(lam float64) (*Tensor[T], error) {
 	return ExponentialInplace(t, lam)
 }
 
-// --- 一元 in-place 尾巴（W55 覆盖 27 件后剩余；内核均在 unary_math.go /
+// 一元 in-place 尾巴（内核均在 unary_math.go /
 // special.go / ops.go，经 inplaceUnary 包装，grad guard 与 shape 校验同族） ---
 
 // CosInplace applies cos in place (aten::cos_); kernel Cos (unary_math.go).

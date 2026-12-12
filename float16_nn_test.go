@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// float16_nn_test.go：R3 铺面——f16/bf16 NN 前向主体（matmul/conv/pool/
+// float16_nn_test.go：f16/bf16 NN 前向主体（matmul/conv/pool/
 // norm/loss/激活）逐位钉值。全部数值经真 torch 2.4.0+cu121 wrapper 探针：
 // 输入/期望由 torch 固定数据生成后写死。torch half 内核与本仓库模型存在
 // 内部累加顺序差异的算子（conv backward gw 的分块 gemm、batch 累加类）用
@@ -762,7 +762,7 @@ func TestBF16NNPins(t *testing.T) {
 }
 
 // TestF16PoolFamilySmoke: 1-D/3-D、adaptive max/avg、fractional max 的 half
-// 冒烟——内核全部走 asFloat64/fromFloat64/gtAny（R1 链），值取自输入
+// 冒烟——内核全部走 asFloat64/fromFloat64/gtAny 链，值取自输入
 // （max 逐位精确），输出非全零。
 func TestF16PoolFamilySmoke(t *testing.T) {
 	ins := make([]float32, 24)

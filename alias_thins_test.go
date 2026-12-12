@@ -6,18 +6,9 @@ import (
 	"testing"
 )
 
-// alias_thins_test.go：W68 薄壳逐个钉值/语义断言。全部探针来自 torch
+// alias_thins_test.go：薄壳逐个钉值/语义断言。全部探针来自 torch
 // 2.12.1 CPU（wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3），
 // 探针值写在每条用例注释。
-
-func thinsF(t *testing.T, data []float64, size ...int) *Tensor[float64] {
-	t.Helper()
-	x, err := New(data, size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
 
 func thinsC(t *testing.T, data []complex128, size ...int) *Tensor[complex128] {
 	t.Helper()
@@ -30,7 +21,7 @@ func thinsC(t *testing.T, data []complex128, size ...int) *Tensor[complex128] {
 
 // TestThinsProperties 钉 SizeInt/StrideInt/StorageOffset/IsLeaf/IsInference。
 func TestThinsProperties(t *testing.T) {
-	base := thinsF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	base := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	// torch: t[1:,:].storage_offset() == 3? — 探针 [2,3] 取 t[1:,:] → offset 3。
 	off, _ := base.Narrow(0, 1, 1)
 	if off.StorageOffset() != 3 {
@@ -60,7 +51,7 @@ func TestThinsProperties(t *testing.T) {
 		t.Fatalf("StrideInt(-1) %d want 1", stm1)
 	}
 	// is_leaf 探针：新张量 true；requires_grad_() 叶子仍 true；op 输出 false。
-	leaf := thinsF(t, []float64{1}, 1)
+	leaf := f64X(t, []float64{1}, 1)
 	if !leaf.IsLeaf() {
 		t.Fatal("fresh tensor is_leaf true")
 	}
@@ -120,7 +111,7 @@ func TestThinsCreation(t *testing.T) {
 		t.Fatalf("Range int %v %v want [1 3]", ri, err)
 	}
 	// ones_like/zeros_like/full_like 形状与值。
-	src := thinsF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	src := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	ol, _ := src.OnesLike()
 	if !slices.Equal(ol.Impl.Sizes, []int{2, 3}) || !slices.Equal(ol.Impl.Data, []float64{1, 1, 1, 1, 1, 1}) {
 		t.Fatalf("OnesLike %v %v", ol.Impl.Sizes, ol.Impl.Data)
@@ -130,7 +121,7 @@ func TestThinsCreation(t *testing.T) {
 		t.Fatalf("ZerosLike %v", zl.Impl.Data)
 	}
 	// new_full 探针：zeros(2,3).new_full((2,), 7.0) → shape (2,) float32。
-	rec := thinsF(t, []float64{0, 0, 0, 0, 0, 0}, 2, 3)
+	rec := f64X(t, []float64{0, 0, 0, 0, 0, 0}, 2, 3)
 	nf, err := rec.NewFull(7.0, 2)
 	if err != nil || !slices.Equal(nf.Impl.Sizes, []int{2}) || !slices.Equal(nf.Impl.Data, []float64{7, 7}) {
 		t.Fatalf("NewFull %v %v %v", nf, nf.Impl.Sizes, err)
@@ -160,7 +151,7 @@ func TestThinsCreation(t *testing.T) {
 
 // TestThinsAliases 钉 Ravel/Positive/Vdot/Smm/Pinverse/MatrixH/TypeAs/SumToSize。
 func TestThinsAliases(t *testing.T) {
-	m := thinsF(t, []float64{1, 2, 3, 4}, 2, 2)
+	m := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
 	// ravel([2,2]) → shape [4]（=flatten(0,-1)）。
 	rv, err := m.Ravel()
 	if err != nil || !slices.Equal(rv.Impl.Sizes, []int{4}) || !slices.Equal(rv.Impl.Data, []float64{1, 2, 3, 4}) {
@@ -182,7 +173,7 @@ func TestThinsAliases(t *testing.T) {
 		t.Fatalf("Vdot complex %v want (5+1j)", vd.Impl.Data[0])
 	}
 	// vdot 实数 = dot：探针 [1,2]·[3,4] = 11。
-	dr, _ := Vdot(thinsF(t, []float64{1, 2}, 2), thinsF(t, []float64{3, 4}, 2))
+	dr, _ := Vdot(f64X(t, []float64{1, 2}, 2), f64X(t, []float64{3, 4}, 2))
 	if dr.Impl.Data[0] != 11 {
 		t.Fatalf("Vdot real %v want 11", dr.Impl.Data[0])
 	}
@@ -211,8 +202,8 @@ func TestThinsAliases(t *testing.T) {
 		t.Fatalf("vdot gb %v want [0+5j, 6+3j] (torch probe)", lbg.Grad().Impl.Data)
 	}
 	// vdot 实数 backward：探针 g=2 → ga=[6,8]、gb=[2,4]。
-	ra := thinsF(t, []float64{1, 2}, 2)
-	rb := thinsF(t, []float64{3, 4}, 2)
+	ra := f64X(t, []float64{1, 2}, 2)
+	rb := f64X(t, []float64{3, 4}, 2)
 	_ = ra.SetRequiresGrad(true)
 	_ = rb.SetRequiresGrad(true)
 	vo, _ := Vdot(ra, rb)
@@ -229,7 +220,7 @@ func TestThinsAliases(t *testing.T) {
 	if err != nil || !slices.Equal(sm.Impl.Data, m.Impl.Data) {
 		t.Fatalf("Smm %v %v", sm.Impl.Data, err)
 	}
-	if _, err := Smm(thinsF(t, []float64{1}, 1), m); err == nil {
+	if _, err := Smm(f64X(t, []float64{1}, 1), m); err == nil {
 		t.Fatal("Smm non-2D should error")
 	}
 	// pinverse([[1,2],[3,4]]) 探针 [[-2,1],[1.5,-0.5]]。
@@ -263,14 +254,14 @@ func TestThinsAliases(t *testing.T) {
 	}
 	// type_as：float32 目标转换（探针 [1,2].type_as(float) → [1.,2.]）。
 	ii, _ := New([]int64{1, 2}, 2)
-	ff := thinsF(t, []float64{0, 0}, 2)
+	ff := f64X(t, []float64{0, 0}, 2)
 	ta, err := TypeAs(ii, ff)
 	if err != nil || !slices.Equal(ta.Impl.Data, []float64{1, 2}) {
 		t.Fatalf("TypeAs %v %v", ta, err)
 	}
 	// sum_to_size 探针：ones(2,3)→(2,1)=[[3],[3]]、(1,3)=[[2,2,2]]、(1,1)=[[6]]、
 	// (2,3) 恒等；不可展开 (2,3)→(1,2) 报错。
-	ones := thinsF(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
+	ones := f64X(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
 	s21, err := ones.SumToSize(2, 1)
 	if err != nil || !slices.Equal(s21.Impl.Data, []float64{3, 3}) {
 		t.Fatalf("SumToSize(2,1) %v %v want [3 3]", s21, err)
@@ -291,7 +282,7 @@ func TestThinsAliases(t *testing.T) {
 		t.Fatal("SumToSize(1,2) not expandable should error (torch probe)")
 	}
 	// sum_to_size backward 探针：g=ones → grad ones_like input。
-	sx := thinsF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	sx := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	_ = sx.SetRequiresGrad(true)
 	ss, _ := sx.SumToSize(2, 1)
 	g1, _ := Ones[float64](2)
@@ -303,7 +294,7 @@ func TestThinsAliases(t *testing.T) {
 	}
 	// lu_unpack 探针（torch.lu_unpack of lu_factor）：3x3 piv [3,3,3] →
 	// P=[[0,1,0],[0,0,1],[1,0,0]]、L 下三角含对角 1、U 上三角含对角。
-	A := thinsF(t, []float64{2, 1, 1, 4, 3, 3, 8, 7, 9}, 3, 3)
+	A := f64X(t, []float64{2, 1, 1, 4, 3, 3, 8, 7, 9}, 3, 3)
 	lu, pivs, err := A.LuFactor()
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +338,7 @@ func TestThinsAliases(t *testing.T) {
 		}
 	}
 	// 矩形 piv 形状报错。
-	badPiv := thinsF(t, []float64{1, 2}, 2)
+	badPiv := f64X(t, []float64{1, 2}, 2)
 	if _, _, _, err := LuUnpack(lu, badPiv); err == nil {
 		t.Fatal("LuUnpack bad piv shape should error")
 	}
@@ -363,31 +354,31 @@ func TestThinsInternal(t *testing.T) {
 		t.Fatalf("ConjCopy %v %v", cc.Impl.Data, err)
 	}
 	// real：conj 恒等但仍物化（torch _conj_copy real 未在 CPU 公开——近似项）。
-	rr, _ := thinsF(t, []float64{1, 2}, 2).ConjCopy()
+	rr, _ := f64X(t, []float64{1, 2}, 2).ConjCopy()
 	if !slices.Equal(rr.Impl.Data, []float64{1, 2}) {
 		t.Fatalf("ConjCopy real %v", rr.Impl.Data)
 	}
 	// _add_relu.Scalar 探针：ones._add_relu(2.0) → [3,3,3]。
-	ones := thinsF(t, []float64{1, 1, 1}, 3)
+	ones := f64X(t, []float64{1, 1, 1}, 3)
 	arS, _ := ones.AddReluS(2.0)
 	if !slices.Equal(arS.Impl.Data, []float64{3, 3, 3}) {
 		t.Fatalf("AddReluS %v want [3 3 3]", arS.Impl.Data)
 	}
 	// 负侧 clamp：[-2,-1]._add_relu(-1) → relu(-3,-2) = [0,0]。
-	neg := thinsF(t, []float64{-2, -1}, 2)
+	neg := f64X(t, []float64{-2, -1}, 2)
 	nr, _ := neg.AddReluS(-1.0)
 	if !slices.Equal(nr.Impl.Data, []float64{0, 0}) {
 		t.Fatalf("AddReluS neg %v want [0 0]", nr.Impl.Data)
 	}
 	// _add_relu_.Tensor/_add_relu_.Scalar in-place 探针：ones._add_relu_(2.0)。
-	inplace := thinsF(t, []float64{1, 1, 1}, 3)
-	if _, err := inplace.AddReluTInplace(thinsF(t, []float64{2, 2, 2}, 3)); err != nil {
+	inplace := f64X(t, []float64{1, 1, 1}, 3)
+	if _, err := inplace.AddReluTInplace(f64X(t, []float64{2, 2, 2}, 3)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(inplace.Impl.Data, []float64{3, 3, 3}) {
 		t.Fatalf("AddReluTInplace %v want [3 3 3]", inplace.Impl.Data)
 	}
-	inplace2 := thinsF(t, []float64{1, 1, 1}, 3)
+	inplace2 := f64X(t, []float64{1, 1, 1}, 3)
 	if _, err := inplace2.AddReluSInplace(2.0); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +388,7 @@ func TestThinsInternal(t *testing.T) {
 	// _is_zerotensor 值语义（documented divergence：torch 只认 wrapper 子类，
 	// CPU 探针 zeros → False；本仓库按值判全零）。
 	zz, _ := Zeros[float64](2, 3)
-	nz, _ := thinsF(t, []float64{0, 1}, 2).Neg()
+	nz, _ := f64X(t, []float64{0, 1}, 2).Neg()
 	if !zz.IsZeroTensor() || nz.IsZeroTensor() {
 		t.Fatalf("IsZeroTensor %v %v", zz.IsZeroTensor(), nz.IsZeroTensor())
 	}
@@ -422,24 +413,24 @@ func TestThinsInternal(t *testing.T) {
 	}
 	// _safe_softmax 探针：全 -Inf → 全零；部分 -Inf 归一化有限项；
 	// 正常 lane 同 softmax（[1,2,3] → [0.09,0.2447,0.6652]）。
-	allNeg, err := SafeSoftmax(thinsF(t, []float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}, 3), 0)
+	allNeg, err := SafeSoftmax(f64X(t, []float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}, 3), 0)
 	if err != nil || !slices.Equal(allNeg.Impl.Data, []float64{0, 0, 0}) {
 		t.Fatalf("SafeSoftmax all -Inf %v %v want zeros", allNeg, err)
 	}
-	part, _ := SafeSoftmax(thinsF(t, []float64{1, 2, math.Inf(-1)}, 3), 0)
+	part, _ := SafeSoftmax(f64X(t, []float64{1, 2, math.Inf(-1)}, 3), 0)
 	wantPart := []float64{0.26894142137, 0.73105857863, 0}
 	for i, w := range wantPart {
 		if math.Abs(part.Impl.Data[i]-w) > 1e-9 {
 			t.Fatalf("SafeSoftmax partial[%d] %v want %v", i, part.Impl.Data[i], w)
 		}
 	}
-	norm, _ := SafeSoftmax(thinsF(t, []float64{1, 2, 3}, 3), 0)
-	smRef, _ := thinsF(t, []float64{1, 2, 3}, 3).Softmax(0)
+	norm, _ := SafeSoftmax(f64X(t, []float64{1, 2, 3}, 3), 0)
+	smRef, _ := f64X(t, []float64{1, 2, 3}, 3).Softmax(0)
 	if !slices.Equal(norm.Impl.Data, smRef.Impl.Data) {
 		t.Fatalf("SafeSoftmax normal %v vs Softmax %v", norm.Impl.Data, smRef.Impl.Data)
 	}
 	// _shape_as_tensor 探针：ones(2,3) → tensor([2,3]) int64。
-	sat, err := thinsF(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3).ShapeAsTensor()
+	sat, err := f64X(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3).ShapeAsTensor()
 	if err != nil || !slices.Equal(sat.Impl.Data, []int64{2, 3}) || !slices.Equal(sat.Impl.Sizes, []int{2}) {
 		t.Fatalf("ShapeAsTensor %v %v %v", sat, err, sat.Impl.Sizes)
 	}

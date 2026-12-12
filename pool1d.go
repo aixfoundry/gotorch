@@ -113,7 +113,7 @@ func MaxPool1dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("MaxPool1dWithIndicesGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -286,7 +286,7 @@ func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIn
 				}
 				return out, nil
 			}
-			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（torch 探针）。
 			return poolGradM("AvgPool1dGradM", g, x, spread,
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
 					return AvgPool1d(g2, kernel, stride, padding, countIncludePad, ceilMode)
@@ -318,7 +318,7 @@ func AdaptiveAvgPool1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
 	return record("AdaptiveAvgPool1d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPool1dForward(x, oL) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（torch 探针）。
 			return poolGradM("AdaptiveAvgPool1dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) {
 					out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
@@ -438,7 +438,7 @@ func AdaptiveMaxPool1dWithIndices[T DType](x *Tensor[T], oL int) (*Tensor[T], *T
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("AdaptiveMaxPool1dWithIndicesGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {

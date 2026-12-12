@@ -336,10 +336,10 @@ func TestBmmGradFD(t *testing.T) {
 	})
 }
 
-// w53PinB1 seed42 pin（addbmm/baddbmm beta=2 alpha=3）：
+// bmmPinB1 seed42 pin（addbmm/baddbmm beta=2 alpha=3）：
 // b1/b2/inp 为 randn 钉值；addbmm = [[-5.883757,-5.834682],[5.165355,-2.898602]]，
 // baddbmm 第一批 [[2.232322,-0.649502],[4.404968,-5.328154]]。
-func w53PinB1() []float64 {
+func bmmPinB1() []float64 {
 	return []float64{
 		0.33669036626815796, 0.12880940735340118, 0.23446236550807953,
 		0.23033303022384644, -1.1228563785552979, -0.18632829189300537,
@@ -347,7 +347,7 @@ func w53PinB1() []float64 {
 		0.2673508822917938, 0.5349046587944031, 0.809357225894928}
 }
 
-func w53PinB2() []float64 {
+func bmmPinB2() []float64 {
 	return []float64{
 		1.110290288925171, -1.6897989511489868,
 		-0.9889599084854126, 0.9579718112945557,
@@ -357,7 +357,7 @@ func w53PinB2() []float64 {
 		-0.32775864005088806, 0.7949687242507935}
 }
 
-func w53PinInp() []float64 {
+func bmmPinInp() []float64 {
 	return []float64{0.2815195620059967, 0.056163541972637177, 0.5227160453796387, -0.23835687339305878}
 }
 
@@ -366,9 +366,9 @@ func w53PinInp() []float64 {
 // baddbmm 第一批 [[2.232322,-0.649502],[4.404968,-5.328154]]。
 
 func TestAddbmmBaddbmmPins(t *testing.T) {
-	b1, _ := New(w53PinB1(), 2, 2, 3)
-	b2, _ := New(w53PinB2(), 2, 3, 2)
-	inp, _ := New(w53PinInp(), 2, 2)
+	b1, _ := New(bmmPinB1(), 2, 2, 3)
+	b2, _ := New(bmmPinB2(), 2, 3, 2)
+	inp, _ := New(bmmPinInp(), 2, 2)
 	ab, err := Addbmm(inp, b1, b2, 2, 3)
 	if err != nil {
 		t.Fatalf("Addbmm: %v", err)
@@ -412,9 +412,9 @@ func TestAddbmmBaddbmmPins(t *testing.T) {
 }
 
 func TestAddbmmBaddbmmErrors(t *testing.T) {
-	b1, _ := New(w53PinB1(), 2, 2, 3)
-	b2, _ := New(w53PinB2(), 2, 3, 2)
-	inp2, _ := New(w53PinInp(), 2, 2)
+	b1, _ := New(bmmPinB1(), 2, 2, 3)
+	b2, _ := New(bmmPinB2(), 2, 3, 2)
+	inp2, _ := New(bmmPinInp(), 2, 2)
 	// input 3-D to addbmm（torch expand 报错；torch expand 的 rank 约束）
 	inp3, _ := Zeros[float64](2, 2, 2)
 	if _, err := Addbmm(inp3, b1, b2, 1, 1); err == nil {
@@ -451,10 +451,10 @@ func Must2x3(t *testing.T) *Tensor[float64] {
 }
 
 func TestAddbmmBaddbmmGradFD(t *testing.T) {
-	runFDAll(t, "Addbmm", []*Tensor[float64]{fdLeafT(w53PinB1(), 2, 2, 3), fdLeafT(w53PinB2(), 2, 3, 2), fdLeafT(w53PinInp(), 2, 2)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+	runFDAll(t, "Addbmm", []*Tensor[float64]{fdLeafT(bmmPinB1(), 2, 2, 3), fdLeafT(bmmPinB2(), 2, 3, 2), fdLeafT(bmmPinInp(), 2, 2)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
 		return Addbmm(ls[2], ls[0], ls[1], 2, 3)
 	})
-	runFDAll(t, "Baddbmm", []*Tensor[float64]{fdLeafT(w53PinB1(), 2, 2, 3), fdLeafT(w53PinB2(), 2, 3, 2), fdLeafT(w53PinInp(), 2, 2)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+	runFDAll(t, "Baddbmm", []*Tensor[float64]{fdLeafT(bmmPinB1(), 2, 2, 3), fdLeafT(bmmPinB2(), 2, 3, 2), fdLeafT(bmmPinInp(), 2, 2)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
 		return Baddbmm(ls[2], ls[0], ls[1], 2, 3)
 	})
 }
@@ -520,7 +520,7 @@ func TestAddmmBroadcastInput(t *testing.T) {
 // torch seed0 pin（Addr 域同源）：addmm grads alpha=3 beta=2：
 // ga=[[3,6],[9,12]] gb=[[30,42],[42,60]] ginp=[[2,4],[6,8]]。
 
-// TestAddmmGradPins seed0 pin（W51 Addr 域同源）：addmm grads alpha=3 beta=2：
+// TestAddmmGradPins seed0 pin（与 Addr 内核同源）：addmm grads alpha=3 beta=2：
 // ga=[[3,6],[9,12]] gb=[[30,42],[42,60]] ginp=[[2,4],[6,8]]。
 func TestAddmmGradPins(t *testing.T) {
 	a, err := New([]float64{1, 2, 3, 4}, 2, 2)

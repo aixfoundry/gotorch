@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// P2 autograd (docs/architecture/03-autograd.md): graph is same-dtype
+// Autograd (docs/architecture/03-autograd.md): graph is same-dtype
 // (Node[T DType]) so the whole chain stays type-assertion-free. The engine is
 // a single-goroutine ready queue; no sync (AGENTS.md zero-dependency rule).
 
@@ -25,7 +25,7 @@ var (
 	ErrNonLeafSetGrad = errors.New("gotorch: requires_grad can only be set on leaf tensors")
 )
 
-// Node is one backward computation (PyTorch autograd::Node). Every P2 op has
+// Node is one backward computation (PyTorch autograd::Node). Every op has
 // a single output, so a node receives exactly one gradient and returns one
 // gradient per input slot. Leaf != nil marks the leaf-exclusive
 // AccumulateGrad node for that tensor.
@@ -38,14 +38,14 @@ type Node[T DType] struct {
 }
 
 // Edge points at the node that produced this node's input. InputNr is that
-// producer's output slot (always 0: every P2 op is single-output, kept for
+// producer's output slot (always 0: every op is single-output, kept for
 // fidelity with torch/csrc/autograd/edge.h).
 type Edge[T DType] struct {
 	Fn      *Node[T]
 	InputNr uint32
 }
 
-// gradMode is package-level and single-goroutine by design (the P2 engine
+// gradMode is package-level and single-goroutine by design (the engine
 // runs on the caller's goroutine; no sync allowed).
 var gradMode = true
 
@@ -92,7 +92,7 @@ func NoGrad[V any](fn func() V) V {
 
 // SetRequiresGrad toggles the leaf grad flag; non-leaf tensors error
 // (PyTorch semantics). Views of a leaf are separate impls and keep their own
-// flag, matching the P2 rule that view+inplace+grad is unsupported.
+// flag, matching the rule that view+inplace+grad is unsupported.
 func (t *Tensor[T]) SetRequiresGrad(v bool) error {
 	if t.Impl.GradFn != nil {
 		return fmt.Errorf("%w: tensor has grad_fn %s", ErrNonLeafSetGrad, t.Impl.GradFn.Name)
@@ -106,7 +106,7 @@ func (t *Tensor[T]) SetRequiresGrad(v bool) error {
 func (t *Tensor[T]) Grad() *Tensor[T] { return t.Impl.Grad }
 
 // ZeroGrad resets the accumulated gradient to none (setToNone semantics:
-// PyTorch's grad_.set_to_none(True), the P3 default). Setting to zero
+// PyTorch's grad_.set_to_none(True) default). Setting to zero
 // instead is not exposed yet.
 func (t *Tensor[T]) ZeroGrad() { t.Impl.Grad = nil }
 
@@ -175,7 +175,7 @@ func recordImpl[T DType](opName string, inputs []*Tensor[T], forward func() (*Te
 }
 
 // Custom is the exported graph-building entry for ops defined outside this
-// package (the torch.autograd.Function pattern; P3 nn uses it for
+// package (the torch.autograd.Function pattern; nn uses it for
 // log_softmax/batch_norm/conv2d kernels). Thin wrapper over record — the
 // semantics are identical: forward runs first, the node is attached only
 // when GradMode is on and some input requires grad, and backward receives
@@ -527,7 +527,7 @@ func RetainsGrad[T DType](t *Tensor[T]) bool { return t.RetainsGrad() }
 // SetData points t's logical tensor at src's content (aten::set_data; Set_
 // 薄壳). torch set_data/set_ 交换底层 Storage（self.data_ptr == src.data_ptr
 // 而 self 的旧视图保留旧 storage）——本仓库无 storage 对象，语义=内容拷贝+
-// 形状替换（W54 Set_ 先例，doc 差异）；图内张量沿 Set_ 的守卫拒绝。
+// 形状替换（Set_ 先例，doc 差异）；图内张量沿 Set_ 的守卫拒绝。
 func SetData[T DType](t, src *Tensor[T]) (*Tensor[T], error) { return t.Set_(src) }
 
 // SetData is the method form of SetData.

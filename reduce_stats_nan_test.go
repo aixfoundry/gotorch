@@ -8,7 +8,7 @@ import (
 
 // nanX is the shared 2×3 fixture: [[1,NaN,3],[4,NaN,6]].
 func nanX(t *testing.T) *Tensor[float64] {
-	return statsT(t, []float64{1, math.NaN(), 3, 4, math.NaN(), 6}, 2, 3)
+	return f64X(t, []float64{1, math.NaN(), 3, 4, math.NaN(), 6}, 2, 3)
 }
 
 func TestNanReducePinned(t *testing.T) {
@@ -122,7 +122,7 @@ func TestNanReduceGradsPinned(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return v.Mul(statsT(t, []float64{2}, 1))
+			return v.Mul(f64X(t, []float64{2}, 1))
 		},
 			[]float64{0.5, 0, 0.5, 0.5, 0, 0.5}},
 		{"nanmedian grad all", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.NanMedian() },
@@ -136,7 +136,7 @@ func TestNanReduceGradsPinned(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return v.Mul(statsT(t, []float64{2}, 1))
+			return v.Mul(f64X(t, []float64{2}, 1))
 		},
 			[]float64{-2.5, 0, -0.5, 0.5, 0, 2.5}},
 		{"nanstd grad all", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.NanStd(nil, false) },
@@ -146,7 +146,7 @@ func TestNanReduceGradsPinned(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return v.Mul(statsT(t, []float64{1, 2}, 2))
+			return v.Mul(f64X(t, []float64{1, 2}, 2))
 		},
 			[]float64{0.5, 0, 0.5, 1, 0, 1}},
 	}
@@ -189,7 +189,7 @@ func TestModePinned(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			x := statsT(t, tc.data, tc.size...)
+			x := f64X(t, tc.data, tc.size...)
 			v, ix, err := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x.Mode(tc.dim) })
 			if err != nil {
 				t.Fatal(err)
@@ -217,7 +217,7 @@ func TestModePinned(t *testing.T) {
 
 func TestModeGradPinned(t *testing.T) {
 	// torch autograd：梯度全部落在胜值的最后一次出现位置。
-	x := statsT(t, []float64{3, 1, 3, 2}, 4)
+	x := f64X(t, []float64{3, 1, 3, 2}, 4)
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -225,13 +225,13 @@ func TestModeGradPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, _ := mv.Mul(statsT(t, []float64{5}))
+	w, _ := mv.Mul(f64X(t, []float64{5}))
 	if err := w.Backward(nil); err != nil {
 		t.Fatal(err)
 	}
 	checkF64(t, "mode grad x5", x.Grad().Data(), []float64{0, 0, 5, 0}, 1e-12)
 
-	x2 := statsT(t, []float64{1, 1, 2, 3, 2, 2}, 2, 3)
+	x2 := f64X(t, []float64{1, 1, 2, 3, 2, 2}, 2, 3)
 	if err := x2.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestModeGradPinned(t *testing.T) {
 
 func TestQuantilePinned(t *testing.T) {
 	t.Run("flatten .25 [0..5]", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1, 2, 3, 4, 5}, 6)
+		x := f64X(t, []float64{0, 1, 2, 3, 4, 5}, 6)
 		v, err := x.Quantile([]float64{0.25}, -1)
 		if err != nil {
 			t.Fatal(err)
@@ -255,7 +255,7 @@ func TestQuantilePinned(t *testing.T) {
 		}
 	})
 	t.Run("d1 q-list", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x := f64X(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		v, err := x.Quantile([]float64{0.25, 0.75}, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -263,7 +263,7 @@ func TestQuantilePinned(t *testing.T) {
 		checkF64(t, "q d1", v.Data(), []float64{0.5, 3.5, 1.5, 4.5}, 1e-12)
 	})
 	t.Run("d0 q-list", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x := f64X(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		v, err := x.Quantile([]float64{0.25, 0.75}, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -271,7 +271,7 @@ func TestQuantilePinned(t *testing.T) {
 		checkF64(t, "q d0", v.Data(), []float64{0.75, 1.75, 2.75, 2.25, 3.25, 4.25}, 1e-12)
 	})
 	t.Run("d1 scalar q", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		x := f64X(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
 		v, err := x.Quantile([]float64{0.5}, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -279,7 +279,7 @@ func TestQuantilePinned(t *testing.T) {
 		checkF64(t, "q d1 scalar", v.Data(), []float64{1, 4}, 1e-12)
 	})
 	t.Run("flatten scalar 0-dim", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1, 2, 3, 4, 5}, 6)
+		x := f64X(t, []float64{0, 1, 2, 3, 4, 5}, 6)
 		v, err := x.Quantile([]float64{0.25}, -1)
 		if err != nil {
 			t.Fatal(err)
@@ -289,7 +289,7 @@ func TestQuantilePinned(t *testing.T) {
 		}
 	})
 	t.Run("errors", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2}, 2)
+		x := f64X(t, []float64{1, 2}, 2)
 		if _, err := x.Quantile([]float64{1.5}, -1); err == nil {
 			t.Fatal("q=1.5 should error")
 		}
@@ -308,7 +308,7 @@ func TestQuantilePinned(t *testing.T) {
 
 func TestQuantileGradPinned(t *testing.T) {
 	// torch autograd 钉值（sorted-position 语义）。
-	x := statsT(t, []float64{0, 1, 2, 3, 4}, 5)
+	x := f64X(t, []float64{0, 1, 2, 3, 4}, 5)
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestQuantileGradPinned(t *testing.T) {
 	}
 	checkF64(t, "q=.3 grad", x.Grad().Data(), []float64{0, 0.8, 0.2, 0, 0}, 1e-12)
 
-	x2 := statsT(t, []float64{5, -1, 3, 2}, 4)
+	x2 := f64X(t, []float64{5, -1, 3, 2}, 4)
 	if err := x2.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestQuantileGradPinned(t *testing.T) {
 	checkF64(t, "q=.25 unsorted grad", x2.Grad().Data(), []float64{0, 0.25, 0, 0.75}, 1e-12)
 
 	// FD 抽样（无并列时 FD 应吻合）。
-	x3 := statsT(t, []float64{0.3, -1.2, 2.7, 0.9, 4.1}, 5)
+	x3 := f64X(t, []float64{0.3, -1.2, 2.7, 0.9, 4.1}, 5)
 	if err := x3.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestQuantileGradPinned(t *testing.T) {
 
 func TestQuantileTiePinned(t *testing.T) {
 	// torch autograd 钉值：并列时梯度仍按排序位（subgradient）。
-	x := statsT(t, []float64{1, 1, 2, 3}, 4)
+	x := f64X(t, []float64{1, 1, 2, 3}, 4)
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestQuantileTiePinned(t *testing.T) {
 	}
 	checkF64(t, "tie grad", x.Grad().Data(), []float64{0, 0.5, 0.5, 0}, 1e-12)
 
-	x2 := statsT(t, []float64{2, 2, 2, 2}, 4)
+	x2 := f64X(t, []float64{2, 2, 2, 2}, 4)
 	if err := x2.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestQuantileTiePinned(t *testing.T) {
 	}
 	checkF64(t, "all-equal grad", x2.Grad().Data(), []float64{0, 0.5, 0.5, 0}, 1e-12)
 
-	x3 := statsT(t, []float64{1, 2, 1, 3}, 4)
+	x3 := f64X(t, []float64{1, 2, 1, 3}, 4)
 	if err := x3.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestQuantileTiePinned(t *testing.T) {
 
 func TestQuantileDimGradFD(t *testing.T) {
 	// dim 变体 FD 抽样（无并列 fixture）。
-	x := statsT(t, []float64{0.2, 1.4, 2.1, 3.3, 4.8, 5.5}, 2, 3)
+	x := f64X(t, []float64{0.2, 1.4, 2.1, 3.3, 4.8, 5.5}, 2, 3)
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestQuantileDimGradFD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := v.Mul(statsT(t, []float64{1, 2, 3, 4}, 2, 2))
+	w, err := v.Mul(f64X(t, []float64{1, 2, 3, 4}, 2, 2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestQuantileDimGradFD(t *testing.T) {
 		if err != nil {
 			return 0, err
 		}
-		w, err := v.Mul(statsT(t, []float64{1, 2, 3, 4}, 2, 2))
+		w, err := v.Mul(f64X(t, []float64{1, 2, 3, 4}, 2, 2))
 		if err != nil {
 			return 0, err
 		}
@@ -457,7 +457,7 @@ func TestNanMedianDimPinned(t *testing.T) {
 	t.Run("tie stable-order index", func(t *testing.T) {
 		// torch 钉：[2,1,2,3] med=2@0（稳定序第 1 位）；[3,1,2,2] med=2@2；
 		// [3,2,2,2,9] med=2@3（块中间位，稳定序位 1 是首个 2）。
-		x2 := statsT(t, []float64{2, 1, 2, 3}, 4)
+		x2 := f64X(t, []float64{2, 1, 2, 3}, 4)
 		v, ix, _ := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x2.NanMedianDim(0, false) })
 		if got, _ := v.Item(); got != 2 {
 			t.Fatalf("tie value %v want 2", got)
@@ -465,7 +465,7 @@ func TestNanMedianDimPinned(t *testing.T) {
 		if got, _ := ix.Item(); got != 0 {
 			t.Fatalf("tie idx %v want 0", got)
 		}
-		x3 := statsT(t, []float64{3, 2, 2, 2, 9}, 5)
+		x3 := f64X(t, []float64{3, 2, 2, 2, 9}, 5)
 		_, ix3, _ := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x3.NanMedianDim(0, false) })
 		if got, _ := ix3.Item(); got != 3 {
 			t.Fatalf("mid-block tie idx %v want 3 (torch pin)", got)
@@ -475,14 +475,14 @@ func TestNanMedianDimPinned(t *testing.T) {
 		if _, _, err := x.NanMedianDim(5, false); err == nil {
 			t.Fatal("dim 5 should error")
 		}
-		empty := statsT(t, nil, 0, 2)
+		empty := f64X(t, nil, 0, 2)
 		if _, _, err := empty.NanMedianDim(0, false); err == nil {
 			t.Fatal("empty lane should error")
 		}
 	})
 	t.Run("grad pinned", func(t *testing.T) {
 		// torch 钉值：d1 各 lane 梯度落在选中位置；全 NaN lane 梯度落位置 0。
-		xg := statsT(t, []float64{1, math.NaN(), 3, 4, math.NaN(), 6}, 2, 3)
+		xg := f64X(t, []float64{1, math.NaN(), 3, 4, math.NaN(), 6}, 2, 3)
 		if err := xg.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
@@ -496,7 +496,7 @@ func TestNanMedianDimPinned(t *testing.T) {
 		}
 		checkF64(t, "nanmedian dim grad", xg.Grad().Data(), []float64{1, 0, 0, 1, 0, 0}, 1e-12)
 		// 全 NaN lane：梯度落位置 0（torch 钉）。
-		xg2 := statsT(t, []float64{math.NaN(), math.NaN(), 1, 3}, 2, 2)
+		xg2 := f64X(t, []float64{math.NaN(), math.NaN(), 1, 3}, 2, 2)
 		if err := xg2.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
@@ -516,7 +516,7 @@ func TestNanMedianDimPinned(t *testing.T) {
 			data[i] = float64(i)
 		}
 		data[6] = math.NaN() // [0,0,1,2] lane at (0,1,*) 置 NaN
-		x3 := statsT(t, data, 2, 3, 4)
+		x3 := f64X(t, data, 2, 3, 4)
 		v, ix, err := NoGrad2(func() (*Tensor[float64], *Tensor[int64], error) { return x3.NanMedianDim(2, false) })
 		if err != nil {
 			t.Fatal(err)

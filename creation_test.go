@@ -146,8 +146,8 @@ func TestRNG(t *testing.T) {
 	})
 }
 
-// TestBatch10Creation linspace/logspace with boundary cases.
-func TestBatch10Creation(t *testing.T) {
+// TestCreation linspace/logspace with boundary cases.
+func TestCreation(t *testing.T) {
 	t.Run("linspace", func(t *testing.T) {
 		x, err := Linspace[float64](0, 1, 5)
 		if err != nil {
@@ -215,16 +215,6 @@ func f64X(t *testing.T, data []float64, size ...int) *Tensor[float64] {
 	}
 	return x
 }
-
-func i64X(t *testing.T, data []int64, size ...int) *Tensor[int64] {
-	t.Helper()
-	x, err := New(data, size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 func TestBinomialStats(t *testing.T) {
 	// torch's binomial is stochastic; pin distribution statistics + repro.
 	Seed(7)
@@ -444,7 +434,7 @@ func TestLinspaceTLogspaceTPinned(t *testing.T) {
 	// int64 bounds are Tensor-int64-admissible via the method form (torch
 	// linspace(int64 0-dim tensors) works); the pkg-level Float form covers
 	// float bounds.
-	li, err := i64X(t, []int64{2}, 1).LinspaceT(i64X(t, []int64{10}, 1), 3)
+	li, err := int64T(t, []int64{2}, 1).LinspaceT(int64T(t, []int64{10}, 1), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +477,7 @@ func TestLinspaceTLogspaceTPinned(t *testing.T) {
 func TestRandintTStats(t *testing.T) {
 	// torch.randint(torch.tensor(2), torch.tensor(7), (3,)) int64 samples
 	Seed(21)
-	r, err := RandintT(i64X(t, []int64{2}, 1), i64X(t, []int64{7}, 1), 3, 4)
+	r, err := RandintT(int64T(t, []int64{2}, 1), int64T(t, []int64{7}, 1), 3, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,12 +497,12 @@ func TestRandintTStats(t *testing.T) {
 	}
 	// reproducible via rootRand
 	Seed(21)
-	r2, _ := RandintT(i64X(t, []int64{2}, 1), i64X(t, []int64{7}, 1), 3, 4)
+	r2, _ := RandintT(int64T(t, []int64{2}, 1), int64T(t, []int64{7}, 1), 3, 4)
 	if !slices.Equal(r.Impl.Data, r2.Impl.Data) {
 		t.Fatal("randintT not reproducible")
 	}
 	// method form
-	rm, err := i64X(t, []int64{2}, 1).RandintT(i64X(t, []int64{7}, 1), 2)
+	rm, err := int64T(t, []int64{2}, 1).RandintT(int64T(t, []int64{7}, 1), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,14 +513,14 @@ func TestRandintTStats(t *testing.T) {
 	}
 	// error paths: multi-element bounds (torch: TypeError — only 0-dim
 	// tensor bounds admitted)
-	if _, err := RandintT(i64X(t, []int64{2, 3}, 2), i64X(t, []int64{7}, 1), 2); err == nil {
+	if _, err := RandintT(int64T(t, []int64{2, 3}, 2), int64T(t, []int64{7}, 1), 2); err == nil {
 		t.Fatal("randintT multi-elem low must error")
 	}
-	if _, err := RandintT(i64X(t, []int64{2}, 1), i64X(t, []int64{7, 8}, 2), 2); err == nil {
+	if _, err := RandintT(int64T(t, []int64{2}, 1), int64T(t, []int64{7, 8}, 2), 2); err == nil {
 		t.Fatal("randintT multi-elem high must error")
 	}
 	// empty interval (torch randint low>=high raises)
-	if _, err := RandintT(i64X(t, []int64{7}, 1), i64X(t, []int64{2}, 1), 2); err == nil {
+	if _, err := RandintT(int64T(t, []int64{7}, 1), int64T(t, []int64{2}, 1), 2); err == nil {
 		t.Fatal("randintT low>=high must error")
 	}
 	// RandintLikeT: same shape as like (bounds must share like's dtype T)
@@ -954,7 +944,7 @@ func TestLinspaceMixedPins(t *testing.T) {
 // TestRandLikePins: 形状/值域统计断言（随机算子按惯例统计断言）。
 func TestRandLikePins(t *testing.T) {
 	Seed(42)
-	x := mfF(t, []float64{0, 0, 0, 0, 0, 0}, 2, 3)
+	x := f64T(t, []float64{0, 0, 0, 0, 0, 0}, 2, 3)
 	r, err := x.RandLike()
 	if err != nil || !slices.Equal(r.Shape(), []int{2, 3}) {
 		t.Fatalf("rand_like %v err %v", r.Shape(), err)

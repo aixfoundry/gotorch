@@ -29,7 +29,7 @@ func Any(t *Tensor[bool]) *Tensor[bool] {
 	return scalarTensor(false)
 }
 
-// --- W54: any/all 沿 dim 变体（bool reduce，无 backward：bool 张量不建图） ---
+// any/all 沿 dim 变体（bool reduce，无 backward：bool 张量不建图）。
 
 // boolAlongDim reduces one dim of a bool tensor with the given fold: empty
 // lanes yield identity (torch: any→false, all→true along an empty dim,

@@ -8,7 +8,7 @@ import (
 
 // fft_test.go：FFT 族测试。钉值全部来自真 PyTorch 2.12.1（wrapper
 // /home/pana/.local/share/gotorch-pylibs/gotorch-py3，torch.float64，
-// 生成脚本 /tmp/opencode/gen_fft_pins.py，种子 20261209）。
+// 种子 20261209 探针生成）。
 // 复数以 [re, im] 对表示；实张量以 []float64 表示。
 
 // cpxPin 是 [re, im] 对的切片。

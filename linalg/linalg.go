@@ -163,7 +163,7 @@ func LinalgDiagonal[T gotorch.DType](t *gotorch.Tensor[T], offset, dim1, dim2 in
 	return t.Diagonal(offset, d1, d2)
 }
 
-// LinalgVander wraps the existing Vander kernel (W33, decreasing powers)
+// LinalgVander wraps the existing Vander kernel (decreasing powers)
 // and flips columns: torch.linalg.vander (2.12.1) uses INCREASING powers
 // columns x⁰..x^{N−1} — unlike torch.vander's default (probe-pinned).
 // N 是 torch.linalg.vander 的 keyword-only 实参的定位映射：N<0（None）=

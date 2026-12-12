@@ -50,16 +50,15 @@ type TensorImpl[T DType] struct {
 	// Autograd meta (docs/architecture/03-autograd.md AutogradMeta), flat on
 	// the impl: grad is nil until Backward runs; gradFn != nil means
 	// non-leaf; requiresGrad marks a leaf that needs gradients. Version
-	// counts in-place writes; P2 has no bump points (no in-place ops and
-	// view+inplace+grad is unsupported) — bump in every in-place kernel
-	// when P3 adds one.
+	// counts in-place writes; no kernel bumps it yet (view+inplace+grad is
+	// unsupported) — bump in every in-place kernel once that changes.
 	Grad         *Tensor[T]
 	GradFn       *Node[T]
 	RequiresGrad bool
 	Version      int
 
 	// gradHooks is the register_hook slot (torch AutogradMeta::hooks).
-	// Read/written only on the engine goroutine, so no sync (P2 rule).
+	// Read/written only on the engine goroutine, so no sync (autograd rule).
 	// Never serialized: GTCH/PT IO touches only the fields above.
 	gradHooks []*gradHookEntry[T]
 

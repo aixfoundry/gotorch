@@ -21,7 +21,7 @@ func TestMaxPool1dWithIndices(t *testing.T) {
 		if !approxF64(o.Data(), []float64{2.2, 3.3, 3.3}, 1e-12) || o.Shape()[2] != 3 {
 			t.Fatalf("out %v", o.Data())
 		}
-		if got := i.Data(); !eqInt64(got, []int64{2, 4, 4}) {
+		if got := i.Data(); !eqInt64s(got, []int64{2, 4, 4}) {
 			t.Fatalf("idx %v want [2 4 4]", got)
 		}
 	})
@@ -36,7 +36,7 @@ func TestMaxPool1dWithIndices(t *testing.T) {
 		if !approxF64(o.Data(), []float64{1.5, 2.2, 3.3, 1.1, 0.5}, 1e-12) {
 			t.Fatalf("out %v", o.Data())
 		}
-		if got := i.Data(); !eqInt64(got, []int64{0, 2, 4, 6, 7}) {
+		if got := i.Data(); !eqInt64s(got, []int64{0, 2, 4, 6, 7}) {
 			t.Fatalf("idx %v want [0 2 4 6 7]", got)
 		}
 	})
@@ -51,7 +51,7 @@ func TestMaxPool1dWithIndices(t *testing.T) {
 		if !approxF64(o.Data(), []float64{2, 4, 8, 10}, 1e-12) {
 			t.Fatalf("out %v want [2 4 8 10]", o.Data())
 		}
-		if got := i.Data(); !eqInt64(got, []int64{2, 4, 2, 4}) {
+		if got := i.Data(); !eqInt64s(got, []int64{2, 4, 2, 4}) {
 			t.Fatalf("idx %v want [2 4 2 4]", got)
 		}
 	})
@@ -102,18 +102,6 @@ func TestMaxPool1dWithIndices(t *testing.T) {
 			t.Fatalf("unpool %v want %v", u.Data(), want)
 		}
 	})
-}
-
-func eqInt64(a, b []int64) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // Pool1d / dropout / Selu / Softmin families: torch 2.12.1 pinned values
@@ -279,7 +267,7 @@ func TestAdaptivePool1d(t *testing.T) {
 		if !approxF64(o.Data(), []float64{2, 4, 7, 9, 11}, 1e-12) {
 			t.Fatalf("out %v", o.Data())
 		}
-		if got := i.Data(); !eqInt64(got, []int64{2, 4, 7, 9, 11}) {
+		if got := i.Data(); !eqInt64s(got, []int64{2, 4, 7, 9, 11}) {
 			t.Fatalf("idx %v want [2 4 7 9 11]", got)
 		}
 	})
@@ -293,7 +281,7 @@ func TestAdaptivePool1d(t *testing.T) {
 		if !approxF64(o.Data(), []float64{3, 7, 11}, 1e-12) {
 			t.Fatalf("out %v", o.Data())
 		}
-		if got := i.Data(); !eqInt64(got, []int64{3, 7, 11}) {
+		if got := i.Data(); !eqInt64s(got, []int64{3, 7, 11}) {
 			t.Fatalf("idx %v want [3 7 11]", got)
 		}
 	})

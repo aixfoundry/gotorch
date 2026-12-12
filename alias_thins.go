@@ -1,7 +1,7 @@
 package gotorch
 
-// alias_thins.go：W68 全量别名审计 + creation/属性薄壳集中文件（任务 lane
-// 指定：薄壳全部落此文件，勿散落既有领域文件）。探针全部来自 torch
+// alias_thins.go：全量别名审计 + creation/属性薄壳集中文件
+// （薄壳全部落此文件，勿散落既有领域文件）。探针全部来自 torch
 // 2.12.1 CPU wrapper。
 
 import (
@@ -11,7 +11,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// W68 creation 补缺（arange.start / torch.range / *_like / new_* 家族 /
+// creation 补缺（arange.start / torch.range / *_like / new_* 家族 /
 // scalar_tensor）。new_* 家族 torch 语义=继承 receiver 的 dtype/device——Go
 // dtype 即类型参数，receiver 仅作签名对应（探针钉 zeros(2,3).new_full((2,),
 // 7.0) → shape (2,) float32）.
@@ -123,7 +123,7 @@ func ScalarTensor[T DType](v T) (*Tensor[T], error) {
 }
 
 // ---------------------------------------------------------------------------
-// W68 属性薄壳（SizeInt/StrideInt/StorageOffset/IsLeaf/IsInference/Version）。
+// 属性薄壳（SizeInt/StrideInt/StorageOffset/IsLeaf/IsInference/Version）。
 // 全部为 torch 探针钉的属性访问器，零计算、无图。
 // ---------------------------------------------------------------------------
 
@@ -172,7 +172,7 @@ func (t *Tensor[T]) IsInference() bool { return false }
 func IsInference[T DType](t *Tensor[T]) bool { return t.IsInference() }
 
 // ---------------------------------------------------------------------------
-// W68 公开面薄壳（thin aliases / N-A 重载;全为探针钉语义）。
+// 公开面薄壳（thin aliases / N-A 重载;全为探针钉语义）。
 // ---------------------------------------------------------------------------
 
 // Ravel flattens t over all dims (torch.ravel == t.flatten(0, -1); probe:
@@ -498,7 +498,7 @@ func (lu *Tensor[T]) LuUnpack(piv *Tensor[T]) (*Tensor[T], *Tensor[T], *Tensor[T
 }
 
 // ---------------------------------------------------------------------------
-// W68 `_` 内部部件薄壳（torch 2.12.1 探针确认语义后实现）。
+// `_` 内部部件薄壳（torch 2.12.1 探针确认语义后实现）。
 // ---------------------------------------------------------------------------
 
 // ConjCopy materializes the conjugate of z into fresh storage

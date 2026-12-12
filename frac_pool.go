@@ -83,7 +83,7 @@ func FractionalMaxPool2d[T DType](x *Tensor[T], kernel []int, outputSize []int, 
 			return o, nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("FractionalMaxPool2dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -244,7 +244,7 @@ func FractionalMaxPool3dWithIndices[T DType](x *Tensor[T], kernel, outputSize []
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("FractionalMaxPool3dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {

@@ -464,17 +464,17 @@ func scatterValueApply[T DType](sizes []int, ind []int64, d int, dst *Tensor[T],
 }
 
 // ---------------------------------------------------------------------------
-// W60 index 家族变体（index_copy / index_fill 张量值 / index_put_ / index_reduce）
+// index 家族变体（index_copy / index_fill 张量值 / index_put_ / index_reduce）
 // 探针钉（torch 2.12.1 CPU）：
 //   - index_copy: src 沿 d 的大小 == index 长度；out-of-bounds 报错；
 //     重复 index "last write wins"（[0,0]→[9,8] 得 8）；梯度：src 位置写 g、
 //     其余 passthrough（index_copy grad [0,1,1] 探针）
 //   - index_fill: 值为标量（张量版仅 0-D value 合法，per-index 报错）；
 //     重复 index 无所谓；梯度被填位清零（[1,0,1] 探针）
-//   - index_put_: 复用 W45 IndexPut 内核 + inplace 写回（dup+accumulate 累加）
+//   - index_put_: 复用 IndexPut 内核 + inplace 写回（dup+accumulate 累加）
 //   - index_reduce: reduce ∈ prod/mean/amax/amin（sum 拒绝——探针报错）；
 //     src 形状 == index 形状 == self 去掉 d 维后加 index 长（1-D 时 src 与
-//     index 等长）；语义同 W38 ScatterReduce 内核（include_self 种子/mean 计数），
+//     index 等长）；语义同 ScatterReduce 内核（include_self 种子/mean 计数），
 //     但 index_reduce 只支持 N-D index 匹配 self 秩，故薄壳复用 ScatterReduce
 //     的 scatterReduceForward/scatterReduceBackward。
 // ---------------------------------------------------------------------------
@@ -629,7 +629,7 @@ func (t *Tensor[T]) IndexFillInplace(dim int, index *Tensor[int64], value T) (*T
 
 // IndexPutInplace writes values at index positions in place (aten::
 // index_put_; probe: accumulate=true 重复位累加 [2,3]→5、返回 self). 复用
-// W45 IndexPut 前向内核，写回 t.
+// IndexPut 前向内核，写回 t.
 func IndexPutInplace[T DType](t *Tensor[T], indices []*Tensor[int64], values *Tensor[T], accumulate bool) (*Tensor[T], error) {
 	if err := inplaceGuard("index_put_", t); err != nil {
 		return nil, err
@@ -650,7 +650,7 @@ func (t *Tensor[T]) IndexPutInplace(indices []*Tensor[int64], values *Tensor[T],
 // IndexReduce combines src into x at index positions along dim with
 // prod/mean/amax/amin (aten::index_reduce; sum 拒绝——torch 探针报
 // "Expected reduce to be one of prod, mean, amax or amin"). include_self
-// 种子/mean 计数语义与 W38 ScatterReduce 相同，薄壳复用其内核（探针钉：
+// 种子/mean 计数语义与 ScatterReduce 相同，薄壳复用其内核（探针钉：
 // dup mean inc=true (10+1+2+3)/4、amax inc=false 纯 src 值）。
 func IndexReduce[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tensor[T], reduce string, includeSelf bool) (*Tensor[T], error) {
 	return x.IndexReduce(dim, index, src, reduce, includeSelf)

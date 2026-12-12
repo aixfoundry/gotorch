@@ -20,7 +20,7 @@ func TestSlogdetPinned(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			x := statsT(t, tc.data, tc.size...)
+			x := f64X(t, tc.data, tc.size...)
 			s, l, err := x.Slogdet()
 			if err != nil {
 				t.Fatal(err)
@@ -39,7 +39,7 @@ func TestSlogdetPinned(t *testing.T) {
 		})
 	}
 	t.Run("batch", func(t *testing.T) {
-		x := statsT(t, []float64{1, 0, 0, 1, 0, 1, 1, 0}, 2, 2, 2)
+		x := f64X(t, []float64{1, 0, 0, 1, 0, 1, 1, 0}, 2, 2, 2)
 		s, l, err := x.Slogdet()
 		if err != nil {
 			t.Fatal(err)
@@ -49,7 +49,7 @@ func TestSlogdetPinned(t *testing.T) {
 	})
 	t.Run("grad", func(t *testing.T) {
 		// torch 钉值：f = 2·sign + 3·logabs → [[-6,4.5],[3,-1.5]]。
-		x := statsT(t, []float64{1, 2, 3, 4}, 2, 2)
+		x := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
 		if err := x.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
@@ -57,8 +57,8 @@ func TestSlogdetPinned(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws, _ := s.Mul(statsT(t, []float64{2}))
-		wl, _ := l.Mul(statsT(t, []float64{3}))
+		ws, _ := s.Mul(f64X(t, []float64{2}))
+		wl, _ := l.Mul(f64X(t, []float64{3}))
 		sum, _ := ws.Add(wl)
 		if err := sum.Backward(nil); err != nil {
 			t.Fatal(err)
@@ -66,7 +66,7 @@ func TestSlogdetPinned(t *testing.T) {
 		checkF64(t, "slogdet grad", x.Grad().Data(), []float64{-6, 4.5, 3, -1.5}, 1e-9)
 	})
 	t.Run("errors", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 3}, 3)
+		x := f64X(t, []float64{1, 2, 3}, 3)
 		if _, _, err := x.Slogdet(); err == nil {
 			t.Fatal("non-square should error")
 		}
@@ -75,7 +75,7 @@ func TestSlogdetPinned(t *testing.T) {
 
 func TestHistcHistogramPinned(t *testing.T) {
 	t.Run("histc [0..4] b4", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1, 2, 3, 4}, 5)
+		x := f64X(t, []float64{0, 1, 2, 3, 4}, 5)
 		v, err := x.Histc(4, 0, 4)
 		if err != nil {
 			t.Fatal(err)
@@ -85,42 +85,42 @@ func TestHistcHistogramPinned(t *testing.T) {
 		}
 	})
 	t.Run("histc out-of-range", func(t *testing.T) {
-		x := statsT(t, []float64{-1, 5, 2}, 3)
+		x := f64X(t, []float64{-1, 5, 2}, 3)
 		v, _ := x.Histc(4, 0, 4)
 		if !slices.Equal(v.Data(), []int64{0, 0, 1, 0}) {
 			t.Fatalf("histc %v", v.Data())
 		}
 	})
 	t.Run("histc min==max middle", func(t *testing.T) {
-		x := statsT(t, []float64{1, 1}, 2)
+		x := f64X(t, []float64{1, 1}, 2)
 		v, _ := x.Histc(3, 1, 1)
 		if !slices.Equal(v.Data(), []int64{0, 2, 0}) {
 			t.Fatalf("histc %v", v.Data())
 		}
 	})
 	t.Run("histc nan skip", func(t *testing.T) {
-		x := statsT(t, []float64{math.NaN(), 0.5, 1.5}, 3)
+		x := f64X(t, []float64{math.NaN(), 0.5, 1.5}, 3)
 		v, _ := x.Histc(2, 0, 2)
 		if !slices.Equal(v.Data(), []int64{1, 1}) {
 			t.Fatalf("histc %v", v.Data())
 		}
 	})
 	t.Run("histc errors", func(t *testing.T) {
-		x := statsT(t, []float64{1}, 1)
+		x := f64X(t, []float64{1}, 1)
 		if _, err := x.Histc(0, 0, 1); err == nil {
 			t.Fatal("bins=0 should error")
 		}
 		if _, err := x.Histc(3, 1, 0); err == nil {
 			t.Fatal("max<min should error")
 		}
-		x2d := statsT(t, []float64{1, 2, 3, 4}, 2, 2)
+		x2d := f64X(t, []float64{1, 2, 3, 4}, 2, 2)
 		if _, err := x2d.Histc(2, 0, 1); err == nil {
 			t.Fatal("2-D should error")
 		}
 	})
 	t.Run("histogram", func(t *testing.T) {
-		x := statsT(t, []float64{0, 1.5, 4}, 3)
-		edges := statsT(t, []float64{0, 2, 4}, 3)
+		x := f64X(t, []float64{0, 1.5, 4}, 3)
+		edges := f64X(t, []float64{0, 2, 4}, 3)
 		h, e, err := Histogram(x, edges)
 		if err != nil {
 			t.Fatal(err)
@@ -130,16 +130,16 @@ func TestHistcHistogramPinned(t *testing.T) {
 	})
 	t.Run("histogram edge cases", func(t *testing.T) {
 		// 上边界值归最后一段（右闭）。
-		x := statsT(t, []float64{0, 2, 4, 1}, 4)
-		edges := statsT(t, []float64{0, 2, 4}, 3)
+		x := f64X(t, []float64{0, 2, 4, 1}, 4)
+		edges := f64X(t, []float64{0, 2, 4}, 3)
 		h, _, _ := Histogram(x, edges)
 		checkF64(t, "histogram right-closed", h.Data(), []float64{2, 2}, 0)
 		// 越界跳过。
-		x2 := statsT(t, []float64{4}, 1)
+		x2 := f64X(t, []float64{4}, 1)
 		h2, _, _ := Histogram(x2, edges)
 		checkF64(t, "histogram skip", h2.Data(), []float64{0, 1}, 0)
 		// 乱序边报错。
-		bad := statsT(t, []float64{2, 0, 4}, 3)
+		bad := f64X(t, []float64{2, 0, 4}, 3)
 		if _, _, err := Histogram(x, bad); err == nil {
 			t.Fatal("decreasing edges should error")
 		}
@@ -171,7 +171,7 @@ func TestArgWherePinned(t *testing.T) {
 		}
 	})
 	t.Run("scalar", func(t *testing.T) {
-		x := statsT(t, []float64{3})
+		x := f64X(t, []float64{3})
 		v, _ := ArgWhere(x)
 		if !slices.Equal(v.Shape(), []int{1, 0}) {
 			t.Fatalf("scalar shape %v want [1,0]", v.Shape())
@@ -189,7 +189,7 @@ func TestArgWherePinned(t *testing.T) {
 func TestMultinomialPinned(t *testing.T) {
 	t.Run("deterministic spikes", func(t *testing.T) {
 		// 权重全集中在两个点上：结果确定。
-		p := statsT(t, []float64{1, 0, 0}, 3)
+		p := f64X(t, []float64{1, 0, 0}, 3)
 		v, err := Multinomial(p, 2, true)
 		if err != nil {
 			t.Fatal(err)
@@ -200,7 +200,7 @@ func TestMultinomialPinned(t *testing.T) {
 	})
 	t.Run("statistical", func(t *testing.T) {
 		Seed(7)
-		p := statsT(t, []float64{1, 0}, 2)
+		p := f64X(t, []float64{1, 0}, 2)
 		counts := 0
 		for range 200 {
 			v, _ := Multinomial(p, 1, true)
@@ -211,22 +211,22 @@ func TestMultinomialPinned(t *testing.T) {
 		}
 	})
 	t.Run("errors", func(t *testing.T) {
-		p := statsT(t, []float64{0.5, -1}, 2)
+		p := f64X(t, []float64{0.5, -1}, 2)
 		if _, err := Multinomial(p, 1, true); err == nil {
 			t.Fatal("negative p should error")
 		}
-		z := statsT(t, []float64{0, 0}, 2)
+		z := f64X(t, []float64{0, 0}, 2)
 		if _, err := Multinomial(z, 1, true); err == nil {
 			t.Fatal("zero-sum should error")
 		}
-		p3 := statsT(t, []float64{1, 1, 1}, 3)
+		p3 := f64X(t, []float64{1, 1, 1}, 3)
 		if _, err := Multinomial(p3, 5, false); err == nil {
 			t.Fatal("without replacement overshoot should error")
 		}
 	})
 	t.Run("shape", func(t *testing.T) {
 		Seed(3)
-		p := statsT(t, []float64{0.2, 0.3, 0.5}, 3)
+		p := f64X(t, []float64{0.2, 0.3, 0.5}, 3)
 		v, err := Multinomial(p, 4, true)
 		if err != nil {
 			t.Fatal(err)
@@ -244,7 +244,7 @@ func TestMultinomialPinned(t *testing.T) {
 
 func TestBernoulliPinned(t *testing.T) {
 	t.Run("degenerate p", func(t *testing.T) {
-		p1 := statsT(t, []float64{1, 1}, 2)
+		p1 := f64X(t, []float64{1, 1}, 2)
 		v, err := Bernoulli(p1)
 		if err != nil {
 			t.Fatal(err)
@@ -252,7 +252,7 @@ func TestBernoulliPinned(t *testing.T) {
 		if !slices.Equal(v.Data(), []float64{1, 1}) {
 			t.Fatalf("p=1 → %v", v.Data())
 		}
-		p0 := statsT(t, []float64{0, 0}, 2)
+		p0 := f64X(t, []float64{0, 0}, 2)
 		v0, _ := Bernoulli(p0)
 		if !slices.Equal(v0.Data(), []float64{0, 0}) {
 			t.Fatalf("p=0 → %v", v0.Data())
@@ -260,7 +260,7 @@ func TestBernoulliPinned(t *testing.T) {
 	})
 	t.Run("statistical", func(t *testing.T) {
 		Seed(11)
-		p := statsT(t, []float64{0.3}, 1)
+		p := f64X(t, []float64{0.3}, 1)
 		ones := 0
 		for range 2000 {
 			v, _ := Bernoulli(p)
@@ -272,17 +272,17 @@ func TestBernoulliPinned(t *testing.T) {
 		}
 	})
 	t.Run("errors", func(t *testing.T) {
-		p := statsT(t, []float64{1.5}, 1)
+		p := f64X(t, []float64{1.5}, 1)
 		if _, err := Bernoulli(p); err == nil {
 			t.Fatal("p>1 should error")
 		}
-		pn := statsT(t, []float64{-0.1}, 1)
+		pn := f64X(t, []float64{-0.1}, 1)
 		if _, err := Bernoulli(pn); err == nil {
 			t.Fatal("p<0 should error")
 		}
 	})
 	t.Run("non-differentiable", func(t *testing.T) {
-		p := statsT(t, []float64{0.5, 0.5}, 2)
+		p := f64X(t, []float64{0.5, 0.5}, 2)
 		if err := p.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
@@ -394,12 +394,12 @@ func assertSameNaNF64(t *testing.T, name string, a, b *Tensor[float64], errA, er
 	}
 }
 
-// ---------- W62 追加测试：对偶返回族 + logdet ----------
+// ---------- 对偶返回族 + logdet 测试 ----------
 // torch 参考值由真 PyTorch 2.12.1（gotorch-py3 wrapper）f64 钉值生成。
 
 func TestLogDetPinned(t *testing.T) {
 	t.Run("positive det", func(t *testing.T) {
-		x := statsT(t, []float64{4, 1, 2, 3}, 2, 2)
+		x := f64X(t, []float64{4, 1, 2, 3}, 2, 2)
 		v, err := NoGradV(x.LogDet)
 		if err != nil {
 			t.Fatal(err)
@@ -410,7 +410,7 @@ func TestLogDetPinned(t *testing.T) {
 	})
 	t.Run("negative det NaN", func(t *testing.T) {
 		// torch 钉：det<0 → NaN（非 −Inf）。
-		x := statsT(t, []float64{-2, 0, 0, 1}, 2, 2)
+		x := f64X(t, []float64{-2, 0, 0, 1}, 2, 2)
 		v, err := NoGradV(x.LogDet)
 		if err != nil {
 			t.Fatal(err)
@@ -420,7 +420,7 @@ func TestLogDetPinned(t *testing.T) {
 		}
 	})
 	t.Run("singular -Inf", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 2, 4}, 2, 2)
+		x := f64X(t, []float64{1, 2, 2, 4}, 2, 2)
 		v, err := NoGradV(x.LogDet)
 		if err != nil {
 			t.Fatal(err)
@@ -430,7 +430,7 @@ func TestLogDetPinned(t *testing.T) {
 		}
 	})
 	t.Run("batch", func(t *testing.T) {
-		x := statsT(t, []float64{4, 1, 2, 3, 2, 0, 0, 1}, 2, 2, 2)
+		x := f64X(t, []float64{4, 1, 2, 3, 2, 0, 0, 1}, 2, 2, 2)
 		v, err := NoGradV(x.LogDet)
 		if err != nil {
 			t.Fatal(err)
@@ -438,14 +438,14 @@ func TestLogDetPinned(t *testing.T) {
 		checkF64(t, "batch logdet", v.Data(), []float64{2.302585092994046, 0.6931471805599453}, 1e-12)
 	})
 	t.Run("nonsquare errors", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 3}, 3)
+		x := f64X(t, []float64{1, 2, 3}, 3)
 		if _, err := x.LogDet(); err == nil {
 			t.Fatal("non-square should error")
 		}
 	})
 	t.Run("grad pinned", func(t *testing.T) {
 		// torch 钉：[[4,1],[2,3]] → [[0.3,-0.2],[-0.1,0.4]]（A⁻ᵀ）。
-		x := statsT(t, []float64{4, 1, 2, 3}, 2, 2)
+		x := f64X(t, []float64{4, 1, 2, 3}, 2, 2)
 		if err := x.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
@@ -460,7 +460,7 @@ func TestLogDetPinned(t *testing.T) {
 		checkF64(t, "logdet grad", x.Grad().Data(), []float64{0.3, -0.2, -0.1, 0.4}, 1e-9)
 	})
 	t.Run("FD", func(t *testing.T) {
-		x := statsT(t, []float64{2, 1, 0, 1, 3, 1, 0, 1, 2}, 3, 3)
+		x := f64X(t, []float64{2, 1, 0, 1, 3, 1, 0, 1, 2}, 3, 3)
 		if err := x.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}

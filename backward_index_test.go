@@ -8,8 +8,8 @@ import "testing"
 
 // TestGatherBackwardPins：散射 + 越界报错（torch 钉 [1,2,3]x[4,5,6] 例）。
 func TestGatherBackwardPins(t *testing.T) {
-	self := bfLeaf(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0}, 2, 3)
+	self := f64leaf(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0}, 2, 3)
 	idxT, err := New([]int64{0, 0, 2, 1, 1, 1}, 2, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -29,8 +29,8 @@ func TestGatherBackwardPins(t *testing.T) {
 // TestGatherBackwardSparsePins：sparse_grad=true → 行散射（torch COO→dense
 // 探针同 dense 值）。
 func TestGatherBackwardSparsePins(t *testing.T) {
-	self := bfLeaf(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0}, 2, 3)
+	self := f64leaf(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0}, 2, 3)
 	idxT, _ := New([]int64{0, 0, 2, 1, 1, 1}, 2, 3)
 	o, err := GatherBackward(grad, self, 1, idxT, true)
 	if err != nil {
@@ -42,7 +42,7 @@ func TestGatherBackwardSparsePins(t *testing.T) {
 
 // TestIndexSelectBackwardPins：重复 index 累加（torch 钉）。
 func TestIndexSelectBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0}, 2, 3)
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0}, 2, 3)
 	idxT, _ := New([]int64{1, 1, 0}, 3)
 	o, err := IndexSelectBackward(grad, []int{2, 3}, 1, idxT)
 	if err != nil {
@@ -60,7 +60,7 @@ func TestIndexSelectBackwardPins(t *testing.T) {
 // torch 钉值。
 func TestSelectSliceUnfoldDiagBackwardPins(t *testing.T) {
 	t.Run("select", func(t *testing.T) {
-		g := bfLeaf(t, []float64{1.0, -4.0}, 2)
+		g := f64leaf(t, []float64{1.0, -4.0}, 2)
 		o, err := SelectBackward(g, []int{2, 3}, 1, 2)
 		if err != nil {
 			t.Fatal(err)
@@ -71,21 +71,21 @@ func TestSelectSliceUnfoldDiagBackwardPins(t *testing.T) {
 		bfCheck(t, "select neg", o.Data(), []float64{0.0, 0.0, 1.0, 0.0, 0.0, -4.0})
 	})
 	t.Run("slice", func(t *testing.T) {
-		g := bfLeaf(t, []float64{1.0, -2.0, 3.0}, 3)
+		g := f64leaf(t, []float64{1.0, -2.0, 3.0}, 3)
 		o, err := SliceBackward(g, []int{8}, 0, 1, 7, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
 		// torch: aten::slice_backward step=2
 		bfCheck(t, "slice", o.Data(), []float64{0.0, 1.0, 0.0, -2.0, 0.0, 3.0, 0.0, 0.0})
-		o, _ = SliceBackward(bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.5}, 4), []int{8}, 0, -5, -1, 1)
+		o, _ = SliceBackward(f64leaf(t, []float64{1.0, -2.0, 3.0, 0.5}, 4), []int{8}, 0, -5, -1, 1)
 		// torch: 负 start/end 折叠
 		bfCheck(t, "slice neg", o.Data(), []float64{0.0, 0.0, 0.0, 1.0, -2.0, 3.0, 0.5, 0.0})
-		empty, _ := SliceBackward(bfLeaf(t, nil, 0), []int{4}, 0, 3, 1, 1)
+		empty, _ := SliceBackward(f64leaf(t, nil, 0), []int{4}, 0, 3, 1, 1)
 		bfCheck(t, "slice empty", empty.Data(), []float64{0.0, 0.0, 0.0, 0.0})
 	})
 	t.Run("unfold", func(t *testing.T) {
-		g := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0, -1.0, 0.5, -0.25}, 3, 3)
+		g := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0, -1.0, 0.5, -0.25}, 3, 3)
 		o, err := UnfoldBackward(g, []int{5}, 0, 3, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -94,14 +94,14 @@ func TestSelectSliceUnfoldDiagBackwardPins(t *testing.T) {
 		bfCheck(t, "unfold", o.Data(), []float64{1.0, -1.75, 1.0, 2.5, -0.25})
 	})
 	t.Run("diagonal", func(t *testing.T) {
-		g := bfLeaf(t, []float64{1.0, -2.0, 3.0}, 3)
+		g := f64leaf(t, []float64{1.0, -2.0, 3.0}, 3)
 		o, err := DiagonalBackward(g, []int{3, 4}, 1, 0, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		// torch: aten::diagonal_backward offset=1
 		bfCheck(t, "diag off1", o.Data(), []float64{0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 3.0})
-		g2 := bfLeaf(t, []float64{5.0}, 1)
+		g2 := f64leaf(t, []float64{5.0}, 1)
 		o, _ = DiagonalBackward(g2, []int{3, 4}, -2, 0, 1)
 		// torch: offset=-2 只落 (2,0)
 		bfCheck(t, "diag off-2", o.Data(), []float64{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0})
@@ -110,16 +110,16 @@ func TestSelectSliceUnfoldDiagBackwardPins(t *testing.T) {
 
 // TestMaskedSelectBackwardPins：散射到选中位（torch 钉）。
 func TestMaskedSelectBackwardPins(t *testing.T) {
-	input := bfLeaf(t, []float64{0, 1, 2, 3, 4, 5}, 6)
+	input := f64leaf(t, []float64{0, 1, 2, 3, 4, 5}, 6)
 	maskT, _ := New([]bool{true, false, true, false, true, false}, 6)
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0}, 3)
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0}, 3)
 	o, err := MaskedSelectBackward(grad, input, maskT)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// torch: aten::masked_select_backward
 	bfCheck(t, "masksel", o.Data(), []float64{1.0, 0.0, -2.0, 0.0, 3.0, 0.0})
-	short := bfLeaf(t, []float64{1.0, -2.0}, 2)
+	short := f64leaf(t, []float64{1.0, -2.0}, 2)
 	if _, err := MaskedSelectBackward(short, input, maskT); err == nil {
 		t.Fatal("grad length mismatch should error")
 	}
@@ -128,7 +128,7 @@ func TestMaskedSelectBackwardPins(t *testing.T) {
 // TestMaskedScatterBackwardPins：直传置零双钉（torch B/D 例）。
 func TestMaskedScatterBackwardPins(t *testing.T) {
 	maskT, _ := New([]bool{false, true, false, true, false, true}, 6)
-	g6 := bfLeaf(t, []float64{1, 2, 3, 4, 5, 6}, 6)
+	g6 := f64leaf(t, []float64{1, 2, 3, 4, 5, 6}, 6)
 	o6, err := MaskedScatterBackward(g6, maskT, []int{6})
 	if err != nil {
 		t.Fatal(err)
@@ -137,14 +137,14 @@ func TestMaskedScatterBackwardPins(t *testing.T) {
 	// masked 位直传，其余零（探针 D 钉 [2,4,6,0,0,0]）。
 	bfCheck(t, "masksca", o6.Data(), []float64{2.0, 4.0, 6.0, 0.0, 0.0, 0.0})
 	m3, _ := New([]bool{false, true, false}, 3)
-	g3 := bfLeaf(t, []float64{7.0, 8.0, 9.0}, 3)
+	g3 := f64leaf(t, []float64{7.0, 8.0, 9.0}, 3)
 	o3, err := MaskedScatterBackward(g3, m3, []int{3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// torch: 探针 B 钉 [8,0,0]
 	bfCheck(t, "masksca B", o3.Data(), []float64{8.0, 0.0, 0.0})
-	if _, err := MaskedScatterBackward(bfLeaf(t, []float64{1, 2}, 2), m3, []int{3}); err == nil {
+	if _, err := MaskedScatterBackward(f64leaf(t, []float64{1, 2}, 2), m3, []int{3}); err == nil {
 		t.Fatal("numel mismatch should error")
 	}
 }
@@ -156,8 +156,8 @@ func TestMaskedScatterBackwardPins(t *testing.T) {
 // TestCumprodBackwardPins：无零 O(n) 恒等式与含零 O(n²) 余因子双路（torch 钉）。
 func TestCumprodBackwardPins(t *testing.T) {
 	t.Run("noZero", func(t *testing.T) {
-		input := bfLeaf(t, []float64{1, 2, 3, 4}, 4)
-		grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.5}, 4)
+		input := f64leaf(t, []float64{1, 2, 3, 4}, 4)
+		grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.5}, 4)
 		out, err := CumProd(input, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -170,8 +170,8 @@ func TestCumprodBackwardPins(t *testing.T) {
 		bfCheck(t, "cumprod", o.Data(), []float64{27.0, 13.0, 10.0, 3.0})
 	})
 	t.Run("withZero", func(t *testing.T) {
-		input := bfLeaf(t, []float64{1, 2, 0, 4, -1}, 5)
-		grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.5, -1.0}, 5)
+		input := f64leaf(t, []float64{1, 2, 0, 4, -1}, 5)
+		grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.5, -1.0}, 5)
 		out, err := CumProd(input, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -184,8 +184,8 @@ func TestCumprodBackwardPins(t *testing.T) {
 		bfCheck(t, "cumprod zero", o.Data(), []float64{-3.0, -2.0, 18.0, 0.0, 0.0})
 	})
 	t.Run("zeroAtZero", func(t *testing.T) {
-		input := bfLeaf(t, []float64{0, 2, 3}, 3)
-		grad := bfLeaf(t, []float64{1, 1, 1}, 3)
+		input := f64leaf(t, []float64{0, 2, 3}, 3)
+		grad := f64leaf(t, []float64{1, 1, 1}, 3)
 		out, err := CumProd(input, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -201,8 +201,8 @@ func TestCumprodBackwardPins(t *testing.T) {
 
 // TestCummaxminBackwardPins：cummax/cummin 双向同核（无并列输入隔离散射）。
 func TestCummaxminBackwardPins(t *testing.T) {
-	input := bfLeaf(t, []float64{1, 3, 2, 4, 0.5}, 5)
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.5, -1.0}, 5)
+	input := f64leaf(t, []float64{1, 3, 2, 4, 0.5}, 5)
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.5, -1.0}, 5)
 	_, idxMax, err := CumMax(input, 0)
 	if err != nil {
 		t.Fatal(err)

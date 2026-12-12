@@ -213,8 +213,8 @@ func TestRepeatFlipRoll(t *testing.T) {
 	})
 }
 
-// TestBatch10Split chunk/tensor_split 余量分布（手算）+ FD。
-func TestBatch10Split(t *testing.T) {
+// TestSplit chunk/tensor_split 余量分布（手算）+ FD。
+func TestSplit(t *testing.T) {
 	t.Run("chunk even", func(t *testing.T) {
 		x := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 6)
 		cs, err := x.Chunk(3, 0)
@@ -368,7 +368,7 @@ func TestFlattenDense(t *testing.T) {
 	if err != nil {
 		t.Fatalf("flatten: %v", err)
 	}
-	checkW67F64(t, "flatten", flat.Data(), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
+	checkPinsF64(t, "flatten", flat.Data(), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
 	back, err := UnflattenDenseTensors(flat, []*Tensor[float64]{t1, t2})
 	if err != nil {
 		t.Fatalf("unflatten: %v", err)
@@ -376,7 +376,7 @@ func TestFlattenDense(t *testing.T) {
 	if !shapeEq(back[0].Shape(), []int{2, 3}) || !shapeEq(back[1].Shape(), []int{2}) {
 		t.Fatalf("unflatten shapes %v %v", back[0].Shape(), back[1].Shape())
 	}
-	checkW67F64(t, "unflatten", append(logicalFloats(back[0]), logicalFloats(back[1])...), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
+	checkPinsF64(t, "unflatten", append(logicalFloats(back[0]), logicalFloats(back[1])...), []float64{1, 2, 3, 4, 5, 6, 7, 8}, 0)
 	// 错误路径：空表。
 	if _, err := FlattenDenseTensors([]*Tensor[float64]{}); err == nil {
 		t.Fatal("empty list should error")

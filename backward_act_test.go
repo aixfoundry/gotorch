@@ -398,19 +398,6 @@ func bfCheck(t *testing.T, name string, got, want []float64) {
 	}
 }
 
-// bfLeaf builds an f64 tensor (default size [len(data)]).
-func bfLeaf(t *testing.T, data []float64, size ...int) *Tensor[float64] {
-	t.Helper()
-	if len(size) == 0 {
-		size = []int{len(data)}
-	}
-	x, err := New(append([]float64{}, data...), size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
 // ---------------------------------------------------------------------------
 // 一、逐元素激活 backward
 // ---------------------------------------------------------------------------
@@ -418,8 +405,8 @@ func bfLeaf(t *testing.T, data []float64, size ...int) *Tensor[float64] {
 // TestGeluBackwardPins：torch aten::gelu_backward 双近似（探针 x=[-1.5,0,.5,2]，
 // g=[1,-2,3,.25]；autograd F.gelu 双路同值）。
 func TestGeluBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25})
-	self := bfLeaf(t, []float64{-1.5, 0.0, 0.5, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25})
+	self := f64leaf(t, []float64{-1.5, 0.0, 0.5, 2.0})
 	o, err := GeluBackward(grad, self, "none")
 	if err != nil {
 		t.Fatal(err)
@@ -438,8 +425,8 @@ func TestGeluBackwardPins(t *testing.T) {
 
 // TestHardshrinkBackwardPins：边界 |x|=lambd 不传（torch 钉 1.0/0.5 双钉）。
 func TestHardshrinkBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	o, err := HardshrinkBackward(grad, self, 1.0)
 	if err != nil {
 		t.Fatal(err)
@@ -455,8 +442,8 @@ func TestHardshrinkBackwardPins(t *testing.T) {
 
 // TestHardsigmoidBackwardPins：|x|<3 → g/6（torch 钉含 f32 精度尾巴）。
 func TestHardsigmoidBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	o, err := HardsigmoidBackward(grad, self)
 	if err != nil {
 		t.Fatal(err)
@@ -468,8 +455,8 @@ func TestHardsigmoidBackwardPins(t *testing.T) {
 // TestLeakyReluBackwardPins：x<0 → g·slope（selfIsResult 探针只换散射源
 // 判定，公式同为 slope 分支——torch 钉双形态同值）。
 func TestLeakyReluBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	o, err := LeakyReluBackward(grad, self, 0.2, false)
 	if err != nil {
 		t.Fatal(err)
@@ -479,33 +466,33 @@ func TestLeakyReluBackwardPins(t *testing.T) {
 	o, _ = LeakyReluBackward(grad, self, 5.0, false)
 	bfCheck(t, "leaky 5", o.Data(), []float64{5.0, -10.0, 15.0, 0.25, -1.0, 2.0})
 	// self_is_result=true：self 传输出（x<0 支 out/slope，探针钉）
-	out := bfLeaf(t, []float64{-0.4, -0.2, -0.1, 0.1, 0.2, 0.4})
+	out := f64leaf(t, []float64{-0.4, -0.2, -0.1, 0.1, 0.2, 0.4})
 	o, _ = LeakyReluBackward(grad, out, 0.2, true)
 	bfCheck(t, "leaky isResult", o.Data(), []float64{5.0, -10.0, 15.0, 0.25, -1.0, 2.0})
 	// x=0 落直传支（探针钉 slope 不乘）
-	z, _ := LeakyReluBackward(bfLeaf(t, []float64{1.0}), bfLeaf(t, []float64{0.0}), 0.2, false)
+	z, _ := LeakyReluBackward(f64leaf(t, []float64{1.0}), f64leaf(t, []float64{0.0}), 0.2, false)
 	bfCheck(t, "leaky x=0", z.Data(), []float64{1.0})
 }
 
 // TestMishBackwardPins：闭式导数（torch 钉 x=0 → 0.6·g）。
 func TestMishBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	o, err := MishBackward(grad, self)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// torch: aten::mish_backward
 	bfCheck(t, "mish", o.Data(), []float64{-0.1083550924203939, -0.11843351175479003, 0.8685320337405368, 0.2216060938394318, -1.0490362200997922, 2.1386358685589792})
-	z, _ := MishBackward(bfLeaf(t, []float64{1.0}), bfLeaf(t, []float64{0.0}))
+	z, _ := MishBackward(f64leaf(t, []float64{1.0}), f64leaf(t, []float64{0.0}))
 	bfCheck(t, "mish x=0", z.Data(), []float64{0.6})
 }
 
 // TestSigmoidBackwardPins：第二参数吃正向 OUTPUT（探针钉——喂 self 时
 // torch 结果不同），g·out·(1−out)。
 func TestSigmoidBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	out, err := Sigmoid(self)
 	if err != nil {
 		t.Fatal(err)
@@ -520,8 +507,8 @@ func TestSigmoidBackwardPins(t *testing.T) {
 
 // TestSiluBackwardPins：g·σ(x)·(1+x·(1−σ(x))).
 func TestSiluBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	o, err := SiluBackward(grad, self)
 	if err != nil {
 		t.Fatal(err)
@@ -533,19 +520,19 @@ func TestSiluBackwardPins(t *testing.T) {
 // TestSoftplusBackwardPins：β·x > threshold → g，否则 g·σ(β·x)（边界钉
 // β·x = threshold 落 σ 支）。
 func TestSoftplusBackwardPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
-	self := bfLeaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
+	grad := f64leaf(t, []float64{1.0, -2.0, 3.0, 0.25, -1.0, 2.0})
+	self := f64leaf(t, []float64{-2.0, -1.0, -0.5, 0.5, 1.0, 2.0})
 	o, err := SoftplusBackward(grad, self, 1.0, 20.0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// torch: aten::softplus_backward beta=1 threshold=20
 	bfCheck(t, "sp default", o.Data(), []float64{0.11920292202211755, -0.5378828427399902, 1.1326220063944363, 0.15561483280046365, -0.7310585786300049, 1.7615941559557649})
-	x2 := bfLeaf(t, []float64{-3.0, -0.5, 2.0, 4.9, 5.0, 5.1, 8.0})
-	o, _ = SoftplusBackward(bfLeaf(t, []float64{1, 1, 1, 1, 1, 1, 1}), x2, 2.0, 5.0)
+	x2 := f64leaf(t, []float64{-3.0, -0.5, 2.0, 4.9, 5.0, 5.1, 8.0})
+	o, _ = SoftplusBackward(f64leaf(t, []float64{1, 1, 1, 1, 1, 1, 1}), x2, 2.0, 5.0)
 	// torch: β=2 threshold=5；边界 β·x=5（x=2.5→σ(5)）
 	bfCheck(t, "sp b2t5", o.Data(), []float64{0.0024726231566347748, 0.2689414213699951, 0.9820137900379085, 1.0, 1.0, 1.0, 1.0})
-	e, _ := SoftplusBackward(bfLeaf(t, []float64{1.0}), bfLeaf(t, []float64{2.5}), 2.0, 5.0)
+	e, _ := SoftplusBackward(f64leaf(t, []float64{1.0}), f64leaf(t, []float64{2.5}), 2.0, 5.0)
 	bfCheck(t, "sp boundary", e.Data(), []float64{0.9933071490757153})
 }
 

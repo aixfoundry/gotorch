@@ -59,8 +59,8 @@ func TestComparisons(t *testing.T) {
 	})
 }
 
-// TestBatch10SpecialValues the NaN/Inf comparison family.
-func TestBatch10SpecialValues(t *testing.T) {
+// TestSpecialValues the NaN/Inf comparison family.
+func TestSpecialValues(t *testing.T) {
 	x := f64T(t, []float64{1, math.NaN(), math.Inf(1), math.Inf(-1), 0, -2}, 6)
 	t.Run("isnan isinf isfinite", func(t *testing.T) {
 		n, _ := x.IsNaN()

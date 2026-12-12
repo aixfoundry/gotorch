@@ -274,7 +274,7 @@ func TestLinalgWrappersPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	linCheck(t, "linalg_diagonal", dg.Data(), []float64{-0.46487402916, 0.432125091553, 0.796664476395, -0.847500562668, 0.525285840034, -0.981690883636}, tolCompose)
-	// vander（W33 内核薄包装；N=-1 全宽 + N 截断/补列探针钉值）。
+	// vander（内核薄包装；N=-1 全宽 + N 截断/补列探针钉值）。
 	xv, err := gotorch.New([]float64{-0.520385742188, -0.910863995552, -0.396149516106, -0.722995281219, 0.582601666451}, 5)
 	if err != nil {
 		t.Fatal(err)

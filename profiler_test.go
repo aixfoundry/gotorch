@@ -124,7 +124,7 @@ func TestProfilerOffEmpty(t *testing.T) {
 	ProfilerReset()
 	defer ProfilerReset()
 
-	x := cgConst(t, []float64{1, 2})
+	x := f64leaf(t, []float64{1, 2})
 	y, err := x.MulS(2.0)
 	if err != nil {
 		t.Fatal(err)

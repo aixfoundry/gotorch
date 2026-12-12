@@ -127,7 +127,7 @@ func TestNormExceptDimPinsFD(t *testing.T) {
 	runFDAll(t, "ned-r1", []*Tensor[float64]{fdLeafT([]float64{1, -2, 3}, 3)}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
 		return NormExceptDim(ls[0], 0, false)
 	})
-	v := mfF(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	v := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	n0, err := v.NormExceptDim(0, true)
 	if err != nil || !slices.Equal(n0.Shape(), []int{2, 1}) {
 		t.Fatalf("ned dim0 shape %v err %v", n0.Shape(), err)
@@ -147,7 +147,7 @@ func TestNormExceptDimPinsFD(t *testing.T) {
 	if !slices.Equal(n0k.Shape(), []int{2}) {
 		t.Fatalf("ned keepdim=false %v", n0k.Shape())
 	}
-	r1 := mfF(t, []float64{0, 1, 2, 3}, 4)
+	r1 := f64T(t, []float64{0, 1, 2, 3}, 4)
 	nr1, _ := r1.NormExceptDim(0, false)
 	if !slices.Equal(nr1.Shape(), []int{4}) || !approxF(nr1.Data(), []float64{0, 1, 2, 3}, 1e-12) {
 		t.Fatalf("ned rank1 %v", nr1.Data())

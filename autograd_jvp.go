@@ -216,7 +216,7 @@ func jvpBiasTan[T DType](tb *Tensor[T], outShape []int) (*Tensor[T], error) {
 
 // jvpConvTangent is the shared conv/conv-transpose tangent: t_out =
 // conv(tx, w, nil-b) + conv(x, tw, nil-b) + bias tangent broadcast
-// (torch.func.jvp 探针 conv_jvp*.py：x/w/bias 三向及 groups 变体一致).
+// (torch.func.jvp 探针：x/w/bias 三向及 groups 变体一致).
 func jvpConvTangent[T DType](tans []*Tensor[T], o *Tensor[T],
 	txK, twK func(*Tensor[T]) (*Tensor[T], error)) (*Tensor[T], error) {
 	var acc *Tensor[T]
@@ -355,7 +355,7 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpPassthroughContig[T], "Contiguous")
 	registerJVP[T](jvpPassthroughClone[T], "Clone")
 	registerJVP[T](jvpT[T], "T")
-	// R-next 扩展（公式 = backward 取 cotangent=1；带参算子经 record 闭包
+	// 扩展规则（公式 = backward 取 cotangent=1；带参算子经 record 闭包
 	// 覆盖：Clamp/Amax/Amin/Median/Norm/LogSumExp/CumSum/Prod/CrossEntropyLoss/
 	// Ldexp/AddMV/Inner/Cat/Permute/Narrow/Repeat/Flip/Roll）。
 	registerJVP[T](jvpNeg[T], "Neg")
@@ -377,7 +377,7 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpDot[T], "Dot")
 	registerJVP[T](jvpMv[T], "Mv")
 	registerJVP[T](jvpOuter[T], "Outer") // Ger 直通 Outer（无独立 record）
-	// R-next 白名单大宗扩展（探针 /tmp/opencode/jvp_pins_r3*.py）：一元补全
+	// 白名单大宗扩展（torch 探针钉值）：一元补全
 	// + 杂项二元；带参算子（Softshrink/Threshold/Hardtanh/CELU/ELU/GLU/
 	// AddCMul/AddCDiv）与索引/散射/排序/池化/上采样/fold 族在各自 record 点
 	// 传闭包覆盖。Unique/FloorDivide 不注册：torch 无 forward AD（探针
@@ -405,7 +405,7 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpXlog1py[T], "Xlog1py")
 	registerJVP[T](jvpFmod[T], "Fmod")
 	registerJVP[T](jvpRemainder[T], "Remainder")
-	// JVP 第三批小件（探针 /tmp/opencode/jvp_s3_*.py，2026-12）：
+	// JVP 小件扩展（torch 探针，2026-12）：
 	// GELUApprox（tanh 近似变体，df = backward 核取 cot=1）+ special 域
 	// torch forward-AD 支持子集（i0/i0e/i1/i1e/ndtri/digamma/trigamma——
 	// bessel/多项式族 torch.func.jvp 静默零切线 → 白名单外零容忍，
@@ -859,7 +859,7 @@ func jvpT[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error
 	return tans[0].T()
 }
 
-// --- R-next 扩展：元素级一元（公式 = 各 backward 公式取 cotangent=1，
+// --- 扩展段：元素级一元（公式 = 各 backward 公式取 cotangent=1，
 // half 沿 floatKernel/binaryOp 内核 decode→f32→RNE 纪律）---
 
 func jvpNeg[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
@@ -1003,10 +1003,10 @@ func jvpAtan2[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], e
 
 // jvpExtremum2 是 Maximum/Minimum 的切线：胜侧全切线、平局两侧均值
 // （探针钉：tie (ta+tb)/2，与 amax 同款 torch 语义）。NaN 位探针裁定
-// （2026-12 jvp_s3_nan*.py）：forward AD 走 where 选择语义——无序对
+// （2026-12 探针）：forward AD 走 where 选择语义——无序对
 // （任一侧 NaN，含 NaN/NaN）不进平局均值分支，a 侧权重恒 0、b 侧恒 1
 // （torch maximum NaN 对 ta-only [0,0,0]、tb-only 全量）；与 backward 的
-// NaN 对双侧全量（p18）不同源，两语义各自探针钉。
+// NaN 对双侧全量不同源，两语义各自探针钉。
 func jvpExtremum2[T DType](inputs, tans []*Tensor[T], wantMax bool) (*Tensor[T], error) {
 	a, b := inputs[0], inputs[1]
 	outShape := inputsOutShape(a, b)
@@ -1152,11 +1152,10 @@ func jvpOuter[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], e
 	return o1.Add(o2)
 }
 
-// --- R-next 白名单大宗扩展（FA2 R-next 清单）：一元补全/杂项二元/索引散射
+// --- 白名单大宗扩展段：一元补全/杂项二元/索引散射
 // 族。公式 = 各 backward raw 公式取 cot=1；带参算子（lambd/threshold/alpha/
 // dim/value）在各自 record 点传闭包覆盖；索引/散射/池化/上采样/fold 族切线
-// = 同算子作用于切线（线性）或 argmax/源位置 gather（探针钉，
-// /tmp/opencode/jvp_pins_r3*.py）。广播二元：贡献在 out 形状求和
+// = 同算子作用于切线（线性）或 argmax/源位置 gather（torch 探针钉值）。广播二元：贡献在 out 形状求和
 //（jvpExtremum2/jvpAtan2 先例，jvp 入口已钉切线=输入形状）。---
 
 // jvpChain1 is t·f'(x) elementwise for smooth unary activations (backward

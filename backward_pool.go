@@ -1,6 +1,6 @@
 package gotorch
 
-// backward_pool.go：W83 池化/卷积/上采样 backward 公式算子（aten::*_backward
+// backward_pool.go：池化/卷积/上采样 backward 公式算子（aten::*_backward
 // 具名形态）。既有前向算子（pool.go/upsample.go/conv_funcs.go 等）已把
 // backward 内核藏在闭包里；本文件把它们提为独立公式函数，签名对齐探针钉住的
 // aten schema（torch 2.12.1 语义，wrapper 实测解析 2.4.0+cu121，同核）：

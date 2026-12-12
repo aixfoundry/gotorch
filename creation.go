@@ -248,7 +248,7 @@ func RandPerm(n int) (*Tensor[int64], error) {
 }
 
 // ---------------------------------------------------------------------------
-// W60 creation 补缺（empty 族 + FullLike）。Empty 不初始化（zero 值初始化
+// creation 补缺（empty 族 + FullLike）。Empty 不初始化（zero 值初始化
 // 复用 Zeros 的零值 make 语义——Go make 本即零值，torch empty 未定义值）。
 // ---------------------------------------------------------------------------
 

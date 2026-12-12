@@ -257,7 +257,7 @@ func TestPadSequencePins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !eqInts(y.Shape(), []int{5, 3}) {
+		if !slicesEq(y.Shape(), []int{5, 3}) {
 			t.Fatalf("shape %v", y.Shape())
 		}
 		want := []float64{0, 0, 0, 1, 1, 1, 2, 0, 2, 0, 0, 3, 0, 0, 4}
@@ -274,7 +274,7 @@ func TestPadSequencePins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !eqInts(y.Shape(), []int{3, 5}) {
+		if !slicesEq(y.Shape(), []int{3, 5}) {
 			t.Fatalf("shape %v", y.Shape())
 		}
 		want := []float64{0, 1, 2, -1, -1, 0, 1, -1, -1, -1, 0, 1, 2, 3, 4}
@@ -290,7 +290,7 @@ func TestPadSequencePins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !eqInts(y.Shape(), []int{2, 2, 2}) {
+		if !slicesEq(y.Shape(), []int{2, 2, 2}) {
 			t.Fatalf("shape %v", y.Shape())
 		}
 		want := []float64{0, 1, 2, 3, 0, 1, 0, 0}

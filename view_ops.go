@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// view_ops.go：view/split/形状 in-place+copy 家族（W65）。全部是既有内核的
+// view_ops.go：view/split/形状 in-place+copy 家族。全部是既有内核的
 // copy/in-place 薄壳——copy 类 = 「先算视图、再 Clone 物化」（torch *_copy
 // 家族：独立存储、连续布局，backward 沿视图算子既有链路）；in-place 类分两种：
 // 视图性 in-place（transpose_/t_/swapaxes_/swapdims_/squeeze_/unsqueeze_：

@@ -29,7 +29,7 @@ func TestFractionalMaxPool2d(t *testing.T) {
 		for _, tt := range cases {
 			rs, _ := New([]float64{tt.uH, tt.uW}, 1, 1, 2)
 			rs, _ = rs.Reshape(1, 1, 2)
-			x, _ := New(arangeF64(49), 1, 1, 7, 7)
+			x, _ := New(iotaRange(49), 1, 1, 7, 7)
 			y, err := FractionalMaxPool2d(x, []int{2, 2}, []int{3, 3}, rs)
 			if err != nil {
 				t.Fatal(err)
@@ -46,7 +46,7 @@ func TestFractionalMaxPool2d(t *testing.T) {
 		// disjoint windows per axis ⇒ nine disjoint argmax positions.
 		rs, _ := New([]float64{0.0, 0.0}, 1, 1, 2)
 		rs, _ = rs.Reshape(1, 1, 2)
-		x, _ := New(arangeF64(49), 1, 1, 7, 7)
+		x, _ := New(iotaRange(49), 1, 1, 7, 7)
 		_ = x.SetRequiresGrad(true)
 		y, err := FractionalMaxPool2d(x, []int{2, 2}, []int{3, 3}, rs)
 		if err != nil {
@@ -77,7 +77,7 @@ func TestFractionalMaxPool2d(t *testing.T) {
 	t.Run("seedReproducible", func(t *testing.T) {
 		// α=(in−k)/(out−1) non-integer so the windows actually depend on U;
 		// 6x6 with o=2 gives α=4 (integer) → seeds can't move the windows.
-		x, _ := New(arangeF64(49), 1, 1, 7, 7)
+		x, _ := New(iotaRange(49), 1, 1, 7, 7)
 		Seed(77)
 		a, err := FractionalMaxPool2d(x, []int{2, 2}, []int{3, 3}, nil)
 		if err != nil {
@@ -164,7 +164,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 				[]int64{31, 33, 34, 36, 38, 39, 46, 48, 49, 56, 58, 59, 61, 63, 64, 71, 73, 74, 106, 108, 109, 111, 113, 114, 121, 123, 124}},
 		}
 		for _, tc := range cases {
-			x, _ := New(arangeF64(125), 1, 1, 5, 5, 5)
+			x, _ := New(iotaRange(125), 1, 1, 5, 5, 5)
 			rs, _ := New([]float64{tc.uD, tc.uH, tc.uW}, 1, 1, 3)
 			y, ind, err := FractionalMaxPool3dWithIndices(x, []int{2, 2, 2}, []int{3, 3, 3}, rs)
 			if err != nil {
@@ -186,7 +186,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 
 	t.Run("batchAndChannelPlanes", func(t *testing.T) {
 		// torch pins: N=2 with per-plane samples; C=2 with per-plane samples.
-		x2, _ := New(arangeF64(250), 2, 1, 5, 5, 5)
+		x2, _ := New(iotaRange(250), 2, 1, 5, 5, 5)
 		rs2, _ := New([]float64{0, 0, 0, 0.7, 0.4, 0.6}, 2, 1, 3)
 		_, ind2, err := FractionalMaxPool3dWithIndices(x2, []int{2, 2, 2}, []int{3, 3, 3}, rs2)
 		if err != nil {
@@ -203,7 +203,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 		if !slices.Equal(p1.Data(), []int64{31, 33, 34, 41, 43, 44, 46, 48, 49, 56, 58, 59, 66, 68, 69, 71, 73, 74, 106, 108, 109, 116, 118, 119, 121, 123, 124}) {
 			t.Fatalf("N=2 plane 1 indices %v", p1.Data())
 		}
-		x3, _ := New(arangeF64(250), 1, 2, 5, 5, 5)
+		x3, _ := New(iotaRange(250), 1, 2, 5, 5, 5)
 		rs3, _ := New([]float64{0, 0, 0, 0.3, 0.6, 0.9}, 1, 2, 3)
 		_, ind3, err := FractionalMaxPool3dWithIndices(x3, []int{2, 2, 2}, []int{3, 3, 3}, rs3)
 		if err != nil {
@@ -226,7 +226,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 		// in=7,k=2,out=3 → α=2.5; samples (D,H,W)=(0.2,0.9,0.4) give
 		// starts (0,2,5) per axis — pinned against torch rs=[0.2,0.9,0.4]
 		// (samples order [D,H,W]).
-		x, _ := New(arangeF64(343), 1, 1, 7, 7, 7)
+		x, _ := New(iotaRange(343), 1, 1, 7, 7, 7)
 		rs, _ := New([]float64{0.2, 0.9, 0.4}, 1, 1, 3)
 		y, ind, err := FractionalMaxPool3dWithIndices(x, []int{2, 2, 2}, []int{3, 3, 3}, rs)
 		if err != nil {
@@ -283,7 +283,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 	})
 
 	t.Run("errors", func(t *testing.T) {
-		x, _ := New(arangeF64(27), 1, 1, 3, 3, 3)
+		x, _ := New(iotaRange(27), 1, 1, 3, 3, 3)
 		if _, err := FractionalMaxPool3d(x, []int{2, 2, 2}, []int{3, 3, 3}, nil); err == nil {
 			t.Fatal("output+kernel exceeding input must error")
 		}
@@ -297,7 +297,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 		if _, err := FractionalMaxPool3d(bad, []int{1, 1, 1}, []int{1, 1, 1}, nil); err == nil {
 			t.Fatal("non-5D input must error")
 		}
-		good, _ := New(arangeF64(8), 1, 1, 2, 2, 2)
+		good, _ := New(iotaRange(8), 1, 1, 2, 2, 2)
 		badRS, _ := New([]float64{1, 2}, 1, 1, 2)
 		if _, err := FractionalMaxPool3d(good, []int{1, 1, 1}, []int{1, 1, 1}, badRS); err == nil {
 			t.Fatal("bad _random_samples shape must error")
@@ -305,7 +305,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 	})
 
 	t.Run("seedReproducible", func(t *testing.T) {
-		x, _ := New(arangeF64(343), 1, 1, 7, 7, 7)
+		x, _ := New(iotaRange(343), 1, 1, 7, 7, 7)
 		Seed(77)
 		a, err := FractionalMaxPool3d(x, []int{2, 2, 2}, []int{3, 3, 3}, nil)
 		if err != nil {
@@ -324,7 +324,7 @@ func TestFractionalMaxPool3d(t *testing.T) {
 	})
 
 	t.Run("dualForm", func(t *testing.T) {
-		x, _ := New(arangeF64(125), 1, 1, 5, 5, 5)
+		x, _ := New(iotaRange(125), 1, 1, 5, 5, 5)
 		rs, _ := New([]float64{0.2, 0.6, 0.3}, 1, 1, 3)
 		yf, err := FractionalMaxPool3d(x, []int{2, 2, 2}, []int{3, 3, 3}, rs)
 		if err != nil {
@@ -335,15 +335,6 @@ func TestFractionalMaxPool3d(t *testing.T) {
 			t.Fatalf("dual form mismatch err=%v", err)
 		}
 	})
-}
-
-// arangeF64 returns 0..n-1 as float64.
-func arangeF64(n int) []float64 {
-	d := make([]float64, n)
-	for i := range d {
-		d[i] = float64(i)
-	}
-	return d
 }
 
 // OnesValue builds an all-ones seed of t's shape.

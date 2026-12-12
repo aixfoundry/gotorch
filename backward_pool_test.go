@@ -1,6 +1,6 @@
 package gotorch
 
-// backward_pool_test.go：W83 pool/conv/upsample backward 公式算子的 torch
+// backward_pool_test.go：pool/conv/upsample backward 公式算子的 torch
 // 逐位钉值对照。来源：/home/pana/.local/share/gotorch-pylibs/gotorch-py3
 // （wrapper 声明 torch 2.12.1；本 worktree 实测解析 torch 2.4.0+cu121，
 // aten CPU 内核同源，钉值逐位一致）。钉法：

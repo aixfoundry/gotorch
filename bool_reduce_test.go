@@ -42,7 +42,7 @@ func TestAllAny(t *testing.T) {
 	}
 }
 
-// --- W54: any/all 沿 dim 变体（torch 2.12.1 探针钉形状语义） ---
+// --- any/all 沿 dim 变体（torch 2.12.1 探针钉形状语义） ---
 
 func TestAnyAllDim(t *testing.T) {
 	b, err := New([]bool{true, false, true, false, false, true}, 2, 3)

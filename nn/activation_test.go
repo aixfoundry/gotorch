@@ -33,7 +33,7 @@ func closeF32(a, b []float32, tol float64) bool {
 	return true
 }
 
-func TestBatch11ModulesForward(t *testing.T) {
+func TestModulesForward(t *testing.T) {
 	t.Run("glu", func(t *testing.T) {
 		m := NewGLU[float32](-1)
 		// row split on [2,4]: a=[1,2,3,-4]/[9,8,7,6], b=[0.5,-0.5,2,1]/[-1,0,3,-2]
@@ -158,9 +158,9 @@ func TestBatch11ModulesForward(t *testing.T) {
 	})
 }
 
-// TestBatch11ModuleGrad: PReLU weight registration + gradient arrival on both
+// TestModuleGrad: PReLU weight registration + gradient arrival on both
 // leaves; GLU grad reaches the input.
-func TestBatch11ModuleGrad(t *testing.T) {
+func TestModuleGrad(t *testing.T) {
 	t.Run("preluRegistrationAndGrad", func(t *testing.T) {
 		p, err := NewPReLU[float32](1)
 		if err != nil {
@@ -271,10 +271,10 @@ func TestBatch11ModuleGrad(t *testing.T) {
 	})
 }
 
-// TestBatch11Sequential wires Linear→PReLU→ChannelShuffle end-to-end and
+// TestSequential wires Linear→PReLU→ChannelShuffle end-to-end and
 // checks every parameter gradient exists (PixelShuffle needs a rank-4 input,
 // which Linear alone does not produce; ChannelShuffle works on [N,C,·]).
-func TestBatch11Sequential(t *testing.T) {
+func TestSequential(t *testing.T) {
 	fc, err := NewLinear[float32](6, 8, true)
 	if err != nil {
 		t.Fatal(err)
@@ -315,8 +315,8 @@ func TestBatch11Sequential(t *testing.T) {
 	}
 }
 
-// TestBatch11ModuleErrors module-level error paths.
-func TestBatch11ModuleErrors(t *testing.T) {
+// TestModuleErrors module-level error paths.
+func TestModuleErrors(t *testing.T) {
 	if _, err := NewPReLU[float32](0); err == nil {
 		t.Fatal("numParameters 0 must error")
 	}

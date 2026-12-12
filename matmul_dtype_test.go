@@ -5,14 +5,14 @@ import (
 	"testing"
 )
 
-// TestOutDtypeMatmulW61 W61：matmul out_dtype 变体（torch 2.12.1 探针钉语义） ---
+// TestOutDtypeMatmul：matmul out_dtype 变体（torch 2.12.1 探针钉语义）。
 // 探针结论：aten::mm.dtype/addmm.dtype/bmm.dtype/baddbmm.dtype 只在 CUDA 有
 // kernel；meta 校验 out_dtype 必须与输入 dtype 相同、或 f16/bf16 输入配
 // f32 输出（"out_dtype only supported for torch.float32 output with
 // float16/bfloat16 inputs or same as input dtypes"）。f32→f64 直接报不支持
 // ——无「算完 cast」路径。本仓库无 f16/bf16，故 C==T 为唯一合法组合（native
 // 计算），跨 dtype 报 torch 同文案。
-func TestOutDtypeMatmulW61(t *testing.T) {
+func TestOutDtypeMatmul(t *testing.T) {
 	a, _ := New([]float64{1, 2, 3, 4}, 2, 2)
 	b, _ := New([]float64{5, 6, 7, 8}, 2, 2)
 	inp, _ := New([]float64{1, 1, 1, 1}, 2, 2)
@@ -64,8 +64,8 @@ func TestOutDtypeMatmulW61(t *testing.T) {
 
 // 方法形态补齐 + FD（out_dtype 可微者沿同核算子梯度）。
 
-// TestOutDtypeFDW61 + FD（out_dtype 可微者沿同核算子梯度）。
-func TestOutDtypeFDW61(t *testing.T) {
+// TestOutDtypeFD：out_dtype 可微者沿同核算子梯度 FD。
+func TestOutDtypeFD(t *testing.T) {
 	a := fdLeafT([]float64{0.3, -1.1, 2.2, 0.5}, 2, 2)
 	b := fdLeafT([]float64{0.7, 0.4, -0.9, 1.2}, 2, 2)
 	runFDAll(t, "MmDtype", []*Tensor[float64]{a, b}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
@@ -81,7 +81,7 @@ func TestOutDtypeFDW61(t *testing.T) {
 
 // 小 fixture（out_dtype 测试专用；独立于上方 pin fixtures）。
 
-// b1x3 fixture（W61 测试专用；避免与 W53 pin 交叉）。
+// b1x3 fixture（out_dtype 测试专用；独立于其他族 pin）。
 func b1x3(t *testing.T) *Tensor[float64] {
 	t.Helper()
 	m, err := New([]float64{1, 2, 3, 4, 5, 6}, 1, 2, 3)

@@ -637,7 +637,7 @@ func (t *Tensor[T]) FloorDivideInplace(b *Tensor[T]) (*Tensor[T], error) {
 }
 
 // CopysignSInplace replaces t with copysign(t, s) in place
-// (aten::copysign_.Scalar；W50 只做了 Tensor 版，标量版缺失——本 lane 补齐).
+// (aten::copysign_.Scalar；此前只做了 Tensor 版，标量版缺失——本处补齐).
 // 探针：copysign_(-2.0) → [-3,-4]，∂/∂s ≡ 0 沿 Copysign。
 func CopysignSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
 	return inplaceWrite("copysign_", t, func() (*Tensor[T], error) { return t.Copysign(scalarTensor(s)) })
@@ -663,7 +663,7 @@ func LcmInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) {
 // LcmInplace is the method form of LcmInplace.
 func (t *Tensor[T]) LcmInplace(b *Tensor[T]) (*Tensor[T], error) { return LcmInplace(t, b) }
 
-// --- W61：div rounding_mode 族（aten::div.Tensor_mode / div.Scalar_mode）---
+// div rounding_mode 族（aten::div.Tensor_mode / div.Scalar_mode）。
 
 // divModeKind validates and classifies a rounding_mode string ("", "trunc",
 // "floor"); 非法名钉 torch 文案 "div expected rounding_mode to be one of
@@ -807,7 +807,7 @@ func DivideTInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return DivIn
 // DivideTInplace is the method form of DivideTInplace.
 func (t *Tensor[T]) DivideTInplace(b *Tensor[T]) (*Tensor[T], error) { return DivideTInplace(t, b) }
 
-// FloorDivideS returns ⌊t/s⌋ (aten::floor_divide.Scalar；W57 只做了 Tensor
+// FloorDivideS returns ⌊t/s⌋ (aten::floor_divide.Scalar；此前只做了 Tensor
 // 版). torch 探针钉值：floor_divide(-7, 2) = -4（int/float 同 floor）。
 // **0 除特例（torch 2.12.1 实测）**：float → ±Inf（真除后再 floor，不是 0）；
 // int → ZeroDivisionError。float 沿 Go ±Inf 直落（Floor(±Inf)=±Inf），int64
@@ -843,7 +843,7 @@ func (t *Tensor[T]) FloorDivideTInplace(b *Tensor[T]) (*Tensor[T], error) {
 	return FloorDivideTInplace(t, b)
 }
 
-// --- W61：multiply 别名薄壳（aten multiply 系 = mul 系真除别名；探针
+// multiply 别名薄壳（aten multiply 系 = mul 系真除别名；探针
 // multiply(-7, 2)=-14 与 mul 逐位一致、multiply_ 返回 self） ---
 
 // Multiply returns a*b elementwise (aten::multiply.Tensor = mul.Tensor 别名).
@@ -912,7 +912,7 @@ func SquareInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // SquareInplace is the method form of SquareInplace.
 func (t *Tensor[T]) SquareInplace() (*Tensor[T], error) { return SquareInplace(t) }
 
-// RsqrtInplace replaces t with 1/√t in place (aten::rsqrt_；W55 缺).
+// RsqrtInplace replaces t with 1/√t in place (aten::rsqrt_).
 func RsqrtInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return inplaceWrite("rsqrt_", t, func() (*Tensor[T], error) { return t.Rsqrt() })
 }
@@ -920,7 +920,7 @@ func RsqrtInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // RsqrtInplace is the method form of RsqrtInplace.
 func (t *Tensor[T]) RsqrtInplace() (*Tensor[T], error) { return RsqrtInplace(t) }
 
-// ReciprocalInplace replaces t with 1/t in place (aten::reciprocal_；W55 缺).
+// ReciprocalInplace replaces t with 1/t in place (aten::reciprocal_).
 func ReciprocalInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return inplaceWrite("reciprocal_", t, func() (*Tensor[T], error) { return t.Reciprocal() })
 }
@@ -928,13 +928,13 @@ func ReciprocalInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // ReciprocalInplace is the method form of ReciprocalInplace.
 func (t *Tensor[T]) ReciprocalInplace() (*Tensor[T], error) { return ReciprocalInplace(t) }
 
-// NegativeInplace negates in place (aten::neg_ 别名 negative_；W55 缺).
+// NegativeInplace negates in place (aten::neg_ 别名 negative_).
 func NegativeInplace[T DType](t *Tensor[T]) (*Tensor[T], error) { return NegInplace(t) }
 
 // NegativeInplace is the method form of NegativeInplace.
 func (t *Tensor[T]) NegativeInplace() (*Tensor[T], error) { return NegativeInplace(t) }
 
-// SignInplace replaces t with sign(t) in place (aten::sign_；W55 缺).
+// SignInplace replaces t with sign(t) in place (aten::sign_).
 func SignInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return inplaceWrite("sign_", t, func() (*Tensor[T], error) { return t.Sign() })
 }
@@ -942,7 +942,7 @@ func SignInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // SignInplace is the method form of SignInplace.
 func (t *Tensor[T]) SignInplace() (*Tensor[T], error) { return SignInplace(t) }
 
-// SincInplace replaces t with sinc(t) in place (aten::sinc_；W55 缺).
+// SincInplace replaces t with sinc(t) in place (aten::sinc_).
 func SincInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return inplaceWrite("sinc_", t, func() (*Tensor[T], error) { return t.Sinc() })
 }
@@ -951,7 +951,7 @@ func SincInplace[T DType](t *Tensor[T]) (*Tensor[T], error) {
 func (t *Tensor[T]) SincInplace() (*Tensor[T], error) { return SincInplace(t) }
 
 // AddrInplace accumulates beta*input + alpha*(x1⊗x2) into input in place
-// (aten::addr_；W51 Addr 补 in-place — 形状须恰为 [len(x2)] 或可广播）。
+// (aten::addr_ 的 in-place 形态 — 形状须恰为 [len(x2)] 或可广播）。
 func AddrInplace[T DType](input, x1, x2 *Tensor[T], beta, alpha T) (*Tensor[T], error) {
 	return inplaceWrite("addr_", input, func() (*Tensor[T], error) { return Addr(input, x1, x2, beta, alpha) })
 }

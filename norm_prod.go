@@ -410,7 +410,7 @@ func NuclearNorm[T DType](t *Tensor[T], dims []int, keepdims bool) (*Tensor[T], 
 func NormExceptDim[T DType](t *Tensor[T], dim int, keepdim bool) (*Tensor[T], error) {
 	n := len(t.Impl.Sizes)
 	if dim == -1 {
-		// 全维归约 → 标量（探针 r3 dim-1 → ()）。
+		// 全维归约 → 标量（探针：dim-1 → ()）。
 		ss := 0.0
 		for v := range t.IterSeq() {
 			f := asFloat64(v)
@@ -581,7 +581,7 @@ func (t *Tensor[T]) Renorm(p float64, dim int, maxnorm float64) (*Tensor[T], err
 			}
 			return []*Tensor[T]{contigLike(t, data)}, nil
 		},
-		// jvp：子向量 norm 链复合（torch 探针 jvp_s3_final.py：rescale 槽
+		// jvp：子向量 norm 链复合（torch 探针：rescale 槽
 		// f = maxnorm/(nv+1e-7)——与 backward 的 inv 约定同源，forward 值
 		// 1.7→0.99999994 逐位吻合；dy = t·f + x·(−f²·maxnorm·dnv)，
 		// dnv = 道内 Σ∂nv/∂x·t（p=1 sign 和；p=2 Σx·t/nv；inf 极值位）。

@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// 逻辑/位/标量变体族对照测试：torch 2.12.1 参考表（/tmp/opencode/gen_ref_logic.py
-// 用真 torch 生成 forward + autograd 梯度 + bool/int64 钉值，f64 容差
+// 逻辑/位/标量变体族对照测试：torch 2.12.1 参考表（真 torch 生成
+// forward + autograd 梯度 + bool/int64 钉值，f64 容差
 // 1e-9 相对 / 1e-12 绝对；表数据写死于此，即全量验证）。FD 抽样走 runFD。
 
 func refClose32(name string, i int, got, want float64) bool {
@@ -387,7 +387,7 @@ func boolT(t *testing.T, data []bool, size ...int) *Tensor[bool] {
 	return x
 }
 
-// torch 参考表（PyTorch 2.12.1+cu130，/tmp/opencode/gen_ref_logic.py 生成）
+// torch 参考表（PyTorch 2.12.1+cu130 探针生成）
 var logicScalarRef = []struct {
 	name string
 	in   []float64
@@ -492,13 +492,13 @@ var equalRef = []struct {
 	{"allclose_tol", []float64{1.0, 2.0}, []float64{1.0, 2.5}, []int{2}, true, 0.3, 0.1, true},
 }
 
-// W64 位移族补缺测试（bitwise_*_shift 的 .Scalar_Tensor 与 `_` 形态）。
+// 位移族补缺测试（bitwise_*_shift 的 .Scalar_Tensor 与 `_` 形态）。
 // 钉值 torch 2.12.1：bitwise_left_shift(1,[1,2])→[2,4]、
 // bitwise_right_shift(16,[1,2])→[8,4]、x<<_ 2→[4,8,12]、
 // x>>_ [1,2,2]→[0,0,0]、[-16,8]>>_ 2→[-4,2]（符号扩展）、
 // 负计数→0（越界钉 0 语义）；float 报 "lshift_cpu not implemented"。
-func TestBitwiseShiftW64Variants(t *testing.T) {
-	b := i64X(t, []int64{1, 2}, 2)
+func TestBitwiseShiftVariants(t *testing.T) {
+	b := int64T(t, []int64{1, 2}, 2)
 	ls, err := BitwiseLeftShiftST(b, 1)
 	if err != nil || !slices.Equal(ls.Data(), []int64{2, 4}) {
 		t.Fatalf("bls.ST pin [2,4]: %v %v", ls, err)
@@ -507,15 +507,15 @@ func TestBitwiseShiftW64Variants(t *testing.T) {
 	if !slices.Equal(lm.Data(), ls.Data()) {
 		t.Fatal("bls.ST method form mismatch")
 	}
-	rs, err := BitwiseRightShiftST(i64X(t, []int64{1, 2}, 2), 16)
+	rs, err := BitwiseRightShiftST(int64T(t, []int64{1, 2}, 2), 16)
 	if err != nil || !slices.Equal(rs.Data(), []int64{8, 4}) {
 		t.Fatalf("brs.ST pin [8,4]: %v %v", rs, err)
 	}
-	brs, err := BitwiseRightShiftST(i64X(t, []int64{1, 2}, 2), 16)
+	brs, err := BitwiseRightShiftST(int64T(t, []int64{1, 2}, 2), 16)
 	if err != nil || !slices.Equal(brs.Data(), []int64{8, 4}) {
 		t.Fatalf("brs.ST pin [8,4]: %v %v", brs, err)
 	}
-	brm, _ := i64X(t, []int64{1, 2}, 2).BitwiseRightShiftST(16)
+	brm, _ := int64T(t, []int64{1, 2}, 2).BitwiseRightShiftST(16)
 	if !slices.Equal(brm.Data(), brs.Data()) {
 		t.Fatal("brs.ST method form mismatch")
 	}
@@ -524,36 +524,36 @@ func TestBitwiseShiftW64Variants(t *testing.T) {
 		t.Fatal("bls.ST float must error")
 	}
 	// in-place：标量与张量形态（torch: x<<_ 2→[4,8,12]）。
-	x := i64X(t, []int64{1, 2, 3}, 3)
+	x := int64T(t, []int64{1, 2, 3}, 3)
 	ret, err := x.BitwiseLeftShiftSInplace(2)
 	if err != nil || ret != x || !slices.Equal(x.Data(), []int64{4, 8, 12}) {
 		t.Fatalf("bls_ S pin [4,8,12]: %v %v", x.Data(), err)
 	}
-	y := i64X(t, []int64{1, 2, 3}, 3)
-	if _, err := y.BitwiseRightShiftTInplace(i64X(t, []int64{1, 2, 2}, 3)); err != nil || !slices.Equal(y.Data(), []int64{0, 0, 0}) {
+	y := int64T(t, []int64{1, 2, 3}, 3)
+	if _, err := y.BitwiseRightShiftTInplace(int64T(t, []int64{1, 2, 2}, 3)); err != nil || !slices.Equal(y.Data(), []int64{0, 0, 0}) {
 		t.Fatalf("brs_ T pin [0,0,0]: %v %v", y.Data(), err)
 	}
 	// 符号扩展（torch: [-16,8] >>_ 2 → [-4,2]）。
-	neg := i64X(t, []int64{-16, 8}, 2)
+	neg := int64T(t, []int64{-16, 8}, 2)
 	if _, err := neg.BitwiseRightShiftSInplace(2); err != nil || !slices.Equal(neg.Data(), []int64{-4, 2}) {
 		t.Fatalf("brs_ sign-ext pin [-4,2]: %v %v", neg.Data(), err)
 	}
 	// 越界计数 → 0（torch 钉值）。
-	z := i64X(t, []int64{1, 2}, 2)
+	z := int64T(t, []int64{1, 2}, 2)
 	if _, err := z.BitwiseLeftShiftSInplace(-1); err != nil || !slices.Equal(z.Data(), []int64{0, 0}) {
 		t.Fatalf("bls_ neg count pin [0,0]: %v %v", z.Data(), err)
 	}
 	// 张量形态左移 in-place。
-	lt := i64X(t, []int64{1, 1}, 2)
-	if _, err := lt.BitwiseLeftShiftTInplace(i64X(t, []int64{3, 5}, 2)); err != nil || !slices.Equal(lt.Data(), []int64{8, 32}) {
+	lt := int64T(t, []int64{1, 1}, 2)
+	if _, err := lt.BitwiseLeftShiftTInplace(int64T(t, []int64{3, 5}, 2)); err != nil || !slices.Equal(lt.Data(), []int64{8, 32}) {
 		t.Fatalf("bls_ T pin [8,32]: %v %v", lt.Data(), err)
 	}
 	// 缩形报错 + 图守卫。
-	sh := i64X(t, []int64{1}, 1)
-	if _, err := sh.BitwiseLeftShiftTInplace(i64X(t, []int64{2, 3}, 2)); err == nil {
+	sh := int64T(t, []int64{1}, 1)
+	if _, err := sh.BitwiseLeftShiftTInplace(int64T(t, []int64{2, 3}, 2)); err == nil {
 		t.Fatal("bls_ shrink must error")
 	}
-	g := i64X(t, []int64{1, 2}, 2)
+	g := int64T(t, []int64{1, 2}, 2)
 	_ = g.SetRequiresGrad(true)
 	if _, err := g.BitwiseRightShiftSInplace(1); err == nil {
 		t.Fatal("brs_ on grad-tracked tensor must error")
@@ -564,8 +564,8 @@ func TestBitwiseShiftW64Variants(t *testing.T) {
 // [0,1]、float self [1.0,0.0,2.0]&[1,0,0]→[1.0,0.0,0.0]、bool 精确写
 // true/false。
 func TestLogicalInplacePins(t *testing.T) {
-	a := mfF(t, []float64{1, 0, 1}, 3)
-	b := mfF(t, []float64{1, 1, 0}, 3)
+	a := f64T(t, []float64{1, 0, 1}, 3)
+	b := f64T(t, []float64{1, 1, 0}, 3)
 	out, err := a.LogicalAndInplace(b)
 	if err != nil || out != a {
 		t.Fatalf("logical_and_ self=%v err=%v", out == a, err)
@@ -573,22 +573,22 @@ func TestLogicalInplacePins(t *testing.T) {
 	if !slices.Equal(a.Data(), []float64{1, 0, 0}) {
 		t.Fatalf("logical_and_ %v", a.Data())
 	}
-	n := mfF(t, []float64{1, 0}, 2)
+	n := f64T(t, []float64{1, 0}, 2)
 	if _, err := n.LogicalNotInplace(); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(n.Data(), []float64{0, 1}) {
 		t.Fatalf("logical_not_ %v", n.Data())
 	}
-	o := mfF(t, []float64{1, 0}, 2)
-	if _, err := o.LogicalOrInplace(mfF(t, []float64{0, 0}, 2)); err != nil {
+	o := f64T(t, []float64{1, 0}, 2)
+	if _, err := o.LogicalOrInplace(f64T(t, []float64{0, 0}, 2)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(o.Data(), []float64{1, 0}) {
 		t.Fatalf("logical_or_ %v", o.Data())
 	}
-	xo := mfF(t, []float64{1, 0}, 2)
-	if _, err := xo.LogicalXorInplace(mfF(t, []float64{1, 1}, 2)); err != nil {
+	xo := f64T(t, []float64{1, 0}, 2)
+	if _, err := xo.LogicalXorInplace(f64T(t, []float64{1, 1}, 2)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(xo.Data(), []float64{0, 1}) {
@@ -604,7 +604,7 @@ func TestLogicalInplacePins(t *testing.T) {
 		t.Fatalf("bool and_ %v", ba.Data())
 	}
 	// 广播改 self 形状必须报错（inplaceWrite 守卫）。
-	if _, err := mfF(t, []float64{1, 0}, 2).LogicalAndInplace(mfF(t, []float64{1, 0, 1}, 3)); err == nil {
+	if _, err := f64T(t, []float64{1, 0}, 2).LogicalAndInplace(f64T(t, []float64{1, 0, 1}, 3)); err == nil {
 		t.Fatal("logical_and_ broadcast must error")
 	}
 }

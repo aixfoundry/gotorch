@@ -21,7 +21,7 @@ import (
 //     （F.adaptive_max_pool{2,3}d_with_indices：adaptiveMaxPoolForward /
 //     adaptiveMaxPool3dForward 已产 argmax，补 WithIndices 薄壳；indices
 //     语义沿 max_pool2d_with_indices：每 [n,c] 平面 flat、并列取首见）；
-//   - UpsampleBicubic2dOut（aten::upsample_bicubic2d.out——W73 跳过项，
+//   - UpsampleBicubic2dOut（aten::upsample_bicubic2d.out——前次审计跳过项，
 //     UpsampleBicubic2d 内核已交付，薄壳 outInto）。
 //
 // N/A 报告（不落地）：F.assert_int_or_pair（torch 内部件，校验实参为
@@ -352,7 +352,7 @@ func (x *Tensor[T]) AdaptiveMaxPool3dWithIndices(oD, oH, oW int) (*Tensor[T], *T
 // --- UpsampleBicubic2dOut（aten::upsample_bicubic2d.out）---
 
 // UpsampleBicubic2dOut writes the bicubic resize into dst
-// (aten::upsample_bicubic2d.out; W73 跳过项补齐，内核 UpsampleBicubic2d).
+// (aten::upsample_bicubic2d.out; 前次审计跳过项补齐，内核 UpsampleBicubic2d).
 func UpsampleBicubic2dOut[T DType](dst *Tensor[T], x *Tensor[T], oH, oW int, alignCorners bool) error {
 	out, err := UpsampleBicubic2d(x, oH, oW, alignCorners)
 	if err != nil {

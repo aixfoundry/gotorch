@@ -145,9 +145,9 @@ func TestRepeatInterleave(t *testing.T) {
 	})
 }
 
-// TestFDExtraBatch6 keeps a random multi-op chain through the new ops (guard
+// TestFDExtra keeps a random multi-op chain through the new ops (guard
 // against table reuse bugs between forward and backward).
-func TestFDExtraBatch6(t *testing.T) {
+func TestFDExtra(t *testing.T) {
 	rng := rand.New(rand.NewPCG(6, 6))
 	data := make([]float64, 12)
 	for i := range data {

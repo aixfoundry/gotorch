@@ -20,9 +20,9 @@ func iotaRange(n int) []float64 {
 // TestLinearBackwardPins：2-D / ND / 1-D 与 outputMask 槽位（autograd 钉值）。
 func TestLinearBackwardPins(t *testing.T) {
 	t.Run("2d", func(t *testing.T) {
-		x := bfLeaf(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
-		w := bfLeaf(t, iotaRange(12), 4, 3)
-		g := bfLeaf(t, iotaRange(8), 2, 4)
+		x := f64leaf(t, []float64{0, 1, 2, 3, 4, 5}, 2, 3)
+		w := f64leaf(t, iotaRange(12), 4, 3)
+		g := f64leaf(t, iotaRange(8), 2, 4)
 		gx, gw, gb, err := LinearBackward(x, g, w, [3]bool{true, true, true})
 		if err != nil {
 			t.Fatal(err)
@@ -42,9 +42,9 @@ func TestLinearBackwardPins(t *testing.T) {
 		}
 	})
 	t.Run("nd", func(t *testing.T) {
-		x := bfLeaf(t, iotaRange(12), 2, 2, 3)
-		w := bfLeaf(t, iotaRange(12), 4, 3)
-		g := bfLeaf(t, iotaRange(16), 2, 2, 4)
+		x := f64leaf(t, iotaRange(12), 2, 2, 3)
+		w := f64leaf(t, iotaRange(12), 4, 3)
+		g := f64leaf(t, iotaRange(16), 2, 2, 4)
 		gx, gw, gb, err := LinearBackward(x, g, w, [3]bool{true, true, true})
 		if err != nil {
 			t.Fatal(err)
@@ -55,9 +55,9 @@ func TestLinearBackwardPins(t *testing.T) {
 		bfCheck(t, "lin3 gb", gb.Data(), []float64{24.0, 28.0, 32.0, 36.0})
 	})
 	t.Run("1d", func(t *testing.T) {
-		x := bfLeaf(t, []float64{0, 1, 2}, 3)
-		w := bfLeaf(t, iotaRange(12), 4, 3)
-		g := bfLeaf(t, iotaRange(4), 4)
+		x := f64leaf(t, []float64{0, 1, 2}, 3)
+		w := f64leaf(t, iotaRange(12), 4, 3)
+		g := f64leaf(t, iotaRange(4), 4)
 		gx, gw, gb, err := LinearBackward(x, g, w, [3]bool{true, true, true})
 		if err != nil {
 			t.Fatal(err)

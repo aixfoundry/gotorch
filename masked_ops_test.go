@@ -101,7 +101,7 @@ func TestNonZeroHand(t *testing.T) {
 	}
 }
 
-// W27 批次 FD + torch 钉值（真 PyTorch 2.12.1，wrapper gotorch-py3）：
+// FD + torch 钉值（真 PyTorch 2.12.1，wrapper gotorch-py3）：
 // MaskedSelect 可微散射、Entr backward、PReLU 多通道、MaskedFill 广播。
 
 // TestFDMaskedSelect: 同形、广播 mask（[2,1]→[2,3]）、空选择。
@@ -163,7 +163,7 @@ func TestFDMaskedSelect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !equalShapes(y.Shape(), []int{0}) {
+		if !slicesEq(y.Shape(), []int{0}) {
 			t.Fatalf("empty select shape %v want [0]", y.Shape())
 		}
 		seed, _ := New([]float64{}, 0)
@@ -171,7 +171,7 @@ func TestFDMaskedSelect(t *testing.T) {
 			t.Fatal(err)
 		}
 		g := x.Grad()
-		if g == nil || !equalShapes(g.Shape(), []int{2, 2}) {
+		if g == nil || !slicesEq(g.Shape(), []int{2, 2}) {
 			t.Fatalf("empty select grad shape %v want [2,2]", g.Shape())
 		}
 		for i, v := range g.Data() {
@@ -329,19 +329,6 @@ func TestFDMaskedFillBcastExtra(t *testing.T) {
 		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return ls[0].MaskedFill(mask, 5) })
 }
 
-// equalShapes compares two shape slices (test helper for this file).
-func equalShapes(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // TestMaskedFamilyAutogradPins: masked 家族 autograd 完整性钉值（torch
 // 2.12.1 实测值，w41/w43 审计复核）。五算子（MaskedSelect/MaskedFill/
 // MaskedScatter/IndexFill/Where）record 链已各由 FD/hand 钉值覆盖
@@ -434,7 +421,7 @@ func TestMaskedFamilyAutogradPins(t *testing.T) {
 // [[-2.5,1,-2.5],[1,-2.5,1]]；rank-1 value（含 numel-1）报 "only supports a
 // 0-dimensional value tensor"；masked_fill_ 返回 self。
 func TestMaskedFillFamily(t *testing.T) {
-	x := mfF(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
+	x := f64T(t, []float64{1, 1, 1, 1, 1, 1}, 2, 3)
 	mask, _ := New([]bool{true, false, true, false, true, false}, 2, 3)
 	v0 := Scalar(-2.5)
 	out, err := x.MaskedFillT(mask, v0)
@@ -448,12 +435,12 @@ func TestMaskedFillFamily(t *testing.T) {
 	if _, err := x.MaskedFillT(mask, v1r); err == nil {
 		t.Fatal("rank-1 value must error")
 	}
-	tt := mfF(t, []float64{1, 1}, 2)
+	tt := f64T(t, []float64{1, 1}, 2)
 	ret, err := tt.MaskedFillSInplace(NewMask(t, []bool{true, false}, 2), -3.5)
 	if err != nil || ret != tt || !slices.Equal(tt.Data(), []float64{-3.5, 1}) {
 		t.Fatalf("masked_fill_ self=%v data=%v err=%v", ret == tt, tt.Data(), err)
 	}
-	tt2 := mfF(t, []float64{1, 1}, 2)
+	tt2 := f64T(t, []float64{1, 1}, 2)
 	if _, err := tt2.MaskedFillTInplace(NewMask(t, []bool{false, true}, 2), v0); err != nil {
 		t.Fatal(err)
 	}
@@ -497,11 +484,11 @@ func TestNonzeroStaticPins(t *testing.T) {
 	if !slices.Equal(zt.Data(), []int64{0, 0, 0, 2}) {
 		t.Fatalf("nz trunc %v", zt.Data())
 	}
-	z1, _ := NonzeroStatic(mfF(t, []float64{0, 1, 0, 2}, 4), 2)
+	z1, _ := NonzeroStatic(f64T(t, []float64{0, 1, 0, 2}, 4), 2)
 	if !slices.Equal(z1.Shape(), []int{2, 1}) || !slices.Equal(z1.Data(), []int64{1, 3}) {
 		t.Fatalf("nz 1d %v %v", z1.Shape(), z1.Data())
 	}
-	zf7, _ := NonzeroStaticFill(mfF(t, []float64{0, 0}, 2), 3, 3)
+	zf7, _ := NonzeroStaticFill(f64T(t, []float64{0, 0}, 2), 3, 3)
 	if !slices.Equal(zf7.Data(), []int64{3, 3, 3}) {
 		t.Fatalf("nz allzero fill %v", zf7.Data())
 	}

@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// torch 钉值来源：真 torch 2.12.1+cu130 探针（gotorch-py3 wrapper），2026-12
-// W38 会话钉死；数值直接写死。
+// torch 钉值来源：真 torch 2.12.1+cu130 探针（gotorch-py3 wrapper），
+// 2026-12 钉死；数值直接写死。
 
 func TestSearchSortedPins(t *testing.T) {
 	t.Run("int64LeftRight", func(t *testing.T) {

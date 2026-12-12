@@ -6,20 +6,9 @@ import (
 	"testing"
 )
 
-// reduce_stats_test.go：归约/统计族第二批（reduce_stats.go）。
-// torch 参考值由 /tmp/opencode/gen_ref_stats.py 对 torch 2.12.1+cu130
-// 一次性生成（f64），梯度表来自 torch autograd（可微者）并辅以 FD 抽样。
-
-// statsT builds an f64 tensor for the pinned-table tests.
-func statsT(t *testing.T, data []float64, size ...int) *Tensor[float64] {
-	t.Helper()
-	x, err := New(data, size...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
+// reduce_stats_test.go：归约/统计族对照测试（reduce_stats.go）。
+// torch 参考值由真 torch 2.12.1+cu130 一次性探针生成（f64），梯度表来自
+// torch autograd（可微者）并辅以 FD 抽样。
 func checkF64(t *testing.T, name string, got, want []float64, tol float64) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -79,7 +68,7 @@ type noGrad3Res[V1, V2, V3 any] struct {
 
 func TestCovPinned(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
+		x := f64X(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
 		v, err := NoGradV(func() (*Tensor[float64], error) { return x.Cov(1) })
 		if err != nil {
 			t.Fatal(err)
@@ -87,12 +76,12 @@ func TestCovPinned(t *testing.T) {
 		checkF64(t, "cov", v.Data(), []float64{2.3333333333333335, 2.1666666666666665, 2.1666666666666665, 2.333333333333333}, 1e-9)
 	})
 	t.Run("correction=0", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
+		x := f64X(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
 		v, _ := NoGradV(func() (*Tensor[float64], error) { return x.Cov(0) })
 		checkF64(t, "cov c0", v.Data(), []float64{1.5555555555555556, 1.4444444444444444, 1.4444444444444444, 1.5555555555555554}, 1e-9)
 	})
 	t.Run("1d", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 3}, 3)
+		x := f64X(t, []float64{1, 2, 3}, 3)
 		v, _ := NoGradV(func() (*Tensor[float64], error) { return x.Cov(1) })
 		if len(v.Shape()) != 0 {
 			t.Fatalf("1d cov shape %v want 0-dim", v.Shape())
@@ -102,7 +91,7 @@ func TestCovPinned(t *testing.T) {
 		}
 	})
 	t.Run("errors", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 3}, 3)
+		x := f64X(t, []float64{1, 2, 3}, 3)
 		if _, err := x.Cov(3); err == nil {
 			t.Fatal("correction ≥ obs should error")
 		}
@@ -115,7 +104,7 @@ func TestCovPinned(t *testing.T) {
 
 func TestCovGradPinned(t *testing.T) {
 	// torch autograd 钉值：sum 上游 → [-3,0,3,-3,0,3]；加权 G=[[1,2],[3,4]] → [-5.5,.5,5,-10,.5,9.5]。
-	x := statsT(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
+	x := f64X(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -126,12 +115,12 @@ func TestCovGradPinned(t *testing.T) {
 	}
 	checkF64(t, "cov grad sum", x.Grad().Data(), []float64{-3, 0, 3, -3, 0, 3}, 1e-9)
 
-	x2 := statsT(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
+	x2 := f64X(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
 	if err := x2.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
 	v2, _ := x2.Cov(1)
-	w, _ := v2.Mul(statsT(t, []float64{1, 2, 3, 4}, 2, 2))
+	w, _ := v2.Mul(f64X(t, []float64{1, 2, 3, 4}, 2, 2))
 	s2, _ := w.Sum()
 	if err := s2.Backward(nil); err != nil {
 		t.Fatal(err)
@@ -141,7 +130,7 @@ func TestCovGradPinned(t *testing.T) {
 
 func TestCorrcoefPinned(t *testing.T) {
 	t.Run("2var", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 3, 2, 4, 7}, 2, 3)
+		x := f64X(t, []float64{1, 2, 3, 2, 4, 7}, 2, 3)
 		v, err := NoGradV(func() (*Tensor[float64], error) { return x.Corrcoef() })
 		if err != nil {
 			t.Fatal(err)
@@ -149,7 +138,7 @@ func TestCorrcoefPinned(t *testing.T) {
 		checkF64(t, "corrcoef", v.Data(), []float64{1, 0.9933992677988502, 0.9933992677988502, 1}, 1e-8)
 	})
 	t.Run("1d", func(t *testing.T) {
-		x := statsT(t, []float64{1, 2, 3}, 3)
+		x := f64X(t, []float64{1, 2, 3}, 3)
 		v, _ := NoGradV(func() (*Tensor[float64], error) { return x.Corrcoef() })
 		if got, _ := v.Item(); math.Abs(got-1) > 1e-12 {
 			t.Fatalf("1d corrcoef %v want 1", got)
@@ -157,12 +146,12 @@ func TestCorrcoefPinned(t *testing.T) {
 	})
 	t.Run("grad weighted (FD 对照)", func(t *testing.T) {
 		// 非平凡 fixture：闭式 backward 与 torch 图一致性已由 gen_ref 表钉值。
-		x := statsT(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
+		x := f64X(t, []float64{1, 2, 4, 3, 5, 6}, 2, 3)
 		if err := x.SetRequiresGrad(true); err != nil {
 			t.Fatal(err)
 		}
 		v, _ := x.Corrcoef()
-		w, _ := v.Mul(statsT(t, []float64{1, 2, 3, 4}, 2, 2))
+		w, _ := v.Mul(f64X(t, []float64{1, 2, 3, 4}, 2, 2))
 		s, _ := w.Sum()
 		if err := s.Backward(nil); err != nil {
 			t.Fatal(err)
@@ -174,7 +163,7 @@ func TestCorrcoefPinned(t *testing.T) {
 }
 
 func TestVarMeanStdMeanPinned(t *testing.T) {
-	x := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	x := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	t.Run("var_mean d1 unbiased", func(t *testing.T) {
 		v, m, err := NoGrad2(func() (*Tensor[float64], *Tensor[float64], error) { return x.VarMean([]int{1}, true, false) })
 		if err != nil {
@@ -219,12 +208,12 @@ func TestVarMeanStdMeanPinned(t *testing.T) {
 		}
 	})
 	// torch 钉值：torch CPU f64 上 var_mean 与 var/mean 独立调用逐位一致，
-	// 组合薄壳行为由 dual-form 位级断言（下方 TestReduceStatsDualForm W62 追加段）保障。
+	// 组合薄壳行为由 dual-form 位级断言（下方 TestReduceStatsDualForm 段）保障。
 }
 
 func TestVarMeanStdMeanGradPinned(t *testing.T) {
 	// torch 钉值（f64 autograd，loss = var.sum() + mean.sum()）。
-	x := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	x := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	if err := x.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +232,7 @@ func TestVarMeanStdMeanGradPinned(t *testing.T) {
 			-0.6666666666666667, 0.3333333333333333, 1.3333333333333333}, 1e-12)
 
 	// std_mean d0（loss = std.sum() + mean.sum()）torch 钉值。
-	x2 := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	x2 := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	if err := x2.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +251,7 @@ func TestVarMeanStdMeanGradPinned(t *testing.T) {
 			1.2071067811865475, 1.2071067811865475, 1.2071067811865475}, 1e-12)
 
 	// keepdim 下梯度形状不变（expand 语义）。
-	x3 := statsT(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	x3 := f64X(t, []float64{1, 2, 3, 4, 5, 6}, 2, 3)
 	if err := x3.SetRequiresGrad(true); err != nil {
 		t.Fatal(err)
 	}

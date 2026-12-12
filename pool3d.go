@@ -135,7 +135,7 @@ func MaxPool3dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("MaxPool3dWithIndicesGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -212,7 +212,7 @@ func AvgPool3d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 			return out, err
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（torch 探针）。
 			return poolGradM("AvgPool3dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return avgPool3dBackward(gg, pm, divs, src), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -314,7 +314,7 @@ func AdaptiveMaxPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 			return out, err
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（torch 探针）。
 			return poolGradM("AdaptiveMaxPool3dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) {
@@ -398,7 +398,7 @@ func AdaptiveAvgPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 	return record("AdaptiveAvgPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPool3dForward(x, oD, oH, oW) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（torch 探针）。
 			return poolGradM("AdaptiveAvgPool3dGradM", g, x,
 				func(gg *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPool3dBackward(gg, src, oD, oH, oW), nil },
 				func(g2 *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPool3dForward(g2, oD, oH, oW) })

@@ -9,7 +9,7 @@ import (
 // torch.special 转录（float32/float64）：Lgamma、Digamma（可微，
 // backward=Trigamma）、Trigamma（可微，backward=ψ''）、I0/I0e/I1/I1e
 // （可微，I2 内核见 fnI2）、Ndtri（可微）、Logit、Sinc（可微）。
-// int64 输入按 floatKernel 惯例返回零（P2 autograd 只针对 float dtype）。
+// int64 输入按 floatKernel 惯例返回零（autograd 仅挂 float dtype 图）。
 // 可微性：Lgamma/Logit/Sinc/Digamma/Trigamma/I0/I0e/I1/I1e/Ndtri 建图
 // （derivatives.yaml 或 torch 探针钉值，见各函数注释）。
 
@@ -598,8 +598,8 @@ func (t *Tensor[T]) Polygamma(n int) (*Tensor[T], error) {
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, k) }) },
 		zeroGradOf[T],
 		// jvp：t·ψ⁽ⁿ⁺¹⁾(x)（d/dx ψ⁽ⁿ⁾ = ψ⁽ⁿ⁺¹⁾，torch 探针 polygamma(1)
-		// forward AD 非零；backward 的 zero-grad 约定不跟进——FA/FA 钉值
-		// 零回归红线，分歧入报告）。
+		// forward AD 非零；backward 的 zero-grad 约定不跟进——forward AD
+		// 钉值为零回归红线，分歧入报告）。
 		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
 			return jvpChain1(tans[0], ins[0], func(x float64) float64 { return polygammaK(n+1, x) })
 		})

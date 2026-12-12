@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// dual_form_audit_test.go：W30 双形态覆盖审计——对上一批「只有函数」的算子补
+// dual_form_audit_test.go：双形态覆盖审计——对「只有函数」的算子补
 // 方法包装后，抽样新增侧函数 vs 方法一致性（每领域 1-2 例；复用
 // dual_form_test.go 的 assertSameF64）。
 
@@ -40,8 +40,8 @@ func TestAuditDualFormCombineEinsum(t *testing.T) {
 	}
 }
 
-// TestAuditDualFormW62：W62 批次双形态抽样（方法 vs 包级函数逐位一致）。
-func TestAuditDualFormW62(t *testing.T) {
+// TestAuditDualForm：双形态抽样（方法 vs 包级函数逐位一致）。
+func TestAuditDualForm(t *testing.T) {
 	x, _ := New([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
 
 	// VarMean / StdMean（双返回）。

@@ -8,7 +8,7 @@ import (
 )
 
 // matching torch/nn/functional.py definitions.
-func TestBatch10Forward(t *testing.T) {
+func TestForward(t *testing.T) {
 	x := f64T(t, []float64{-3.5, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.5}, 8)
 	tests := []struct {
 		name string
@@ -141,12 +141,12 @@ func TestBatch10Forward(t *testing.T) {
 // absF32F compares two float32 values with a tolerance.
 func absF32F(a, b float32) float64 { return math.Abs(float64(a - b)) }
 
-// TestFDBatch10Activations FD coverage over positive and negative inputs plus
+// TestFDActivationsKinked FD coverage over positive and negative inputs plus
 // near-kink band points. The spec's ±1-ulp-off-the-kink points are not FD
 // checkable — the central difference straddles the branch and averages the
 // two one-sided derivatives — so kink branch selection is asserted directly in
-// TestBatch10KinkBranches below.
-func TestFDBatch10Activations(t *testing.T) {
+// TestKinkBranches below.
+func TestFDActivationsKinked(t *testing.T) {
 	cases := []struct {
 		name string
 		data []float64
@@ -175,10 +175,10 @@ func TestFDBatch10Activations(t *testing.T) {
 	}
 }
 
-// TestBatch10KinkBranches asserts the analytic gradient at points ±1 ulp off
+// TestKinkBranches asserts the analytic gradient at points ±1 ulp off
 // the piecewise kinks against the exact one-sided derivative (central FD is
 // meaningless across a discontinuous derivative).
-func TestBatch10KinkBranches(t *testing.T) {
+func TestKinkBranches(t *testing.T) {
 	run := func(name string, x []float64, expr func(*Tensor[float64]) (*Tensor[float64], error), want []float64) {
 		t.Run(name, func(t *testing.T) {
 			a := fdLeafT(x, len(x))
@@ -229,8 +229,8 @@ func TestBatch10KinkBranches(t *testing.T) {
 // torch 2.12.1: softshrink/hardshrink map |x|==lambd to 0 with grad 0;
 // threshold passes grad only where x > threshold; PReLU gives grad 1 at x==0.
 
-// TestBatch11Forward hand-computed forward values.
-func TestBatch11Forward(t *testing.T) {
+// TestForwardGated hand-computed forward values.
+func TestForwardGated(t *testing.T) {
 	sig := func(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 	t.Run("glu", func(t *testing.T) {
 		// dim=-1 on [2,4]: a=[[1,2,3,-4],[9,8,7,6]], b=[[0.5,-0.5,2,1],[-1,0,3,-2]]
@@ -409,11 +409,11 @@ func slicesEq(a, b []int) bool {
 	return true
 }
 
-// TestFDBatch11 full FD coverage over the differentiable batch-11 ops, f64,
+// TestFDGated full FD coverage over the differentiable batch-11 ops, f64,
 // tol 1e-5. Kink points are excluded from FD data (central difference
-// straddles the branch); branch selection is asserted in TestBatch11Forward
+// straddles the branch); branch selection is asserted in TestForwardGated
 // and the grad-mask checks below.
-func TestFDBatch11(t *testing.T) {
+func TestFDGated(t *testing.T) {
 	t.Run("glu", func(t *testing.T) {
 		a := fdLeafT([]float64{1.2, -0.7, 0.4, -1.6}, 4)
 		b := fdLeafT([]float64{0.5, -0.3, 1.1, -0.9}, 4)
@@ -487,9 +487,9 @@ func TestFDBatch11(t *testing.T) {
 	})
 }
 
-// TestBatch11GradMasks asserts kink-branch backward selection directly (FD
-// cannot check branch boundaries — see TestFDBatch10Activations note).
-func TestBatch11GradMasks(t *testing.T) {
+// TestGradMasks asserts kink-branch backward selection directly (FD
+// cannot check branch boundaries — see TestFDActivationsKinked note).
+func TestGradMasks(t *testing.T) {
 	t.Run("shrinkBoundary", func(t *testing.T) {
 		// |x| == lambd → out 0, grad 0 (torch semantics)
 		x := fdLeafT([]float64{0.5, -0.5, 0.499999, -0.499999, 0.500001}, 5)
@@ -570,8 +570,8 @@ func TestBatch11GradMasks(t *testing.T) {
 	})
 }
 
-// TestBatch11Errors error paths for the batch-11 ops.
-func TestBatch11Errors(t *testing.T) {
+// TestErrors error paths for the batch-11 ops.
+func TestErrors(t *testing.T) {
 	x := f64T(t, []float64{1, 2, 3}, 3)
 	if _, err := x.GLU(-1); !errors.Is(err, ErrShapeMismatch) {
 		t.Fatalf("glu odd dim: %v", err)
@@ -802,8 +802,8 @@ func TestSeluCeluSoftminFD(t *testing.T) {
 // TestRReluWithNoisePins: 探针 train 态 noise 写入 slope（x<0）、1（x≥0），
 // eval 态 noise 不动 slope=(l+u)/2；backward grad=g·slope。
 func TestRReluWithNoisePins(t *testing.T) {
-	x := mfF(t, []float64{-2, 3, -0.5}, 3)
-	noise := mfF(t, []float64{0, 0, 0}, 3)
+	x := f64T(t, []float64{-2, 3, -0.5}, 3)
+	noise := f64T(t, []float64{0, 0, 0}, 3)
 	out, err := RReluWithNoise(x, 0.1, 0.3, false, noise)
 	if err != nil {
 		t.Fatal(err)
@@ -816,8 +816,8 @@ func TestRReluWithNoisePins(t *testing.T) {
 		t.Fatalf("eval noise untouched %v", noise.Data())
 	}
 	// train 态：noise 缓冲 slope ∈ [0.1,0.3]、正位 1。
-	xt := mfF(t, []float64{-2, 3, -0.5}, 3)
-	nt := mfF(t, []float64{0, 0, 0}, 3)
+	xt := f64T(t, []float64{-2, 3, -0.5}, 3)
+	nt := f64T(t, []float64{0, 0, 0}, 3)
 	outT, err := RReluWithNoise(xt, 0.1, 0.3, true, nt)
 	if err != nil {
 		t.Fatal(err)
@@ -842,16 +842,16 @@ func TestRReluWithNoisePins(t *testing.T) {
 	// FD：backward 对保存 slope 可微（train 态 slope 随机但与 noise 一致，
 	// FD 用 eval 态钉 slope=(l+u)/2 路径）。
 	leaf := fdLeafT([]float64{-0.4, 0.6, -1.2}, 3)
-	nn := mfF(t, []float64{0, 0, 0}, 3)
+	nn := f64T(t, []float64{0, 0, 0}, 3)
 	runFDAll(t, "rreluNoise", []*Tensor[float64]{leaf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
 		return RReluWithNoise(ls[0], 0.1, 0.3, false, nn)
 	})
 	// noise 形状失配报错。
-	if _, err := RReluWithNoise(x, 0.1, 0.3, true, mfF(t, []float64{0, 0}, 2)); err == nil {
+	if _, err := RReluWithNoise(x, 0.1, 0.3, true, f64T(t, []float64{0, 0}, 2)); err == nil {
 		t.Fatal("noise shape mismatch must error")
 	}
 	// l>u 报错。
-	if _, err := RReluWithNoise(x, 0.5, 0.3, true, mfF(t, []float64{0, 0, 0}, 3)); err == nil {
+	if _, err := RReluWithNoise(x, 0.5, 0.3, true, f64T(t, []float64{0, 0, 0}, 3)); err == nil {
 		t.Fatal("lower>upper must error")
 	}
 	// 双形态。
@@ -876,7 +876,7 @@ func TestRRelu(t *testing.T) {
 		t.Fatalf("rrelu eval: %v", err)
 	}
 	want := []float64{-2 * mid, -0.5 * mid, 3}
-	checkW67F64(t, "rrelu eval", oe.Data(), want, 1e-9)
+	checkPinsF64(t, "rrelu eval", oe.Data(), want, 1e-9)
 	oeSum, serr := oe.Sum()
 	if serr != nil {
 		t.Fatalf("rrelu sum: %v", serr)
@@ -884,7 +884,7 @@ func TestRRelu(t *testing.T) {
 	if err := oeSum.Backward(nil); err != nil {
 		t.Fatalf("rrelu eval backward: %v", err)
 	}
-	checkW67F64(t, "rrelu eval grad", xe.Grad().Data(), []float64{mid, mid, 1}, 1e-9)
+	checkPinsF64(t, "rrelu eval grad", xe.Grad().Data(), []float64{mid, mid, 1}, 1e-9)
 	// train：负位 slope 在界内（x/out 反推）。
 	Seed(11)
 	xt, _ := tensorFrom([]float64{-2, -0.5, 3}, []int{3})
@@ -942,7 +942,7 @@ func TestRRelu(t *testing.T) {
 	if _, err := xi.RReluInplace(0, 1, false); err != nil {
 		t.Fatalf("rrelu_ eval: %v", err)
 	}
-	checkW67F64(t, "rrelu_ eval", xi.Data(), []float64{-2, 4}, 1e-9)
+	checkPinsF64(t, "rrelu_ eval", xi.Data(), []float64{-2, 4}, 1e-9)
 	// in-place 图内张量被拒（inplaceGuard）。
 	xg2, _ := tensorFrom([]float64{-1}, []int{1})
 	_ = xg2.SetRequiresGrad(true)
@@ -961,7 +961,7 @@ func TestRelu6Pins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("relu6: %v", err)
 	}
-	checkW67F64(t, "relu6", out.Data(), []float64{0, 0, 3.5, 6, 6}, 0)
+	checkPinsF64(t, "relu6", out.Data(), []float64{0, 0, 3.5, 6, 6}, 0)
 	outSum, o6err := out.Sum()
 	if o6err != nil {
 		t.Fatalf("relu6 sum: %v", o6err)
@@ -969,7 +969,7 @@ func TestRelu6Pins(t *testing.T) {
 	if err := outSum.Backward(nil); err != nil {
 		t.Fatalf("relu6 backward: %v", err)
 	}
-	checkW67F64(t, "relu6 grad", x.Grad().Data(), []float64{0, 0, 1, 0, 0}, 0)
+	checkPinsF64(t, "relu6 grad", x.Grad().Data(), []float64{0, 0, 1, 0, 0}, 0)
 	// FD。
 	xf := fdLeafT([]float64{-0.5, 2.0, 6.5}, 3)
 	runFD(t, "relu6 FD", []*Tensor[float64]{xf}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
@@ -980,5 +980,5 @@ func TestRelu6Pins(t *testing.T) {
 	if _, err := xi.Relu6Inplace(); err != nil {
 		t.Fatalf("relu6_: %v", err)
 	}
-	checkW67F64(t, "relu6_", xi.Data(), []float64{0, 3, 6}, 0)
+	checkPinsF64(t, "relu6_", xi.Data(), []float64{0, 3, 6}, 0)
 }

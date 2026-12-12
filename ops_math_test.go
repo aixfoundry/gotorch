@@ -45,7 +45,7 @@ func TestFloatPowerPinned(t *testing.T) {
 		func(ls []*Tensor[float64]) (*Tensor[float64], error) { return FloatPower(ls[0], ls[1]) })
 	// int64 input truncates on write-back (documented divergence: torch
 	// promotes to f64; here the DType stays int64).
-	ip, _ := FloatPowerS(i64X(t, []int64{4, 9}, 2), 0.5)
+	ip, _ := FloatPowerS(int64T(t, []int64{4, 9}, 2), 0.5)
 	if !slices.Equal(ip.Data(), []int64{2, 3}) {
 		t.Fatalf("float_power int64 %v", ip.Data())
 	}
@@ -152,7 +152,7 @@ func TestRemainderFmodScalarVariants(t *testing.T) {
 		t.Fatalf("fmod.S function form %v", err)
 	}
 	// int64 dtype（fnFmod 的 % 截断分支）。
-	ai := i64X(t, []int64{5, 6}, 2)
+	ai := int64T(t, []int64{5, 6}, 2)
 	ri, err := ai.RemainderS(2)
 	if err != nil || !slices.Equal(ri.Data(), []int64{1, 0}) {
 		t.Fatalf("remainder.S int64 pin [1,0]: %v %v", ri, err)
@@ -192,14 +192,14 @@ func TestRemainderFmodScalarVariants(t *testing.T) {
 // TestRemainderST: 探针 7%[3,-3] → [1,-2]、-7%[3,-3] → [2,-1]；FD 标量方向
 // （标量位无梯度、t 侧 db=-g·floor(s/t) 经 sumToShape）。
 func TestRemainderST(t *testing.T) {
-	r, err := RemainderST(7.0, mfF(t, []float64{3, -3}, 2))
+	r, err := RemainderST(7.0, f64T(t, []float64{3, -3}, 2))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(r.Data(), []float64{1, -2}) {
 		t.Fatalf("rem ST %v", r.Data())
 	}
-	r2, _ := RemainderST(-7.0, mfF(t, []float64{3, -3}, 2))
+	r2, _ := RemainderST(-7.0, f64T(t, []float64{3, -3}, 2))
 	if !slices.Equal(r2.Data(), []float64{2, -1}) {
 		t.Fatalf("rem ST neg %v", r2.Data())
 	}
@@ -627,7 +627,7 @@ func TestDualFormMathMisc(t *testing.T) {
 	assertSameF64(t, "Ger dual", gm, gf, nil, nil)
 }
 
-// --- W61：div rounding_mode 族 + 别名薄壳（torch 2.12.1 探针钉值） ---
+// --- div rounding_mode 族 + 别名薄壳（torch 2.12.1 探针钉值） ---
 
 // 探针钉值：[-7,7,-3.5,3.5]/[2,2,2,-2] trunc=[-3,3,-1,-1] floor=[-4,3,-2,-2]；
 // f32 输入 mode 非空 dtype=f32；0 除 float → ±Inf；bogus mode 报错。
@@ -764,7 +764,7 @@ func TestDivModeInplaceDual(t *testing.T) {
 }
 
 // 别名薄壳：divide/multiply 系（探针 divide==div、multiply==mul 逐位一致）。
-func TestAliasShellsW61(t *testing.T) {
+func TestAliasShells(t *testing.T) {
 	a, _ := New([]float64{-7, 5}, 2)
 	b, _ := New([]float64{2, 2}, 2)
 	dm, _ := a.DivideT(b)
@@ -810,7 +810,7 @@ func TestAliasShellsW61(t *testing.T) {
 
 // floor_divide 标量与 in-place（探针：(-7,2)=-4、(-7,-2)=3；0 除 float →
 // ±Inf【torch 2.12.1 实测：真除后 floor，不是 0】、int → 报错）。
-func TestFloorDivideScalarW61(t *testing.T) {
+func TestFloorDivideScalar(t *testing.T) {
 	a, _ := New([]float64{-7, 7}, 2)
 	fd, err := FloorDivideS(a, 2.0)
 	if err != nil {
@@ -861,43 +861,43 @@ func TestFloorDivideScalarW61(t *testing.T) {
 	}
 }
 
-// TestInplaceMiscW67: square_/rsqrt_/reciprocal_/negative_/sign_/sinc_/addr_
+// TestInplaceMiscShells: square_/rsqrt_/reciprocal_/negative_/sign_/sinc_/addr_
 // 探针钉值（torch in-place 返回 self、数值沿 base 算子）。
 
-func TestInplaceMiscW67(t *testing.T) {
+func TestInplaceMiscShells(t *testing.T) {
 	x, _ := tensorFrom([]float64{2, 4}, []int{2})
 	if _, err := x.SquareInplace(); err != nil {
 		t.Fatalf("square_: %v", err)
 	}
-	checkW67F64(t, "square_", x.Data(), []float64{4, 16}, 0)
+	checkPinsF64(t, "square_", x.Data(), []float64{4, 16}, 0)
 	x2, _ := tensorFrom([]float64{4, 16}, []int{2})
 	if _, err := x2.RsqrtInplace(); err != nil {
 		t.Fatalf("rsqrt_: %v", err)
 	}
-	checkW67F64(t, "rsqrt_", x2.Data(), []float64{0.5, 0.25}, 0)
+	checkPinsF64(t, "rsqrt_", x2.Data(), []float64{0.5, 0.25}, 0)
 	x3, _ := tensorFrom([]float64{2, 4}, []int{2})
 	if _, err := x3.ReciprocalInplace(); err != nil {
 		t.Fatalf("reciprocal_: %v", err)
 	}
-	checkW67F64(t, "reciprocal_", x3.Data(), []float64{0.5, 0.25}, 0)
+	checkPinsF64(t, "reciprocal_", x3.Data(), []float64{0.5, 0.25}, 0)
 	x4, _ := tensorFrom([]float64{1, -2}, []int{2})
 	if _, err := x4.NegativeInplace(); err != nil {
 		t.Fatalf("negative_: %v", err)
 	}
-	checkW67F64(t, "negative_", x4.Data(), []float64{-1, 2}, 0)
+	checkPinsF64(t, "negative_", x4.Data(), []float64{-1, 2}, 0)
 	x5, _ := tensorFrom([]float64{-3, 0, 2.5}, []int{3})
 	if _, err := x5.SignInplace(); err != nil {
 		t.Fatalf("sign_: %v", err)
 	}
-	checkW67F64(t, "sign_", x5.Data(), []float64{-1, 0, 1}, 0)
+	checkPinsF64(t, "sign_", x5.Data(), []float64{-1, 0, 1}, 0)
 	x6, _ := tensorFrom([]float64{0, 1, 2}, []int{3})
 	if _, err := x6.SincInplace(); err != nil {
 		t.Fatalf("sinc_: %v", err)
 	}
 	base, _ := tensorFrom([]float64{0, 1, 2}, []int{3})
 	want, _ := base.Sinc()
-	checkW67F64(t, "sinc_", x6.Data(), logicalFloats(want), 1e-12)
-	// addr_（W51 Addr 补 in-place；torch 探针 input 须与 [N,M] 输出同形）。
+	checkPinsF64(t, "sinc_", x6.Data(), logicalFloats(want), 1e-12)
+	// addr_（Addr 的 in-place 形态；torch 探针 input 须与 [N,M] 输出同形）。
 	inp, _ := tensorFrom([]float64{1, 2, 3, 4}, []int{2, 2})
 	v1, _ := tensorFrom([]float64{1, 2}, []int{2})
 	v2, _ := tensorFrom([]float64{3, 4}, []int{2})
@@ -909,7 +909,7 @@ func TestInplaceMiscW67(t *testing.T) {
 		t.Fatal("addr_ should return self")
 	}
 	// [[1+3,2+4],[3+6,4+8]] = [[4,6],[9,12]]。
-	checkW67F64(t, "addr_", inp.Data(), []float64{4, 6, 9, 12}, 0)
+	checkPinsF64(t, "addr_", inp.Data(), []float64{4, 6, 9, 12}, 0)
 	// 错误路径：图内张量 in-place 拒绝。
 	g1, _ := tensorFrom([]float64{1}, []int{1})
 	_ = g1.SetRequiresGrad(true)
@@ -919,10 +919,10 @@ func TestInplaceMiscW67(t *testing.T) {
 	}
 }
 
-// checkW67F64 asserts float64 data against pins (checkF64 exists in
-// reduce_stats_test.go with the same signature — W67-local alias).
+// checkPinsF64 asserts float64 data against pins (checkF64 exists in
+// reduce_stats_test.go with the same signature — local alias).
 
-func checkW67F64(t *testing.T, name string, got []float64, want []float64, tol float64) {
+func checkPinsF64(t *testing.T, name string, got []float64, want []float64, tol float64) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("%s: len %d want %d", name, len(got), len(want))

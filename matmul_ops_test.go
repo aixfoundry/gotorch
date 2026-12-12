@@ -408,7 +408,7 @@ func TestTensordotPins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tensordot: %v", err)
 	}
-	checkW67F64(t, "tensordot vals", out.Data(), []float64{19, 22, 43, 50}, 0)
+	checkPinsF64(t, "tensordot vals", out.Data(), []float64{19, 22, 43, 50}, 0)
 	if !shapeEq(out.Shape(), []int{2, 2}) {
 		t.Fatalf("tensordot shape %v", out.Shape())
 	}

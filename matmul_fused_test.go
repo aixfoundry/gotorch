@@ -54,9 +54,9 @@ func TestAddmmInplaceGradGuard(t *testing.T) {
 }
 
 func TestAddbmmBaddbmmAddmvInplacePins(t *testing.T) {
-	b1, _ := New(w53PinB1(), 2, 2, 3)
-	b2, _ := New(w53PinB2(), 2, 3, 2)
-	inp, _ := New(w53PinInp(), 2, 2)
+	b1, _ := New(bmmPinB1(), 2, 2, 3)
+	b2, _ := New(bmmPinB2(), 2, 3, 2)
+	inp, _ := New(bmmPinInp(), 2, 2)
 	got, err := AddbmmInplace(inp, b1, b2, 2, 3)
 	if err != nil {
 		t.Fatalf("AddbmmInplace: %v", err)
@@ -102,10 +102,10 @@ func TestAddbmmBaddbmmAddmvInplacePins(t *testing.T) {
 	}
 }
 
-func TestInplaceFamilyGradGuardW53(t *testing.T) {
+func TestInplaceFamilyGradGuard(t *testing.T) {
 	a, _ := Must2x2(t).Clone(), error(nil)
-	b1, _ := New(w53PinB1(), 2, 2, 3)
-	b2, _ := New(w53PinB2(), 2, 3, 2)
+	b1, _ := New(bmmPinB1(), 2, 2, 3)
+	b2, _ := New(bmmPinB2(), 2, 3, 2)
 	leaf3, _ := Zeros[float64](2, 2, 2)
 	_ = leaf3.SetRequiresGrad(true)
 	m, _ := Must2x2(t).Clone(), error(nil)

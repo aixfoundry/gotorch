@@ -342,7 +342,7 @@ func TestConv1dGradPins(t *testing.T) {
 }
 
 // TestConvNDBatchGradOc2: B>1 && oc>1 时 convND 前向图 backward 与 torch 逐位一致
-// （W83 曾误报串批 bug——本回归测试防线）。
+// （内核曾出现串批缺陷并已修复——本回归测试防线）。
 func TestConvNDBatchGradOc2(t *testing.T) {
 	x, _ := tensorFrom(fromFloat64s[float64](func() []float64 {
 		v := make([]float64, 16)
@@ -690,8 +690,8 @@ func TestFoldIm2col(t *testing.T) {
 // 逐位钉 [44,54,64,28, ...]。
 func TestConvPaddingModePins(t *testing.T) {
 	// conv1d same k3 d2（探针逐位值，x=[1..8] w=[1,0,1] d=2）。
-	x8 := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8}, 1, 1, 8)
-	w3 := mfF(t, []float64{1, 0, 1}, 1, 1, 3)
+	x8 := f64T(t, []float64{1, 2, 3, 4, 5, 6, 7, 8}, 1, 1, 8)
+	w3 := f64T(t, []float64{1, 0, 1}, 1, 1, 3)
 	o, err := Conv1dPaddingMode(x8, w3, nil, 1, "same", 2, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -704,8 +704,8 @@ func TestConvPaddingModePins(t *testing.T) {
 	}
 	// conv1d same k4 d1（探针 [20,30,40,50,32,17]，x=[1..6] w=[1,2,3,4]，
 	// pads (1,2)）。
-	x6 := mfF(t, []float64{1, 2, 3, 4, 5, 6}, 1, 1, 6)
-	w4 := mfF(t, []float64{1, 2, 3, 4}, 1, 1, 4)
+	x6 := f64T(t, []float64{1, 2, 3, 4, 5, 6}, 1, 1, 6)
+	w4 := f64T(t, []float64{1, 2, 3, 4}, 1, 1, 4)
 	o4, err := Conv1dPaddingMode(x6, w4, nil, 1, "same", 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -714,7 +714,7 @@ func TestConvPaddingModePins(t *testing.T) {
 		t.Fatalf("same k4 %v", o4.Data())
 	}
 	// valid。
-	wv := mfF(t, []float64{1, 0, 1}, 1, 1, 3)
+	wv := f64T(t, []float64{1, 0, 1}, 1, 1, 3)
 	ov, err := Conv1dPaddingMode(x6, wv, nil, 1, "valid", 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -732,8 +732,8 @@ func TestConvPaddingModePins(t *testing.T) {
 	}
 	// conv2d same k2（探针 [44,54,64,28, 84,94,104,44, 124,134,144,60,
 	// 41,44,47,16]，x=[1..16] w=[[1,2],[3,4]]，pads (0,1,0,1)）。
-	x2d := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 1, 4, 4)
-	w2d := mfF(t, []float64{1, 2, 3, 4}, 1, 1, 2, 2)
+	x2d := f64T(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 1, 4, 4)
+	w2d := f64T(t, []float64{1, 2, 3, 4}, 1, 1, 2, 2)
 	o2, err := Conv2dPaddingMode(x2d, w2d, nil, []int{1, 1}, "same", []int{1, 1}, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -743,7 +743,7 @@ func TestConvPaddingModePins(t *testing.T) {
 		t.Fatalf("conv2d same %v", o2.Data())
 	}
 	// conv2d same k3（探针 pads (1,1,1,1)，与 Conv2d p=1 一致）。
-	w3d := mfF(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, 1, 1, 3, 3)
+	w3d := f64T(t, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}, 1, 1, 3, 3)
 	o3, err := Conv2dPaddingMode(x2d, w3d, nil, []int{1, 1}, "same", []int{1, 1}, 1)
 	if err != nil {
 		t.Fatal(err)

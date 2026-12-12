@@ -1546,7 +1546,7 @@ func Bernoulli[T DType](p *Tensor[T]) (*Tensor[T], error) {
 // Bernoulli is the method form of Bernoulli.
 func (t *Tensor[T]) Bernoulli() (*Tensor[T], error) { return Bernoulli(t) }
 
-// ---------- W62 追加：对偶返回族 + logdet ----------
+// ---------- 对偶返回族 + logdet ----------
 
 // VarMean returns the variance and mean over dims in one call
 // (aten::var_mean / aten::var_mean.dim; keepdim 补齐降维). 一条 record 双
@@ -1878,7 +1878,7 @@ func (t *Tensor[T]) LogDet() (*Tensor[T], error) {
 // LogDet is the function form of (*Tensor[T]).LogDet.
 func LogDet[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.LogDet() }
 
-// ---------- W70 追加：MedianDim / UniqueDim / UniqueDimConsecutive ----------
+// ---------- MedianDim / UniqueDim / UniqueDimConsecutive ----------
 
 // ---------- 统计 dim 变体 ----------
 
@@ -2001,7 +2001,7 @@ func (t *Tensor[T]) MedianDimValues(dim int, keepDim bool) (*Tensor[T], error) {
 // 输出在 dim 上的尺寸 = 去重后片数，其余维保持；inverse 把每个输入片
 // 位置 k 映射到输出片序号（1-D，长度 = 输入 dim 长度），counts 为每个
 // 输出片的重数（1-D，长度 = 去重数）。torch CPU 钉值：dim 变体恒按
-// 升序排序输出（sorted 标志被 CPU 内核忽略）；片相等比较沿 W38 uniqEq
+// 升序排序输出（sorted 标志被 CPU 内核忽略）；片相等比较沿 uniqEq
 // 语义（NaN 不与任何值相等，含自身）。非可微（离散输出）。
 func (t *Tensor[T]) UniqueDim(dim int, sorted bool, returnInverse, returnCounts bool) (out *Tensor[T], inverse *Tensor[int64], counts *Tensor[int64], err error) {
 	slices, ok := uniqueDimSlices(t, dim)

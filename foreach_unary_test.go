@@ -182,7 +182,7 @@ func TestForEachInt64(t *testing.T) {
 	}
 }
 
-// ===== W49 收口：一元扩展 / .Tensor 广播 / pow 全套 / 杂项 =====
+// ===== 一元扩展 / .Tensor 广播 / pow 全套 / 杂项 =====
 // 钉值来源：torch 2.12.1 探针（同 fixture，torch.manual_seed(7)）。
 
 // 一元扩展 25 件 + in-place 抽检。

@@ -8,7 +8,7 @@ import (
 
 // stft_test.go：STFT/ISTFT + Kaiser 窗测试。钉值全部来自真 PyTorch 2.12.1
 // （wrapper /home/pana/.local/share/gotorch-pylibs/gotorch-py3，
-// torch.float64，生成脚本 /tmp/opencode/probe5.py，种子 20261209）。
+// torch.float64，种子 20261209 探针生成）。
 // 复数以 [re, im] 对表示；语义探针结论写在各测试注释里。
 var kaiserPins = []struct {
 	name     string

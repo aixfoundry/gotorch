@@ -385,7 +385,7 @@ func TestMHACausalBatchFirstPins(t *testing.T) {
 	if !shapeEq(outC.Shape(), []int{2, 3, 4}) {
 		t.Fatalf("batch_first out shape %v, want [2 3 4]", outC.Shape())
 	}
-	// torch OUT_BF_CAUSAL (probe_mha6.py, batch_first=True, is_causal=True,
+	// torch OUT_BF_CAUSAL (torch probe, batch_first=True, is_causal=True,
 	// attn_mask=-inf triu, need_weights+average):
 	wantOutC := []float32{
 		-0.41559681, -0.08038381, -0.08028598, -0.13842593, -0.86069983, -0.16415513, -0.17313661, -0.28917170,
@@ -400,7 +400,7 @@ func TestMHACausalBatchFirstPins(t *testing.T) {
 	}
 	wantClose(t, "mha causal bf avgw", wC.Contiguous().Data(), wantWC, 2e-4)
 	// batch_first=False (seq-first inputs) same numbers (torch OUT_SF_CAUSAL
-	// equals OUT_BF_CAUSAL elementwise; probe_mha6.py).
+	// equals OUT_BF_CAUSAL elementwise).
 	msf, err := NewMultiheadAttention[float32](4, 2, 0, true)
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +451,7 @@ func TestMHACausalBatchFirstPins(t *testing.T) {
 		t.Fatal("causal and non-causal outputs must differ")
 	}
 	// isCausal=true with an explicit mask: mask wins (torch hint semantics,
-	// probe_mha2.py "causal hint with mask == no hint").
+	// torch 探针 "causal hint with mask == no hint").
 	tri := []float32{0, -1e9, -1e9, 0, 0, -1e9, 0, 0, 0}
 	am, err := gotorch.New(tri, 3, 3)
 	if err != nil {
@@ -463,7 +463,7 @@ func TestMHACausalBatchFirstPins(t *testing.T) {
 	}
 	wantClose(t, "mha explicit mask wins", outM.Contiguous().Data(), wantOutC, 2e-4)
 	wantClose(t, "mha explicit mask avgw", wM.Contiguous().Data(), wantWC, 2e-4)
-	// torch GRAD_Q_CAUSAL (probe_mha3.py; grads to batch_first q, causal run,
+	// torch GRAD_Q_CAUSAL (torch probe; grads to batch_first q, causal run,
 	// d(sum(out))/dq):
 	qg, err := gotorch.New(qv, 2, 3, 4)
 	if err != nil {
@@ -490,7 +490,7 @@ func TestMHACausalBatchFirstPins(t *testing.T) {
 		-0.00650951, -0.06654176,
 	}
 	wantClose(t, "mha causal grad q", qg.Grad().Contiguous().Data(), wantGrad, 2e-4)
-	// L≠S causal (torch "L!=S causal ok", probe_mha2.py): q [2,4,4].
+	// L≠S causal (torch "L!=S causal ok"): q [2,4,4].
 	q4v := make([]float32, 2*4*4)
 	for i := range q4v {
 		q4v[i] = float32(i%7-3) / 5.0

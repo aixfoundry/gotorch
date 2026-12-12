@@ -607,8 +607,8 @@ func TestOutStackReuse(t *testing.T) {
 // 写入并返回 dst；标量变体同核。
 func TestXlogyOutPins(t *testing.T) {
 	dst, _ := tensorFrom(make([]float64, 2), []int{2})
-	x := mfF(t, []float64{2, 0}, 2)
-	y := mfF(t, []float64{4, 1}, 2)
+	x := f64T(t, []float64{2, 0}, 2)
+	y := f64T(t, []float64{4, 1}, 2)
 	ret, err := XlogyOut(dst, x, y)
 	if err != nil || ret != dst {
 		t.Fatalf("self=%v err=%v", ret == dst, err)

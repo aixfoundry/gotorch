@@ -435,7 +435,7 @@ func TestMaximumTie(t *testing.T) {
 	}
 }
 
-// TestMaxMinBackwardNaN：torch 探针 p18（2026-12）——NaN 位（任一侧 NaN）
+// TestMaxMinBackwardNaN：torch 探针（2026-12）——NaN 位（任一侧 NaN）
 // 两输入各收全量 g（比较无序位按 tie 全量处理），严格相等平局各半。
 func TestMaxMinBackwardNaN(t *testing.T) {
 	// a=NaN, b=3 → 双份全量 7；a==b → 各半 4.5。
@@ -689,8 +689,8 @@ func TestPowSForward(t *testing.T) {
 	}
 }
 
-// TestPointwiseBatch9 hand-computed forward values.
-func TestPointwiseBatch9(t *testing.T) {
+// TestPointwise hand-computed forward values.
+func TestPointwise(t *testing.T) {
 	t.Run("logAddExp", func(t *testing.T) {
 		a := f64T(t, []float64{0, 1, -1}, 3)
 		b := f64T(t, []float64{0, 2, 1}, 3)
@@ -777,8 +777,8 @@ func TestPointwiseBatch9(t *testing.T) {
 	})
 }
 
-// TestFDPointwiseBatch9 FD coverage (f64, 1e-5).
-func TestFDPointwiseBatch9(t *testing.T) {
+// TestFDPointwise FD coverage (f64, 1e-5).
+func TestFDPointwise(t *testing.T) {
 	t.Run("logAddExp", func(t *testing.T) {
 		a := fdLeafT([]float64{0.3, -1.1, 2.2}, 3)
 		b := fdLeafT([]float64{0.7, 0.4, -0.9}, 3)

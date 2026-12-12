@@ -99,7 +99,7 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 				return []*Tensor[T]{gi, gt}, firstErr(ferr, ferr2)
 			},
 			// jvp：逐元素 v·(tx−ty)（v = |d|<β ? d/β : sign(d)；β=0 →
-			// sign(d)，torch 探针 jvp_s3_loss*.py；mean/sum 由下游 Mean/Sum
+			// sign(d)，torch 探针；mean/sum 由下游 Mean/Sum
 			// 规则承担——forward 的归约在 record 之外）。f16 torch 内核缺失
 			// → jvpTorchNA。
 			func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
@@ -623,7 +623,7 @@ func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (
 			return []*Tensor[T]{gxt, gyt}, firstErr(err, err2)
 		},
 		// jvp：tangent = seed·Σᵢ[(σ(xᵢ)−yᵢ)·txᵢ − xᵢ·tyᵢ]（torch 探针
-		// jvp_s3_loss*.py：∂/∂x = σ−y，∂/∂y = −x——注意 torch 的 target
+		// torch 探针：∂/∂x = σ−y，∂/∂y = −x——注意 torch 的 target
 		// 切线非零，与 gotorch backward 的 labels 零梯度约定不同源）。
 		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
 			xd, yd := ins[0].Data(), ins[1].Data()

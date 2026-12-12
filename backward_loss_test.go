@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// backward_loss_test.go (W84)：torch 2.12.1 autograd.grad / aten backward
+// backward_loss_test.go：torch 2.12.1 autograd.grad / aten backward
 // 原语探针钉值（值内嵌），逐位对照。FD 兜底可微链路。
 
 // tF64 builds an f64 tensor (test helper).
@@ -1174,7 +1174,7 @@ func TestNAReported(t *testing.T) {
 // TestEmbeddingBackwardMapPins：EmbeddingBackward == embedding_dense_backward
 // （torch 钉 [0,2,2,1] 例）。
 func TestEmbeddingBackwardMapPins(t *testing.T) {
-	grad := bfLeaf(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 3)
+	grad := f64leaf(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 3)
 	idxT, _ := New([]int64{0, 2, 2, 1}, 4)
 	o, err := EmbeddingBackward(grad, idxT, 3, -1)
 	if err != nil {

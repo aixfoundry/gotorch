@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// tensor_meta_test.go：W60 predicate/bookkeeping/creation/index 变体测试。
+// tensor_meta_test.go：predicate/bookkeeping/creation/index 变体测试。
 // 全部钉值与语义探针来自 torch 2.12.1 CPU（探针脚本记录在每条用例注释）。
 
 func TestPredicates(t *testing.T) {
@@ -607,7 +607,7 @@ func TestCompareInplace(t *testing.T) {
 // TestFillScalarMapping: FillScalar（tensor_meta.go 既有）映射报告——
 // aten::fill.Scalar 语义 = 全新全值张量，探针 torch.full 形状/值一致。
 func TestFillScalarMapping(t *testing.T) {
-	x := mfF(t, []float64{1, 2, 3, 4}, 2, 2)
+	x := f64T(t, []float64{1, 2, 3, 4}, 2, 2)
 	f, err := x.FillScalar(7)
 	if err != nil {
 		t.Fatal(err)

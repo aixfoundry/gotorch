@@ -227,7 +227,7 @@ func TestSumToShapeRejectsIncompatible(t *testing.T) {
 }
 
 // TestSumToShapeRawMatchesRecorded：裸核 sumToShape 与 createGraph 侧
-// sumToShapeG 在同形下逐位一致（T2 R-next 对拍：[k]→[n,k] 形态 recorded
+// sumToShapeG 在同形下逐位一致（二阶对拍：[k]→[n,k] 形态 recorded
 // 已验，裸核经探针补验——无 OOB，含 offset-view 输入；2026-12）。
 func TestSumToShapeRawMatchesRecorded(t *testing.T) {
 	cases := []struct {
@@ -259,7 +259,7 @@ func TestSumToShapeRawMatchesRecorded(t *testing.T) {
 // TestGradFlagFamily: requires_grad_ 薄壳、retain_grad no-op、retains_grad、
 // set_data 沿 Set_ 语义。
 func TestGradFlagFamily(t *testing.T) {
-	x := mfF(t, []float64{1, 2}, 2)
+	x := f64T(t, []float64{1, 2}, 2)
 	if err := x.RequiresGradSet(true); err != nil {
 		t.Fatal(err)
 	}
@@ -288,8 +288,8 @@ func TestGradFlagFamily(t *testing.T) {
 		t.Fatal("non-leaf retains_grad true in this repo")
 	}
 	// set_data：内容拷贝+形状替换（探针 set_ shape swap (3,)→(2,2)）。
-	sd := mfF(t, []float64{0, 0, 0}, 3)
-	src := mfF(t, []float64{1, 2, 3, 4}, 2, 2)
+	sd := f64T(t, []float64{0, 0, 0}, 3)
+	src := f64T(t, []float64{1, 2, 3, 4}, 2, 2)
 	if _, err := sd.SetData(src); err != nil {
 		t.Fatal(err)
 	}
