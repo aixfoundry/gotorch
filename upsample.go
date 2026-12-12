@@ -50,6 +50,10 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleNearest2d(tans[0], oH, oW)
 		})
 }
 
@@ -192,6 +196,10 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleBilinear2d(tans[0], oH, oW, alignCorners)
 		})
 }
 
@@ -401,5 +409,9 @@ func upsampleBilinear2dHalf[T DType](x *Tensor[T], oH, oW int, alignCorners bool
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（half 走同款 f32 表内核）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleBilinear2d(tans[0], oH, oW, alignCorners)
 		})
 }

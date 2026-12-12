@@ -287,6 +287,10 @@ func AdaptiveMaxPool2dWithIndices[T DType](x *Tensor[T], oH, oW int) (*Tensor[T]
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		},
+		// jvp：值位切线 = argmax 位置 gather。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpPoolGather(tans[0], arg, []int{n, c, oH, oW}), nil
 		})
 	if err != nil {
 		return nil, nil, err
@@ -329,6 +333,10 @@ func AdaptiveMaxPool3dWithIndices[T DType](x *Tensor[T], oD, oH, oW int) (*Tenso
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		},
+		// jvp：值位切线 = argmax 位置 gather。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpPoolGather(tans[0], arg, []int{n, c, oD, oH, oW}), nil
 		})
 	if err != nil {
 		return nil, nil, err

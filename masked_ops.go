@@ -253,6 +253,10 @@ func (t *Tensor[T]) MaskedFill(mask *Tensor[bool], value T) (*Tensor[T], error) 
 			// maskedGrad，want=false 保留其余梯度）。
 			ga, err := tensorFrom(maskedGrad(g, mask, t.Impl.Sizes, false).Impl.Data, t.Impl.Sizes)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：mask 槽（bool）无切线，value 标量槽零——掩码位切线置零。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return maskedGrad(tans[0], mask, t.Impl.Sizes, false), nil
 		})
 }
 

@@ -25,6 +25,21 @@ func IndexAdd[T DType](x *Tensor[T], dim int, indices *Tensor[int64], source *Te
 			// self: grad, source: grad.index_select(dim, index)）。
 			gs := indexSelectForward(g.ContiguousInto(), d, ind, source.Impl.Sizes)
 			return []*Tensor[T]{g.Clone(), gs}, nil
+		},
+		// jvp：out 切线 = tx + ind 位散射 ts（同算子作用于切线，散射累加）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			tx, ts := tans[0], tans[1]
+			if tx == nil {
+				z, zerr := Zeros[T](x.Impl.Sizes...)
+				if zerr != nil {
+					return nil, zerr
+				}
+				return scatterInto(z, d, ind, ts, n, true), nil
+			}
+			if ts == nil {
+				return tx.Clone(), nil
+			}
+			return scatterInto(tx.Clone(), d, ind, ts, n, true), nil
 		})
 }
 
@@ -92,6 +107,21 @@ func ScatterAdd[T DType](x *Tensor[T], dim int, index *Tensor[int64], src *Tenso
 			// 合与 forward 对称、确定）。
 			gs := indexSelectForward(g.ContiguousInto(), d, ind, src.Impl.Sizes)
 			return []*Tensor[T]{g.Clone(), gs}, nil
+		},
+		// jvp：out 切线 = tx + ind 位散射 ts（同算子作用于切线）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			tx, ts := tans[0], tans[1]
+			if tx == nil {
+				z, zerr := Zeros[T](x.Impl.Sizes...)
+				if zerr != nil {
+					return nil, zerr
+				}
+				return scatterInto(z, d, ind, ts, n, true), nil
+			}
+			if ts == nil {
+				return tx.Clone(), nil
+			}
+			return scatterInto(tx.Clone(), d, ind, ts, n, true), nil
 		})
 }
 

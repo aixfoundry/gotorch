@@ -17,6 +17,10 @@ func Embedding[T DType](weight *Tensor[T], indices *Tensor[int64]) (*Tensor[T], 
 		func() (*Tensor[T], error) { return embeddingForward(weight, indices) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{embeddingBackward(ws, indices, g)}, nil
+		},
+		// jvp：索引 gather 切线（J·v = 切线行的同款 gather，探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return embeddingForward(tans[0], indices)
 		})
 }
 

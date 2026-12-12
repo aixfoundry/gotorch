@@ -95,6 +95,10 @@ func UpsampleNearest3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterNearest3d(g, dm, hm, wm, src, oD, oH, oW)}, nil
+		},
+		// jvp：线性算子——切线 = 同 gather 作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return tensorFrom(nearestGather3d(tans[0], dm, hm, wm, oD, oH, oW), []int{src[0], src[1], oD, oH, oW})
 		})
 }
 
@@ -118,6 +122,10 @@ func UpsampleNearestExact3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], 
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterNearest3d(g, dm, hm, wm, src, oD, oH, oW)}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleNearestExact3d(tans[0], oD, oH, oW)
 		})
 }
 
@@ -181,6 +189,10 @@ func UpsampleLinear1d[T DType](x *Tensor[T], oL int, alignCorners bool) (*Tensor
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleLinear1d(tans[0], oL, alignCorners)
 		})
 }
 
@@ -291,6 +303,10 @@ func UpsampleTrilinear[T DType](x *Tensor[T], oD, oH, oW int, alignCorners bool)
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleTrilinear(tans[0], oD, oH, oW, alignCorners)
 		})
 }
 
@@ -315,6 +331,39 @@ func checkUpsampleShape2d[T DType](x *Tensor[T], oH, oW int) error {
 	return checkUpsampleShape(x, oH, oW)
 }
 
+// nearestGatherN gathers the nearest-replicate forward for one spatial dim
+// (shared by the forward and the jvp tangent — linear op, tangent = same
+// gather on the tangent). Output flat is [n, c, out...].
+func nearestGatherN[T DType](x *Tensor[T], maps [][]int, out []int) []T {
+	src := x.Impl.Sizes
+	d := len(maps)
+	outPlane := product(out)
+	data := make([]T, src[0]*src[1]*outPlane)
+	on := 0
+	for ni := range src[0] {
+		for ci := range src[1] {
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+			idx := make([]int, d)
+			for range outPlane {
+				flat := base
+				for k := range d {
+					flat += maps[k][idx[k]] * x.Impl.Strides[2+k]
+				}
+				data[on] = x.Impl.Data[flat]
+				on++
+				for k := d - 1; k >= 0; k-- {
+					idx[k]++
+					if idx[k] < out[k] {
+						break
+					}
+					idx[k] = 0
+				}
+			}
+		}
+	}
+	return data
+}
+
 // nearestGatherScatter implements a nearest-family resize for one spatial
 // dim: forward replicates per the index maps, backward scatter-adds with the
 // same maps (upsample_nearest1d / upsample_nearest_exact1d /
@@ -326,30 +375,7 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 	outPlane := product(out)
 	return record(opName, []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
-			data := make([]T, src[0]*src[1]*outPlane)
-			on := 0
-			for ni := range src[0] {
-				for ci := range src[1] {
-					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
-					idx := make([]int, d)
-					for range outPlane {
-						flat := base
-						for k := range d {
-							flat += maps[k][idx[k]] * x.Impl.Strides[2+k]
-						}
-						data[on] = x.Impl.Data[flat]
-						on++
-						for k := d - 1; k >= 0; k-- {
-							idx[k]++
-							if idx[k] < out[k] {
-								break
-							}
-							idx[k] = 0
-						}
-					}
-				}
-			}
-			return tensorFrom(data, append(append([]int(nil), src[:2]...), out...))
+			return tensorFrom(nearestGatherN(x, maps, out), append(append([]int(nil), src[:2]...), out...))
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gg := g.ContiguousInto().Impl.Data
@@ -384,6 +410,10 @@ func nearestGatherScatter[T DType](x *Tensor[T], maps [][]int, out []int, opName
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同 nearest gather 作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return tensorFrom(nearestGatherN(tans[0], maps, out), append(append([]int(nil), src[:2]...), out...))
 		})
 }
 
@@ -477,6 +507,10 @@ func upsampleLinear1dHalf[T DType](x *Tensor[T], oL int, alignCorners bool) (*Te
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（half 走同款 f32 表内核）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleLinear1d(tans[0], oL, alignCorners)
 		})
 }
 
@@ -546,5 +580,9 @@ func upsampleTrilinearHalf[T DType](x *Tensor[T], oD, oH, oW int, alignCorners b
 			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
 			_ = out.Impl.SetSizesAndStrides(src, nil)
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（half 走同款 f32 表内核）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleTrilinear(tans[0], oD, oH, oW, alignCorners)
 		})
 }

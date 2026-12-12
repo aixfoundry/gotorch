@@ -1064,6 +1064,10 @@ func AddCMul[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
 				return nil, err
 			}
 			return []*Tensor[T]{gi, ga, gb}, nil
+		},
+		// jvp：ti + value·(tt1·t2 + t1·tt2)（value 标量槽闭包覆盖）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpAffineComposite(ins, tans, value, false)
 		})
 }
 
@@ -1124,6 +1128,11 @@ func AddCDiv[T DType](input, t1, t2 *Tensor[T], value T) (*Tensor[T], error) {
 				return nil, err
 			}
 			return []*Tensor[T]{gi, ga, gb}, nil
+		},
+		// jvp：ti + value·(tt1/t2 − t1·tt2/t2²)（分母三支探针钉；value 标量
+		// 槽无切线，闭包覆盖注册表）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpAffineComposite(ins, tans, value, true)
 		})
 }
 

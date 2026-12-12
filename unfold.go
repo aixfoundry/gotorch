@@ -57,6 +57,15 @@ func (t *Tensor[T]) Unfold(dim, size, step int) (*Tensor[T], error) {
 				increment(idx, gc.Impl.Sizes)
 			}
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：同 unfold 视图作用于切线（线性索引重排——切线=切线上的同算子）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			tv := tans[0]
+			res := &TensorImpl[T]{Data: tv.Impl.Data, Offset: tv.Impl.Offset}
+			if err := res.SetSizesAndStrides(outSizes, outStrides); err != nil {
+				return nil, err
+			}
+			return &Tensor[T]{Impl: res}, nil
 		})
 }
 

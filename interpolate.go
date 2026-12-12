@@ -568,6 +568,10 @@ func UpsampleBicubic2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*T
 				return nil, err
 			}
 			return []*Tensor[T]{gt2}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleBicubic2d(tans[0], oH, oW, alignCorners)
 		})
 }
 
@@ -816,5 +820,9 @@ func upsampleBicubic2dHalf[T DType](x *Tensor[T], oH, oW int, alignCorners bool)
 				return nil, terr
 			}
 			return []*Tensor[T]{gt2}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（half f32 内核同款）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return UpsampleBicubic2d(tans[0], oH, oW, alignCorners)
 		})
 }

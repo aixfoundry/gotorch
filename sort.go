@@ -61,6 +61,10 @@ func (t *Tensor[T]) sortRecorded(name string, d, k int, descending bool, outSize
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterByIndices(g, idx, t.Impl.Sizes, d)}, nil
+		},
+		// jvp：值位切线直通（J·v = 源位置 gather，indices 槽零——int64）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpSortGather(tans[0], idx, d, t.Impl.Sizes), nil
 		})
 	if err != nil {
 		return nil, nil, err
@@ -275,6 +279,10 @@ func (t *Tensor[T]) kthRecorded(d, k int, outSizes []int) (*Tensor[T], *Tensor[i
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{kthScatterGrad(g, idx, t.Impl.Sizes, d)}, nil
+		},
+		// jvp：值位切线直通（J·v = 选中位置 gather，indices 槽零）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpKthGather(tans[0], idx, d, t.Impl.Sizes), nil
 		})
 	if err != nil {
 		return nil, nil, err

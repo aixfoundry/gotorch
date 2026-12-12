@@ -186,6 +186,68 @@ func jvpRuleFor[T DType](name string) jvpRuleFn[T] {
 	}
 }
 
+// --- gather 形切线（池化 argmax / 排序源位置 / 索引族：J·v = 在记录的源
+// 位置 gather 输入切线——探针钉，与 backward 的 Jᵀ·g scatter 相对）---
+
+// jvpPoolGather gathers the input tangent at the recorded argmax positions
+// (max-pool J·v: out_tangent[i] = v[arg[i]]).
+func jvpPoolGather[T DType](v *Tensor[T], arg []int, outSizes []int) *Tensor[T] {
+	data := make([]T, len(arg))
+	for i, flat := range arg {
+		data[i] = flatValue(v, flat)
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(outSizes, nil)
+	return out
+}
+
+// jvpSortGather gathers the input tangent at each output's source position
+// (Sort/TopK values channel: out_tangent[o] = v[idx[o] within o's lane]).
+func jvpSortGather[T DType](v *Tensor[T], idx *Tensor[int64], d int, inSizes []int) *Tensor[T] {
+	outStrides := contigStrides(idx.Impl.Sizes)
+	outBases := laneBases(0, idx.Impl.Sizes, outStrides, d)
+	inBases := laneBases(v.Impl.Offset, inSizes, v.Impl.Strides, d)
+	sd := v.Impl.Strides[d]
+	isd := outStrides[d]
+	data := make([]T, idx.Impl.Numel)
+	for lane := range outBases {
+		for j := range idx.Impl.Sizes[d] {
+			src := int(idx.Impl.Data[idx.Impl.Offset+outBases[lane]+j*isd])
+			data[outBases[lane]+j*isd] = v.Impl.Data[inBases[lane]+src*sd]
+		}
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(idx.Impl.Sizes, nil)
+	return out
+}
+
+// jvpKthGather gathers KthValue's input tangent at the selected positions:
+// out lane L reads v at lane L's d slot idx[L] (mirror of kthScatterGrad).
+func jvpKthGather[T DType](v *Tensor[T], idx *Tensor[int64], d int, inSizes []int) *Tensor[T] {
+	lane := make([]int, len(inSizes))
+	data := make([]T, idx.Impl.Numel)
+	for L := range idx.Impl.Numel {
+		off := v.Impl.Offset
+		for i := range inSizes {
+			off += lane[i] * v.Impl.Strides[i]
+		}
+		data[L] = v.Impl.Data[off+int(idx.Impl.Data[idx.Impl.Offset+L])*v.Impl.Strides[d]]
+		for i := len(inSizes) - 1; i >= 0; i-- {
+			if i == d {
+				continue
+			}
+			lane[i]++
+			if lane[i] < inSizes[i] {
+				break
+			}
+			lane[i] = 0
+		}
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(idx.Impl.Sizes, nil)
+	return out
+}
+
 func init() {
 	registerJVPAll[float64]()
 	registerJVPAll[float32]()
@@ -244,6 +306,34 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpDot[T], "Dot")
 	registerJVP[T](jvpMv[T], "Mv")
 	registerJVP[T](jvpOuter[T], "Outer") // Ger 直通 Outer（无独立 record）
+	// R-next 白名单大宗扩展（探针 /tmp/opencode/jvp_pins_r3*.py）：一元补全
+	// + 杂项二元；带参算子（Softshrink/Threshold/Hardtanh/CELU/ELU/GLU/
+	// AddCMul/AddCDiv）与索引/散射/排序/池化/上采样/fold 族在各自 record 点
+	// 传闭包覆盖。Unique/FloorDivide 不注册：torch 无 forward AD（探针
+	// "does not support it"）→ 切线抵达即 ErrNoJVPRule（零容忍）。
+	registerJVP[T](jvpPow[T], "Pow")
+	registerJVP[T](jvpExp2[T], "Exp2")
+	registerJVP[T](jvpLog1p[T], "Log1p")
+	registerJVP[T](jvpLog2[T], "Log2")
+	registerJVP[T](jvpLog10[T], "Log10")
+	registerJVP[T](jvpExpm1[T], "Expm1")
+	registerJVP[T](jvpErf[T], "Erf")
+	registerJVP[T](jvpErfc[T], "Erfc")
+	registerJVP[T](jvpLogSigmoid[T], "LogSigmoid")
+	registerJVP[T](jvpSoftsign[T], "Softsign")
+	registerJVP[T](jvpTanhshrink[T], "Tanhshrink")
+	registerJVP[T](jvpHardsigmoid[T], "Hardsigmoid")
+	registerJVP[T](jvpHardswish[T], "Hardswish")
+	registerJVP[T](jvpMish[T], "Mish")
+	registerJVP[T](jvpSelu[T], "Selu")
+	registerJVP[T](jvpRelu6[T], "Relu6")
+	registerJVP[T](jvpPReLU[T], "PReLU")
+	registerJVP[T](jvpLerp[T], "Lerp")
+	registerJVP[T](jvpHypot[T], "Hypot")
+	registerJVP[T](jvpXlogy[T], "Xlogy")
+	registerJVP[T](jvpXlog1py[T], "Xlog1py")
+	registerJVP[T](jvpFmod[T], "Fmod")
+	registerJVP[T](jvpRemainder[T], "Remainder")
 }
 
 // --- 算术（线性；AddS/MulS/DivS/RsubS 是带 scalarTensor 常数的 Add/Mul/
@@ -877,7 +967,586 @@ func jvpOuter[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], e
 	return o1.Add(o2)
 }
 
-// --- 形状/归约工具（record 闭包共用）---
+// --- R-next 白名单大宗扩展（FA2 R-next 清单）：一元补全/杂项二元/索引散射
+// 族。公式 = 各 backward raw 公式取 cot=1；带参算子（lambd/threshold/alpha/
+// dim/value）在各自 record 点传闭包覆盖；索引/散射/池化/上采样/fold 族切线
+// = 同算子作用于切线（线性）或 argmax/源位置 gather（探针钉，
+// /tmp/opencode/jvp_pins_r3*.py）。广播二元：贡献在 out 形状求和
+//（jvpExtremum2/jvpAtan2 先例，jvp 入口已钉切线=输入形状）。---
+
+// jvpChain1 is t·f'(x) elementwise for smooth unary activations (backward
+// raw kernel same op order, cot=1).
+func jvpChain1[T DType](tan, x *Tensor[T], df func(float64) float64) (*Tensor[T], error) {
+	return binaryOp(nil, tan, x, func(l, xv T) T {
+		return floatKernel2(l, xv, func(gl, xl float64) float64 { return gl * df(xl) })
+	})
+}
+
+// jvpMask1 is t·keep(x) for mask-type activations (torch 探针：闭区间/开区间
+// 边界沿各 backward 钉值语义).
+func jvpMask1[T DType](tan, x *Tensor[T], keep func(float64) bool) (*Tensor[T], error) {
+	return binaryOp(nil, tan, x, func(l, xv T) T {
+		return floatKernel2(l, xv, func(gl, xl float64) float64 {
+			if keep(xl) {
+				return gl
+			}
+			return 0
+		})
+	})
+}
+
+func jvpPow[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	x, b := inputs[0], inputs[1]
+	shape := out.Impl.Sizes
+	var acc *Tensor[T]
+	if tx := tans[0]; tx != nil {
+		// t·b·x^(b−1)：backward raw 同序 (g·b)·p1；负底数 NaN 语义与 raw 一致。
+		p1, err := binaryOp(nil, x, b, func(a, e T) T { return fnPow(a, subOne(e)) })
+		if err != nil {
+			return nil, err
+		}
+		h, err := binaryOp(nil, broadcastTensor(shape, tx), b, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		acc, err = binaryOp(nil, h, p1, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if tb := tans[1]; tb != nil {
+		// tb·out·ln(x)：backward raw 同序 (g·out)·ln(x)。
+		la, err := unary(x, func(v T) T { return floatKernel(v, math.Log) })
+		if err != nil {
+			return nil, err
+		}
+		ho, err := binaryOp(nil, out, la, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		h, err := binaryOp(nil, broadcastTensor(shape, tb), ho, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		if acc == nil {
+			acc = h
+		} else {
+			acc, err = acc.Add(h)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return acc, nil
+}
+
+func jvpExp2[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// t·out·ln2：backward 同序 (g·out)·ln2。
+	h, err := tans[0].Mul(out)
+	if err != nil {
+		return nil, err
+	}
+	h, err = unary(h, func(v T) T { return scaleFloat(v, math.Ln2) })
+	if err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+func jvpLog1p[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	den, err := addOneTensor(inputs[0]) // f' = 1/(1+x)
+	if err != nil {
+		return nil, err
+	}
+	return tans[0].Div(den)
+}
+
+func jvpLog2[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	g, err := logBaseGrad(tans[0], inputs[0], math.Ln2) // f' = 1/(x·ln2)
+	if err != nil {
+		return nil, err
+	}
+	return g[0], nil
+}
+
+func jvpLog10[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	g, err := logBaseGrad(tans[0], inputs[0], math.Ln10)
+	if err != nil {
+		return nil, err
+	}
+	return g[0], nil
+}
+
+func jvpExpm1[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	den, err := addOneTensor(out) // f' = out+1
+	if err != nil {
+		return nil, err
+	}
+	return tans[0].Mul(den)
+}
+
+func jvpErf[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], erfDeriv) // 2/√π·e^{−x²}
+}
+
+func jvpErfc[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 { return -erfDeriv(x) })
+}
+
+func jvpLogSigmoid[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 { return 1 / (1 + math.Exp(x)) }) // σ(−x)
+}
+
+// jvpSoftsign/jvpTanhshrink/jvpHardsigmoid/jvpHardswish/jvpMish/jvpSelu：
+// 平滑/分段光滑一元激活，公式 = backward raw 核取 cot=1。
+func jvpSoftsign[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 {
+		d := 1 + math.Abs(x)
+		return 1 / (d * d)
+	})
+}
+
+func jvpTanhshrink[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 {
+		th := math.Tanh(x)
+		return th * th
+	})
+}
+
+func jvpHardsigmoid[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// torch forward-AD 核乘的是 f32 字面量 0.16666667f（f64 列探针
+	// 0.10000000298023223 = 0.6·f32(1/6)，非 f64 的 1/6）——按探针钉同常数。
+	const sixthF32 = 0.16666667163372039794921875 // float32(1/6)
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 {
+		if x > -3 && x < 3 {
+			return sixthF32
+		}
+		return 0
+	})
+}
+
+func jvpHardswish[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 {
+		switch {
+		case x < -3:
+			return 0
+		case x <= 3:
+			return x/3 + 0.5
+		default:
+			return 1
+		}
+	})
+}
+
+func jvpMish[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], func(x float64) float64 {
+		th := math.Tanh(softplusStable(x))
+		return th + x*sigmoidStable(x)*(1-th*th)
+	})
+}
+
+func jvpSelu[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	return jvpChain1(tans[0], inputs[0], seluGrad)
+}
+
+func jvpRelu6[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	// 探针钉：grad 仅在 0 < x < 6 严格内（Clamp(0,6) 端点闭性）。
+	return jvpMask1(tans[0], inputs[0], func(x float64) bool { return x > 0 && x < 6 })
+}
+
+// jvpPReLU：out_tan = (x>0 ? tx : tx·w_c) + (x<0 ? x·tw_c : 0)（kink x=0 →
+// tx·w_c，与 backward 钉值同核；weight 是输入槽，tw 为其切线）。
+func jvpPReLU[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	x, w := inputs[0], inputs[1]
+	tx, tw := tans[0], tans[1]
+	if tx == nil && tw == nil {
+		return Zeros[T](out.Impl.Sizes...)
+	}
+	chForm := w.Impl.Numel > 1
+	xs := x.Impl.Sizes
+	chanOf := make([]int, x.Impl.Numel)
+	if chForm {
+		idx := make([]int, len(xs))
+		for i := range chanOf {
+			chanOf[i] = idx[1]
+			increment(idx, xs)
+		}
+	}
+	wd := make([]float64, w.Impl.Numel)
+	for i, v := range w.Impl.Data {
+		wd[i] = asFloat64(v)
+	}
+	xc := x.ContiguousInto()
+	var tan *Tensor[T]
+	if tx != nil {
+		tc := tx.ContiguousInto()
+		gd := make([]T, x.Impl.Numel)
+		for i := range gd {
+			gd[i] = tc.Impl.Data[i]
+			if asFloat64(xc.Impl.Data[i]) <= 0 {
+				gd[i] = scaleFloat(gd[i], wd[chanOf[i]])
+			}
+		}
+		tan = &Tensor[T]{Impl: contigImpl(gd, xs)}
+	}
+	if tw != nil {
+		twc := tw.ContiguousInto()
+		z, zerr := Zeros[T](out.Impl.Sizes...)
+		if zerr != nil {
+			return nil, zerr
+		}
+		zc := z.ContiguousInto()
+		for i := range chanOf {
+			if asFloat64(xc.Impl.Data[i]) < 0 {
+				ci := chanOf[i]
+				v := asFloat64(xc.Impl.Data[i]) * asFloat64(twc.Impl.Data[twc.Impl.Offset+ci])
+				zc.Impl.Data[zc.Impl.Offset+i] = fromFloat64[T](asFloat64(zc.Impl.Data[zc.Impl.Offset+i]) + v)
+			}
+		}
+		if tan == nil {
+			tan = z
+		} else {
+			h, herr := tan.Add(z)
+			if herr != nil {
+				return nil, herr
+			}
+			tan = h
+		}
+	}
+	return tan, nil
+}
+
+// --- 杂项二元/三元（Lerp/Hypot/Xlogy/Xlog1py/Fmod/Remainder 注册表；
+// AddCMul/AddCDiv 的 value 标量在 record 点闭包覆盖）---
+
+func jvpLerp[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	s, e, w := inputs[0], inputs[1], inputs[2]
+	shape := out.Impl.Sizes
+	omw := func(v T) T { return fromFloat64[T](1 - asFloat64(v)) }
+	var acc *Tensor[T]
+	add := func(h *Tensor[T], err error) (*Tensor[T], error) {
+		if err != nil {
+			return nil, err
+		}
+		if acc == nil {
+			return h, nil
+		}
+		return acc.Add(h)
+	}
+	var err error
+	if ts := tans[0]; ts != nil {
+		ow, oerr := unary(w, omw)
+		if oerr != nil {
+			return nil, oerr
+		}
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, ts), ow, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if te := tans[1]; te != nil {
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, te), w, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if tw := tans[2]; tw != nil {
+		diff, derr := binaryOp(nil, e, s, arith[T]().sub)
+		if derr != nil {
+			return nil, derr
+		}
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, tw), diff, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+func jvpHypot[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	a, b := inputs[0], inputs[1]
+	shape := out.Impl.Sizes
+	var acc *Tensor[T]
+	var err error
+	add := func(h *Tensor[T], e error) (*Tensor[T], error) {
+		if e != nil {
+			return nil, e
+		}
+		if acc == nil {
+			return h, nil
+		}
+		return acc.Add(h)
+	}
+	if ta := tans[0]; ta != nil {
+		h, herr := binaryOp(nil, broadcastTensor(shape, ta), a, arith[T]().mul)
+		if herr != nil {
+			return nil, herr
+		}
+		acc, err = add(binaryOp(nil, h, out, arith[T]().div))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if tb := tans[1]; tb != nil {
+		h, herr := binaryOp(nil, broadcastTensor(shape, tb), b, arith[T]().mul)
+		if herr != nil {
+			return nil, herr
+		}
+		acc, err = add(binaryOp(nil, h, out, arith[T]().div))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+func jvpXlogy[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	x, y := inputs[0], inputs[1]
+	shape := out.Impl.Sizes
+	var acc *Tensor[T]
+	var err error
+	add := func(h *Tensor[T], e error) (*Tensor[T], error) {
+		if e != nil {
+			return nil, e
+		}
+		if acc == nil {
+			return h, nil
+		}
+		return acc.Add(h)
+	}
+	if tx := tans[0]; tx != nil {
+		ly, lerr := unary(y, floatFn1[T](math.Log))
+		if lerr != nil {
+			return nil, lerr
+		}
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, tx), ly, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ty := tans[1]; ty != nil {
+		gy, gerr := binaryOp(nil, x, y, arith[T]().div)
+		if gerr != nil {
+			return nil, gerr
+		}
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, ty), gy, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+func jvpXlog1py[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	x, y := inputs[0], inputs[1]
+	shape := out.Impl.Sizes
+	var acc *Tensor[T]
+	var err error
+	add := func(h *Tensor[T], e error) (*Tensor[T], error) {
+		if e != nil {
+			return nil, e
+		}
+		if acc == nil {
+			return h, nil
+		}
+		return acc.Add(h)
+	}
+	if tx := tans[0]; tx != nil {
+		ly, lerr := unary(y, floatFn1[T](math.Log1p))
+		if lerr != nil {
+			return nil, lerr
+		}
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, tx), ly, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ty := tans[1]; ty != nil {
+		den, derr := unary(y, floatFn1[T](func(v float64) float64 { return 1 + v }))
+		if derr != nil {
+			return nil, derr
+		}
+		gy, gerr := binaryOp(nil, x, den, arith[T]().div)
+		if gerr != nil {
+			return nil, gerr
+		}
+		acc, err = add(binaryOp(nil, broadcastTensor(shape, ty), gy, arith[T]().mul))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+// jvpFmod：da = ta、db = tb·(−trunc(a/b))（探针钉：forward AD 传播 −trunc
+// 公式，与 backward 的 non-diff 约定不同——探针 fmod_tb [−1,−1,−0.3,0]）。
+func jvpFmod[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	a, b := inputs[0], inputs[1]
+	shape := out.Impl.Sizes
+	var acc *Tensor[T]
+	if ta := tans[0]; ta != nil {
+		acc = broadcastTensor(shape, ta)
+	}
+	if tb := tans[1]; tb != nil {
+		tr, err := binaryOp(nil, a, b, func(p, s T) T {
+			return floatKernel2(p, s, func(pf, sf float64) float64 { return math.Trunc(pf / sf) })
+		})
+		if err != nil {
+			return nil, err
+		}
+		h, err := binaryOp(nil, broadcastTensor(shape, tb), tr, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		h, err = unary(h, fnNeg[T])
+		if err != nil {
+			return nil, err
+		}
+		if acc == nil {
+			acc = h
+		} else {
+			acc, err = acc.Add(h)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+// jvpRemainder：da = ta、db = tb·(−floor(a/b))（线性，取整域公式探针钉）。
+func jvpRemainder[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
+	a, b := inputs[0], inputs[1]
+	shape := out.Impl.Sizes
+	var acc *Tensor[T]
+	if ta := tans[0]; ta != nil {
+		acc = broadcastTensor(shape, ta)
+	}
+	if tb := tans[1]; tb != nil {
+		fl, err := binaryOp(nil, a, b, func(p, s T) T {
+			return floatKernel2(p, s, func(pf, sf float64) float64 { return math.Floor(pf / sf) })
+		})
+		if err != nil {
+			return nil, err
+		}
+		h, err := binaryOp(nil, broadcastTensor(shape, tb), fl, arith[T]().mul)
+		if err != nil {
+			return nil, err
+		}
+		h, err = unary(h, fnNeg[T])
+		if err != nil {
+			return nil, err
+		}
+		if acc == nil {
+			acc = h
+		} else {
+			acc, err = acc.Add(h)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+// jvpAffineComposite is the shared AddCMul/AddCDiv tangent tail: the
+// value-scaled composite contribution in the output shape (backward raw 公式
+// gv=value·g 的乘标量位置同序：贡献先复合再缩放).
+func jvpAffineComposite[T DType](inputs, tans []*Tensor[T], value T, div bool) (*Tensor[T], error) {
+	input, t1, t2 := inputs[0], inputs[1], inputs[2]
+	shape := outShapeOf(input, t1, t2)
+	var acc *Tensor[T]
+	var err error
+	add := func(h *Tensor[T], e error) (*Tensor[T], error) {
+		if e != nil {
+			return nil, e
+		}
+		if acc == nil {
+			return h, nil
+		}
+		return acc.Add(h)
+	}
+	if ti := tans[0]; ti != nil {
+		acc = broadcastTensor(shape, ti)
+	}
+	if ta := tans[1]; ta != nil {
+		var h *Tensor[T]
+		if div {
+			h, err = binaryOp(nil, broadcastTensor(shape, ta), t2, arith[T]().div)
+		} else {
+			h, err = binaryOp(nil, broadcastTensor(shape, ta), t2, arith[T]().mul)
+		}
+		if err != nil {
+			return nil, err
+		}
+		acc, err = add(scaleByValue(h, value))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if tb := tans[2]; tb != nil {
+		var h *Tensor[T]
+		if div {
+			t2sq, serr := binaryOp(nil, t2, t2, arith[T]().mul)
+			if serr != nil {
+				return nil, serr
+			}
+			num, nerr := binaryOp(nil, t1, broadcastTensor(shape, tb), arith[T]().mul)
+			if nerr != nil {
+				return nil, nerr
+			}
+			h, err = binaryOp(nil, num, t2sq, arith[T]().div)
+			if err != nil {
+				return nil, err
+			}
+			h, err = unary(h, fnNeg[T])
+		} else {
+			h, err = binaryOp(nil, t1, broadcastTensor(shape, tb), arith[T]().mul)
+		}
+		if err != nil {
+			return nil, err
+		}
+		acc, err = add(scaleByValue(h, value))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if acc == nil {
+		return Zeros[T](shape...)
+	}
+	return acc, nil
+}
+
+// outShapeOf broadcasts three shapes (the composite's out shape).
+func outShapeOf[T DType](a, b, c *Tensor[T]) []int {
+	s, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
+	if err != nil {
+		return a.Impl.Sizes
+	}
+	s2, err2 := broadcastShapes(s, c.Impl.Sizes)
+	if err2 != nil {
+		return s
+	}
+	return s2
+}
 
 // inputsOutShape returns the broadcast shape of two inputs (the primal out
 // shape; recompute avoids relying on out for tangent-shape checks).

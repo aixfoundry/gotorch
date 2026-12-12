@@ -659,6 +659,26 @@ func (t *Tensor[T]) Mode(dim int) (*Tensor[T], *Tensor[int64], error) {
 			}
 			ga, err := tensorFrom(data, sizes)
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：值位切线直通（J·v = 最晚胜出位置 gather，indices 槽零）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			data := make([]T, lanes)
+			sd := tans[0].Impl.Strides[d]
+			for lane := range lanes {
+				off := laneOffset(lane, sizes, d)
+				base := tans[0].Impl.Offset
+				for i, c := range off {
+					base += c * tans[0].Impl.Strides[i]
+				}
+				of := 0
+				for i, c := range off {
+					of += c * outStrides[i]
+				}
+				data[of] = tans[0].Impl.Data[base+wins[lane].last*sd]
+			}
+			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+			_ = out.Impl.SetSizesAndStrides(outSizes, nil)
+			return out, nil
 		})
 	if err != nil {
 		return nil, nil, err

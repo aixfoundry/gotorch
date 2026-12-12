@@ -114,6 +114,10 @@ func MaxPool1dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		},
+		// jvp：值位切线 = argmax 位置 gather（indices 通道 int64 无切线）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpPoolGather(tans[0], arg, []int{n, c, outL}), nil
 		})
 	if err != nil {
 		return nil, nil, err
@@ -275,6 +279,10 @@ func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIn
 				}
 			}
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return AvgPool1d(tans[0], kernel, stride, padding, countIncludePad, ceilMode)
 		})
 }
 
@@ -341,6 +349,10 @@ func AdaptiveAvgPool1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
 				}
 			}
 			return []*Tensor[T]{out}, nil
+		},
+		// jvp：线性算子——切线 = 同算子作用于切线。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return AdaptiveAvgPool1d(tans[0], oL)
 		})
 }
 
@@ -405,6 +417,10 @@ func AdaptiveMaxPool1dWithIndices[T DType](x *Tensor[T], oL int) (*Tensor[T], *T
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+		},
+		// jvp：值位切线 = argmax 位置 gather。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpPoolGather(tans[0], arg, []int{n, c, oL}), nil
 		})
 	if err != nil {
 		return nil, nil, err

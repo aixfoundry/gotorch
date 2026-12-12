@@ -1179,35 +1179,36 @@ func Fold[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, di
 	n, cb := s[0], s[1]/kk
 	oh := (h+2*ph-dh*(kh-1)-1)/sh + 1
 	ow := (w+2*pw-dw*(kw-1)-1)/sw + 1
-	return record("Fold", []*Tensor[T]{input},
-		func() (*Tensor[T], error) {
-			id := input.ContiguousInto().Impl.Data
-			data := make([]T, n*cb*h*w)
-			add := arith[T]().add
-			for ni := range n {
-				for c := range cb {
-					dbase := data[(ni*cb+c)*h*w : (ni*cb+c+1)*h*w]
-					for i := range oh {
-						for j := range ow {
-							li := i*ow + j
-							for t := range kk {
-								y := i*sh - ph + (t/kw)*dh
-								if y < 0 || y >= h {
-									continue
-								}
-								x := j*sw - pw + (t%kw)*dw
-								if x < 0 || x >= w {
-									continue
-								}
-								v := id[(ni*cb+c)*kk*l+t*l+li]
-								dbase[y*w+x] = add(dbase[y*w+x], v)
+	foldFwd := func(x *Tensor[T]) (*Tensor[T], error) {
+		id := x.ContiguousInto().Impl.Data
+		data := make([]T, n*cb*h*w)
+		add := arith[T]().add
+		for ni := range n {
+			for c := range cb {
+				dbase := data[(ni*cb+c)*h*w : (ni*cb+c+1)*h*w]
+				for i := range oh {
+					for j := range ow {
+						li := i*ow + j
+						for t := range kk {
+							y := i*sh - ph + (t/kw)*dh
+							if y < 0 || y >= h {
+								continue
 							}
+							x := j*sw - pw + (t%kw)*dw
+							if x < 0 || x >= w {
+								continue
+							}
+							v := id[(ni*cb+c)*kk*l+t*l+li]
+							dbase[y*w+x] = add(dbase[y*w+x], v)
 						}
 					}
 				}
 			}
-			return tensorFrom(data, []int{n, cb, h, w})
-		},
+		}
+		return tensorFrom(data, []int{n, cb, h, w})
+	}
+	return record("Fold", []*Tensor[T]{input},
+		func() (*Tensor[T], error) { return foldFwd(input) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gd := g.ContiguousInto().Impl.Data
 			data := make([]T, n*cb*kk*l)
@@ -1235,6 +1236,10 @@ func Fold[T DType](input *Tensor[T], outputSize, kernelSize, stride, padding, di
 			}
 			gt, terr := tensorFrom(data, []int{n, cb * kk, l})
 			return []*Tensor[T]{gt}, terr
+		},
+		// jvp：同 fold 散射作用于切线（线性索引重排，切线=切线上的同算子）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return foldFwd(tans[0])
 		})
 }
 

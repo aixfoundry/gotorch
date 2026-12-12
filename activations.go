@@ -476,6 +476,13 @@ func (t *Tensor[T]) Hardtanh(minVal, maxVal T) (*Tensor[T], error) {
 				return gv
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：闭区间 [minVal, maxVal] 掩码（backward 钉值同款闭性）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpMask1(tans[0], ins[0], func(x float64) bool {
+				xv := any(fromFloat64[T](x))
+				return !gtAny(any(minVal), xv) && !gtAny(xv, any(maxVal))
+			})
 		})
 }
 
@@ -576,6 +583,15 @@ func (t *Tensor[T]) ELU(alpha T) (*Tensor[T], error) {
 				})
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：x>0 → t，x≤0 → t·(out+α)（backward raw 核 cot=1 同序）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpChain1(tans[0], ins[0], func(x float64) float64 {
+				if x > 0 {
+					return 1
+				}
+				return a*math.Expm1(x) + a
+			})
 		})
 }
 
@@ -757,6 +773,30 @@ func (t *Tensor[T]) GLU(dim int) (*Tensor[T], error) {
 				increment(idx, outSizes)
 			}
 			return []*Tensor[T]{ga}, nil
+		},
+		// jvp：out_p = a_p·σ(b_p) → dtan_p = ta_p·σ(b_p) + a_p·σ(b_p)·(1−σ(b_p))·ta_{p+half}
+		//（前向切线是 out 形状——与 backward 的满输入梯度形状相反）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			ta := tans[0]
+			ga := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, o.Impl.Numel)}}
+			if err := ga.Impl.SetSizesAndStrides(o.Impl.Sizes, nil); err != nil {
+				return nil, err
+			}
+			idx := make([]int, n)
+			for p := range o.Impl.Numel {
+				base := off
+				for i := range n {
+					base += idx[i] * strides[i]
+				}
+				bOff := base + half*strides[d]
+				gfa := asFloat64(ta.Impl.Data[ta.Impl.Offset+p])
+				gfb := asFloat64(ta.Impl.Data[ta.Impl.Offset+p+o.Impl.Numel])
+				af := asFloat64(t.Impl.Data[base])
+				s := sigmoidStable(asFloat64(t.Impl.Data[bOff]))
+				ga.Impl.Data[p] = fromFloat64[T](gfa*s + af*s*(1-s)*gfb)
+				increment(idx, o.Impl.Sizes)
+			}
+			return ga, nil
 		})
 }
 
@@ -790,6 +830,15 @@ func (t *Tensor[T]) CELU(alpha T) (*Tensor[T], error) {
 				})
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：x>0 → t，x≤0 → t·e^(x/α)（连续 kink，backward 钉值同核）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpChain1(tans[0], ins[0], func(x float64) float64 {
+				if x > 0 {
+					return 1
+				}
+				return math.Exp(x / a)
+			})
 		})
 }
 
@@ -913,6 +962,10 @@ func (t *Tensor[T]) Softshrink(lambd T) (*Tensor[T], error) {
 				})
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：t·(|x| > lambd) 掩码（backward 掩码核 cot=1）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpMask1(tans[0], ins[0], func(x float64) bool { return math.Abs(x) > l })
 		})
 }
 
@@ -973,6 +1026,10 @@ func (t *Tensor[T]) Threshold(threshold, value T) (*Tensor[T], error) {
 				return zeroTyped[T]()
 			})
 			return []*Tensor[T]{ga}, err
+		},
+		// jvp：t·(x > threshold) 严格掩码（ClampMin/Relu 同款闭性）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return jvpMask1(tans[0], ins[0], func(x float64) bool { return x > thf })
 		})
 }
 

@@ -36,6 +36,10 @@ func IndexSelect[T DType](x *Tensor[T], dim int, indices *Tensor[int64]) (*Tenso
 		func() (*Tensor[T], error) { return indexSelectForward(x, d, indexInts(indices), outSizes), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{indexScatterAdd(g, d, indexInts(indices), x.Impl.Sizes, outSizes)}, nil
+		},
+		// jvp：同 gather 作用于切线（线性，重复索引不累加——直通 gather）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return indexSelectForward(tans[0], d, indexInts(indices), outSizes), nil
 		})
 }
 
@@ -121,6 +125,10 @@ func Gather[T DType](x *Tensor[T], dim int, index *Tensor[int64]) (*Tensor[T], e
 		func() (*Tensor[T], error) { return gatherForward(x, d, iv, idxSizes), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{gatherBackward(g, d, iv, x.Impl.Sizes, idxSizes)}, nil
+		},
+		// jvp：同 gather 作用于切线（index 槽 int64 无切线）。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			return gatherForward(tans[0], d, iv, idxSizes), nil
 		})
 }
 
@@ -1036,6 +1044,23 @@ func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T
 				}
 			}
 			return []*Tensor[T]{contigLike(t, data)}, nil
+		},
+		// jvp：mask 槽零切线（value 标量槽），未填充位直通切线。
+		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+			gc := tans[0].ContiguousInto()
+			data := make([]T, t.Impl.Numel)
+			maskedJ := make([]bool, size)
+			for _, iv := range ind {
+				maskedJ[iv] = true
+			}
+			for lane := range outBases {
+				for j := range xs[d] {
+					if !maskedJ[j] {
+						data[outBases[lane]+j*strides[d]] = gc.Impl.Data[gc.Impl.Offset+outBases[lane]+j*strides[d]]
+					}
+				}
+			}
+			return contigLike(t, data), nil
 		})
 }
 
