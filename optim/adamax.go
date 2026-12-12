@@ -8,7 +8,7 @@ import (
 
 // adamaxState is the per-param Adamax state (adamax.py:105-114: step,
 // exp_avg, exp_inf).
-type adamaxState[T realFloat] struct {
+type adamaxState[T numFloat] struct {
 	Step   int
 	ExpAvg *gotorch.Tensor[T]
 	ExpInf *gotorch.Tensor[T]
@@ -16,7 +16,7 @@ type adamaxState[T realFloat] struct {
 
 // Adamax is Adam with the infinity norm, transcribed from
 // torch/optim/adamax.py (_single_tensor_adamax, adamax.py:227-305).
-type Adamax[T realFloat] struct {
+type Adamax[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]adamaxState[T]
 }
@@ -24,13 +24,13 @@ type Adamax[T realFloat] struct {
 // NewAdamax wraps params into one group, overriding the adamax.py defaults
 // (adamax.py:34-37) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewAdamax[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adamax[T] {
+func NewAdamax[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *Adamax[T] {
 	return NewAdamaxGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewAdamaxGroups builds Adamax over several groups with distinct
 // hyperparameters.
-func NewAdamaxGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *Adamax[T] {
+func NewAdamaxGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *Adamax[T] {
 	base := adamaxDefaults().overlay(defaults)
 	o := &Adamax[T]{State: map[*gotorch.Tensor[T]]adamaxState[T]{}}
 	for _, g := range groups {
@@ -76,20 +76,46 @@ func (o *Adamax[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_adamax update to p. Params without a
 // grad are skipped (adamax.py:93-94).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *Adamax[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		adamaxStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]adamaxState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		adamaxStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]adamaxState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		adamaxStepReal(any(o.State).(map[*gotorch.Tensor[float32]]adamaxState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		adamaxStepReal(any(o.State).(map[*gotorch.Tensor[float64]]adamaxState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// adamaxStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_adamax update to p. Params without a
+// grad are skipped (adamax.py:93-94).
+func adamaxStepReal[T realFloat](stm map[*gotorch.Tensor[T]]adamaxState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	st.Step++ // step_t += 1 (adamax.py:264)
 	if st.ExpAvg == nil {
 		st.ExpAvg = zerosLike[T](p) // adamax.py:110-112
 		st.ExpInf = zerosLike[T](p) // adamax.py:113-114
 	}
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())

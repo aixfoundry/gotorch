@@ -3,13 +3,13 @@ package optim
 import "github.com/aixfoundry/gotorch"
 
 // sgdState is the per-param SGD state (sgd.py state["momentum_buffer"]).
-type sgdState[T realFloat] struct {
+type sgdState[T numFloat] struct {
 	MomentumBuffer *gotorch.Tensor[T]
 }
 
 // SGD is stochastic gradient descent with optional momentum, transcribed from
 // torch/optim/sgd.py (single-tensor path, _single_tensor_sgd).
-type SGD[T realFloat] struct {
+type SGD[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]sgdState[T]
 }
@@ -17,14 +17,14 @@ type SGD[T realFloat] struct {
 // NewSGD wraps params into one group, overriding the sgd.py defaults with opts.
 // It panics on invalid hyperparameters, mirroring PyTorch's ValueError. T is
 // inferred from params at float32 call sites.
-func NewSGD[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *SGD[T] {
+func NewSGD[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *SGD[T] {
 	return NewSGDGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewSGDGroups builds SGD over several groups with distinct hyperparameters.
 // An explicit field on defaults replaces the sgd.py value; each group then
 // inherits whatever it leaves unset.
-func NewSGDGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *SGD[T] {
+func NewSGDGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *SGD[T] {
 	base := sgdDefaults().overlay(defaults)
 	o := &SGD[T]{State: map[*gotorch.Tensor[T]]sgdState[T]{}}
 	for _, g := range groups {
@@ -73,7 +73,33 @@ func (o *SGD[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_sgd update to p. Params without a grad
 // are skipped (p.grad is None filters them out, sgd.py:91).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *SGD[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		sgdStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]sgdState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		sgdStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]sgdState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		sgdStepReal(any(o.State).(map[*gotorch.Tensor[float32]]sgdState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		sgdStepReal(any(o.State).(map[*gotorch.Tensor[float64]]sgdState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// sgdStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_sgd update to p. Params without a grad
+// are skipped (p.grad is None filters them out, sgd.py:91).
+func sgdStepReal[T realFloat](stm map[*gotorch.Tensor[T]]sgdState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
@@ -96,7 +122,7 @@ func (o *SGD[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 		}
 	}
 	if g.Momentum != 0 {
-		st := o.State[p]
+		st := stm[p]
 		if st.MomentumBuffer == nil {
 			// Lazy first step: the buffer starts as g_t and is not dampened
 			// (sgd.py:362-364).
@@ -112,7 +138,7 @@ func (o *SGD[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 				buf[i] = buf[i]*m + gr[i]*inv
 			}
 		}
-		o.State[p] = st
+		stm[p] = st
 		buf := st.MomentumBuffer.Data()
 		if g.Nesterov {
 			m := T(g.Momentum)

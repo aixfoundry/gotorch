@@ -9,7 +9,7 @@ import (
 // rmspropState is the per-param RMSprop state (rmsprop.py:118-134: step,
 // square_avg, plus momentum_buffer under momentum>0 and grad_avg under
 // centered).
-type rmspropState[T realFloat] struct {
+type rmspropState[T numFloat] struct {
 	Step           int
 	SquareAvg      *gotorch.Tensor[T]
 	MomentumBuffer *gotorch.Tensor[T] // momentum > 0 only, nil otherwise
@@ -18,7 +18,7 @@ type rmspropState[T realFloat] struct {
 
 // RMSProp is root mean square propagation, transcribed from
 // torch/optim/rmsprop.py (_single_tensor_rmsprop, rmsprop.py:266-340).
-type RMSProp[T realFloat] struct {
+type RMSProp[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]rmspropState[T]
 }
@@ -26,13 +26,13 @@ type RMSProp[T realFloat] struct {
 // NewRMSProp wraps params into one group, overriding the rmsprop.py defaults
 // (rmsprop.py:35-44) with opts. It panics on invalid hyperparameters,
 // mirroring PyTorch's ValueError.
-func NewRMSProp[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *RMSProp[T] {
+func NewRMSProp[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *RMSProp[T] {
 	return NewRMSPropGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewRMSPropGroups builds RMSprop over several groups with distinct
 // hyperparameters.
-func NewRMSPropGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *RMSProp[T] {
+func NewRMSPropGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *RMSProp[T] {
 	base := rmspropDefaults().overlay(defaults)
 	o := &RMSProp[T]{State: map[*gotorch.Tensor[T]]rmspropState[T]{}}
 	for _, g := range groups {
@@ -79,14 +79,40 @@ func (o *RMSProp[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_rmsprop update to p. Params without a
 // grad are skipped (rmsprop.py:106-107).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *RMSProp[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		rmspropStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]rmspropState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		rmspropStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]rmspropState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		rmspropStepReal(any(o.State).(map[*gotorch.Tensor[float32]]rmspropState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		rmspropStepReal(any(o.State).(map[*gotorch.Tensor[float64]]rmspropState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// rmspropStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_rmsprop update to p. Params without a
+// grad are skipped (rmsprop.py:106-107).
+func rmspropStepReal[T realFloat](stm map[*gotorch.Tensor[T]]rmspropState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	if st.SquareAvg == nil {
 		st.SquareAvg = zerosLike[T](p) // rmsprop.py:124-126
 		if g.Momentum > 0 {
@@ -97,7 +123,7 @@ func (o *RMSProp[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 		}
 	}
 	st.Step++ // rmsprop.py:306
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())

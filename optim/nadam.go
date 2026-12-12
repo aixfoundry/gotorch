@@ -8,7 +8,7 @@ import (
 
 // nadamState is the per-param NAdam state (nadam.py:130-150: step,
 // mu_product, exp_avg, exp_avg_sq).
-type nadamState[T realFloat] struct {
+type nadamState[T numFloat] struct {
 	Step      int
 	MuProduct float64
 	ExpAvg    *gotorch.Tensor[T]
@@ -17,7 +17,7 @@ type nadamState[T realFloat] struct {
 
 // NAdam is Adam with Nesterov momentum folded into the update, transcribed
 // from torch/optim/nadam.py (_single_tensor_nadam, nadam.py:282-381).
-type NAdam[T realFloat] struct {
+type NAdam[T numFloat] struct {
 	groups []ParamGroup[T]
 	State  map[*gotorch.Tensor[T]]nadamState[T]
 }
@@ -25,13 +25,13 @@ type NAdam[T realFloat] struct {
 // NewNAdam wraps params into one group, overriding the nadam.py defaults
 // (nadam.py:37-42) with opts. It panics on invalid hyperparameters, mirroring
 // PyTorch's ValueError.
-func NewNAdam[T realFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *NAdam[T] {
+func NewNAdam[T numFloat](params []*gotorch.Tensor[T], opts ...GroupOption) *NAdam[T] {
 	return NewNAdamGroups(Hyper{}, []ParamGroup[T]{Group(params, opts...)})
 }
 
 // NewNAdamGroups builds NAdam over several groups with distinct
 // hyperparameters.
-func NewNAdamGroups[T realFloat](defaults Hyper, groups []ParamGroup[T]) *NAdam[T] {
+func NewNAdamGroups[T numFloat](defaults Hyper, groups []ParamGroup[T]) *NAdam[T] {
 	base := nadamDefaults().overlay(defaults)
 	o := &NAdam[T]{State: map[*gotorch.Tensor[T]]nadamState[T]{}}
 	for _, g := range groups {
@@ -76,21 +76,47 @@ func (o *NAdam[T]) ZeroGrad() { zeroGrad(o.groups) }
 
 // stepParam applies one _single_tensor_nadam update to p. Params without a
 // grad are skipped (nadam.py grad collection filters on p.grad is None).
+// stepParam dispatches by storage dtype: half flavors take the per-op
+// decode→f32→encode kernels in optimizer_half.go (torch CPU 2.4.0 探针位级
+// 对齐); float32/float64 keep the bit-identical realFloat kernel.
 func (o *NAdam[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
+	grad := p.Grad()
+	if grad == nil {
+		return
+	}
+	switch tp := any(p).(type) {
+	case *gotorch.Tensor[gotorch.Float16]:
+		nadamStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.Float16]]nadamState[gotorch.Float16]), tp, g)
+	case *gotorch.Tensor[gotorch.BFloat16]:
+		nadamStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]nadamState[gotorch.BFloat16]), tp, g)
+	case *gotorch.Tensor[float32]:
+		nadamStepReal(any(o.State).(map[*gotorch.Tensor[float32]]nadamState[float32]), tp, g)
+	case *gotorch.Tensor[float64]:
+		nadamStepReal(any(o.State).(map[*gotorch.Tensor[float64]]nadamState[float64]), tp, g)
+	default:
+		panic("optim: unsupported param storage type")
+	}
+}
+
+// nadamStepReal is the float32/float64 storage kernel (moved verbatim from the
+// former stepParam body; operators on T keep the pre-half bit behavior).
+// stepParam applies one _single_tensor_nadam update to p. Params without a
+// grad are skipped (nadam.py grad collection filters on p.grad is None).
+func nadamStepReal[T realFloat](stm map[*gotorch.Tensor[T]]nadamState[T], p *gotorch.Tensor[T], g Hyper) {
 	grad := p.Grad()
 	if grad == nil {
 		return
 	}
 	param := p.Data()
 	n := len(param)
-	st := o.State[p]
+	st := stm[p]
 	st.Step++ // step_t += 1 (nadam.py:331)
 	if st.ExpAvg == nil {
 		st.ExpAvg = zerosLike[T](p)   // nadam.py:143-145
 		st.ExpAvgSq = zerosLike[T](p) // nadam.py:146-148
 		st.MuProduct = 1              // nadam.py:137-141: torch.tensor(1.)
 	}
-	o.State[p] = st
+	stm[p] = st
 
 	gr := make([]T, n)
 	copy(gr, grad.Data())
@@ -121,7 +147,7 @@ func (o *NAdam[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	mu := float64(b1) * (1.0 - 0.5*math.Pow(0.96, step*g.MomentumDecay))
 	muNext := float64(b1) * (1.0 - 0.5*math.Pow(0.96, (step+1)*g.MomentumDecay))
 	st.MuProduct *= mu
-	o.State[p] = st
+	stm[p] = st
 	muProductNext := st.MuProduct * muNext
 
 	bc2 := 1 - math.Pow(float64(b2), step)

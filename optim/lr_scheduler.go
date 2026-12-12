@@ -24,7 +24,7 @@ import (
 // LR() returns the last computed rate of the first group (all groups move
 // together under these schedules unless their base LRs differ; per-group
 // rates are readable from the optimizer's Groups afterwards).
-type LRScheduler[T realFloat] struct {
+type LRScheduler[T numFloat] struct {
 	opt     Optimizer[T]
 	baseLRs []float64 // initial_lr per group (lr_scheduler.py:145-147)
 	epoch   int       // last_epoch, counts Step() calls
@@ -35,7 +35,7 @@ type LRScheduler[T realFloat] struct {
 // newScheduler snapshots the group LRs as base_lrs and performs the initial
 // step WITHOUT advancing the epoch (lr_scheduler.py:176-180: the constructor
 // step leaves last_epoch at 0 with lr = base).
-func newScheduler[T realFloat](o Optimizer[T], getLR func(s *LRScheduler[T], baseLRs, lrs []float64) []float64) *LRScheduler[T] {
+func newScheduler[T numFloat](o Optimizer[T], getLR func(s *LRScheduler[T], baseLRs, lrs []float64) []float64) *LRScheduler[T] {
 	gs := o.Groups()
 	s := &LRScheduler[T]{opt: o, getLR: getLR}
 	for i := range gs {
@@ -88,7 +88,7 @@ func (s *LRScheduler[T]) LR() float64 { return s.lastLRs[0] }
 // (lr_scheduler.py:592-681 StepLR). get_lr :661-663: at epoch 0 (and any
 // non-multiple) keep the current LR; at a positive multiple multiply the
 // current LR by gamma.
-func NewStepLR[T realFloat](o Optimizer[T], stepSize int, gamma float64) *LRScheduler[T] {
+func NewStepLR[T numFloat](o Optimizer[T], stepSize int, gamma float64) *LRScheduler[T] {
 	if stepSize <= 0 {
 		panic("optim: step_size must be a positive integer") // :628-631
 	}
@@ -108,7 +108,7 @@ func NewStepLR[T realFloat](o Optimizer[T], stepSize int, gamma float64) *LRSche
 // (lr_scheduler.py:1020-1092 ExponentialLR). get_lr :1073-1077: the
 // constructor's initial step returns the LR unchanged (_is_initial), every
 // real step multiplies by gamma.
-func NewExponentialLRSGD[T realFloat](o Optimizer[T], gamma float64) *LRScheduler[T] {
+func NewExponentialLRSGD[T numFloat](o Optimizer[T], gamma float64) *LRScheduler[T] {
 	return newScheduler(o, func(s *LRScheduler[T], baseLRs, lrs []float64) []float64 {
 		if s.epoch == 0 { // _is_initial :1075
 			return lrs
@@ -126,7 +126,7 @@ func NewExponentialLRSGD[T realFloat](o Optimizer[T], gamma float64) *LRSchedule
 // closed form :1482-1488 is used at every step (its recursive form :1461-1467
 // is numerically identical for eta_min=0; the :1443-1452 warm-resume branch
 // does not apply without checkpoint restoration).
-func NewCosineAnnealingLR[T realFloat](o Optimizer[T], tMax int) *LRScheduler[T] {
+func NewCosineAnnealingLR[T numFloat](o Optimizer[T], tMax int) *LRScheduler[T] {
 	return newScheduler(o, func(s *LRScheduler[T], baseLRs, _ []float64) []float64 {
 		out := make([]float64, len(baseLRs))
 		for i, b := range baseLRs {
@@ -141,7 +141,7 @@ func NewCosineAnnealingLR[T realFloat](o Optimizer[T], tMax int) *LRScheduler[T]
 // milestone (lr_scheduler.py:684-775 MultiStepLR). get_lr :751-756: at a
 // milestone multiply the current LR by gamma^count (Counter semantics,
 // duplicate milestones compound — rejected here as invalid input instead).
-func NewMultiStepLR[T realFloat](o Optimizer[T], milestones []int, gamma float64) *LRScheduler[T] {
+func NewMultiStepLR[T numFloat](o Optimizer[T], milestones []int, gamma float64) *LRScheduler[T] {
 	for i, m := range milestones {
 		if i > 0 && m <= milestones[i-1] {
 			panic("optim: milestones must be increasing") // :692 "Must be increasing"
@@ -162,7 +162,7 @@ func NewMultiStepLR[T realFloat](o Optimizer[T], milestones []int, gamma float64
 
 // NewLambdaLR scales each group's base LR by fn(epoch)
 // (lr_scheduler.py:343-466 LambdaLR). get_lr :463-466: base_lr·lambda(epoch).
-func NewLambdaLR[T realFloat](o Optimizer[T], fn func(epoch int) float64) *LRScheduler[T] {
+func NewLambdaLR[T numFloat](o Optimizer[T], fn func(epoch int) float64) *LRScheduler[T] {
 	return newScheduler(o, func(s *LRScheduler[T], baseLRs, _ []float64) []float64 {
 		f := fn(s.epoch)
 		out := make([]float64, len(baseLRs))
@@ -179,7 +179,7 @@ func NewLambdaLR[T realFloat](o Optimizer[T], fn func(epoch int) float64) *LRSch
 // scheduler's closed-form epoch-0 LR). Sub-schedulers whose torch closed form
 // differs from the epoch-0 recursive path (MultiplicativeLR applies λ(0))
 // deviate at the single boundary step.
-func resetTo[T realFloat](s *LRScheduler[T]) {
+func resetTo[T numFloat](s *LRScheduler[T]) {
 	s.epoch = 0
 	s.writeLRs(s.getLR(s, s.baseLRs, s.baseLRs))
 }
@@ -190,7 +190,7 @@ func resetTo[T realFloat](s *LRScheduler[T]) {
 // steps, then restores the base LR (lr_scheduler.py:773-875 ConstantLR).
 // get_lr :858-865: at epoch 0 scale by factor; when the epoch REACHES
 // total_iters unscale by 1/factor; all other epochs keep the LR.
-func NewConstantLR[T realFloat](o Optimizer[T], factor float64, totalIters int) *LRScheduler[T] {
+func NewConstantLR[T numFloat](o Optimizer[T], factor float64, totalIters int) *LRScheduler[T] {
 	if factor > 1.0 || factor < 0 {
 		panic("optim: Constant multiplicative factor expected to be between 0 and 1") // :806-809
 	}
@@ -218,7 +218,7 @@ func NewConstantLR[T realFloat](o Optimizer[T], factor float64, totalIters int) 
 // to endFactor across totalIters steps (lr_scheduler.py:877-1080 LinearLR).
 // get_lr :959-976: at epoch 0 scale by start_factor; after total_iters keep
 // the LR; otherwise the recursive ratio :967-976.
-func NewLinearLR[T realFloat](o Optimizer[T], startFactor, endFactor float64, totalIters int) *LRScheduler[T] {
+func NewLinearLR[T numFloat](o Optimizer[T], startFactor, endFactor float64, totalIters int) *LRScheduler[T] {
 	if startFactor > 1.0 || startFactor <= 0 {
 		panic("optim: Starting multiplicative factor expected to be greater than 0 and less or equal to 1") // :919-922
 	}
@@ -252,7 +252,7 @@ func NewLinearLR[T realFloat](o Optimizer[T], startFactor, endFactor float64, to
 // NewMultiplicativeLR multiplies each group's current LR by fn(step) every
 // step (lr_scheduler.py:469-660 MultiplicativeLR). get_lr :575-585: the
 // initial step keeps the LR; each real step applies lambda(last_epoch).
-func NewMultiplicativeLR[T realFloat](o Optimizer[T], fn func(step int) float64) *LRScheduler[T] {
+func NewMultiplicativeLR[T numFloat](o Optimizer[T], fn func(step int) float64) *LRScheduler[T] {
 	if fn == nil {
 		panic("optim: lr_lambda should be a function") // :506-508
 	}
@@ -275,7 +275,7 @@ func NewMultiplicativeLR[T realFloat](o Optimizer[T], fn func(step int) float64)
 // endFactor=0 reproduces torch exactly (decay to 0); endFactor>0 generalizes
 // the common "decay to a floor" variant. The closed form is used at every
 // step; torch's recursive step path (:1305-1310) matches it to ~1 ulp.
-func NewPolynomialLR[T realFloat](o Optimizer[T], power float64, totalIters int, endFactor float64) *LRScheduler[T] {
+func NewPolynomialLR[T numFloat](o Optimizer[T], power float64, totalIters int, endFactor float64) *LRScheduler[T] {
 	if totalIters <= 0 {
 		panic("optim: total_iters must be a positive integer")
 	}
@@ -297,7 +297,7 @@ func NewPolynomialLR[T realFloat](o Optimizer[T], power float64, totalIters int,
 // reaches T_i wrap modulo and grow T_i. The restart state lives in the
 // closure; the constructor's initial step (epoch 0) computes the epoch-0 value
 // without advancing (:2237 epoch=0 when last_epoch<0).
-func NewCosineAnnealingWarmRestarts[T realFloat](o Optimizer[T], t0, tMult int) *LRScheduler[T] {
+func NewCosineAnnealingWarmRestarts[T numFloat](o Optimizer[T], t0, tMult int) *LRScheduler[T] {
 	if t0 <= 0 {
 		panic("optim: Expected positive integer T_0") // :2180-2181
 	}
@@ -331,7 +331,7 @@ func NewCosineAnnealingWarmRestarts[T realFloat](o Optimizer[T], t0, tMult int) 
 // Unlike the other schedulers, the constructor replaces the group LR with
 // baseLR (:1951-1953). Momentum cycling is not implemented; pass
 // cycle_momentum=False semantics.
-func NewCyclicLR[T realFloat](o Optimizer[T], baseLR, maxLR float64, stepSizeUp, stepSizeDown int, mode string, gamma float64) *LRScheduler[T] {
+func NewCyclicLR[T numFloat](o Optimizer[T], baseLR, maxLR float64, stepSizeUp, stepSizeDown int, mode string, gamma float64) *LRScheduler[T] {
 	if stepSizeUp <= 0 {
 		panic("optim: step_size_up must be a positive integer")
 	}
@@ -383,7 +383,7 @@ func NewCyclicLR[T realFloat](o Optimizer[T], baseLR, maxLR float64, stepSizeUp,
 // last_epoch > total_steps check :2568-2570) panics. The constructor replaces
 // the group LR with maxLR/divFactor (:2471-2475). Momentum cycling is not
 // implemented; pass cycle_momentum=False semantics.
-func NewOneCycleLR[T realFloat](o Optimizer[T], maxLR float64, totalSteps int, pctStart, divFactor, finalDivFactor float64) *LRScheduler[T] {
+func NewOneCycleLR[T numFloat](o Optimizer[T], maxLR float64, totalSteps int, pctStart, divFactor, finalDivFactor float64) *LRScheduler[T] {
 	if totalSteps <= 0 {
 		panic("optim: Expected positive integer total_steps") // :2351-2353
 	}
@@ -438,7 +438,7 @@ func milestoneIndex(milestones []int, epoch int) (idx int, atBoundary bool) {
 // value from its base LRs (:1191 _update_lr(0), closed-form semantics — see
 // resetTo). The constructor re-applies the first scheduler's initial step so
 // the LR is the first schedule's epoch-0 value (:1172-1184).
-func NewSequentialLR[T realFloat](o Optimizer[T], schedulers []*LRScheduler[T], milestones []int) *LRScheduler[T] {
+func NewSequentialLR[T numFloat](o Optimizer[T], schedulers []*LRScheduler[T], milestones []int) *LRScheduler[T] {
 	if len(schedulers) < 1 {
 		panic("optim: SequentialLR expects at least one scheduler") // :1115-1117
 	}
@@ -482,7 +482,7 @@ func NewSequentialLR[T realFloat](o Optimizer[T], schedulers []*LRScheduler[T], 
 // (lr_scheduler.py:1477-1575 ChainedScheduler). step :1538-1542: call each
 // scheduler's step, then read the last scheduler's LR — so LR() reports the
 // tail scheduler's value and the group LR carries the product of all factors.
-func NewChainedScheduler[T realFloat](schedulers []*LRScheduler[T]) *LRScheduler[T] {
+func NewChainedScheduler[T numFloat](schedulers []*LRScheduler[T]) *LRScheduler[T] {
 	if len(schedulers) < 1 {
 		panic("optim: ChainedScheduler expects at least one scheduler") // :1504-1506
 	}
@@ -511,7 +511,7 @@ func NewChainedScheduler[T realFloat](schedulers []*LRScheduler[T]) *LRScheduler
 // :1755-1770). After a reduction the scheduler ignores metrics for cooldown
 // steps (:1704-1708) and floors reductions at min_lr with an eps no-op guard
 // (:1718-1742).
-type ReduceLROnPlateau[T realFloat] struct {
+type ReduceLROnPlateau[T numFloat] struct {
 	opt         Optimizer[T]
 	factor      float64
 	patience    int
@@ -529,7 +529,7 @@ type ReduceLROnPlateau[T realFloat] struct {
 // NewReduceLROnPlateau binds the plateau scheduler to an optimizer.
 // factor must be < 1 (:1665-1667); mode is "min" or "max"; the threshold is
 // relative (torch threshold_mode="rel"). min_lr 0 and eps 1e-8 (defaults).
-func NewReduceLROnPlateau[T realFloat](o Optimizer[T], mode string, factor float64, patience int, threshold float64, cooldown int) *ReduceLROnPlateau[T] {
+func NewReduceLROnPlateau[T numFloat](o Optimizer[T], mode string, factor float64, patience int, threshold float64, cooldown int) *ReduceLROnPlateau[T] {
 	if factor >= 1.0 {
 		panic("optim: Factor should be < 1.0") // :1665-1667
 	}
