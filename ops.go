@@ -861,9 +861,8 @@ func maskedGrad2[T DType](g, a, b *Tensor[T], keep func(any, any) bool) *Tensor[
 }
 
 // Maximum returns the elementwise maximum of t and b with broadcasting
-// (aten::maximum). Backward sends the gradient to a where a > b, to b where
-// b > a, and on ties to BOTH inputs in full (PyTorch maximum semantics:
-// grad == (self == result) resp. (other == result)).
+// (aten::maximum). Backward: 胜侧全量、平局两侧各 0.5（torch backward 探针
+// 2026-12：tie (g/2, g/2)，语义修正——旧全量双份钉值已更新）。
 func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Maximum", []*Tensor[T]{t, b},
@@ -871,20 +870,61 @@ func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
 			return binaryOp(nil, t, b, func(x, y T) T { return maxRed(x, y) })
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := sumToShape(maskedGrad2(g, t, b, geAny), as)
+			ga, err := sumToShape(gradTieSplit2(g, t, b, true, true), as)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := sumToShape(maskedGrad2(g, t, b, leAny), bs)
+			gb, err := sumToShape(gradTieSplit2(g, t, b, true, false), bs)
 			return []*Tensor[T]{ga, gb}, err
 		})
+}
+
+// gradTieSplit2 weights g by the maximum/minimum backward mask over the
+// broadcast shape of (a, b)：胜侧全量、平局两侧各 0.5（torch maximum/
+// minimum backward 探针钉：tie (g/2, g/2)——与 jvp 平局均值同源，而 fmax
+// 平局是 a 侧全量单侧分配，两者语义不同，fmax 仍走 maskedGrad2）。
+func gradTieSplit2[T DType](g, a, b *Tensor[T], wantMax, selfIsA bool) *Tensor[T] {
+	shape := g.Impl.Sizes
+	ia := broadcastImpls(shape, a)
+	ib := broadcastImpls(shape, b)
+	ig := broadcastImpls(shape, g)
+	wA := func(x, y any) float64 {
+		// NaN 对（任一侧）：两侧全量（torch 探针 p18 2026-12：maximum/
+		// minimum backward NaN 位双份全量——比较无序位 torch 按 tie 全量
+		// 处理；NaN≠NaN 排除严格相等位）。
+		if isNaNAny(x) || isNaNAny(y) {
+			return 1
+		}
+		switch {
+		case (gtAny(x, y) && wantMax) || (gtAny(y, x) && !wantMax):
+			return 1
+		// 严格相等平局：两侧各半（grad·(a>b)+0.5·grad·(a==b)）。
+		case eqAny(x, y):
+			return 0.5
+		}
+		return 0
+	}
+	data := make([]T, product(shape))
+	for i := range data {
+		x := any(ia.Data[broadcastIndex(ia, shape, i)])
+		y := any(ib.Data[broadcastIndex(ib, shape, i)])
+		if !selfIsA {
+			x, y = y, x
+		}
+		if w := wA(x, y); w != 0 {
+			data[i] = scaleFloat(ig.Data[broadcastIndex(ig, shape, i)], w)
+		}
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(shape, nil)
+	return out
 }
 
 // Maximum is the function form of (*Tensor[T]).Maximum.
 func Maximum[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Maximum(b) }
 
 // Minimum returns the elementwise minimum of t and b with broadcasting
-// (aten::minimum). Ties give both inputs the full gradient, like Maximum.
+// (aten::minimum). Backward 平局两侧各 0.5（同 Maximum，探针钉）。
 func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Minimum", []*Tensor[T]{t, b},
@@ -892,11 +932,11 @@ func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
 			return binaryOp(nil, t, b, func(x, y T) T { return minRed(x, y) })
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			ga, err := sumToShape(maskedGrad2(g, t, b, leAny), as)
+			ga, err := sumToShape(gradTieSplit2(g, t, b, false, true), as)
 			if err != nil {
 				return nil, err
 			}
-			gb, err := sumToShape(maskedGrad2(g, t, b, geAny), bs)
+			gb, err := sumToShape(gradTieSplit2(g, t, b, false, false), bs)
 			return []*Tensor[T]{ga, gb}, err
 		})
 }

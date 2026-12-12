@@ -195,6 +195,11 @@ func TestSumToShapeTable(t *testing.T) {
 		{"leadingSum", []float64{1, 2, 3, 4}, []int{2, 2}, []float64{4, 6}, []int{2}},
 		{"trailingBroadcastSum", []float64{1, 2, 3, 4}, []int{2, 2}, []float64{3, 7}, []int{2, 1}},
 		{"rowSumToRank1", []float64{1, 2, 3, 4, 5, 6}, []int{2, 3}, []float64{5, 7, 9}, []int{3}},
+		// 展开支（g 秩更低，右对齐补 1 后逐位复制——torch sum_to_size 只缩
+		// 不展，此向是 gotorch 对低秩梯度的容错约定，与 recorded 侧
+		// sumToShapeG 的 ones 广播 Mul 逐位一致，探针 2026-12 对拍）。
+		{"expandBackScalar", []float64{7}, []int{1}, []float64{7, 7, 7, 7}, []int{2, 2}},
+		{"expandBackRank1", []float64{7, 9}, []int{2}, []float64{7, 9, 7, 9, 7, 9}, []int{3, 2}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,6 +223,36 @@ func TestSumToShapeRejectsIncompatible(t *testing.T) {
 	_, err = sumToShape(g, []int{3})
 	if !errors.Is(err, ErrShapeMismatch) {
 		t.Fatalf("want ErrShapeMismatch, got %v", err)
+	}
+}
+
+// TestSumToShapeRawMatchesRecorded：裸核 sumToShape 与 createGraph 侧
+// sumToShapeG 在同形下逐位一致（T2 R-next 对拍：[k]→[n,k] 形态 recorded
+// 已验，裸核经探针补验——无 OOB，含 offset-view 输入；2026-12）。
+func TestSumToShapeRawMatchesRecorded(t *testing.T) {
+	cases := []struct {
+		data  []float64
+		gSize []int
+		tSize []int
+	}{
+		{[]float64{1, 2, 3, 4, 5, 6}, []int{2, 3}, []int{3}},
+		{[]float64{1, 2, 3, 4, 5, 6}, []int{2, 3}, []int{1, 3}},
+		{[]float64{7}, []int{1}, []int{2, 2}},
+		{[]float64{7, 9}, []int{2}, []int{3, 2}},
+	}
+	for i, c := range cases {
+		g, err := New(c.data, c.gSize...)
+		requireNoErr(t, err)
+		raw, err := sumToShape(g, c.tSize)
+		requireNoErr(t, err)
+		rec, err := sumToShapeG(g, c.tSize)
+		requireNoErr(t, err)
+		if !slices.Equal(raw.Impl.Sizes, rec.Impl.Sizes) {
+			t.Fatalf("case %d: raw shape %v, recorded %v", i, raw.Impl.Sizes, rec.Impl.Sizes)
+		}
+		if !slices.Equal(raw.Impl.Data, rec.Impl.Data) {
+			t.Fatalf("case %d: raw %v, recorded %v", i, raw.Impl.Data, rec.Impl.Data)
+		}
 	}
 }
 

@@ -412,8 +412,10 @@ func TestPointwiseExtraForward(t *testing.T) {
 	})
 }
 
-// TestMaximumTie locks the PyTorch tie convention: on equal elements both
-// inputs receive the full gradient (not split).
+// TestMaximumTie locks the PyTorch tie convention (torch 2.12.1 probe
+// 2026-12): on equal elements BOTH inputs receive half the gradient —
+// 语义修正（此前钉全量双份，与 torch backward 不符，探针为准标红更新）；
+// fmax 平局则是 a 侧全量单侧分配（TestFmaxFminGrad）。
 func TestMaximumTie(t *testing.T) {
 	a := fdLeafT([]float64{2, 1}, 2)
 	b := fdLeafT([]float64{2, 3}, 2)
@@ -425,11 +427,65 @@ func TestMaximumTie(t *testing.T) {
 	if err := s.Backward(nil); err != nil {
 		t.Fatal(err)
 	}
-	if !approxF(a.Grad().Data(), []float64{1, 0}, 0) {
+	if !approxF(a.Grad().Data(), []float64{0.5, 0}, 0) {
 		t.Fatalf("maximum tie a.grad %v", a.Grad().Data())
 	}
-	if !approxF(b.Grad().Data(), []float64{1, 1}, 0) {
+	if !approxF(b.Grad().Data(), []float64{0.5, 1}, 0) {
 		t.Fatalf("maximum tie b.grad %v", b.Grad().Data())
+	}
+}
+
+// TestMaxMinBackwardNaN：torch 探针 p18（2026-12）——NaN 位（任一侧 NaN）
+// 两输入各收全量 g（比较无序位按 tie 全量处理），严格相等平局各半。
+func TestMaxMinBackwardNaN(t *testing.T) {
+	// a=NaN, b=3 → 双份全量 7；a==b → 各半 4.5。
+	a := fdLeafT([]float64{math.NaN(), 1}, 2)
+	b := fdLeafT([]float64{3, 1}, 2)
+	m, err := a.Maximum(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Backward(fdLeafT([]float64{7, 9}, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(a.Grad().Data(), []float64{7, 4.5}, 0) {
+		t.Fatalf("maximum NaN a.grad %v", a.Grad().Data())
+	}
+	if !approxF(b.Grad().Data(), []float64{7, 4.5}, 0) {
+		t.Fatalf("maximum NaN b.grad %v", b.Grad().Data())
+	}
+	// NaN-NaN → 双份全量 8。
+	a2 := fdLeafT([]float64{math.NaN()}, 1)
+	b2 := fdLeafT([]float64{math.NaN()}, 1)
+	m2, err := a2.Minimum(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Backward(fdLeafT([]float64{8}, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(a2.Grad().Data(), []float64{8}, 0) || !approxF(b2.Grad().Data(), []float64{8}, 0) {
+		t.Fatalf("minimum NaN-NaN a.grad %v b.grad %v", a2.Grad().Data(), b2.Grad().Data())
+	}
+}
+
+// TestMinimumTie locks torch minimum backward ties (torch 2.12.1 探针
+// 2026-12)：平局两侧各半量 [7,8,4.5]/[0,0,4.5]（语义修正随 Maximum）。
+func TestMinimumTie(t *testing.T) {
+	a := fdLeafT([]float64{1, 2, 2}, 3)
+	b := fdLeafT([]float64{2, 3, 2}, 3)
+	m, err := a.Minimum(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Backward(fdLeafT([]float64{7, 8, 9}, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if !approxF(a.Grad().Data(), []float64{7, 8, 4.5}, 0) {
+		t.Fatalf("minimum tie a.grad %v", a.Grad().Data())
+	}
+	if !approxF(b.Grad().Data(), []float64{0, 0, 4.5}, 0) {
+		t.Fatalf("minimum tie b.grad %v", b.Grad().Data())
 	}
 }
 

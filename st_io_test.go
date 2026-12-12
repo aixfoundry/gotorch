@@ -391,3 +391,48 @@ func craftSTRaw(t *testing.T, hdr string, datalen int) []byte {
 	buf.Write(bytes.Repeat([]byte{0xa5}, datalen))
 	return buf.Bytes()
 }
+
+// TestLoadSTMeta：__metadata__ 头条目独立读取（HF safe_open.metadata()
+// 对齐）。探针 p11（2026-12）：python save_file(metadata=…) → safe_open
+// metadata() 读回 {'format':'pt', …,'note':'héllo'}，gotorch LoadSTMeta
+// 对同文件逐键一致；无 metadata 文件 safe_open 返回 None ↔ gotorch nil。
+func TestLoadSTMeta(t *testing.T) {
+	meta := map[string]string{"format": "pt", "source": "gotorch", "note": "héllo"}
+	w, err := New([]float32{1, 2, 3, 4, 5, 6}, 2, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]any{"w": w, "__metadata__": meta}
+	var buf bytes.Buffer
+	if err := SaveST(&buf, entries); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadSTMeta(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(meta) {
+		t.Fatalf("metadata %v, want %v", got, meta)
+	}
+	for k, v := range meta {
+		if got[k] != v {
+			t.Fatalf("metadata[%q]=%q, want %q", k, got[k], v)
+		}
+	}
+	// 无 metadata → nil（safe_open None 对齐）。
+	var plain bytes.Buffer
+	if err := SaveST(&plain, map[string]any{"w": w}); err != nil {
+		t.Fatal(err)
+	}
+	none, err := LoadSTMeta(&plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none != nil {
+		t.Fatalf("no-metadata file: got %v, want nil", none)
+	}
+	// 坏头 → ErrSTFormat。
+	if _, err := LoadSTMeta(bytes.NewReader([]byte{1, 2, 3})); !errors.Is(err, ErrSTFormat) {
+		t.Fatalf("short header: want ErrSTFormat, got %v", err)
+	}
+}

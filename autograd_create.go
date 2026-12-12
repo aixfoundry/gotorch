@@ -135,10 +135,11 @@ func sumToShapeG[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 		return sumToShapeG(g, sizes)
 	}
 	if gn < n {
-		// 秩更低：g 右对齐补 1 维后经 ones 广播回展（recorded；逐元素复制
-		// 与 raw 展开支逐位一致）。
+		// 秩更低：g 左补 1 维（右对齐）后经 ones 广播回展（recorded；逐元素
+		// 复制与 raw 展开支逐位一致——[k]→[n,k] 探针钉 2026-12；原尾部补 1
+		// 会把 g 映到目标首维，Mul 对非同形非 1 维报 ErrShapeMismatch）。
 		for range n - gn {
-			u, err := g.Unsqueeze(len(g.Impl.Sizes))
+			u, err := g.Unsqueeze(0)
 			if err != nil {
 				return nil, err
 			}

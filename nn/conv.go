@@ -143,7 +143,10 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 	if b != nil {
 		inputs = append(inputs, b)
 	}
-	return gotorch.Custom("nn.Conv2d", inputs,
+	// jvp：conv 对 x/w 双线性、bias 常数——切线 = conv(tx, w, nil-b) +
+	// conv(x, tw, nil-b) + bias 切线广播（functional convND jvp 同款，
+	// torch.func.jvp 探针 conv_jvp*.py；规则层经 jvpRuleFloor 抑制）。
+	return gotorch.CustomJVP("nn.Conv2d", inputs,
 		func() (*gotorch.Tensor[T], error) {
 			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
@@ -287,7 +290,62 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			}
 			gbt, err := gotorch.New(gb, oc)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
+		},
+		func(ins, tans []*gotorch.Tensor[T], o *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+			var acc *gotorch.Tensor[T]
+			if tx := tans[0]; tx != nil {
+				h, err := conv2dForward(tx, w, nil, outShape, c)
+				if err != nil {
+					return nil, err
+				}
+				acc = h
+			}
+			if tw := tans[1]; tw != nil {
+				h, err := conv2dForward(x, tw, nil, outShape, c)
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if len(tans) > 2 && tans[2] != nil {
+				h, err := biasTanN(tans[2], o.Shape())
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if acc == nil {
+				return gotorch.Zeros[T](o.Shape()...)
+			}
+			return acc, nil
 		})
+}
+
+// biasTanN broadcasts the bias tangent [oc] over the output shape (recorded
+// Reshape→Mul(ones)；functional jvpBiasTan 先例，nn.Conv* jvp 共用)。
+func biasTanN[T gotorch.DType](tb *gotorch.Tensor[T], outShape []int) (*gotorch.Tensor[T], error) {
+	shape := append([]int{1}, outShape[1:]...)
+	v, err := tb.Reshape(shape...)
+	if err != nil {
+		return nil, err
+	}
+	ones, err := gotorch.Ones[T](outShape...)
+	if err != nil {
+		return nil, err
+	}
+	return v.Mul(ones)
 }
 
 // im2col unfolds x [N,C,H,W] into columns [C·kH·kW, N·oH·oW]: one column per
@@ -462,7 +520,7 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 	if b != nil {
 		inputs = append(inputs, b)
 	}
-	return gotorch.Custom("nn.Conv3d", inputs,
+	return gotorch.CustomJVP("nn.Conv3d", inputs,
 		func() (*gotorch.Tensor[T], error) {
 			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
@@ -613,6 +671,46 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			}
 			gbt, err := gotorch.New(gb, oc)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
+		},
+		func(ins, tans []*gotorch.Tensor[T], o *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+			var acc *gotorch.Tensor[T]
+			if tx := tans[0]; tx != nil {
+				h, err := conv3dForward(tx, w, nil, outShape, c)
+				if err != nil {
+					return nil, err
+				}
+				acc = h
+			}
+			if tw := tans[1]; tw != nil {
+				h, err := conv3dForward(x, tw, nil, outShape, c)
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if len(tans) > 2 && tans[2] != nil {
+				h, err := biasTanN(tans[2], o.Shape())
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if acc == nil {
+				return gotorch.Zeros[T](o.Shape()...)
+			}
+			return acc, nil
 		})
 }
 
@@ -861,64 +959,67 @@ func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 	if b != nil {
 		inputs = append(inputs, b)
 	}
-	return gotorch.Custom("nn.ConvTranspose3d", inputs,
-		func() (*gotorch.Tensor[T], error) {
-			// transposed forward ≡ conv3d x-gradient via convGradInput3d
-			// (GEMM + col2im; see the kernel comment in conv_fast.go). The
-			// torch weight order [ic, oc/groups, kD·kH·kW] is exactly
-			// convGradInput3d's (ci·R+r)·kk+tap with C=ocg, R=icg, so wd is
-			// used without reordering; src=x, dst=out.
-			g := c.Groups
-			icg, ocg := c.InChannels/g, c.OutChannels/g
-			kk := c.KernelSize[0] * c.KernelSize[1] * c.KernelSize[2]
-			dhw := inD * inH * inW
-			opp := oD * oH * oW
-			wd := w.Data()
-			xd := x.Data()
-			var out []T
-			for gi := range g {
-				// per-group slices: x channels [gi·icg…], out channels [gi·ocg…]
-				xg := make([]T, n*icg*dhw)
-				for nI := range n {
-					for icI := range icg {
-						copy(xg[(nI*icg+icI)*dhw:(nI*icg+icI+1)*dhw],
-							xd[(nI*inC+gi*icg+icI)*dhw:(nI*inC+gi*icg+icI+1)*dhw])
-					}
-				}
-				wg := make([]T, icg*ocg*kk)
+	// kern is the shared (x, w, b)-kernel: the forward runs it on the
+	// primals, the jvp rule on the tangents (线性算子切线 = 同核作用于切线).
+	kern := func(xx, ww, bb *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+		// transposed forward ≡ conv3d x-gradient via convGradInput3d
+		// (GEMM + col2im; see the kernel comment in conv_fast.go). The
+		// torch weight order [ic, oc/groups, kD·kH·kW] is exactly
+		// convGradInput3d's (ci·R+r)·kk+tap with C=ocg, R=icg, so wd is
+		// used without reordering; src=x, dst=out.
+		g := c.Groups
+		icg, ocg := c.InChannels/g, c.OutChannels/g
+		kk := c.KernelSize[0] * c.KernelSize[1] * c.KernelSize[2]
+		dhw := inD * inH * inW
+		opp := oD * oH * oW
+		wd := ww.Data()
+		xd := xx.Data()
+		var out []T
+		for gi := range g {
+			// per-group slices: x channels [gi·icg…], out channels [gi·ocg…]
+			xg := make([]T, n*icg*dhw)
+			for nI := range n {
 				for icI := range icg {
-					copy(wg[icI*ocg*kk:(icI+1)*ocg*kk],
-						wd[(gi*icg+icI)*ocg*kk:(gi*icg+icI+1)*ocg*kk])
+					copy(xg[(nI*icg+icI)*dhw:(nI*icg+icI+1)*dhw],
+						xd[(nI*inC+gi*icg+icI)*dhw:(nI*inC+gi*icg+icI+1)*dhw])
 				}
-				og := convGradInput3d(wg, xg, n, ocg, icg,
-					oD, oH, oW, inD, inH, inW,
-					c.KernelSize[0], c.KernelSize[1], c.KernelSize[2],
-					c.Stride[0], c.Stride[1], c.Stride[2],
-					c.Padding[0], c.Padding[1], c.Padding[2],
-					c.Dilation[0], c.Dilation[1], c.Dilation[2])
-				if out == nil {
-					out = make([]T, n*c.OutChannels*opp)
+			}
+			wg := make([]T, icg*ocg*kk)
+			for icI := range icg {
+				copy(wg[icI*ocg*kk:(icI+1)*ocg*kk],
+					wd[(gi*icg+icI)*ocg*kk:(gi*icg+icI+1)*ocg*kk])
+			}
+			og := convGradInput3d(wg, xg, n, ocg, icg,
+				oD, oH, oW, inD, inH, inW,
+				c.KernelSize[0], c.KernelSize[1], c.KernelSize[2],
+				c.Stride[0], c.Stride[1], c.Stride[2],
+				c.Padding[0], c.Padding[1], c.Padding[2],
+				c.Dilation[0], c.Dilation[1], c.Dilation[2])
+			if out == nil {
+				out = make([]T, n*c.OutChannels*opp)
+			}
+			for nI := range n {
+				for o := range ocg {
+					copy(out[(nI*c.OutChannels+gi*ocg+o)*opp:(nI*c.OutChannels+gi*ocg+o+1)*opp],
+						og[(nI*ocg+o)*opp:(nI*ocg+o+1)*opp])
 				}
-				for nI := range n {
-					for o := range ocg {
-						copy(out[(nI*c.OutChannels+gi*ocg+o)*opp:(nI*c.OutChannels+gi*ocg+o+1)*opp],
-							og[(nI*ocg+o)*opp:(nI*ocg+o+1)*opp])
+			}
+		}
+		if bb != nil {
+			bd := bb.Data()
+			for ni := range n {
+				for oc := range c.OutChannels {
+					base := (ni*c.OutChannels + oc) * opp
+					for k := range opp {
+						out[base+k] = tAdd(out[base+k], bd[oc])
 					}
 				}
 			}
-			if b != nil {
-				bd := b.Data()
-				for ni := range n {
-					for oc := range c.OutChannels {
-						base := (ni*c.OutChannels + oc) * opp
-						for k := range opp {
-							out[base+k] = tAdd(out[base+k], bd[oc])
-						}
-					}
-				}
-			}
-			return gotorch.New(out, outShape...)
-		},
+		}
+		return gotorch.New(out, outShape...)
+	}
+	return gotorch.CustomJVP("nn.ConvTranspose3d", inputs,
+		func() (*gotorch.Tensor[T], error) { return kern(x, w, b) },
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gd := g.Data()
 			wd := w.Data()
@@ -1000,6 +1101,46 @@ func (c *ConvTranspose3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			}
 			gbt, err := gotorch.New(gb, c.OutChannels)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
+		},
+		func(ins, tans []*gotorch.Tensor[T], o *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+			var acc *gotorch.Tensor[T]
+			if tx := tans[0]; tx != nil {
+				h, err := kern(tx, w, nil)
+				if err != nil {
+					return nil, err
+				}
+				acc = h
+			}
+			if tw := tans[1]; tw != nil {
+				h, err := kern(x, tw, nil)
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if len(tans) > 2 && tans[2] != nil {
+				h, err := biasTanN(tans[2], o.Shape())
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if acc == nil {
+				return gotorch.Zeros[T](o.Shape()...)
+			}
+			return acc, nil
 		})
 }
 
@@ -1216,28 +1357,31 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 		inputs = append(inputs, b)
 	}
 	// transposed forward ≡ conv2d x-gradient via convGradInput (GEMM +
-	// col2im; see the kernel comment in conv_fast.go).
-	return gotorch.Custom("nn.ConvTranspose2d", inputs,
-		func() (*gotorch.Tensor[T], error) {
-			// The torch weight order [ic, oc, kH, kW] is exactly
-			// convGradInput's (ci·R+r)·kk+tap with C=oc, R=ic, so wd is used
-			// without reordering. src=x [inH,inW], dst=out [oH,oW].
-			out := convGradInput(w.Data(), x.Data(), n, c.OutChannels, c.InChannels,
-				oH, oW, inH, inW, c.KernelSize[0], c.KernelSize[1],
-				c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1])
-			if b != nil {
-				bd := b.Data()
-				for ni := range n {
-					for oc := range c.OutChannels {
-						base := (ni*c.OutChannels + oc) * oH * oW
-						for k := range oH * oW {
-							out[base+k] = tAdd(out[base+k], bd[oc])
-						}
+	// col2im; see the kernel comment in conv_fast.go). kern is the shared
+	// (x, w, b)-kernel: the forward runs it on the primals, the jvp rule on
+	// the tangents (线性算子切线 = 同核作用于切线，jvpConvTangent 先例).
+	kern := func(xx, ww, bb *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+		// The torch weight order [ic, oc, kH, kW] is exactly
+		// convGradInput's (ci·R+r)·kk+tap with C=oc, R=ic, so wd is used
+		// without reordering. src=x [inH,inW], dst=out [oH,oW].
+		out := convGradInput(ww.Data(), xx.Data(), n, c.OutChannels, c.InChannels,
+			oH, oW, inH, inW, c.KernelSize[0], c.KernelSize[1],
+			c.Stride[0], c.Stride[1], c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1])
+		if bb != nil {
+			bd := bb.Data()
+			for ni := range n {
+				for oc := range c.OutChannels {
+					base := (ni*c.OutChannels + oc) * oH * oW
+					for k := range oH * oW {
+						out[base+k] = tAdd(out[base+k], bd[oc])
 					}
 				}
 			}
-			return gotorch.New(out, outShape...)
-		},
+		}
+		return gotorch.New(out, outShape...)
+	}
+	return gotorch.CustomJVP("nn.ConvTranspose2d", inputs,
+		func() (*gotorch.Tensor[T], error) { return kern(x, w, b) },
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gd := g.Data()
 			wd := w.Data()
@@ -1308,6 +1452,46 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			}
 			gbt, err := gotorch.New(gb, c.OutChannels)
 			return []*gotorch.Tensor[T]{gxt, gwt, gbt}, err
+		},
+		func(ins, tans []*gotorch.Tensor[T], o *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+			var acc *gotorch.Tensor[T]
+			if tx := tans[0]; tx != nil {
+				h, err := kern(tx, w, nil)
+				if err != nil {
+					return nil, err
+				}
+				acc = h
+			}
+			if tw := tans[1]; tw != nil {
+				h, err := kern(x, tw, nil)
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if len(tans) > 2 && tans[2] != nil {
+				h, err := biasTanN(tans[2], o.Shape())
+				if err != nil {
+					return nil, err
+				}
+				if acc != nil {
+					h, err = acc.Add(h)
+					if err != nil {
+						return nil, err
+					}
+				}
+				acc = h
+			}
+			if acc == nil {
+				return gotorch.Zeros[T](o.Shape()...)
+			}
+			return acc, nil
 		})
 }
 

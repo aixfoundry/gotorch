@@ -480,3 +480,46 @@ func TestPutPins(t *testing.T) {
 		return Put(ls[0], mfIdx(t, []int64{1, 3}, 2), ls[1], false)
 	})
 }
+
+// TestIndexFillBackwardOffsetSeed：backward 收到连续 offset-view 梯度种子时
+// 必须加 Offset 读（torch 2.12.1 探针 p8.py：全 1 offset 种子 → 每行
+// [1,0,1,0,1,1]——mask 列 1/3，其余透传种子；修复前读错位得哨兵值）。
+func TestIndexFillBackwardOffsetSeed(t *testing.T) {
+	ones, err := Zeros[float64](8, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range ones.Impl.Data {
+		ones.Impl.Data[i] = 1
+	}
+	seed, err := ones.Narrow(0, 2, 4) // [4,6] 连续 offset 视图，Offset=12
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seed.Impl.Offset == 0 || !seed.Impl.Contig {
+		t.Fatalf("seed must be a contiguous offset view, offset %d contig %v", seed.Impl.Offset, seed.Impl.Contig)
+	}
+	x := fdLeafT([]float64{
+		0, 1, 2, 3, 4, 5,
+		6, 7, 8, 9, 10, 11,
+		12, 13, 14, 15, 16, 17,
+		18, 19, 20, 21, 22, 23,
+	}, 4, 6)
+	idx := mfIdx(t, []int64{1, 3}, 2)
+	y, err := x.IndexFill(1, idx, -7.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := y.Backward(seed); err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{
+		1, 0, 1, 0, 1, 1,
+		1, 0, 1, 0, 1, 1,
+		1, 0, 1, 0, 1, 1,
+		1, 0, 1, 0, 1, 1,
+	}
+	if !approxF(x.Grad().Data(), want, 0) {
+		t.Fatalf("idxfill offset-seed grad %v, want %v", x.Grad().Data(), want)
+	}
+}

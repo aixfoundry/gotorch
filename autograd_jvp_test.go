@@ -1412,6 +1412,39 @@ func jvpCases[T DType]() []jvpCase[T] {
 					return jvpMust(Conv3d(x, w, nil, []int{1, 1, 1}, []int{1, 1, 1}, []int{1, 1, 1}, 1))
 				}
 		}},
+		// conv_tbc（time-major 薄壳）jvp：节点对 out 线性，切线 = 同物化
+		// 作用于切线；torch 探针 p10/p14（conv1d permute 复合 fwd-AD，
+		// conv_tbc 自身无 forward 公式）2026-12 钉值。
+		{"convtbc_tx_tw_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x := mk([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 2, 3)
+			w := mk([]float64{1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1}, 2, 3, 2)
+			b := mk([]float64{0.1, 0.2}, 2)
+			vx := mk([]float64{1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4}, 2, 2, 3)
+			vw := mk([]float64{0.5, 1, 1, 0.5, 0.5, 0.5, 1, 0.5, 1, 1, 0.5, 1}, 2, 3, 2)
+			vb := mk([]float64{1, 2}, 2)
+			return []*Tensor[T]{x, w, b}, []*Tensor[T]{vx, vw, vb},
+				func() *Tensor[T] { return jvpMust(ConvTBC(x, w, b, 1)) }
+		}},
+		// _conv_depthwise3d（Conv3d groups=inC 薄壳）：切线经 Conv3d 规则
+		// 免费；torch 探针 p10/p14（conv3d g=inC 复合 fwd-AD）钉值。
+		{"depthwise3d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
+			x := mk([]float64{
+				0, 1, 2, 3, 4, 5, 6, 7,
+				8, 9, 10, 11, 12, 13, 14, 15,
+				16, 17, 18, 19, 20, 21, 22, 23,
+			}, 1, 2, 3, 2, 2)
+			w := mk([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 2, 1, 1, 2, 2)
+			vx := mk([]float64{
+				1, 2, 3, 4, 5, 1, 2, 3,
+				4, 5, 1, 2, 3, 4, 5, 1,
+				2, 3, 4, 5, 1, 2, 3, 4,
+			}, 1, 2, 3, 2, 2)
+			vw := mk([]float64{0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5}, 2, 1, 1, 2, 2)
+			return []*Tensor[T]{x, w}, []*Tensor[T]{vx, vw},
+				func() *Tensor[T] {
+					return jvpMust(ConvDepthwise3d(x, w, nil, []int{1, 1, 1}, []int{0, 0, 0}, []int{1, 1, 1}))
+				}
+		}},
 		{"convt1d_tx_tw", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			x, w := mk(jvpCT1X, 1, 3, 5), mk(jvpCT1W, 3, 4, 3)
 			tx, tw := mk(jvpCT1TX, 1, 3, 5), mk(jvpCT1TW, 3, 4, 3)
@@ -1866,5 +1899,51 @@ func TestJvpMatmulBroadcastShape(t *testing.T) {
 	}
 	if !equalInts(tan.Impl.Sizes, []int{2, 2, 2}) {
 		t.Fatalf("broadcast tangent shape %v, want [2 2 2]", tan.Impl.Sizes)
+	}
+}
+
+// TestJvpActTangentGraphConnected：relu/gelu/leaky 的 jvp 切线带图且可对
+// Backward 可微（torch 2.12.1 探针 p5/p14 2026-12：三者切线 grad_fn 非
+// nil；relu/leaky d(t)/dx ≡ 0，gelu d(t)/dx = gelu”·v）。
+func TestJvpActTangentGraphConnected(t *testing.T) {
+	xs := []float64{-2, -1, 0, 1, 2}
+	type act struct {
+		name string
+		fn   func(*Tensor[float64]) (*Tensor[float64], error)
+	}
+	for _, a := range []act{
+		{"relu", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.Relu() }},
+		{"gelu", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.GELU() }},
+		{"leaky", func(x *Tensor[float64]) (*Tensor[float64], error) { return x.LeakyRelu(0.01) }},
+	} {
+		x := jvpFrom[float64](xs, 5)
+		if err := x.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		v := jvpFrom[float64]([]float64{1, 1, 1, 1, 1}, 5)
+		_, tan, err := Jvp(func() *Tensor[float64] { return jvpMust(a.fn(x)) },
+			[]*Tensor[float64]{x}, []*Tensor[float64]{v})
+		if err != nil {
+			t.Fatalf("%s jvp: %v", a.name, err)
+		}
+		if tan.Impl.GradFn == nil {
+			t.Fatalf("%s: jvp tangent is graph-free (torch pins a graph-connected tangent)", a.name)
+		}
+		if err := tan.Backward(jvpFrom[float64]([]float64{1, 1, 1, 1, 1}, 5)); err != nil {
+			t.Fatalf("%s: backward through tangent: %v", a.name, err)
+		}
+		got := x.Grad().Impl.Data
+		var want []float64
+		switch a.name {
+		case "gelu": // torch p14：gelu''·v
+			want = []float64{-0.10798193302637613, 0.24197072451914337, 0.7978845608028654, 0.24197072451914337, -0.10798193302637613}
+		default: // relu/leaky：掩码因子常数（torch 钉 0）
+			want = []float64{0, 0, 0, 0, 0}
+		}
+		for i := range want {
+			if math.Abs(got[i]-want[i]) > 1e-15 {
+				t.Fatalf("%s: d(tangent)/dx[%d]=%v, want %v", a.name, i, got[i], want[i])
+			}
+		}
 	}
 }

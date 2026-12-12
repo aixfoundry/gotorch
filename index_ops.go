@@ -1039,7 +1039,10 @@ func (t *Tensor[T]) IndexFill(dim int, index *Tensor[int64], value T) (*Tensor[T
 			for lane := range outBases {
 				for j := range xs[d] {
 					if !masked[j] {
-						data[outBases[lane]+j*strides[d]] = gc.Impl.Data[outBases[lane]+j*strides[d]]
+						// gc 常是连续 offset 视图（种子/上游透传），读侧必须
+						// 加 Offset（jvp 同款，探针钉：offset-view 种子对拍
+						// torch index_fill backward）。
+						data[outBases[lane]+j*strides[d]] = gc.Impl.Data[gc.Impl.Offset+outBases[lane]+j*strides[d]]
 					}
 				}
 			}

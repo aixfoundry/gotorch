@@ -467,6 +467,13 @@ func TestTrigammaValues(t *testing.T) {
 		{0.5, math.Pi * math.Pi / 2, 1e-9},
 		// torch 2.12.1 polygamma(1, 10) = 0.1051663356816857
 		{10, 0.1051663356816857, 1e-10},
+		// 大 x 探针钉值（torch 2.12.1 polygamma(1)，p14 2026-12）：
+		// gotorch ATen 同源内核与 torch 逐位一致至 1e-12 级（50/100 处
+		// ≤3.5e-18；L2 报告的 ~1e-9 前向偏差实为 ATen 内核小 x 固有误差，
+		// torch 自身同量级，内核无需升级）。
+		{10, 0.10516633568216657, 5e-12},
+		{50, 0.02020133322669713, 5e-12},
+		{100, 0.010050166663333571, 5e-12},
 	}
 	for _, tc := range cases {
 		for _, mk := range []func(float64) float64{

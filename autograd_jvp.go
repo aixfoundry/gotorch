@@ -634,8 +634,49 @@ func jvpSoftplus[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T]
 }
 
 func jvpGELU[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
-	// f' = geluGrad(x)（backward plain 公式 g·geluGrad(x) 同核）。
-	df, err := unary(inputs[0], geluGrad[T])
+	// recorded 复合（torch 探针 2026-12：gelu jvp 切线带图且 d(t)/dx =
+	// gelu''·v ≠ 0 → df 侧须保留 x 依赖；erf/exp/add/mul 全在 jvp 白名单，
+	// 规则层经 jvpRuleFloor 抑制。值与原 raw geluGrad 核一致，钉值容差
+	// 1e-12 覆盖复合重排的末位舍入）：
+	// df = 0.5·(1+erf(x/√2)) + x·e^{−x²/2}/√(2π)。
+	x := inputs[0]
+	sq2i, err := x.Mul(scalarTensor(fromFloat64[T](1 / math.Sqrt2)))
+	if err != nil {
+		return nil, err
+	}
+	e, err := sq2i.Erf()
+	if err != nil {
+		return nil, err
+	}
+	cdf, err := e.Add(scalarTensor(oneTyped[T]()))
+	if err != nil {
+		return nil, err
+	}
+	cdf, err = cdf.Mul(scalarTensor(fromFloat64[T](0.5)))
+	if err != nil {
+		return nil, err
+	}
+	x2, err := x.Mul(x)
+	if err != nil {
+		return nil, err
+	}
+	pe, err := x2.Mul(scalarTensor(fromFloat64[T](-0.5)))
+	if err != nil {
+		return nil, err
+	}
+	pdf, err := pe.Exp()
+	if err != nil {
+		return nil, err
+	}
+	pdf, err = pdf.Mul(scalarTensor(fromFloat64[T](1 / math.Sqrt(2*math.Pi))))
+	if err != nil {
+		return nil, err
+	}
+	xp, err := x.Mul(pdf)
+	if err != nil {
+		return nil, err
+	}
+	df, err := cdf.Add(xp)
 	if err != nil {
 		return nil, err
 	}
@@ -643,15 +684,31 @@ func jvpGELU[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], er
 }
 
 func jvpRelu[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
-	// f'·t = t·step(out>0)：backward maskGrad fused 内核同核（g·step(out)，
-	// 掩码因子常数）。
+	// f'·t = t·step(out>0)：recorded GradM 形态（torch 探针 2026-12：relu
+	// jvp 切线带图且 d(t)/dx ≡ 0 → tan 槽同核链、x 槽零梯度；值与原 raw
+	// fused 内核逐位一致）。
 	var zero T
-	return binaryOp(nil, tans[0], out, func(gv, ov T) T {
-		if gtAny(any(ov), any(zero)) {
-			return gv
-		}
-		return zero
-	})
+	fused := func(g, o *Tensor[T]) (*Tensor[T], error) {
+		return binaryOp(nil, g, o, func(gv, ov T) T {
+			if gtAny(any(ov), any(zero)) {
+				return gv
+			}
+			return zero
+		})
+	}
+	return Custom[T]("ReluTan", []*Tensor[T]{tans[0], inputs[0]},
+		func() (*Tensor[T], error) { return fused(tans[0], out) },
+		func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gm, err := fused(g2, out)
+			if err != nil {
+				return nil, err
+			}
+			gz, err := Zeros[T](inputs[0].Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gm, gz}, nil
+		})
 }
 
 // jvpMax/jvpMin：t_out = t 在 first-seen extreme 位置（mask⊙t 再求和，

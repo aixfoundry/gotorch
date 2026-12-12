@@ -192,6 +192,14 @@ func Custom[T DType](name string, inputs []*Tensor[T], forward func() (*Tensor[T
 	return record(name, inputs, forward, backward)
 }
 
+// CustomJVP is Custom with a forward-AD rule override: same node contract,
+// plus the tangent rule applied when a jvp frame reaches the node
+// (extension packages attach rules to their Custom nodes; nn.Conv* 先例 —
+// 线性算子切线 = 同核作用于切线)。
+func CustomJVP[T DType](name string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error), jvp func(inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error)) (*Tensor[T], error) {
+	return record(name, inputs, forward, backward, jvp)
+}
+
 // anyRequiresGrad reports whether any input participates in the graph.
 func anyRequiresGrad[T DType](inputs []*Tensor[T]) bool {
 	return slices.ContainsFunc(inputs, requiresGradOf)

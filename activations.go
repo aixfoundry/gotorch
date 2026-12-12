@@ -1457,8 +1457,10 @@ func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
 			ga, err := LeakyReluBackward(g, t, negativeSlope, false)
 			return []*Tensor[T]{ga}, err
 		},
-		// jvp：f'·t = t·mask(x<0?slope:1)（maskGrad fused 同核，掩码常数）。
-		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+		// jvp：f'·t = t·mask(x<0?slope:1)（recorded GradM 形态——torch 探针
+		// 2026-12：切线带图且 d(t)/dx ≡ 0，tan 槽同核链、x 槽零；值与原
+		// raw 内核逐位一致）。
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
 			mask, err := unary(t, floatFn1[T](func(x float64) float64 {
 				if x < 0 {
 					return negativeSlope
@@ -1468,7 +1470,22 @@ func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
 			if err != nil {
 				return nil, err
 			}
-			return tans[0].Mul(mask)
+			fused := func(g *Tensor[T]) (*Tensor[T], error) {
+				return binaryOp(nil, g, mask, arith[T]().mul)
+			}
+			return Custom[T]("LeakyReluTan", []*Tensor[T]{tans[0], t},
+				func() (*Tensor[T], error) { return fused(tans[0]) },
+				func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+					gm, err := fused(g2)
+					if err != nil {
+						return nil, err
+					}
+					gz, err := Zeros[T](t.Impl.Sizes...)
+					if err != nil {
+						return nil, err
+					}
+					return []*Tensor[T]{gm, gz}, nil
+				})
 		})
 }
 

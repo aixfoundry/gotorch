@@ -95,30 +95,79 @@ func stJSONValue(v any) []byte {
 	return buf.Bytes()[:buf.Len()-1]
 }
 
+// stReadHeader reads a safetensors stream and returns (bytes, header JSON):
+// length-prefixed header with size/UTF-8 sanity (the rust reader preamble).
+func stReadHeader(r io.Reader) ([]byte, []byte, error) {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(b) < 8 {
+		return nil, nil, fmt.Errorf("%w: header too small (%d bytes)", ErrSTFormat, len(b))
+	}
+	n := bin.LittleEndian.Uint64(b[:8])
+	if n > stMaxHeader {
+		return nil, nil, fmt.Errorf("%w: header length %d exceeds %d (big-endian length field?)", ErrSTFormat, n, stMaxHeader)
+	}
+	if n > uint64(len(b)-8) {
+		return nil, nil, fmt.Errorf("%w: header length %d exceeds remaining %d bytes", ErrSTFormat, n, len(b)-8)
+	}
+	hdr := b[8 : 8+n]
+	if !utf8.Valid(hdr) {
+		return nil, nil, fmt.Errorf("%w: header is not valid UTF-8", ErrSTFormat)
+	}
+	return b, hdr, nil
+}
+
+// LoadSTMeta returns the "__metadata__" header entry of a safetensors file
+// (HF safe_open(...).metadata() 对齐)：键值字符串映射；无元数据返回 nil
+// （safe_open.metadata() 无 metadata 时为 None）。仅解析头部，不解码
+// 张量数据（dtype/offset 校验属 LoadST）。
+func LoadSTMeta(r io.Reader) (map[string]string, error) {
+	_, hdr, err := stReadHeader(r)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(hdr))
+	if tok, err := dec.Token(); err != nil {
+		return nil, fmt.Errorf("%w: header JSON: %v", ErrSTFormat, err)
+	} else if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, fmt.Errorf("%w: header JSON: not an object", ErrSTFormat)
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("%w: header JSON: %v", ErrSTFormat, err)
+		}
+		k, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: header JSON: non-string key", ErrSTFormat)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, fmt.Errorf("%w: header JSON: %v", ErrSTFormat, err)
+		}
+		if k == "__metadata__" {
+			var meta map[string]string
+			if err := json.Unmarshal(v, &meta); err != nil {
+				return nil, fmt.Errorf("%w: __metadata__: %v", ErrSTFormat, err)
+			}
+			return meta, nil
+		}
+	}
+	return nil, nil
+}
+
 // LoadST reads a safetensors file into name → tensor. Values are
 // *Tensor[float32|float64|int64|bool]; F16/BF16 widen losslessly to
 // float32 (see the file comment). The "__metadata__" header entry is
 // validated but not returned, matching safetensors.torch.load_file.
 func LoadST(r io.Reader) (map[string]any, error) {
-	b, err := io.ReadAll(r)
+	b, hdr, err := stReadHeader(r)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) < 8 {
-		return nil, fmt.Errorf("%w: header too small (%d bytes)", ErrSTFormat, len(b))
-	}
-	n := bin.LittleEndian.Uint64(b[:8])
-	if n > stMaxHeader {
-		return nil, fmt.Errorf("%w: header length %d exceeds %d (big-endian length field?)", ErrSTFormat, n, stMaxHeader)
-	}
-	if n > uint64(len(b)-8) {
-		return nil, fmt.Errorf("%w: header length %d exceeds remaining %d bytes", ErrSTFormat, n, len(b)-8)
-	}
-	hdr := b[8 : 8+n]
-	if !utf8.Valid(hdr) {
-		return nil, fmt.Errorf("%w: header is not valid UTF-8", ErrSTFormat)
-	}
-	data := b[8+n:]
+	data := b[8+len(hdr):]
 
 	infos, err := stParseHeader(hdr)
 	if err != nil {

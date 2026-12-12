@@ -718,12 +718,18 @@ func ConvTBC[T DType](x, w, b *Tensor[T], padding int) (*Tensor[T], error) {
 	// 走 g.View 报 ErrViewIncompatible（view.go 既有约束，本 lane 不改）。
 	perm := []int{2, 0, 1}
 	inv := []int{1, 2, 0}
-	return Custom("conv_tbc", []*Tensor[T]{out},
+	// jvp：节点对 out 线性（permute+contiguous 物化），切线 = 同物化作用于
+	// 切线（探针钉：conv_tbc jvp 与 torch 对拍）。ConvDepthwise3d 是 Conv3d
+	// 薄壳，切线经 Conv3d 规则免费。
+	return record("conv_tbc", []*Tensor[T]{out},
 		func() (*Tensor[T], error) {
 			return permuteView(out, perm).Contiguous(), nil
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{permuteView(g, inv).Contiguous()}, nil
+		},
+		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return permuteView(tans[0], perm).Contiguous(), nil
 		})
 }
 
