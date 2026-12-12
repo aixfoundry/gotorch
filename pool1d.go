@@ -113,7 +113,12 @@ func MaxPool1dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("MaxPool1dWithIndicesGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) {
+					return jvpPoolGather(g2, arg, []int{n, c, outL}), nil
+				})
 		},
 		// jvp：值位切线 = argmax 位置 gather（indices 通道 int64 无切线）。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -256,29 +261,36 @@ func AvgPool1d[T DType](x *Tensor[T], kernel, stride []int, padding int, countIn
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// spread g·(1/div) over each window's in-bounds positions
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
-			_ = out.Impl.SetSizesAndStrides(src, nil)
-			add := arith[T]().add
-			sl := out.Impl.Strides[2]
-			on := 0
-			for ni := range n {
-				for ci := range c {
-					base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
-					for ol := range outL {
-						gv := scaleFloat(flatValue(g, on), 1/float64(divs[on]))
-						for j := range k {
-							il := ol*s - pad + j
-							if il < 0 || il >= l {
-								continue
+			spread := func(gg *Tensor[T]) (*Tensor[T], error) {
+				out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+				_ = out.Impl.SetSizesAndStrides(src, nil)
+				add := arith[T]().add
+				sl := out.Impl.Strides[2]
+				on := 0
+				for ni := range n {
+					for ci := range c {
+						base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
+						for ol := range outL {
+							gv := scaleFloat(flatValue(gg, on), 1/float64(divs[on]))
+							for j := range k {
+								il := ol*s - pad + j
+								if il < 0 || il >= l {
+									continue
+								}
+								off := base + il*sl
+								out.Impl.Data[off] = add(out.Impl.Data[off], gv)
 							}
-							off := base + il*sl
-							out.Impl.Data[off] = add(out.Impl.Data[off], gv)
+							on++
 						}
-						on++
 					}
 				}
+				return out, nil
 			}
-			return []*Tensor[T]{out}, nil
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("AvgPool1dGradM", g, x, spread,
+				func(g2 *Tensor[T]) (*Tensor[T], error) {
+					return AvgPool1d(g2, kernel, stride, padding, countIncludePad, ceilMode)
+				})
 		},
 		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -304,56 +316,66 @@ func AdaptiveAvgPool1d[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
 	n, c, l := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2]
 	src := x.Impl.Sizes
 	return record("AdaptiveAvgPool1d", []*Tensor[T]{x},
-		func() (*Tensor[T], error) {
-			data := make([]T, n*c*oL)
-			sl := x.Impl.Strides[2]
-			on := 0
-			for ni := range n {
-				for ci := range c {
-					base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
-					for ol := range oL {
-						ls, le := adaptiveBounds(ol, l, oL)
-						sum, count := 0.0, 0
-						for il := ls; il < le; il++ {
-							sum += asFloat64(x.Impl.Data[base+il*sl])
-							count++
-						}
-						if count == 0 {
-							return nil, fmt.Errorf("%w: empty adaptive window", ErrShapeMismatch)
-						}
-						data[on] = fromFloat64[T](sum / float64(count))
-						on++
-					}
-				}
-			}
-			return tensorFrom(data, []int{n, c, oL})
-		},
+		func() (*Tensor[T], error) { return adaptiveAvgPool1dForward(x, oL) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
-			_ = out.Impl.SetSizesAndStrides(src, nil)
-			add := arith[T]().add
-			sl := out.Impl.Strides[2]
-			on := 0
-			for ni := range n {
-				for ci := range c {
-					base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
-					for ol := range oL {
-						ls, le := adaptiveBounds(ol, l, oL)
-						gv := scaleFloat(flatValue(g, on), 1/float64(le-ls))
-						for il := ls; il < le; il++ {
-							off := base + il*sl
-							out.Impl.Data[off] = add(out.Impl.Data[off], gv)
+			// 二阶：grad 槽 = 同几何 forward、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("AdaptiveAvgPool1dGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) {
+					out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(src))}}
+					_ = out.Impl.SetSizesAndStrides(src, nil)
+					add := arith[T]().add
+					sl := out.Impl.Strides[2]
+					on := 0
+					for ni := range n {
+						for ci := range c {
+							base := ni*out.Impl.Strides[0] + ci*out.Impl.Strides[1]
+							for ol := range oL {
+								ls, le := adaptiveBounds(ol, l, oL)
+								gv := scaleFloat(flatValue(gg, on), 1/float64(le-ls))
+								for il := ls; il < le; il++ {
+									off := base + il*sl
+									out.Impl.Data[off] = add(out.Impl.Data[off], gv)
+								}
+								on++
+							}
 						}
-						on++
 					}
-				}
-			}
-			return []*Tensor[T]{out}, nil
+					return out, nil
+				},
+				func(g2 *Tensor[T]) (*Tensor[T], error) { return adaptiveAvgPool1dForward(g2, oL) })
 		},
 		// jvp：线性算子——切线 = 同算子作用于切线。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
 			return AdaptiveAvgPool1d(tans[0], oL)
 		})
+}
+
+// adaptiveAvgPool1dForward averages each adaptive region ([N,C,L] → [N,C,oL];
+// shared by the forward record and the create_graph grad-slot kernel).
+func adaptiveAvgPool1dForward[T DType](x *Tensor[T], oL int) (*Tensor[T], error) {
+	n, c, l := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2]
+	data := make([]T, n*c*oL)
+	sl := x.Impl.Strides[2]
+	on := 0
+	for ni := range n {
+		for ci := range c {
+			base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+			for ol := range oL {
+				ls, le := adaptiveBounds(ol, l, oL)
+				sum, count := 0.0, 0
+				for il := ls; il < le; il++ {
+					sum += asFloat64(x.Impl.Data[base+il*sl])
+					count++
+				}
+				if count == 0 {
+					return nil, fmt.Errorf("%w: empty adaptive window", ErrShapeMismatch)
+				}
+				data[on] = fromFloat64[T](sum / float64(count))
+				on++
+			}
+		}
+	}
+	return tensorFrom(data, []int{n, c, oL})
 }
 
 // AdaptiveAvgPool1d is the method form of AdaptiveAvgPool1d.
@@ -416,7 +438,12 @@ func AdaptiveMaxPool1dWithIndices[T DType](x *Tensor[T], oL int) (*Tensor[T], *T
 			return o, ferr
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			return []*Tensor[T]{scatterPoolGrad(arg, src, g)}, nil
+			// 二阶：grad 槽 = arg 位置 gather、x 槽零（探针 probe_pool_dd*.py）。
+			return poolGradM("AdaptiveMaxPool1dWithIndicesGradM", g, x,
+				func(gg *Tensor[T]) (*Tensor[T], error) { return scatterPoolGrad(arg, src, gg), nil },
+				func(g2 *Tensor[T]) (*Tensor[T], error) {
+					return jvpPoolGather(g2, arg, []int{n, c, oL}), nil
+				})
 		},
 		// jvp：值位切线 = argmax 位置 gather。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {

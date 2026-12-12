@@ -186,6 +186,77 @@ func jvpRuleFor[T DType](name string) jvpRuleFn[T] {
 	}
 }
 
+// --- conv/pad JVP（conv 对 x/w 双线性、bias 常数；pad 是线性 gather）---
+
+// jvpAccum folds the next tangent contribution into acc (nil acc takes h).
+func jvpAccum[T DType](acc *Tensor[T], h *Tensor[T], err error) (*Tensor[T], error) {
+	if err != nil {
+		return nil, err
+	}
+	if acc == nil {
+		return h, nil
+	}
+	return acc.Add(h)
+}
+
+// jvpBiasTan broadcasts a bias tangent [oc] over the conv output shape
+// [n, oc, spatial...] (row-major: channel c's every position reads tb[c]).
+func jvpBiasTan[T DType](tb *Tensor[T], outShape []int) (*Tensor[T], error) {
+	oc := outShape[1]
+	per := product(outShape) / (outShape[0] * oc)
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, product(outShape))}}
+	if err := out.Impl.SetSizesAndStrides(outShape, nil); err != nil {
+		return nil, err
+	}
+	for i := range out.Impl.Data {
+		out.Impl.Data[i] = flatValue(tb, (i/per)%oc)
+	}
+	return out, nil
+}
+
+// jvpConvTangent is the shared conv/conv-transpose tangent: t_out =
+// conv(tx, w, nil-b) + conv(x, tw, nil-b) + bias tangent broadcast
+// (torch.func.jvp 探针 conv_jvp*.py：x/w/bias 三向及 groups 变体一致).
+func jvpConvTangent[T DType](tans []*Tensor[T], o *Tensor[T],
+	txK, twK func(*Tensor[T]) (*Tensor[T], error)) (*Tensor[T], error) {
+	var acc *Tensor[T]
+	var err error
+	if tx := tans[0]; tx != nil {
+		h, herr := txK(tx)
+		if herr != nil {
+			return nil, herr
+		}
+		acc, err = jvpAccum(acc, h, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if tw := tans[1]; tw != nil {
+		h, herr := twK(tw)
+		if herr != nil {
+			return nil, herr
+		}
+		acc, err = jvpAccum(acc, h, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(tans) > 2 && tans[2] != nil {
+		bt, berr := jvpBiasTan(tans[2], o.Impl.Sizes)
+		if berr != nil {
+			return nil, berr
+		}
+		acc, err = jvpAccum(acc, bt, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if acc == nil {
+		return Zeros[T](o.Impl.Sizes...)
+	}
+	return acc, nil
+}
+
 // --- gather 形切线（池化 argmax / 排序源位置 / 索引族：J·v = 在记录的源
 // 位置 gather 输入切线——探针钉，与 backward 的 Jᵀ·g scatter 相对）---
 

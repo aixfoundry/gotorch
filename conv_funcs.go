@@ -244,7 +244,15 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 	if b != nil {
 		inputs = append(inputs, b)
 	}
-	return Custom(name, inputs,
+	// jvp：conv 对 x/w 双线性、bias 常数——切线 = conv(tx, w, nil-b) +
+	// conv(x, tw, nil-b) + bias 切线广播（torch.func.jvp 探针 conv_jvp*.py：
+	// x/w/bias 三向、groups 变体一致；同几何重放，规则层经 jvpRuleFloor 抑制）。
+	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+		return jvpConvTangent(tans, o,
+			func(tx *Tensor[T]) (*Tensor[T], error) { return convND(name, tx, w, nil, groups, k, s, p, d) },
+			func(tw *Tensor[T]) (*Tensor[T], error) { return convND(name, x, tw, nil, groups, k, s, p, d) })
+	}
+	return record(name, inputs,
 		func() (*Tensor[T], error) {
 			wd := w.Contiguous().Data()
 			half := isHalfT[T]()
@@ -403,7 +411,7 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 			}
 			gbt, err := tensorFrom(gb, []int{oc})
 			return []*Tensor[T]{gxt, gwt, gbt}, err
-		})
+		}, jvp)
 }
 
 // Conv1d computes the 1-D cross-correlation on x [N,C,L] with weight
@@ -542,6 +550,17 @@ func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, out
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	// jvp：转置卷积对 x/w 双线性、bias 常数——切线 = 同几何重放 + bias 广播
+	// （探针 conv_jvp*.py convt1d_*）。
+	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+		return jvpConvTangent(tans, o,
+			func(tx *Tensor[T]) (*Tensor[T], error) {
+				return ConvTranspose1d(tx, w, nil, stride, padding, dilation, outputPadding, groups)
+			},
+			func(tw *Tensor[T]) (*Tensor[T], error) {
+				return ConvTranspose1d(x, tw, nil, stride, padding, dilation, outputPadding, groups)
+			})
+	}
 	return record("ConvTranspose1d", inputs,
 		func() (*Tensor[T], error) {
 			data := make([]T, n*g*ocg*outL)
@@ -631,7 +650,7 @@ func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, out
 				gouts = append(gouts, gbt)
 			}
 			return gouts, nil
-		})
+		}, jvp)
 }
 
 // ConvTranspose1d is the method form of ConvTranspose1d (receiver input x).
@@ -782,6 +801,16 @@ func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	// jvp：同几何重放 + bias 广播（探针 conv_jvp*.py convt2d_*）。
+	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+		return jvpConvTangent(tans, o,
+			func(tx *Tensor[T]) (*Tensor[T], error) {
+				return ConvTranspose2d(tx, w, nil, strides, paddings, outputPaddings, dilations, groups)
+			},
+			func(tw *Tensor[T]) (*Tensor[T], error) {
+				return ConvTranspose2d(x, tw, nil, strides, paddings, outputPaddings, dilations, groups)
+			})
+	}
 	return record("ConvTranspose2d", inputs,
 		func() (*Tensor[T], error) {
 			data := make([]T, n*groups*ocg*oH*oW)
@@ -893,7 +922,7 @@ func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 				gouts = append(gouts, gbt)
 			}
 			return gouts, nil
-		})
+		}, jvp)
 }
 
 // ConvTranspose2d is the method form of ConvTranspose2d.
@@ -952,6 +981,16 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 		inputs = append(inputs, b)
 	}
 	half := isHalfT[T]()
+	// jvp：同几何重放 + bias 广播（探针 conv_jvp*.py convt3d_*）。
+	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
+		return jvpConvTangent(tans, o,
+			func(tx *Tensor[T]) (*Tensor[T], error) {
+				return ConvTranspose3d(tx, w, nil, strides, paddings, outputPaddings, dilations, groups)
+			},
+			func(tw *Tensor[T]) (*Tensor[T], error) {
+				return ConvTranspose3d(x, tw, nil, strides, paddings, outputPaddings, dilations, groups)
+			})
+	}
 	return record("ConvTranspose3d", inputs,
 		func() (*Tensor[T], error) {
 			opp := oD * oH * oW
@@ -1004,13 +1043,18 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 			}
 			// bc 可为 nil（无 bias 合法输入）：acc 路径同样要先判空，
 			// 否则 nil bias 在 half/bf16 快路径 panic（autocast 冒烟钉出）。
-			if acc != nil && bc != nil {
-				for ni := range n {
-					for oc := range groups * ocg {
-						bv := float32(asFloat64(bc[oc]))
-						base := (ni*groups*ocg + oc) * opp
-						for k := range opp {
-							acc[base+k] += bv
+			// 编码不依赖 bias——无 bias 的 half/bf16 前向同样走 halfEncodeFrom
+			//（修复：此前无 bias 时 acc 累计被丢弃、输出恒 0，torch 探针
+			// convt3d f16 无 bias 非零；有 bias 路径逐位不变）。
+			if acc != nil {
+				if bc != nil {
+					for ni := range n {
+						for oc := range groups * ocg {
+							bv := float32(asFloat64(bc[oc]))
+							base := (ni*groups*ocg + oc) * opp
+							for k := range opp {
+								acc[base+k] += bv
+							}
 						}
 					}
 				}
@@ -1126,7 +1170,7 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 				gouts = append(gouts, gbt)
 			}
 			return gouts, nil
-		})
+		}, jvp)
 }
 
 // ConvTranspose3d is the method form of ConvTranspose3d.

@@ -32,6 +32,10 @@ func ConstantPadNd[T DType](x *Tensor[T], pad []int, value T) (*Tensor[T], error
 		func() (*Tensor[T], error) { return padForward(x, before, outSizes, value) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{padBackward(g, src, before, outSizes)}, nil
+		},
+		// jvp：线性 gather——切线 = 同 pad（填充带切线为零，值参数无切线）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return padForward(tans[0], before, outSizes, zeroTyped[T]())
 		})
 }
 
@@ -192,6 +196,11 @@ func _PadEnum[T DType](x *Tensor[T], pad []int, mode padMode, value T) (*Tensor[
 		func() (*Tensor[T], error) { return enumPadForward(x, before, after, outSizes, mode) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			return []*Tensor[T]{enumPadBackward(g, src, before, after, outSizes, mode)}, nil
+		},
+		// jvp：线性 gather（reflect/replicate/circular 同映射）——切线 = 同 pad
+		//（torch 探针 conv_jvp*.py pad_reflect/circular/replicate_tx）。
+		func(_, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
+			return enumPadForward(tans[0], before, after, outSizes, mode)
 		})
 }
 

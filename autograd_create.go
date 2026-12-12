@@ -64,6 +64,24 @@ var doubleGradOK = map[string]bool{
 	"T": true, "Transpose": true, "Squeeze": true, "Unsqueeze": true,
 	"View": true, "Reshape": true, "Contiguous": true, "Clone": true,
 	"Expand": true,
+	// pool 二阶收官（T4；探针 probe_pool_dd*.py：torch 2.12.1 avg/max/
+	// adaptive/frac/unpool 全族 double backward = 0——backward 对 input 无
+	// 依赖、对 grad 槽线性可微，d²/dx²=0（lp_pool 非线性除外，不收））。
+	// 经 poolGradM/unpoolGradM 模板：forward = 原 backward 公式（raw 路径
+	// 逐字节不变），grad 槽导数 = 转置核（spread↔forward、scatter↔gather），
+	// input 槽零贡献（unpool 无依赖 → nil，torch allow_unused=None 同型）。
+	"AvgPool1d": true, "AvgPool2d": true, "AvgPool3d": true,
+	"AdaptiveAvgPool1d": true, "AdaptiveAvgPool2d": true, "AdaptiveAvgPool3d": true,
+	"MaxPool1dWithIndices": true, "MaxPool2dWithIndices": true, "MaxPool3dWithIndices": true,
+	"AdaptiveMaxPool1dWithIndices": true, "AdaptiveMaxPool2d": true, "AdaptiveMaxPool3d": true,
+	"FractionalMaxPool2d": true, "FractionalMaxPool3d": true,
+	"MaxUnpool1d": true, "MaxUnpool2d": true, "MaxUnpool3d": true,
+	"AvgPool1dGradM": true, "AvgPool2dGradM": true, "AvgPool3dGradM": true,
+	"AdaptiveAvgPool1dGradM": true, "AdaptiveAvgPool2dGradM": true, "AdaptiveAvgPool3dGradM": true,
+	"MaxPool1dWithIndicesGradM": true, "MaxPool2dWithIndicesGradM": true, "MaxPool3dWithIndicesGradM": true,
+	"AdaptiveMaxPool1dWithIndicesGradM": true, "AdaptiveMaxPool2dGradM": true, "AdaptiveMaxPool3dGradM": true,
+	"FractionalMaxPool2dGradM": true, "FractionalMaxPool3dGradM": true,
+	"MaxUnpool1dGradM": true, "MaxUnpool2dGradM": true, "MaxUnpool3dGradM": true,
 }
 
 // checkDoubleGrad walks the graph reachable from root and reports every node
@@ -416,6 +434,54 @@ func maskGrad[T DType](name string, g, t *Tensor[T], fused func(g, t *Tensor[T])
 				return nil, err
 			}
 			return []*Tensor[T]{gm, gz}, nil
+		})
+	return []*Tensor[T]{ga}, err
+}
+
+// poolGradM is the pool create_graph template (probe probe_pool_dd*.py):
+// the pool backward is linear in g and independent of x, so torch's double
+// backward is zeros for x and the transposed kernel on the grad slot (avg
+// spread ↔ forward average, max/unpool scatter ↔ gather). The Custom node's
+// forward is the plain backward kernel (legacy path byte-identical outside
+// create_graph), the grad slot runs gradSlot(g2) and the x slot returns zeros
+// (torch d²/dx² = 0 — x counted as used, zero gradient).
+func poolGradM[T DType](name string, g, x *Tensor[T], fwd, gradSlot func(*Tensor[T]) (*Tensor[T], error)) ([]*Tensor[T], error) {
+	if !graphingBackward() {
+		ga, err := fwd(g)
+		return []*Tensor[T]{ga}, err
+	}
+	ga, err := Custom[T](name, []*Tensor[T]{g, x},
+		func() (*Tensor[T], error) { return fwd(g) },
+		func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gm, err := gradSlot(g2)
+			if err != nil {
+				return nil, err
+			}
+			gz, err := Zeros[T](x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{gm, gz}, nil
+		})
+	return []*Tensor[T]{ga}, err
+}
+
+// unpoolGradM is poolGradM for max_unpool: the backward (gather at recorded
+// positions) does not read the input at all, so torch's grad(gx, x) reports
+// the input unused (None with allow_unused) — the x slot here contributes
+// nothing (nil), leaving x unconnected exactly like the torch probe; the
+// grad slot is the scatter-add transpose of the gather (torch pins: duplicate
+// indices accumulate).
+func unpoolGradM[T DType](name string, g, x *Tensor[T], fwd, gradSlot func(*Tensor[T]) (*Tensor[T], error)) ([]*Tensor[T], error) {
+	if !graphingBackward() {
+		ga, err := fwd(g)
+		return []*Tensor[T]{ga}, err
+	}
+	ga, err := Custom[T](name, []*Tensor[T]{g, x},
+		func() (*Tensor[T], error) { return fwd(g) },
+		func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gm, err := gradSlot(g2)
+			return []*Tensor[T]{gm, nil}, err
 		})
 	return []*Tensor[T]{ga}, err
 }

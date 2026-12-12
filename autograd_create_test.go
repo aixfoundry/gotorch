@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -1250,4 +1251,537 @@ func TestCreateGraphFirstOrderDetached(t *testing.T) {
 	if g.Impl.GradFn != nil {
 		t.Fatal("plain backward .grad must not carry a graph")
 	}
+}
+
+// TestCreateGraphPoolGradM：pool 全族二阶白名单收官（探针
+// /tmp/opencode/probe_pool_pins.py，torch wrapper 逐值钉值）：backward 对 g
+// 线性、与 x 无关——grad 槽导数 = 转置核（spread↔forward 平均、scatter↔
+// gather；maxunpool 重复索引累加），d²/dx² = 0（maxunpool 的 x 未使用 →
+// nil，torch allow_unused=None 同型）。f16 探针 NA：torch CPU avg_pool3d/
+// max_unpool2d 无 Half 内核（f16 1d/2d 池化由 jvp 切线列覆盖线性性）。
+type poolGradMPin struct {
+	gx []float64
+	dg []float64
+}
+
+var poolGradMPins = map[string]map[string]poolGradMPin{
+	"avgpool2d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				-0.375, -0.375, -0.25, -0.25, -0.375, -0.375, -0.25, -0.25,
+				-0.125, -0.125, 0, 0, -0.125, -0.125, 0, 0,
+			},
+			dg: []float64{
+				0.125, 0.024999999999999974, -0.275, -0.375,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				-0.375, -0.375, -0.25, -0.25, -0.375, -0.375, -0.25, -0.25,
+				-0.125, -0.125, 0, 0, -0.125, -0.125, 0, 0,
+			},
+			dg: []float64{
+				0.125, 0.02500000037252903, -0.2750000059604645, -0.375,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				-0.375, -0.375, -0.25, -0.25, -0.375, -0.375, -0.25, -0.25,
+				-0.125, -0.125, 0, 0, -0.125, -0.125, 0, 0,
+			},
+			dg: []float64{
+				0.125, 0.0250091552734375, -0.27490234375, -0.375,
+			},
+		},
+	},
+	"maxpool2d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, -1.5, 0, -1,
+				0, 0, 0, 0, 0, -0.5, 0, 0,
+			},
+			dg: []float64{
+				0, -0.10000000000000003, -0.4, -0.5,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, -1.5, 0, -1,
+				0, 0, 0, 0, 0, -0.5, 0, 0,
+			},
+			dg: []float64{
+				0, -0.10000000149011612, -0.4000000059604645, -0.5,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, -1.5, 0, -1,
+				0, 0, 0, 0, 0, -0.5, 0, 0,
+			},
+			dg: []float64{
+				0, -0.0999755859375, -0.39990234375, -0.5,
+			},
+		},
+	},
+	"adaptiveavgpool2d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				-0.375, -0.625, -0.375, -0.125, -0.375, -0.625, -0.375, -0.125,
+				0, 0.125, 0.375, 0.25, 0, 0.125, 0.375, 0.25,
+			},
+			dg: []float64{
+				0.125, 0.07499999999999998, 0.024999999999999974, -0.275, -0.32500000000000007, -0.375,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				-0.375, -0.625, -0.375, -0.125, -0.375, -0.625, -0.375, -0.125,
+				0, 0.125, 0.375, 0.25, 0, 0.125, 0.375, 0.25,
+			},
+			dg: []float64{
+				0.125, 0.07500000298023224, 0.02500000037252903, -0.2750000059604645, -0.32499998807907104, -0.375,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				-0.375, -0.625, -0.375, -0.125, -0.375, -0.625, -0.375, -0.125,
+				0, 0.125, 0.375, 0.25, 0, 0.125, 0.375, 0.25,
+			},
+			dg: []float64{
+				0.125, 0.07501220703125, 0.0250091552734375, -0.27490234375, -0.324951171875, -0.375,
+			},
+		},
+	},
+	"adaptivemaxpool2d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, -1.5, -1, -0.5,
+				0, 0, 0, 0, 0, 0, 0.5, 1,
+			},
+			dg: []float64{
+				0, -0.050000000000000044, -0.10000000000000003, -0.4, -0.45000000000000007, -0.5,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, -1.5, -1, -0.5,
+				0, 0, 0, 0, 0, 0, 0.5, 1,
+			},
+			dg: []float64{
+				0, -0.05000000074505806, -0.10000000149011612, -0.4000000059604645, -0.44999998807907104, -0.5,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, -1.5, -1, -0.5,
+				0, 0, 0, 0, 0, 0, 0.5, 1,
+			},
+			dg: []float64{
+				0, -0.04998779296875, -0.0999755859375, -0.39990234375, -0.449951171875, -0.5,
+			},
+		},
+	},
+	"avgpool1d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				-0.75, -0.75, -0.5, -0.5,
+			},
+			dg: []float64{
+				0.225, 0.12499999999999999,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				-0.75, -0.75, -0.5, -0.5,
+			},
+			dg: []float64{
+				0.22499999403953552, 0.125,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				-0.75, -0.75, -0.5, -0.5,
+			},
+			dg: []float64{
+				0.2249755859375, 0.125,
+			},
+		},
+	},
+	"maxpool1d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				0, -1.5, 0, -1,
+			},
+			dg: []float64{
+				0.2, 0.09999999999999998,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				0, -1.5, 0, -1,
+			},
+			dg: []float64{
+				0.20000000298023224, 0.10000000149011612,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				0, -1.5, 0, -1,
+			},
+			dg: []float64{
+				0.199951171875, 0.0999755859375,
+			},
+		},
+	},
+	"adaptiveavgpool1d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				-0.75, -1.25, -0.75, -0.25,
+			},
+			dg: []float64{
+				0.225, 0.175, 0.12499999999999999,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				-0.75, -1.25, -0.75, -0.25,
+			},
+			dg: []float64{
+				0.22499999403953552, 0.17500001192092896, 0.125,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				-0.75, -1.25, -0.75, -0.25,
+			},
+			dg: []float64{
+				0.2249755859375, 0.175048828125, 0.125,
+			},
+		},
+	},
+	"adaptivemaxpool1d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				0, -1.5, -1, -0.5,
+			},
+			dg: []float64{
+				0.2, 0.15, 0.09999999999999998,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				0, -1.5, -1, -0.5,
+			},
+			dg: []float64{
+				0.20000000298023224, 0.15000000596046448, 0.10000000149011612,
+			},
+		},
+		"f16": poolGradMPin{
+			gx: []float64{
+				0, -1.5, -1, -0.5,
+			},
+			dg: []float64{
+				0.199951171875, 0.1500244140625, 0.0999755859375,
+			},
+		},
+	},
+	"avgpool3d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				-0.1875, -0.1875, -0.1875, -0.1875, -0.1875, -0.1875, -0.1875, -0.1875,
+			},
+			dg: []float64{
+				0.07499999999999998,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				-0.1875, -0.1875, -0.1875, -0.1875, -0.1875, -0.1875, -0.1875, -0.1875,
+			},
+			dg: []float64{
+				0.07500000298023224,
+			},
+		},
+		"f16": poolGradMPin{}, // torch: not implemented for Half
+	},
+	"maxpool3d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, 0, 0, -1.5,
+			},
+			dg: []float64{
+				-0.10000000000000003,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				0, 0, 0, 0, 0, 0, 0, -1.5,
+			},
+			dg: []float64{
+				-0.10000000149011612,
+			},
+		},
+		"f16": poolGradMPin{}, // torch: not implemented for Half
+	},
+	"maxunpool2d": {
+		"f64": poolGradMPin{
+			gx: []float64{
+				-1.5, -0.5, -0.5, 1, 1.5, -1.5, 0, -1,
+			},
+			dg: []float64{
+				0.25, -0.10000000000000003, 0.35, -0.050000000000000044, 0, 0.09999999999999998, 0.04999999999999999, 0,
+			},
+		},
+		"f32": poolGradMPin{
+			gx: []float64{
+				-1.5, -0.5, -0.5, 1, 1.5, -1.5, 0, -1,
+			},
+			dg: []float64{
+				0.25, -0.10000000149011612, 0.3500000238418579, -0.05000000074505806, 0, 0.10000000149011612, 0.05000000074505806, 0,
+			},
+		},
+		"f16": poolGradMPin{}, // torch: not implemented for Half
+	},
+}
+
+// poolGradMDtype is the per-dtype runner (f64 bit-exact, f32 5e-7 容差对齐
+// 探针；GradM forward 与 raw 路径同核，值差异仅来自 dtype 舍入)。
+func poolGradMDtype[T DType](t *testing.T, tolFor func() float64,
+	newT func([]float64, []int) *Tensor[T], xvals []float64, shape []int,
+	build func(*Tensor[T]) (*Tensor[T], error), want poolGradMPin) {
+	t.Helper()
+	tol := tolFor()
+	x := newT(xvals, shape)
+	if err := x.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	y, err := build(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newT(gPoolSeed(y.Impl.Numel), shapeOfT(y))
+	if err := g.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	gx, err := Grad(y, []*Tensor[T]{x}, GradOpts[T]{Seeds: []*Tensor[T]{g}, CreateGraph: true})
+	if err != nil {
+		t.Fatalf("first grad: %v", err)
+	}
+	if gx[0] == nil || gx[0].Impl.GradFn == nil {
+		t.Fatal("gradient graph missing (GradM node)")
+	}
+	checkPoolVals(t, "gx", flatFloats(gx[0]), want.gx, tol)
+	s2 := newT(sPoolSeed(x.Impl.Numel), shape)
+	second, err := Grad(gx[0], []*Tensor[T]{g, x}, GradOpts[T]{Seeds: []*Tensor[T]{s2}})
+	if err != nil {
+		t.Fatalf("second grad: %v", err)
+	}
+	checkPoolVals(t, "dg", flatFloats(second[0]), want.dg, tol)
+	var zero T
+	for i, v := range second[1].Impl.Data {
+		if v != zero {
+			t.Fatalf("d2x[%d]=%v want 0", i, v)
+		}
+	}
+}
+
+// gPoolSeed/sPoolSeed reproduce the probe seeds (g[i] = ((i%7)-3)*0.5 on the
+// output shape, s2[i] = 0.25-0.05i on the input shape).
+func gPoolSeed(n int) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = float64((i%7)-3) * 0.5
+	}
+	return out
+}
+
+func sPoolSeed(n int) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = 0.25 - 0.05*float64(i)
+	}
+	return out
+}
+
+func shapeOfT[T DType](t *Tensor[T]) []int {
+	return append([]int(nil), t.Impl.Sizes...)
+}
+
+func checkPoolVals(t *testing.T, tag string, got, want []float64, tol float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: numel %d want %d", tag, len(got), len(want))
+	}
+	for i := range got {
+		if d := math.Abs(got[i] - want[i]); d > tol {
+			t.Fatalf("%s[%d]=%v want %v (d %v > %v)", tag, i, got[i], want[i], d, tol)
+		}
+	}
+}
+
+func TestCreateGraphPoolGradM(t *testing.T) {
+	p16 := func(n int) []float64 { return jvpP16[:n] }
+	cases := []struct {
+		name  string
+		shape []int
+		build func(*Tensor[float64]) (*Tensor[float64], error)
+	}{
+		{"avgpool2d", []int{1, 1, 4, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.AvgPool2d([]int{2, 2}, []int{2, 2}, 0, 1, true)
+		}},
+		{"maxpool2d", []int{1, 1, 4, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.MaxPool2d([]int{2, 2}, []int{2, 2}, 0, 1)
+		}},
+		{"adaptiveavgpool2d", []int{1, 1, 4, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.AdaptiveAvgPool2d(2, 3)
+		}},
+		{"adaptivemaxpool2d", []int{1, 1, 4, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.AdaptiveMaxPool2d(2, 3)
+		}},
+		{"avgpool1d", []int{1, 1, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.AvgPool1d([]int{2}, []int{2}, 0, true, false)
+		}},
+		{"maxpool1d", []int{1, 1, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.MaxPool1d([]int{2}, []int{2}, 0, 1)
+		}},
+		{"adaptiveavgpool1d", []int{1, 1, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.AdaptiveAvgPool1d(3)
+		}},
+		{"adaptivemaxpool1d", []int{1, 1, 4}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			v, _, err := x.AdaptiveMaxPool1dWithIndices(3)
+			return v, err
+		}},
+		{"avgpool3d", []int{1, 1, 2, 2, 2}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.AvgPool3d([]int{2, 2, 2}, []int{2, 2, 2}, 0, 1, true)
+		}},
+		{"maxpool3d", []int{1, 1, 2, 2, 2}, func(x *Tensor[float64]) (*Tensor[float64], error) {
+			return x.MaxPool3d([]int{2, 2, 2}, []int{2, 2, 2}, 0, 1)
+		}},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			pin := poolGradMPins[c.name]
+			if pin == nil {
+				t.Fatalf("no pin for %s", c.name)
+			}
+			poolGradMDtype(t, func() float64 { return 1e-12 },
+				func(vals []float64, sizes []int) *Tensor[float64] {
+					return newF64T(vals, sizes)
+				}, p16(product(c.shape)), c.shape, c.build, pin["f64"])
+			poolGradMDtype(t, func() float64 { return 5e-7 },
+				func(vals []float64, sizes []int) *Tensor[float32] {
+					data := make([]float32, len(vals))
+					for i, v := range vals {
+						data[i] = float32(v)
+					}
+					tt, err := tensorFrom(data, sizes)
+					if err != nil {
+						panic(err)
+					}
+					return tt
+				}, p16(product(c.shape)), c.shape, func(x *Tensor[float32]) (*Tensor[float32], error) {
+					return poolBuildF32(c.name, x)
+				}, pin["f32"])
+		})
+	}
+	// maxunpool2d：input 未使用（torch allow_unused=None）→ x 槽 nil；grad 槽
+	// 散射加（重复索引 2 处 s2[1]+s2[2] 探针累加）。kernel(1,1)/out(1,8) 与
+	// gotorch 平面语义对齐（torch out spatial quirk 只比前 8 位）。
+	t.Run("maxunpool2d", func(t *testing.T) {
+		pin := poolGradMPins["maxunpool2d"]
+		if pin == nil {
+			t.Fatal("no pin for maxunpool2d")
+		}
+		runPoolUnpool(t, pin["f64"], 1e-12, func(vals []float64, sizes []int) *Tensor[float64] {
+			return newF64T(vals, sizes)
+		})
+		runPoolUnpool(t, pin["f32"], 5e-7, func(vals []float64, sizes []int) *Tensor[float32] {
+			data := make([]float32, len(vals))
+			for i, v := range vals {
+				data[i] = float32(v)
+			}
+			tt, err := tensorFrom(data, sizes)
+			if err != nil {
+				panic(err)
+			}
+			return tt
+		})
+	})
+}
+
+// runPoolUnpool is the maxunpool2d dtype runner (input unused → nil slot,
+// grad slot scatter-add with duplicate-index accumulation).
+func runPoolUnpool[T DType](t *testing.T, want poolGradMPin, tol float64, newT func([]float64, []int) *Tensor[T]) {
+	t.Helper()
+	xv := []float64{0.1, 0.4, 0.7, 1.0, 0.2, 0.5, 0.8, 1.1}
+	x := newT(xv, []int{1, 1, 1, 8})
+	idx, err := tensorFrom([]int64{0, 2, 2, 5, 6, 7, 3, 1}, []int{1, 1, 1, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	y, err := x.MaxUnpool2d(idx, []int{1, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newT(gPoolSeed(8), []int{1, 1, 1, 8})
+	if err := g.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	gx, err := Grad(y, []*Tensor[T]{x}, GradOpts[T]{Seeds: []*Tensor[T]{g}, CreateGraph: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gx[0] == nil || gx[0].Impl.GradFn == nil {
+		t.Fatal("unpool gradient graph missing")
+	}
+	checkPoolVals(t, "gx", flatFloats(gx[0]), want.gx, tol)
+	s2 := newT(sPoolSeed(8), []int{1, 1, 1, 8})
+	second, err := Grad(gx[0], []*Tensor[T]{g, x}, GradOpts[T]{Seeds: []*Tensor[T]{s2}, AllowUnused: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPoolVals(t, "dg", flatFloats(second[0]), want.dg, tol)
+	if second[1] != nil {
+		t.Fatal("unpool x slot should be unused (nil)")
+	}
+}
+
+// poolBuildF32 replays the float64 case table's build on float32 tensors.
+func poolBuildF32(name string, x *Tensor[float32]) (*Tensor[float32], error) {
+	switch name {
+	case "avgpool2d":
+		return x.AvgPool2d([]int{2, 2}, []int{2, 2}, 0, 1, true)
+	case "maxpool2d":
+		return x.MaxPool2d([]int{2, 2}, []int{2, 2}, 0, 1)
+	case "adaptiveavgpool2d":
+		return x.AdaptiveAvgPool2d(2, 3)
+	case "adaptivemaxpool2d":
+		return x.AdaptiveMaxPool2d(2, 3)
+	case "avgpool1d":
+		return x.AvgPool1d([]int{2}, []int{2}, 0, true, false)
+	case "maxpool1d":
+		return x.MaxPool1d([]int{2}, []int{2}, 0, 1)
+	case "adaptiveavgpool1d":
+		return x.AdaptiveAvgPool1d(3)
+	case "adaptivemaxpool1d":
+		return x.AdaptiveMaxPool1d(3)
+	case "avgpool3d":
+		return x.AvgPool3d([]int{2, 2, 2}, []int{2, 2, 2}, 0, 1, true)
+	case "maxpool3d":
+		return x.MaxPool3d([]int{2, 2, 2}, []int{2, 2, 2}, 0, 1)
+	}
+	return nil, fmt.Errorf("unknown pool case %s", name)
+}
+
+// newF64T builds a float64 tensor or panics (pin-table helper).
+func newF64T(vals []float64, sizes []int) *Tensor[float64] {
+	tt, err := New(vals, sizes...)
+	if err != nil {
+		panic(err)
+	}
+	return tt
 }
