@@ -359,7 +359,10 @@ func matmulND[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 			mmLoop(out, ad, bd, d)
 		}
 	case []int64:
-		mmLoop(any(data).([]int64), ad, any(b.Impl.Data).([]int64), d)
+		out, bd := any(data).([]int64), any(b.Impl.Data).([]int64)
+		if !mmParallel(out, ad, bd, d) {
+			mmLoop(out, ad, bd, d)
+		}
 	case []Float16, []BFloat16:
 		// torch CPU half matmul = decode→f32 GEMM→RNE encode（2.4.0 探针：
 		// 2D/batched/broadcast 连续操作数逐位一致；转置/大 k 时 torch 内部

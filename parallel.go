@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"runtime"
+	"slices"
 	"sync"
 )
 
@@ -20,6 +21,14 @@ var parallelWorkers = 0
 // overhead dominates, so the original serial kernel runs unchanged. Tuned
 // against BenchmarkParallelMatmulScaling; keep conservative margin.
 var parallelThreshold = 1 << 20
+
+// elementwiseParallelThreshold is the elementwise binary-op gate (minimum
+// output elements for Add/Sub/Mul/Div to run on multiple workers). It is a
+// separate variable from parallelThreshold: elementwise per-element cost is
+// far below a matmul MAC, so the spawn/join crossover sits at different
+// sizes. Calibrated against BenchmarkParallelElementwiseScaling; keep a
+// conservative margin above the measured crossover.
+var elementwiseParallelThreshold = 1 << 20
 
 // parallelWorkerCount resolves the parallelWorkers knob to a concrete count.
 func parallelWorkerCount() int {
@@ -65,17 +74,25 @@ func parallelFor(total int, f func(lo, hi int)) {
 // slot, row) units and runs the same per-row k-accumulation as the serial
 // kernel, so results are bitwise identical to the single-threaded path.
 // Rows inside a worker take the vectorized fast path when available (same
-// as the serial mmFast decline conditions, e.g. non-row-major b). It returns
+// as the serial mmFast decline conditions, e.g. non-row-major b); int64 has
+// no vectorized kernel and always runs the scalar range loop. It returns
 // false when the problem is below parallelThreshold; the caller then runs
 // the original serial kernel unchanged.
-func mmParallel[F float32 | float64](out, ad, bd []F, d mmDims) bool {
+func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 	if parallelWorkerCount() < 2 || product(d.batch)*d.m*d.n*d.k < parallelThreshold {
 		return false
 	}
 	units := product(d.batch) * d.m
 	parallelFor(units, func(lo, hi int) {
-		if mmFastRange(out, ad, bd, d, lo, hi) {
-			return
+		switch ao := any(ad).(type) {
+		case []float32:
+			if mmFastRange(any(out).([]float32), ao, any(bd).([]float32), d, lo, hi) {
+				return
+			}
+		case []float64:
+			if mmFastRange(any(out).([]float64), ao, any(bd).([]float64), d, lo, hi) {
+				return
+			}
 		}
 		mmLoopRange(out, ad, bd, d, lo, hi)
 	})
@@ -110,39 +127,31 @@ func mmLoopRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi 
 // output-slot partitioning: each worker owns disjoint output slots and folds
 // each slot's contributing elements in the global row-major visitation
 // order, identical to the serial reduceKeep loop, so results are bitwise
-// identical. The reduced dims must form a leading or trailing block (a
-// single virtual reduced dim); any other layout returns false and the caller
-// keeps the serial loop. Broadcast (stride 0) and strided views are handled.
+// identical. Restricted to one output slot that order is always the
+// row-major odometer over the reduced dims (later reduced dims fastest),
+// whatever the free/reduced dim interleaving — so any layout folds here:
+// leading/trailing blocks, separated blocks (F R F, R F R) and broadcast
+// (stride 0) or strided views. A reduced block whose strides are canonical
+// (stride_j = unit × product of later block sizes, true for contiguous
+// row-major) collapses to a flat r*unit walk; every other layout uses a
+// per-slot odometer. Declines (caller keeps the serial loop): below-
+// threshold work, degenerate folds (redSize ≤ 1) and single-slot outputs.
 func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop map[int]bool, f func(T, T) T) bool {
 	if parallelWorkerCount() < 2 || impl.Numel < parallelThreshold {
 		return false
 	}
 	var (
-		freeDims    []int
-		redSize     = 1
-		redStride   int
-		prev        = -1 // 上一维类型：0=自由, 1=归约
-		transitions = 0
+		freeDims []int
+		redDims  []int
+		redSize  = 1
 	)
 	for i := range impl.Sizes {
-		cur := 0
 		if drop[i] {
-			cur = 1
+			redDims = append(redDims, i)
 			redSize *= impl.Sizes[i]
-			redStride = impl.Strides[i]
 		} else {
 			freeDims = append(freeDims, i)
 		}
-		if prev >= 0 && cur != prev {
-			transitions++
-		}
-		prev = cur
-	}
-	// 恰 0/1 次类型转变 = 归约维成整体前缀块（R…RF…F）或整体后缀块
-	// （F…FR…R），可折叠为单个虚拟归约维；≥2 次转变即分离块（F R F 等），
-	// 走串行原路径。
-	if transitions > 1 {
-		return false
 	}
 	if redSize <= 1 || len(freeDims) == 0 {
 		return false // 退化归约（0/1 长度或全归约单槽）没有可分区输出
@@ -154,7 +163,21 @@ func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop map[int]boo
 	if slots < 2 {
 		return false
 	}
+	// 规范连续归约块（stride_j = unit × 后继归约维 size 乘积，连续行主序
+	// 恒成立）塌缩为平面 r*unit 步进（unit=末归约维 stride）；strided 视图
+	// 等多维非规范布局走逐槽里程计（单归约维恒规范：任意 stride 都可平面
+	// 步进）。
+	canonical := true
+	unit := impl.Strides[redDims[len(redDims)-1]]
+	for j, step := len(redDims)-2, unit; j >= 0; j-- {
+		step *= impl.Sizes[redDims[j+1]]
+		if impl.Strides[redDims[j]] != step {
+			canonical = false
+			break
+		}
+	}
 	nd := len(freeDims)
+	k := len(redDims)
 	parallelFor(slots, func(lo, hi int) {
 		// lo 的自由坐标（维序里程计，末维最快），随后逐槽递增。
 		idx := make([]int, nd)
@@ -163,14 +186,33 @@ func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop map[int]boo
 			idx[j] = rem % impl.Sizes[d]
 			rem /= impl.Sizes[d]
 		}
+		ridx := make([]int, k) // 非规范块的归约维里程计
 		for o := lo; o < hi; o++ {
 			base := impl.Offset
 			for j, d := range freeDims {
 				base += idx[j] * impl.Strides[d]
 			}
 			acc := impl.Data[base]
-			for r := 1; r < redSize; r++ {
-				acc = f(acc, impl.Data[base+r*redStride])
+			if canonical {
+				for r := 1; r < redSize; r++ {
+					acc = f(acc, impl.Data[base+r*unit])
+				}
+			} else {
+				clear(ridx)
+				for r := 1; r < redSize; r++ {
+					for j := k - 1; j >= 0; j-- {
+						ridx[j]++
+						if ridx[j] < impl.Sizes[redDims[j]] {
+							break
+						}
+						ridx[j] = 0
+					}
+					off := base
+					for j := range k {
+						off += ridx[j] * impl.Strides[redDims[j]]
+					}
+					acc = f(acc, impl.Data[off])
+				}
 			}
 			data[o] = acc
 			for j := nd - 1; j >= 0; j-- {
@@ -183,4 +225,88 @@ func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop map[int]boo
 		}
 	})
 	return true
+}
+
+// binParallel computes dst = a⊙b for the same-shape contiguous float32/64
+// case on the parallel kernels: output elements are partitioned across
+// workers, and each element is one order-free scalar op (no accumulation),
+// so the result is bitwise identical to the serial fast path — the simd
+// lanes compute the same IEEE add/sub/mul/div as the scalar ops. It returns
+// (nil,false) whenever the call must fall through to binaryOpFast/binaryOp:
+// below elementwiseParallelThreshold, broadcast shapes, non-contiguous
+// inputs, non-float dtypes, or a dst that cannot be written linearly
+// (identical eligibility to binaryOpFast).
+func binParallel[T DType](dst, a, b *Tensor[T], op binOpCode) (*Tensor[T], bool) {
+	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
+	if err != nil || !slices.Equal(shape, a.Impl.Sizes) || !slices.Equal(shape, b.Impl.Sizes) {
+		return nil, false
+	}
+	if !a.Impl.Contig || !b.Impl.Contig {
+		return nil, false
+	}
+	switch any(a.Impl.Data).(type) {
+	case []float32, []float64:
+	default:
+		return nil, false
+	}
+	n := product(shape)
+	if dst != nil {
+		// 只有能整段写入的 dst 才走快路径；其余交回 binaryOp 处理。
+		if !slices.Equal(dst.Impl.Sizes, shape) || !dst.Impl.Contig || dst.Impl.Offset != 0 || len(dst.Impl.Data) < n {
+			return nil, false
+		}
+	} else {
+		dst = &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, n)}}
+		_ = dst.Impl.SetSizesAndStrides(shape, nil)
+	}
+	if parallelWorkerCount() < 2 || n < elementwiseParallelThreshold {
+		return nil, false
+	}
+	ad := a.Impl.Data[a.Impl.Offset : a.Impl.Offset+n]
+	bd := b.Impl.Data[b.Impl.Offset : b.Impl.Offset+n]
+	switch dd := any(dst.Impl.Data).(type) {
+	case []float32:
+		dd = dd[:n]
+		a32, b32 := any(ad).([]float32), any(bd).([]float32)
+		parallelFor(n, func(lo, hi int) {
+			if !binFastRange(dd, a32, b32, op, lo, hi) {
+				binScalarRange(dd, a32, b32, op, lo, hi)
+			}
+		})
+	case []float64:
+		dd = dd[:n]
+		a64, b64 := any(ad).([]float64), any(bd).([]float64)
+		parallelFor(n, func(lo, hi int) {
+			if !binFastRange(dd, a64, b64, op, lo, hi) {
+				binScalarRange(dd, a64, b64, op, lo, hi)
+			}
+		})
+	default:
+		return nil, false
+	}
+	return dst, true
+}
+
+// binScalarRange is the scalar inner kernel for binParallel (nosimd builds
+// and any range the simd kernel declines): plain ops over [lo,hi), bitwise
+// identical to the serial broadcast loop for same-shape contiguous inputs.
+func binScalarRange[F float32 | float64](dst, a, b []F, op binOpCode, lo, hi int) {
+	switch op {
+	case opAdd:
+		for i := lo; i < hi; i++ {
+			dst[i] = a[i] + b[i]
+		}
+	case opSub:
+		for i := lo; i < hi; i++ {
+			dst[i] = a[i] - b[i]
+		}
+	case opMul:
+		for i := lo; i < hi; i++ {
+			dst[i] = a[i] * b[i]
+		}
+	default:
+		for i := lo; i < hi; i++ {
+			dst[i] = a[i] / b[i]
+		}
+	}
 }

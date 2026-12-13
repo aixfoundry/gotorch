@@ -184,6 +184,9 @@ const (
 
 // AddTo computes a+b into dst (allocated when nil); the out variant of Add.
 func AddTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binParallel(dst, a, b, opAdd); ok {
+		return out, nil
+	}
 	if out, ok := binaryOpFast(dst, a, b, opAdd); ok {
 		return out, nil
 	}
@@ -192,6 +195,9 @@ func AddTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
 
 // SubTo computes a-b into dst; the out variant of Sub.
 func SubTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binParallel(dst, a, b, opSub); ok {
+		return out, nil
+	}
 	if out, ok := binaryOpFast(dst, a, b, opSub); ok {
 		return out, nil
 	}
@@ -200,6 +206,9 @@ func SubTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
 
 // MulTo computes a*b into dst; the out variant of Mul.
 func MulTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binParallel(dst, a, b, opMul); ok {
+		return out, nil
+	}
 	if out, ok := binaryOpFast(dst, a, b, opMul); ok {
 		return out, nil
 	}
@@ -208,6 +217,9 @@ func MulTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
 
 // DivTo computes a/b into dst; the out variant of Div.
 func DivTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
+	if out, ok := binParallel(dst, a, b, opDiv); ok {
+		return out, nil
+	}
 	if out, ok := binaryOpFast(dst, a, b, opDiv); ok {
 		return out, nil
 	}

@@ -137,12 +137,20 @@ func TestParallelMatmulHalf(t *testing.T) {
 	runSerialParallel(t, "f16", func() (*Tensor[Float16], error) { return MatMul(a, b) })
 }
 
-// TestParallelMatmulInt64 pins the serial-only int64 path (unchanged code;
-// both knobs must produce identical results).
+// TestParallelMatmulInt64 covers the scalar int64 range path (no simd inner
+// kernel; rows still partition across workers).
 func TestParallelMatmulInt64(t *testing.T) {
-	a := detTensor[int64](t, []int{40, 30})
-	b := detTensor[int64](t, []int{30, 20})
-	runSerialParallel(t, "i64", func() (*Tensor[int64], error) { return MatMul(a, b) })
+	shapes := [][3]int{{513, 257, 129}, {40, 30, 20}, {1, 999, 3}}
+	for _, s := range shapes {
+		m, k, n := s[0], s[1], s[2]
+		a := detTensor[int64](t, []int{m, k})
+		b := detTensor[int64](t, []int{k, n})
+		runSerialParallel(t, "i64/"+itoa(m)+"x"+itoa(k)+"x"+itoa(n), func() (*Tensor[int64], error) { return MatMul(a, b) })
+	}
+	// batched int64：units = batch × 行。
+	a := detTensor[int64](t, []int{9, 200, 60})
+	b := detTensor[int64](t, []int{9, 60, 80})
+	runSerialParallel(t, "i64/bmm", func() (*Tensor[int64], error) { return Bmm(a, b) })
 }
 
 // TestParallelBmmBitwise covers batched matmul: units = batch slots × rows,
@@ -177,6 +185,8 @@ func TestParallelSumMeanBitwise(t *testing.T) {
 		x := mustT(detTensor[float64](t, []int{700, 500}).Transpose(0, 1)) // 非连续视图
 		runSerialParallel(t, "view/sum1", func() (*Tensor[float64], error) { return Sum(x, 1) })
 		runSerialParallel(t, "view/sum0", func() (*Tensor[float64], error) { return Sum(x, 0) })
+		// 多维归约块 + 非规范 stride：里程计路径（回归钉）。
+		runSerialParallel(t, "view/sum01", func() (*Tensor[float64], error) { return Sum(x, 0, 1) })
 	})
 	t.Run("f32", func(t *testing.T) {
 		x := detTensor[float32](t, []int{900, 800})
@@ -230,9 +240,10 @@ func TestParallelMatmulEmpty(t *testing.T) {
 	runSerialParallel(t, "batch0", func() (*Tensor[float64], error) { return Bmm(a3, b3) })
 }
 
-// TestParallelReduceEngaged pins that both legal block layouts (leading and
-// trailing reduced block) actually take the parallel path above threshold,
-// and that a separated block (F R F) declines to serial.
+// TestParallelReduceEngaged pins the engage/decline matrix of the parallel
+// reduce: any free/reduced layout with ≥2 output slots engages (prefix,
+// trailing, single dims, separated F-R-F and R-F-R blocks); degenerate folds
+// and full reductions (single slot) decline to serial.
 func TestParallelReduceEngaged(t *testing.T) {
 	setParallelKnob(t, 4)
 	oldT := parallelThreshold
@@ -240,29 +251,145 @@ func TestParallelReduceEngaged(t *testing.T) {
 	t.Cleanup(func() { parallelThreshold = oldT })
 	x := detTensor[float64](t, []int{8, 6, 4})
 	impl := x.Impl
+	// size-1 归约维张量：redSize==1 退化（无可折叠元素）。
+	y := detTensor[float64](t, []int{1, 12})
 	for _, c := range []struct {
 		name string
+		impl *TensorImpl[float64]
 		drop map[int]bool
 		want bool
 	}{
-		{"leading-block", map[int]bool{0: true, 1: true}, true},
-		{"trailing-block", map[int]bool{1: true, 2: true}, true},
-		{"single-dim0", map[int]bool{0: true}, true},
-		{"single-dim-last", map[int]bool{2: true}, true},
-		{"separated", map[int]bool{1: true}, false},
-		{"full-reduction", map[int]bool{0: true, 1: true, 2: true}, false},
+		{"leading-block", impl, map[int]bool{0: true, 1: true}, true},
+		{"trailing-block", impl, map[int]bool{1: true, 2: true}, true},
+		{"single-dim0", impl, map[int]bool{0: true}, true},
+		{"single-dim-last", impl, map[int]bool{2: true}, true},
+		{"separated-F-R-F", impl, map[int]bool{1: true}, true},
+		{"separated-R-F-R", impl, map[int]bool{0: true, 2: true}, true},
+		{"full-reduction", impl, map[int]bool{0: true, 1: true, 2: true}, false},
+		{"degenerate-redsize1", y.Impl, map[int]bool{0: true}, false},
 	} {
 		slots := 1
-		for i := range impl.Sizes {
+		for i := range c.impl.Sizes {
 			if !c.drop[i] {
-				slots *= impl.Sizes[i]
+				slots *= c.impl.Sizes[i]
 			}
 		}
 		data := make([]float64, slots)
-		if got := reduceParallelInto(data, impl, c.drop, addRed[float64]); got != c.want {
+		if got := reduceParallelInto(data, c.impl, c.drop, addRed[float64]); got != c.want {
 			t.Fatalf("%s: engaged=%v want %v", c.name, got, c.want)
 		}
 	}
+}
+
+// TestParallelElementwiseBitwise pins bitwise equality of the parallel
+// elementwise kernel (Add/Sub/Mul/Div, in-place variants, out variant)
+// against the forced-serial path across dtypes, shapes and layouts.
+func TestParallelElementwiseBitwise(t *testing.T) {
+	shapes := [][]int{
+		{1 << 21},      // 大一维
+		{999983},       // 质数 numel：不对齐分块
+		{17, 513, 257}, // 质数多维
+		{64, 300, 111}, // 非 simd 宽度整数倍
+		{131071},       // 2^17-1：simd 尾部 + 区间边界
+	}
+	for _, s := range shapes {
+		t.Run(sumTag(s, nil)+"/f32", func(t *testing.T) {
+			a, b := detTensor[float32](t, s), detTensor[float32](t, s)
+			runSerialParallel(t, "add", func() (*Tensor[float32], error) { return a.Add(b) })
+			runSerialParallel(t, "sub", func() (*Tensor[float32], error) { return a.Sub(b) })
+			runSerialParallel(t, "mul", func() (*Tensor[float32], error) { return a.Mul(b) })
+			runSerialParallel(t, "div", func() (*Tensor[float32], error) { return a.Div(b) })
+		})
+		t.Run(sumTag(s, nil)+"/f64", func(t *testing.T) {
+			a, b := detTensor[float64](t, s), detTensor[float64](t, s)
+			runSerialParallel(t, "add", func() (*Tensor[float64], error) { return a.Add(b) })
+			runSerialParallel(t, "sub", func() (*Tensor[float64], error) { return a.Sub(b) })
+			runSerialParallel(t, "mul", func() (*Tensor[float64], error) { return a.Mul(b) })
+			runSerialParallel(t, "div", func() (*Tensor[float64], error) { return a.Div(b) })
+		})
+	}
+	t.Run("inplace-and-out", func(t *testing.T) {
+		a := detTensor[float64](t, []int{1 << 21})
+		b := detTensor[float64](t, []int{1 << 21})
+		runSerialParallel(t, "add_", func() (*Tensor[float64], error) { return a.Clone().AddInplace(b) })
+		runSerialParallel(t, "mul_", func() (*Tensor[float64], error) { return a.Clone().MulInplace(b) })
+		runSerialParallel(t, "out", func() (*Tensor[float64], error) {
+			dst, err := Zeros[float64](1 << 21)
+			if err != nil {
+				return nil, err
+			}
+			return MulTo(dst, a, b)
+		})
+	})
+	t.Run("broadcast-declined-still-equal", func(t *testing.T) {
+		// 广播形态不走并行（binParallel 退出），但结果必须仍一致。
+		a := detTensor[float64](t, []int{1 << 21})
+		b := detTensor[float64](t, []int{1})
+		runSerialParallel(t, "scalar-b", func() (*Tensor[float64], error) { return a.Mul(b) })
+	})
+}
+
+// TestParallelElementwiseGate pins the binParallel engage/decline matrix:
+// same-shape contiguous float32/64 engages above the threshold with ≥2
+// workers; broadcast shapes, non-contiguous inputs, non-float dtypes, an
+// unwritable dst and below-threshold sizes all decline.
+func TestParallelElementwiseGate(t *testing.T) {
+	setParallelKnob(t, 4)
+	oldT := elementwiseParallelThreshold
+	elementwiseParallelThreshold = 1
+	t.Cleanup(func() { elementwiseParallelThreshold = oldT })
+
+	a64, b64 := detTensor[float64](t, []int{256}), detTensor[float64](t, []int{256})
+	if _, ok := binParallel[float64](nil, a64, b64, opAdd); !ok {
+		t.Fatal("same-shape contiguous f64 must engage")
+	}
+	a32, b32 := detTensor[float32](t, []int{256}), detTensor[float32](t, []int{256})
+	if _, ok := binParallel[float32](nil, a32, b32, opMul); !ok {
+		t.Fatal("same-shape contiguous f32 must engage")
+	}
+	// broadcast
+	if _, ok := binParallel[float64](nil, a64, detTensor[float64](t, []int{1}), opAdd); ok {
+		t.Fatal("broadcast shape must decline")
+	}
+	// 非连续输入
+	at := mustT(detTensor[float64](t, []int{16, 16}).Transpose(0, 1))
+	if _, ok := binParallel[float64](nil, at, b64, opAdd); ok {
+		t.Fatal("non-contiguous input must decline")
+	}
+	// 非 float dtype
+	ai, bi := detTensor[int64](t, []int{256}), detTensor[int64](t, []int{256})
+	if _, ok := binParallel[int64](nil, ai, bi, opAdd); ok {
+		t.Fatal("int64 must decline")
+	}
+	// 不可整段写入的 dst（非连续视图）
+	if _, ok := binParallel(at, a64, b64, opAdd); ok {
+		t.Fatal("non-contiguous dst must decline")
+	}
+	// 阈值门控：workers=1 或 n < 阈值 → 退出。
+	setParallelKnob(t, 1)
+	if _, ok := binParallel[float64](nil, a64, b64, opAdd); ok {
+		t.Fatal("workers=1 must decline")
+	}
+	setParallelKnob(t, 4)
+	elementwiseParallelThreshold = 1 << 20
+	if _, ok := binParallel[float64](nil, a64, b64, opAdd); ok {
+		t.Fatal("below elementwiseParallelThreshold must decline")
+	}
+}
+
+// TestParallelElementwiseAutoBitwise pins auto (knob=0, real threshold) vs
+// serial on an above-threshold elementwise shape.
+func TestParallelElementwiseAutoBitwise(t *testing.T) {
+	a := detTensor[float64](t, []int{1 << 22})
+	b := detTensor[float64](t, []int{1 << 22})
+	setParallelKnob(t, 1)
+	serial, _ := a.Add(b)
+	setParallelKnob(t, 0)
+	auto, err := a.Add(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bitsEqual(t, "auto-elementwise", serial, auto)
 }
 
 // TestParallelWorkerPanic verifies a panicking worker does not lose the

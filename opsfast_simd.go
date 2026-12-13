@@ -50,60 +50,110 @@ func binaryOpFast[T DType](dst, a, b *Tensor[T], op binOpCode) (*Tensor[T], bool
 // binFastF32 runs op over a and b into dst with simd, scalar-free tails via
 // StorePart/LoadFloat32sPart.
 func binFastF32(dst, a, b []float32, op binOpCode) {
+	binFastF32Range(dst, a, b, op, 0, len(dst))
+}
+
+// binFastF32Range is binFastF32 restricted to [lo,hi) (parallel wrapper
+// inner kernel). The op switch is inlined per vector: go1.27.5 实测，
+// 用户函数按值传递 simd 向量（binF32 形态）在新 goroutine 栈上会读到
+// 未初始化的参数区得到全零向量——simd 内建方法恒内联无此问题，因此
+// 禁止跨函数传向量。Full-vector stores are bounded to exactly [i,i+vl)
+// (never rely on store slice-remainder behavior).
+func binFastF32Range(dst, a, b []float32, op binOpCode, lo, hi int) {
 	var z simd.Float32s
 	vl := z.Len()
-	n := len(dst)
-	i := 0
-	for ; i+vl <= n; i += vl {
-		binF32(simd.LoadFloat32s(a[i:]), simd.LoadFloat32s(b[i:]), op).Store(dst[i:])
+	i := lo
+	for ; i+vl <= hi; i += vl {
+		x := simd.LoadFloat32s(a[i:])
+		y := simd.LoadFloat32s(b[i:])
+		var r simd.Float32s
+		switch op {
+		case opAdd:
+			r = x.Add(y)
+		case opSub:
+			r = x.Sub(y)
+		case opMul:
+			r = x.Mul(y)
+		default:
+			r = x.Div(y)
+		}
+		r.Store(dst[i : i+vl])
 	}
-	if i < n {
-		x, _ := simd.LoadFloat32sPart(a[i:n])
-		y, _ := simd.LoadFloat32sPart(b[i:n])
-		binF32(x, y, op).StorePart(dst[i:])
+	if i < hi {
+		x, _ := simd.LoadFloat32sPart(a[i:hi])
+		y, _ := simd.LoadFloat32sPart(b[i:hi])
+		var r simd.Float32s
+		switch op {
+		case opAdd:
+			r = x.Add(y)
+		case opSub:
+			r = x.Sub(y)
+		case opMul:
+			r = x.Mul(y)
+		default:
+			r = x.Div(y)
+		}
+		r.StorePart(dst[i:hi])
 	}
 }
 
 // binFastF64 is the float64 twin of binFastF32.
 func binFastF64(dst, a, b []float64, op binOpCode) {
+	binFastF64Range(dst, a, b, op, 0, len(dst))
+}
+
+// binFastF64Range is binFastF64 restricted to [lo,hi) (op 内联与 store
+// 定界理由同 binFastF32Range).
+func binFastF64Range(dst, a, b []float64, op binOpCode, lo, hi int) {
 	var z simd.Float64s
 	vl := z.Len()
-	n := len(dst)
-	i := 0
-	for ; i+vl <= n; i += vl {
-		binF64(simd.LoadFloat64s(a[i:]), simd.LoadFloat64s(b[i:]), op).Store(dst[i:])
+	i := lo
+	for ; i+vl <= hi; i += vl {
+		x := simd.LoadFloat64s(a[i:])
+		y := simd.LoadFloat64s(b[i:])
+		var r simd.Float64s
+		switch op {
+		case opAdd:
+			r = x.Add(y)
+		case opSub:
+			r = x.Sub(y)
+		case opMul:
+			r = x.Mul(y)
+		default:
+			r = x.Div(y)
+		}
+		r.Store(dst[i : i+vl])
 	}
-	if i < n {
-		x, _ := simd.LoadFloat64sPart(a[i:n])
-		y, _ := simd.LoadFloat64sPart(b[i:n])
-		binF64(x, y, op).StorePart(dst[i:])
+	if i < hi {
+		x, _ := simd.LoadFloat64sPart(a[i:hi])
+		y, _ := simd.LoadFloat64sPart(b[i:hi])
+		var r simd.Float64s
+		switch op {
+		case opAdd:
+			r = x.Add(y)
+		case opSub:
+			r = x.Sub(y)
+		case opMul:
+			r = x.Mul(y)
+		default:
+			r = x.Div(y)
+		}
+		r.StorePart(dst[i:hi])
 	}
 }
 
-func binF32(x, y simd.Float32s, op binOpCode) simd.Float32s {
-	switch op {
-	case opAdd:
-		return x.Add(y)
-	case opSub:
-		return x.Sub(y)
-	case opMul:
-		return x.Mul(y)
-	default:
-		return x.Div(y)
+// binFastRange dispatches the elementwise vectorized kernel for [lo,hi)
+// (parallel wrapper entry point, mirroring mmFastRange).
+func binFastRange[F float32 | float64](dst, a, b []F, op binOpCode, lo, hi int) bool {
+	switch x := any(dst).(type) {
+	case []float32:
+		binFastF32Range(x, any(a).([]float32), any(b).([]float32), op, lo, hi)
+		return true
+	case []float64:
+		binFastF64Range(x, any(a).([]float64), any(b).([]float64), op, lo, hi)
+		return true
 	}
-}
-
-func binF64(x, y simd.Float64s, op binOpCode) simd.Float64s {
-	switch op {
-	case opAdd:
-		return x.Add(y)
-	case opSub:
-		return x.Sub(y)
-	case opMul:
-		return x.Mul(y)
-	default:
-		return x.Div(y)
-	}
+	return false
 }
 
 // mmFast vectorizes the matmul inner loop when b's last dim is contiguous
