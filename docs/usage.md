@@ -327,6 +327,35 @@ if scaler.Step(opt) {            // foundInf 时跳过 step（权重不动）
 
 库内无 float16，非有限梯度来自用户侧 loss；跳步语义与 torch 一致并有测试。
 
+## GradCheck（自定义算子梯度自查）
+
+中心差分数值梯度 vs autograd 解析梯度对拍（f64 relTol 1e-6 / f32 relTol 1e-3
+已标定；f16/bf16/int 明确拒绝；非有限采样点显式报 `ErrGradCheckNonFinite`
+不静默；`MaxElements` 默认 4096 防大张量全量差分）：
+
+```go
+f := func(xs []*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+	m, err := xs[0].Mul(xs[1])
+	if err != nil {
+		return nil, err
+	}
+	e, err := m.Exp()
+	if err != nil {
+		return nil, err
+	}
+	return e.Mean() // 任意可微复合
+}
+x1, _ := gotorch.New([]float64{0.3, -1.2, 2.0}, 3)
+x2, _ := gotorch.New([]float64{0.7, 0.1, -0.4}, 3)
+if err := gotorch.GradCheck(f, []*gotorch.Tensor[float64]{x1, x2},
+	gotorch.GradCheckOpts{}); err != nil {
+	log.Fatal(err) // 列出解析/数值偏差超容差的坐标
+}
+```
+
+自定义 `record` 算子建议入库前过一遍 GradCheck；`opscoverage_test.go` 的
+FD harness 用同一原语守护全部 jvp 白名单算子（83/83）。
+
 ## 完整示例
 
 - [examples/train_mlp](../examples/train_mlp)——三团簇高斯数据，MLP + Adam，

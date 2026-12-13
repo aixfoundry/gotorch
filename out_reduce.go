@@ -32,6 +32,12 @@ func OutInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 	if len(dst.Impl.Data) < src.Impl.Numel {
 		return nil, fmt.Errorf("%w: out dst storage %d < %d", ErrShapeMismatch, len(dst.Impl.Data), src.Impl.Numel)
 	}
+	if !src.Impl.Contig {
+		// 非连续 src（转置/切片视图）拷逻辑序（torch 探针钉：abs 转置视图
+		// out= 得逻辑值 bitwise）；raw copy 只对连续 src 成立。
+		copy(dst.Impl.Data, logicalT(src))
+		return dst, nil
+	}
 	copy(dst.Impl.Data, src.Impl.Data)
 	return dst, nil
 }
