@@ -17,6 +17,54 @@
 | BenchmarkBackwardNoGrad | 678 395    | 464 129    | 1.5x |
 | BenchmarkMatMul         | 16 049 529 | 3 376 619  | 4.8x |
 
+## 内核并行 scaling（2026-12-13 D6 首期补充）
+
+D6 内核多线程首期（`parallel.go`）：输出分区并行（每个输出元素的累加顺序与
+串行逐位同序 → 结果位级一致，全部既有钉值原值通过）。阈值门控
+`parallelThreshold = 1<<20`（MACs/folds，低于走原串行路径）；
+`parallelWorkers` 旋钮（0=auto/GOMAXPROCS，1=强制串行，≥2=指定）。
+同机 7950X（16C/32T），benchtime=1s：
+
+**MatMul 方阵（ns/op，w1=强制串行基线）**
+
+| size | f32 w1 | f32 auto | f32↑ | f64 w1 | f64 auto | f64↑ |
+|-----:|-------:|---------:|-----:|-------:|---------:|-----:|
+| 64³  | 246µs  | 205µs    | 1.0（低于阈值，串行） | 258µs | 214µs | 1.0（同左） |
+| 128³ | 1.68ms | 0.258ms  | 6.5x | 1.76ms | 0.275ms | 6.4x |
+| 256³ | 14.4ms | 1.36ms   | 10.6x | 16.6ms | 1.56ms | 10.7x |
+| 512³ | 134ms  | 10.7ms   | 12.5x | 208ms | 12.8ms | 16.3x |
+| 1024³ | 2.31s | 97ms     | 23.8x | 2.25s | 111ms | 20.3x |
+
+- SIMD 组合（GOEXPERIMENT=simd）：256³ auto 455µs = 串行 simd 的 7.3x；
+  simd 路径并行 crossover ≈112³（1.9x 起）。
+- Bmm [16,256,256] f64：272ms→20.8ms = 13.1x。
+- Sum [4096,1024] f64：dim0 4.9x、dim-1 4.5x（内存带宽墙，与核数无关）。
+- 覆盖：matmulND（MatMul/MM/Bmm/Baddbmm/Addbmm 及其 backward 同核）、
+  reduceKeep（Sum/Mean 全 dims 及 expandReduced 复用路径）。未并行（在案）：
+  int64 matmul、分离归约块、全归约 Sum（k 分区禁令）、elementwise 二元 op
+  （simd 已覆盖，列为第二波）。
+
+**第二波（2026-12-13 `d207a9b`）**
+
+| 项 | 数字 |
+|---|---|
+| int64 matmul（行块并行） | 256³ **16×**（29.1→1.79ms）、512³ 15×、1024³ 14× |
+| elementwise Add/Sub/Mul/Div（独立阈值 1<<20，simd crossover 标定） | 1<<20 auto f32 **2.2×**、f64 2.7×；1<<24 封顶 ~1.9×（带宽墙）；in-place/out 变体共享内核自动受益 |
+| 分离归约块（F-R-F 统一布局） | [4096,1024] Sum(1) 351→72ms = **4.9×** |
+| GEMV（首期行单元已覆盖，零新代码钉值） | 8192×8192 @ [8192,1] 68→19.5µs = **3.5×** |
+| goroutine 池 | 不做（门控路径内核 ≥350µs vs spawn ~µs 级 <2%；带宽墙池无法抬顶） |
+| simd 不回退 | 256³ auto f32 283µs（< 首期参照 455µs） |
+
+第二波附带修复首期潜在 bug：多归约维 + 非规范 stride（转置视图 sum dims{0,1}）
+的单 stride 塌缩在并行启用时会算错——统一布局重写（规范块平面步进、其余逐槽
+里程计），回归钉已加。
+
+**⚠️ go1.27.5 GOEXPERIMENT=simd 已知缺陷（第二波发现）**：用户函数按值传递
+simd 向量（如 `binF32(x,y,op)` 形态）在新 goroutine 栈上返回全零向量（并行
+chunk 首向量=0，串行正常；内联后消失）。当前全部并行 simd 内核已按「op switch
+内联进 range 内核」规避，**后续 simd 内核禁止跨函数按值传向量**（约束见
+opsfast_simd.go 内核注释）。
+
 ## 代表性基准（2026-12-10 质量收官补充）
 
 以下为各家族代表算子的规模参考（`-benchtime 10x` 单轮快照，同一台机器
