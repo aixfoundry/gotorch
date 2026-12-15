@@ -1154,10 +1154,10 @@ func gradientDim[T DType](t *Tensor[T], d int, uniform float64, coords []float64
 	for laneI, base := range lanes {
 		for i := range m {
 			var v float64
-			switch {
-			case i == 0:
+			switch i {
+			case 0:
 				v = (asFloat64(flatAt(t, base, d, 1)) - asFloat64(flatAt(t, base, d, 0))) / gap(0, 1)
-			case i == m-1:
+			case m - 1:
 				v = (asFloat64(flatAt(t, base, d, m-1)) - asFloat64(flatAt(t, base, d, m-2))) / gap(m-2, m-1)
 			default:
 				// torch interior (probe-pinned): dx-weighted mean of the two

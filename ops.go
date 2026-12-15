@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Add returns a+b elementwise with broadcasting.
@@ -181,6 +182,37 @@ const (
 	opMul
 	opDiv
 )
+
+// binPrepare is the shared eligibility gate of the two elementwise fast
+// paths (binaryOpFast and binParallel): same-shape contiguous float32/64
+// operands and a dst that can be written linearly (allocated when nil, its
+// sizes normalized). The two fast paths must stay eligibility-identical —
+// route new exclusions here, not into either caller.
+func binPrepare[T DType](dst, a, b *Tensor[T]) (*Tensor[T], int, bool) {
+	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
+	if err != nil || !slices.Equal(shape, a.Impl.Sizes) || !slices.Equal(shape, b.Impl.Sizes) {
+		return nil, 0, false
+	}
+	if !a.Impl.Contig || !b.Impl.Contig {
+		return nil, 0, false
+	}
+	switch any(a.Impl.Data).(type) {
+	case []float32, []float64:
+	default:
+		return nil, 0, false
+	}
+	n := product(shape)
+	if dst != nil {
+		// 只有能整段写入的 dst 才走快路径；其余交回 binaryOp 处理。
+		if !slices.Equal(dst.Impl.Sizes, shape) || !dst.Impl.Contig || dst.Impl.Offset != 0 || len(dst.Impl.Data) < n {
+			return nil, 0, false
+		}
+		return dst, n, true
+	}
+	dst = &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, n)}}
+	_ = dst.Impl.SetSizesAndStrides(shape, nil)
+	return dst, n, true
+}
 
 // AddTo computes a+b into dst (allocated when nil); the out variant of Add.
 func AddTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {

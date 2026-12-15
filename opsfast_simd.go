@@ -4,7 +4,6 @@ package gotorch
 
 import (
 	"simd"
-	"slices"
 )
 
 // binaryOpFast runs a same-shape contiguous arithmetic op with simd vectors.
@@ -12,27 +11,9 @@ import (
 // broadcasting, non-contiguous inputs, non-float dtypes, or a dst that cannot
 // be written linearly.
 func binaryOpFast[T DType](dst, a, b *Tensor[T], op binOpCode) (*Tensor[T], bool) {
-	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
-	if err != nil || !slices.Equal(shape, a.Impl.Sizes) || !slices.Equal(shape, b.Impl.Sizes) {
+	dst, n, ok := binPrepare(dst, a, b)
+	if !ok {
 		return nil, false
-	}
-	if !a.Impl.Contig || !b.Impl.Contig {
-		return nil, false
-	}
-	switch any(a.Impl.Data).(type) {
-	case []float32, []float64:
-	default:
-		return nil, false
-	}
-	n := product(shape)
-	if dst != nil {
-		// 只有能整段写入的 dst 才走快路径；其余交回 binaryOp 处理。
-		if !slices.Equal(dst.Impl.Sizes, shape) || !dst.Impl.Contig || dst.Impl.Offset != 0 || len(dst.Impl.Data) < n {
-			return nil, false
-		}
-	} else {
-		dst = &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, n)}}
-		_ = dst.Impl.SetSizesAndStrides(shape, nil)
 	}
 	ad := a.Impl.Data[a.Impl.Offset : a.Impl.Offset+n]
 	bd := b.Impl.Data[b.Impl.Offset : b.Impl.Offset+n]

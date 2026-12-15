@@ -93,6 +93,8 @@ func TestChebyshevPins(t *testing.T) {
 		want []float64
 		op   func(*gotorch.Tensor[float64], int64) (*gotorch.Tensor[float64], error)
 	}
+	// torch 在若干输出点给符号 −0.0；容差比较不辨零符号，钉值一律记作
+	// 0.0（SA4026：`-0.0` 字面量在 Go 里即 +0.0，写了也不产生负零）。
 	cases := []pc{
 		{"cheb_t", 2, []float64{-0.98, -0.5, -0.020000000000000125, 1.0}, ChebyshevPolynomialT[float64]},
 		{"cheb_u", 2, []float64{-0.96, 0.0, 0.9599999999999997, 3.0}, ChebyshevPolynomialU[float64]},
@@ -102,8 +104,8 @@ func TestChebyshevPins(t *testing.T) {
 		{"cheb_u", 5, []float64{0.56832, 0.0, 1.39776, 6.0}, ChebyshevPolynomialU[float64]},
 		{"cheb_v", 5, []float64{-0.31328000000000006, 1.0, 2.43616, 1.0}, ChebyshevPolynomialV[float64]},
 		{"cheb_w", 5, []float64{1.4499199999999999, -1.0, 0.3593599999999995, 11.0}, ChebyshevPolynomialW[float64]},
-		{"sh_cheb_t", 3, []float64{0.3519999999999998, -0.0, -48.096, 1.0}, ShiftedChebyshevPolynomialT[float64]},
-		{"sh_cheb_u", 3, []float64{-0.8960000000000005, -0.0, -100.99199999999999, 4.0}, ShiftedChebyshevPolynomialU[float64]},
+		{"sh_cheb_t", 3, []float64{0.3519999999999998, 0.0, -48.096, 1.0}, ShiftedChebyshevPolynomialT[float64]},
+		{"sh_cheb_u", 3, []float64{-0.8960000000000005, 0.0, -100.99199999999999, 4.0}, ShiftedChebyshevPolynomialU[float64]},
 		{"sh_cheb_v", 3, []float64{-2.4560000000000013, 1.0, -123.032, 1.0}, ShiftedChebyshevPolynomialV[float64]},
 		{"sh_cheb_w", 3, []float64{0.6639999999999998, -1.0, -78.95199999999998, 7.0}, ShiftedChebyshevPolynomialW[float64]},
 		{"sh_cheb_t", 5, []float64{0.99712, 0.0, -1009.5398399999998, 1.0}, ShiftedChebyshevPolynomialT[float64]},
