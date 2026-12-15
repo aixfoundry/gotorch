@@ -356,9 +356,8 @@ func TestBesselFD(t *testing.T) {
 	// 报告的「torch 1e-17 级」不成立，内核无需升级），FD 噪声底
 	// （~前向误差/2ε ≈ 1e-5）盖过 ψ''；解析链已由 TestSpecialGradients 对
 	// torch polygamma(1) 链 1e-11 钉值覆盖（强于 FD）。
-	// i0e/i1e FD 只取 x>0：fnI1e 小 |x| 分支丢失 x 符号（既有前向形态，
-	// x<0 前向已修复（fnI1e 奇函数符号 + 负轴钉值见 i1e_pins_test.go），梯度
-	// 侧按真值取号）。FD 保守取 x>0 的 0.3/1.2：
+	// i0e/i1e FD 保守取 x>0 的 0.3/1.2（fnI1e 小 |x| 符号已修复：奇函数
+	// 符号 + 负轴钉值见 i1e_pins_test.go，梯度侧按真值取号）：
 	// 3.5+ 处 i1e 梯度是小差值结果（(I0e+I2e)/2 − I1e ≈ −0.018，分量各自
 	// ~1e-7 前向误差），FD 噪声底超出 fdTol，解析链由 torch 钉值覆盖。
 	xp := fdLeafT([]float64{0.3, 1.2}, 2)
