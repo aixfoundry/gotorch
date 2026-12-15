@@ -782,7 +782,7 @@ func TestOutFinalArithmetic(t *testing.T) {
 	outWant(t, dst3.Data(), []float64{2, 3, 4}, 1e-12, "add broadcast")
 }
 
-// TestOutFinalErrors：本批新签名共享主体的三类错误抽样（nil dst、shape
+// TestOutFinalErrors：新签名共享主体的三类错误抽样（nil dst、shape
 // 不匹配、非连续 dst）。
 func TestOutFinalErrors(t *testing.T) {
 	x := outF64(t, []float64{1, 2}, 2)

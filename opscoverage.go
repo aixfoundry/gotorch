@@ -1,6 +1,6 @@
 package gotorch
 
-// D1 对拍守护基建的矩阵半边：op×能力支持矩阵。能力标志（jvp / double）不
+// 对拍守护基建的矩阵半边：op×能力支持矩阵。能力标志（jvp / double）不
 // 在本文件存储——它们运行时从 jvpRules（autograd_jvp.go）与 doubleGradOK
 // （autograd_create.go）枚举（见 coverageMatrix），白名单因此保持单一事实
 // 源；本文件只持「需要 FD 验证 / 需要豁免说明」的手工条目。三源拼装出的

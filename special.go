@@ -1121,7 +1121,7 @@ func kDomainErr(name string, v any) error {
 }
 
 // BesselJ0 returns J0(t) = math.J0(t)（aten::special_bessel_j0）.
-// Forward-only（torch 2.12.1 无 grad_fn；dJ0 = −J1 超出本批）.
+// Forward-only（torch 2.12.1 无 grad_fn；dJ0 = −J1 未建图）.
 func (t *Tensor[T]) BesselJ0() (*Tensor[T], error) {
 	return record("BesselJ0", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.J0)) },

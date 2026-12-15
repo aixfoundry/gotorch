@@ -5,7 +5,7 @@ package optim
 // 计算形态以真 torch 2.4.0 CPU 探针逐位钉值（52 case = 11 优化器 ×
 // {f16, bf16} × 多超参态 × 3 步演化，模型 mismatch=0）：
 //   - 逐 op 语义 = f32 域计算 + RNE 编码回写存储位；其中 add/add_ 带 alpha
-//     时 α 先落存储位、乘积 α·t 再落存储位、和再落存储位（双舍入，D2）；
+//     时 α 先落存储位、乘积 α·t 再落存储位、和再落存储位（双舍入）；
 //     lerp_ 为 FMA 单舍入（fma(w, end-start, start)，f32 入参在 f64 精确）；
 //     addcmul_/addcdiv_ 为 (v·t1)·t2 / (v·t1)/t2 的 f32 链单舍入；
 //     mul_/div_/sub/sqrt_ 单舍入；maximum/sign/abs/neg/clamp 在解码值上精确。
@@ -112,7 +112,7 @@ func halfNegate[T halfLike](dst []T) {
 
 // halfGradFor returns the (maximize/wd-adjusted) working gradient in the
 // torch op form shared by every optimizer: grad = ±grad; then (coupled wd)
-// grad = grad.add(param, alpha=wd)（out-of-place，D2）。decoupledWD 时跳过
+// grad = grad.add(param, alpha=wd)（out-of-place）。decoupledWD 时跳过
 // coupled 项（AdamW/NAdam/RAdam 的 decoupled 形态走 param.mul_）。
 func halfGradFor[T halfLike](p *gotorch.Tensor[T], g Hyper, decoupledWD bool) []T {
 	gr := make([]T, len(p.Data()))
@@ -146,7 +146,7 @@ func sgdStepHalf[T halfLike](st map[*gotorch.Tensor[T]]sgdState[T], p *gotorch.T
 		}
 		st[p] = s
 		if g.Nesterov {
-			// grad = grad.add(buf, alpha=momentum)（out-of-place，D2）。
+			// grad = grad.add(buf, alpha=momentum)（out-of-place）。
 			halfAddScaled(gr, s.MomentumBuffer.Data(), g.Momentum)
 		} else {
 			copy(gr, s.MomentumBuffer.Data())
@@ -287,7 +287,7 @@ func rmspropStepHalf[T halfLike](st map[*gotorch.Tensor[T]]rmspropState[T], p *g
 			// buf.mul_(momentum).addcdiv_(grad, avg)（value=1）。
 			buf[i] = encF32[T](decF32(buf[i]) * float32(g.Momentum))
 			buf[i] = encF32[T](decF32(buf[i]) + decF32(gr[i])/decF32(avgAt(i))) // value=1: v·t1=t1
-			// param.add_(buf, alpha=-lr)（D2）。
+			// param.add_(buf, alpha=-lr)。
 			prod := decF32(encF32[T](halfStoredScalar[T](-g.LR) * decF32(buf[i])))
 			param[i] = encF32[T](decF32(param[i]) + prod)
 		}
@@ -330,7 +330,7 @@ func adadeltaStepHalf[T halfLike](st map[*gotorch.Tensor[T]]adadeltaState[T], p 
 		acc[i] = encF32[T](decF32(acc[i]) * rho)
 		dd := decF32(delta)
 		acc[i] = encF32[T](decF32(acc[i]) + (float32(1-g.Rho)*dd)*dd)
-		// param.add_(delta, alpha=-lr)（D2）。
+		// param.add_(delta, alpha=-lr)。
 		halfAddScaled(param[i:i+1], []T{delta}, -g.LR)
 	}
 }
@@ -392,7 +392,7 @@ func asgdStepHalf[T halfLike](st map[*gotorch.Tensor[T]]asgdState[T], p *gotorch
 	muV := float64(float32(s.Mu))
 	// param.mul_(1 - lambd*eta_value)（单舍入标量）。
 	halfMulScalar(param, 1-g.Lambd*etaV)
-	// param.add_(grad, alpha=-eta_value)（D2）。
+	// param.add_(grad, alpha=-eta_value)。
 	halfAddScaled(param, gr, -etaV)
 	// ax.add_(param.sub(ax).mul_(mu))：sub 单舍入、mul 单舍入、add 单舍入。
 	ax := s.Ax.Data()
@@ -510,7 +510,7 @@ func radamStepHalf[T halfLike](st map[*gotorch.Tensor[T]]radamState[T], p *gotor
 			// param.add_(update, alpha=-1)（α=-1 退化单舍入）。
 			param[i] = encF32[T](decF32(param[i]) - decF32(t))
 		} else {
-			// param.add_(bias_corrected_exp_avg, alpha=-lr)（D2）。
+			// param.add_(bias_corrected_exp_avg, alpha=-lr)。
 			halfAddScaled(param[i:i+1], []T{bcea}, -g.LR)
 		}
 	}

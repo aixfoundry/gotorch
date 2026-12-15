@@ -128,7 +128,7 @@ func batchNormFromStats[T gotorch.DType](weight, bias, runningMean, runningVar *
 
 // SlowConvTranspose2dOut writes the transposed 2-D convolution into dst
 // (aten::slow_conv_transpose2d.out；根包函数态 ConvTranspose2d 内核——模块
-// 态持随机初始化权重，out= 语义要求显式权重入参，故函数态随本批在根包
+// 态持随机初始化权重，out= 语义要求显式权重入参，故函数态在根包
 // conv_funcs.go 落地)。torch 钉（x[1,2,2,2]/4, w[2,2,2,2]/7, b=[0.1,−0.2],
 // stride=[2,1] padding=[1,0] output_padding=[0,1] dilation=[1,2]）：out[0,0,0,0]
 // = 1.5286。

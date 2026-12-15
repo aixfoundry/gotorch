@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// autograd_create_test.go：create_graph / 二阶导首期验收。全部钉值来源
+// autograd_create_test.go：create_graph / 二阶导验收。全部钉值来源
 // torch 2.12.1 探针（wrapper /home/pana/.local/share/gotorch-pylibs/
 // gotorch-py3，torch.autograd.grad 双重 create_graph）；f64 容差 1e-12
 // （确定性对照），f32 5e-6，f16 5e-3（半精度单列）。f=Σx³/复合 Hessian、

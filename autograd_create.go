@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// create_graph 首期（torch backward(create_graph=True) /
+// create_graph（torch backward(create_graph=True) /
 // autograd.grad(..., create_graph=True)）：引擎在 createGraph 模式下重放
 // backward 闭包时，闭包内的 recorded 调用会建出梯度图（leaf 的 .grad 保留
 // grad_fn），对 first-backward 产物再次 Backward/Grad 即得二阶导。本文件：
@@ -109,7 +109,7 @@ func checkDoubleGrad[T DType](root *Node[T]) error {
 		return nil
 	}
 	sort.Strings(bad)
-	return fmt.Errorf("%w: %s (backward 为原始数值内核，首期不支持 create_graph)",
+	return fmt.Errorf("%w: %s (backward 为原始数值内核，不支持 create_graph)",
 		ErrNotDoubleBackward, strings.Join(bad, ", "))
 }
 

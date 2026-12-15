@@ -141,7 +141,7 @@ func TestSpecialMoreDualForm(t *testing.T) {
 }
 
 // TestTorchSpecialAliases: torch.special 命名薄壳与其 root 本体逐字一致
-// （本批重导出审计收口；modified_bessel_i0e/i1e 在 torch.special 无符号，
+// （重导出审计收口；modified_bessel_i0e/i1e 在 torch.special 无符号，
 // 探针 N/A 不落）。
 func TestTorchSpecialAliases(t *testing.T) {
 	x, _ := gotorch.New([]float64{-0.7, 0.3, 1.9}, 3)

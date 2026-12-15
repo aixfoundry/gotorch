@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// 前向模式 AD（torch.func.jvp 对齐首期）：与反向的 Jᵀ·g 相对，JVP 计算
+// 前向模式 AD（torch.func.jvp 对齐）：与反向的 Jᵀ·g 相对，JVP 计算
 // J·v——每个算子需要 jvp 规则（切线传播公式）。机制沿 autograd_create.go
 // 先例（模式位 + 白名单 + 探针三件套）：
 //   - 包级 forward-AD 帧栈（jvpDepth）+ 侧表 jvpTan（impl×层 → 切线；
@@ -653,7 +653,7 @@ func jvpSiLU[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], er
 
 func jvpSoftplus[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
 	// f' = σ(x)（backward 复合：neg→exp→+1→reciprocal，同序；x>20 阈值支
-	// 首期容差同 backward 注释）。
+	// 容差同 backward 注释）。
 	e, err := inputs[0].Neg()
 	if err != nil {
 		return nil, err

@@ -7,7 +7,7 @@ import "fmt"
 // 基础算子得 res，再校验 dst 非 nil、res.Shape()==dst.Shape()（ErrShapeMismatch
 // 包装）、dst 连续（IsContiguous；本族只支持连续 dst，非连续报错），随后按
 // 逻辑序把 res 逐元素写进 dst（writeFlat，offset/stride 感知），返回 nil。
-// 本族仅包级函数：out= 是缓冲写入 API 变体，方法形态对本批豁免（AGENTS 双
+// 本族仅包级函数：out= 是缓冲写入 API 变体，方法形态豁免（AGENTS 双
 // 形态约定的裁量，随任务报告注明）。dtype 不匹配在本仓库是编译期错误（类型
 // 参数钉死），无运行时形态。
 // 别名薄壳：absolute→abs、arccos/arccosh/arcsin/arcsinh/arctan/arctan2/

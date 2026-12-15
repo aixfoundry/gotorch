@@ -1546,7 +1546,7 @@ func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				// create_graph：df = σ(x) = 1/(1+exp(−x)) 复合（阈值支除外，
-				// x>20 处 fused 给精确 g、复合给 1−ε——首期容差，见报告）。
+				// x>20 处 fused 给精确 g、复合给 1−ε——容差钉值在案）。
 				e, err := t.Neg()
 				if err != nil {
 					return nil, err

@@ -122,7 +122,7 @@ func TestSincValues(t *testing.T) {
 }
 
 // TestSpecialGradients: I0/I0e/I1/I1e/Trigamma 梯度链钉值（torch 2.12.1
-// autograd.grad 探针，f64+f32；本批前这些算子 forward-only 零梯度，审计
+// autograd.grad 探针，f64+f32；此前这些算子 forward-only 零梯度，审计
 // 结论落地）。梯度内核：I0→I1、I0e→I1e−sign·I0e、I1→(I0+I2)/2、
 // I1e→(I0e+I2e)/2−sign·I1e、Trigamma→ψ”（polygammaK(2)）。
 func TestSpecialGradients(t *testing.T) {

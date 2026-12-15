@@ -80,7 +80,7 @@ func FractionalMaxPool3dOut[T DType](dstV *Tensor[T], dstI *Tensor[int64], x *Te
 
 // FractionalMaxPool2dOut writes the (values, indices) fractional pool pair
 // into dstV/dstI (aten::fractional_max_pool2d.out；内核
-// FractionalMaxPool2dWithIndices，本批 functional_audit.go 补).
+// FractionalMaxPool2dWithIndices，见 functional_audit.go).
 func FractionalMaxPool2dOut[T DType](dstV *Tensor[T], dstI *Tensor[int64], x *Tensor[T], kernel, outputSize []int, randomSamples *Tensor[T]) error {
 	v, i, err := FractionalMaxPool2dWithIndices(x, kernel, outputSize, randomSamples)
 	if err != nil {

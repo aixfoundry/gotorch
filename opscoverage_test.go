@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// D1 对拍守护三件套：
+// 对拍守护三件套：
 //  1. TestOpCoverageWhitelistSync — 矩阵与 jvpRules/doubleGradOK 的交叉同步
 //     断言（漏登/死行/幽灵条目全被抓住）；
 //  2. TestOpCoverageFDHarness — 矩阵样本逐一过 GradCheck 中心差分对拍，
