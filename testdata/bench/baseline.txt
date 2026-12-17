@@ -1,0 +1,42 @@
+goos: linux
+goarch: amd64
+pkg: github.com/aixfoundry/gotorch
+cpu: AMD Ryzen 9 7950X 16-Core Processor            
+BenchmarkGateMatMul-32         	      14	 147652238 ns/op
+BenchmarkGateMatMul-32         	      21	 113100522 ns/op
+BenchmarkGateMatMul-32         	      21	 111105065 ns/op
+BenchmarkGateMatMul-32         	      22	 112964170 ns/op
+BenchmarkGateMatMul-32         	      21	 109812262 ns/op
+BenchmarkGateMatMul-32         	      18	 111816016 ns/op
+BenchmarkGateParallelSum-32    	      33	  64051451 ns/op
+BenchmarkGateParallelSum-32    	      39	  64267546 ns/op
+BenchmarkGateParallelSum-32    	      38	  63601389 ns/op
+BenchmarkGateParallelSum-32    	      37	  64161371 ns/op
+BenchmarkGateParallelSum-32    	      36	  64040829 ns/op
+BenchmarkGateParallelSum-32    	      37	  64073633 ns/op
+BenchmarkGateAdd-32            	    5277	    399886 ns/op
+BenchmarkGateAdd-32            	    6045	    389718 ns/op
+BenchmarkGateAdd-32            	    5792	    391468 ns/op
+BenchmarkGateAdd-32            	    6103	    386557 ns/op
+BenchmarkGateAdd-32            	    5812	    399788 ns/op
+BenchmarkGateAdd-32            	    5914	    386693 ns/op
+BenchmarkGateBackward-32       	    2062	   1138668 ns/op
+BenchmarkGateBackward-32       	    2137	   1153998 ns/op
+BenchmarkGateBackward-32       	    2122	   1141391 ns/op
+BenchmarkGateBackward-32       	    2083	   1157105 ns/op
+BenchmarkGateBackward-32       	    2000	   1153373 ns/op
+BenchmarkGateBackward-32       	    1977	   1206398 ns/op
+PASS
+ok  	github.com/aixfoundry/gotorch	55.801s
+goos: linux
+goarch: amd64
+pkg: github.com/aixfoundry/gotorch/nn
+cpu: AMD Ryzen 9 7950X 16-Core Processor            
+BenchmarkGateConv2d-32    	    1057	   2234778 ns/op
+BenchmarkGateConv2d-32    	    1062	   2230853 ns/op
+BenchmarkGateConv2d-32    	    1076	   2222214 ns/op
+BenchmarkGateConv2d-32    	    1066	   2237737 ns/op
+BenchmarkGateConv2d-32    	    1063	   2226270 ns/op
+BenchmarkGateConv2d-32    	    1074	   2209857 ns/op
+PASS
+ok  	github.com/aixfoundry/gotorch/nn	14.254s

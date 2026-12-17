@@ -1,0 +1,16 @@
+testdata/bench/ 目录存放 E1 性能门禁数据（ci/benchgate.sh 使用）。
+
+baseline.txt — 门禁基准集基线，benchstat 格式。
+生成环境（不可跨机比较）：
+  机型/CPU: AMD Ryzen 9 7950X（16 核 32 线程）
+  内存: 32 GiB
+  OS: Linux
+  Go: go1.27.5 linux/amd64
+  参数: -benchtime=2s -count=6，GOGC=400 GOMEMLIMIT=28GiB GOMAXPROCS=32
+  日期: 2026-12-17
+  基准集: BenchmarkGate{MatMul,ParallelSum,Add,Backward}（root 包）
+          + BenchmarkGateConv2d（nn 包），见 benchgate_test.go。
+  门禁标准: sec/op 相对基线 >+20% 且 p<0.05（benchstat -alpha=0.05）。
+
+换机型/换 runner 必须用 ci/benchgate.sh 的 BENCHGATE_UPDATE=1 在同规格环境
+重建基线。shared runner 规格不可控，与该基线对比无意义。
