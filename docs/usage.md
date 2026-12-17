@@ -74,6 +74,21 @@ for epoch := 1; epoch <= 200; epoch++ {
 
 标准范式：**ZeroGrad → forward → loss → Backward → Step**。
 
+### ONNX 导出
+
+```go
+model, _ := nn.NewSequential[float32](l1, nn.NewGELU[float32](), l2)
+x, _ := gotorch.New([]float32{0.5, -1.2}, 1, 2)
+err := onnx.Export[float32](model, "mlp.onnx", x) // torch.onnx.export 语义：
+// 跑一次 forward 捕获（trace），序列化写文件；sampleInputs 决定输入签名
+```
+
+首期覆盖 f32/f64 的 matmul+元素级图（Linear/激活族，GELU 按 Erf 精确形分解、
+AddMM→MatMul+Add，共 25 个 record 名）；参数与常量烘焙为 initializer；算子
+映射外 → `onnx.ErrUnsupportedOp` 列名拒绝。验收链=onnx.checker+onnxruntime
+对拍（MLP rel 1.7e-07）。控制流按实际执行路径固化（trace 语义）；导出前
+`model` 应置 eval（dropout 固化）。Conv/Reduce/Softmax 族为二期扩表项。
+
 ### 一行训练：train.Fit 与 nn.Parameters
 
 ```go
