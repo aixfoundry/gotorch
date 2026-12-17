@@ -140,6 +140,11 @@ func recordImpl[T DType](opName string, inputs []*Tensor[T], forward func() (*Te
 	if err != nil {
 		return nil, err
 	}
+	// ONNX 导出 tracing：模式关闭时零开销（一次布尔比较），行为逐位不变；
+	// 开启时前向已真实执行（trace 语义），这里只补捕获。
+	if tracingMode {
+		traceCapture(opName, inputs, out)
+	}
 	// forward-AD：先于建图门（切线传播独立于 requires_grad/gradMode），
 	// 模式关闭零开销（一次整数比较）；带参算子经变参闭包覆盖注册表。
 	var override jvpRuleFn[T]

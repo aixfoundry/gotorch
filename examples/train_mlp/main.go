@@ -18,6 +18,7 @@ import (
 	"github.com/aixfoundry/gotorch/data"
 	"github.com/aixfoundry/gotorch/nn"
 	"github.com/aixfoundry/gotorch/nn/initx"
+	"github.com/aixfoundry/gotorch/onnx"
 	"github.com/aixfoundry/gotorch/optim"
 	"github.com/aixfoundry/gotorch/train"
 )
@@ -134,5 +135,15 @@ func runTraining(epochs int) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// D7.1 ONNX export acceptance: dump the trained graph (structure
+	// equivalence — checker + onnxruntime parity are verified in onnx tests).
+	sample, err := gotorch.New([]float32{0.5, -1.25}, 1, 2)
+	if err != nil {
+		return 0, err
+	}
+	if err := onnx.Export[float32](model, "mlp.onnx", sample); err != nil {
+		return 0, fmt.Errorf("onnx export: %w", err)
+	}
+	fmt.Println("exported mlp.onnx")
 	return res.Eval[len(res.Eval)-1], nil
 }
