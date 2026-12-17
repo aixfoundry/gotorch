@@ -630,3 +630,294 @@ func TestAutocastModeAPI(t *testing.T) {
 		t.Fatal("exit restore failed")
 	}
 }
+
+// TestAutocastMethodFormsAll 11 个 0% 覆盖的方法形式全量对拍：区内方法
+// 形式逐位等于同区函数形式（AutocastMm/Linear 抽查已在既有测试，此处补
+// MatMul/Bmm/Addmm/Addbmm/Baddbmm/Conv1-3d/ConvTranspose1-3d 八个）。
+func TestAutocastMethodFormsAll(t *testing.T) {
+	a, b, err := probeMats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// mm 族方法 vs 函数。
+	cases := []struct {
+		name string
+		fn   func() (*Tensor[BFloat16], error)
+		mth  func() (*Tensor[BFloat16], error)
+	}{
+		{"MatMul", func() (*Tensor[BFloat16], error) { return AutocastMatMul[BFloat16](a, b) },
+			func() (*Tensor[BFloat16], error) { return a.AutocastMatMul[BFloat16](b) }},
+		{"Bmm", func() (*Tensor[BFloat16], error) {
+			a3, e := a.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			b3, e := b.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			return AutocastBmm[BFloat16](a3, b3)
+		}, func() (*Tensor[BFloat16], error) {
+			a3, e := a.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			b3, e := b.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			return a3.AutocastBmm[BFloat16](b3)
+		}},
+		{"Addmm", func() (*Tensor[BFloat16], error) { return AutocastAddmm[BFloat16](a, a, b, 1, 1) },
+			func() (*Tensor[BFloat16], error) { return a.AutocastAddmm[BFloat16](a, b, 1, 1) }},
+		{"Addbmm", func() (*Tensor[BFloat16], error) {
+			a3, e := a.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			b3, e := b.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			return AutocastAddbmm[BFloat16](a, a3, b3, 1, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			a3, e := a.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			b3, e := b.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			return a.AutocastAddbmm[BFloat16](a3, b3, 1, 1)
+		}},
+		{"Baddbmm", func() (*Tensor[BFloat16], error) {
+			a3, e := a.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			b3, e := b.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			return AutocastBaddbmm[BFloat16](a3, a3, b3, 1, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			a3, e := a.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			b3, e := b.Reshape(1, 2, 2)
+			if e != nil {
+				return nil, e
+			}
+			return a3.AutocastBaddbmm[BFloat16](a3, b3, 1, 1)
+		}},
+		{"Conv1d", func() (*Tensor[BFloat16], error) {
+			x, w, e := conv1Probe()
+			if e != nil {
+				return nil, e
+			}
+			return AutocastConv1d[BFloat16](x, w, nil, 1, 0, 1, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			x, w, e := conv1Probe()
+			if e != nil {
+				return nil, e
+			}
+			return x.AutocastConv1d[BFloat16](w, nil, 1, 0, 1, 1)
+		}},
+		{"Conv2d", func() (*Tensor[BFloat16], error) {
+			x, w, e := conv2Probe()
+			if e != nil {
+				return nil, e
+			}
+			return AutocastConv2d[BFloat16](x, w, nil, []int{1, 1}, []int{0, 0}, []int{1, 1}, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			x, w, e := conv2Probe()
+			if e != nil {
+				return nil, e
+			}
+			return x.AutocastConv2d[BFloat16](w, nil, []int{1, 1}, []int{0, 0}, []int{1, 1}, 1)
+		}},
+		{"Conv3d", func() (*Tensor[BFloat16], error) {
+			x, w, e := conv3Probe()
+			if e != nil {
+				return nil, e
+			}
+			return AutocastConv3d[BFloat16](x, w, nil, []int{1, 1, 1}, []int{0, 0, 0}, []int{1, 1, 1}, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			x, w, e := conv3Probe()
+			if e != nil {
+				return nil, e
+			}
+			return x.AutocastConv3d[BFloat16](w, nil, []int{1, 1, 1}, []int{0, 0, 0}, []int{1, 1, 1}, 1)
+		}},
+		{"ConvTranspose1d", func() (*Tensor[BFloat16], error) {
+			x, w, e := convT1Probe()
+			if e != nil {
+				return nil, e
+			}
+			return AutocastConvTranspose1d[BFloat16](x, w, nil, 1, 0, 1, 0, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			x, w, e := convT1Probe()
+			if e != nil {
+				return nil, e
+			}
+			return x.AutocastConvTranspose1d[BFloat16](w, nil, 1, 0, 1, 0, 1)
+		}},
+		{"ConvTranspose2d", func() (*Tensor[BFloat16], error) {
+			x, w, e := convT2Probe()
+			if e != nil {
+				return nil, e
+			}
+			return AutocastConvTranspose2d[BFloat16](x, w, nil, []int{1, 1}, []int{0, 0}, []int{0, 0}, []int{1, 1}, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			x, w, e := convT2Probe()
+			if e != nil {
+				return nil, e
+			}
+			return x.AutocastConvTranspose2d[BFloat16](w, nil, []int{1, 1}, []int{0, 0}, []int{0, 0}, []int{1, 1}, 1)
+		}},
+		{"ConvTranspose3d", func() (*Tensor[BFloat16], error) {
+			x, w, e := convT3Probe()
+			if e != nil {
+				return nil, e
+			}
+			return AutocastConvTranspose3d[BFloat16](x, w, nil, []int{1, 1, 1}, []int{0, 0, 0}, []int{0, 0, 0}, []int{1, 1, 1}, 1)
+		}, func() (*Tensor[BFloat16], error) {
+			x, w, e := convT3Probe()
+			if e != nil {
+				return nil, e
+			}
+			return x.AutocastConvTranspose3d[BFloat16](w, nil, []int{1, 1, 1}, []int{0, 0, 0}, []int{0, 0, 0}, []int{1, 1, 1}, 1)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yf, err := inBF16(tc.fn)
+			if err != nil {
+				t.Fatalf("func form: %v", err)
+			}
+			ym, err := inBF16(tc.mth)
+			if err != nil {
+				t.Fatalf("method form: %v", err)
+			}
+			if !slices.Equal(bf16Bits(yf), bf16Bits(ym)) {
+				t.Fatalf("method form differs from func form (%d vs %d bits)", len(bf16Bits(yf)), len(bf16Bits(ym)))
+			}
+		})
+	}
+}
+
+// conv 探针小输入（f32 → 区内按语义 cast bf16）。
+func conv1Probe() (*Tensor[float32], *Tensor[float32], error) {
+	x, err := New([]float32{0.25, -1.5, 2, 0.5, 1.25, -0.75, 0.5, -2, 1, 0.5, 1.5, -0.5}, 1, 1, 12)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := New([]float32{0.1, 0.2, -0.3}, 1, 1, 3)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x, w, nil
+}
+
+func conv2Probe() (*Tensor[float32], *Tensor[float32], error) {
+	x, err := New([]float32{1, 2, 3, 4}, 1, 1, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := New([]float32{1, 0, 0, -1}, 1, 1, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x, w, nil
+}
+
+func conv3Probe() (*Tensor[float32], *Tensor[float32], error) {
+	x, err := New([]float32{1, 2, 3, 4, 5, 6, 7, 8}, 1, 1, 2, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := New([]float32{1, -1, 0.5, -0.5, 2, -2, 1, -1}, 1, 1, 2, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x, w, nil
+}
+
+func convT1Probe() (*Tensor[float32], *Tensor[float32], error) {
+	x, err := New([]float32{0.25, -1.5, 2, 0.5}, 1, 1, 4)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := New([]float32{0.1, 0.2, -0.3}, 1, 1, 3)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x, w, nil
+}
+
+func convT2Probe() (*Tensor[float32], *Tensor[float32], error) {
+	x, err := New([]float32{1, 2, 3, 4}, 1, 1, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := New([]float32{1, 0, 0, -1}, 1, 1, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x, w, nil
+}
+
+func convT3Probe() (*Tensor[float32], *Tensor[float32], error) {
+	x, err := New([]float32{1, 2, 3, 4, 5, 6, 7, 8}, 1, 1, 2, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := New([]float32{1, -1, 0.5, -0.5, 2, -2, 1, -1}, 1, 1, 2, 2, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	return x, w, nil
+}
+
+// TestAutocastMMTorchF16 torch autocast("cpu", float16) 对拍：torch 探针
+// （wrapper gotorch-py3，torch 2.4.0+cu121）mm bits [17728,51232,49536,
+// 18952]、conv2d bits [49664]；gotorch 区内 f16 目标逐位一致（torch 与
+// gotorch 同为「输入 cast half 后跑 op」语义）。
+func TestAutocastMMTorchF16(t *testing.T) {
+	a, b, err := probeMats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := inF16(func() (*Tensor[Float16], error) { return AutocastMm[Float16](a, b) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f16Bits(y); !slices.Equal(got, []uint16{17728, 51232, 49536, 18952}) {
+		t.Fatalf("torch f16 autocast mm pin: %v, want [17728 51232 49536 18952]", got)
+	}
+	x, w, err := conv2Probe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	yc, err := inF16(func() (*Tensor[Float16], error) {
+		return AutocastConv2d[Float16](x, w, nil, []int{1, 1}, []int{0, 0}, []int{1, 1}, 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f16Bits(yc); !slices.Equal(got, []uint16{49664}) {
+		t.Fatalf("torch f16 autocast conv2d pin: %v, want [49664]", got)
+	}
+	// 手动 cast 版对拍（autocast 语义 = 显式 cast 后调 op）。
+	a16, _ := CastTo[float32, Float16](a)
+	b16, _ := CastTo[float32, Float16](b)
+	ref, err := MM(a16, b16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f16Bits(y), f16Bits(ref)) {
+		t.Fatal("autocast region result differs from explicit cast+mm")
+	}
+}
