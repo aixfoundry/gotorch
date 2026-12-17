@@ -30,5 +30,12 @@ jobs:
       - name: go test
         run: go test ./...
 
+      - name: coverage summary
+        run: |
+          go test -count=1 -coverprofile=cover.out -coverpkg=./... ./... > /dev/null
+          go tool cover -func=cover.out | awk '/^total/ {print "statement coverage:", $3}' >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=cover.out | awk '$3+0 < 50 {print "low(<50%):", $1, $2, $3}' | head -20 >> "$GITHUB_STEP_SUMMARY" || true
+          rm -f cover.out
+
       - name: go test (GOEXPERIMENT=simd)
         run: GOEXPERIMENT=simd go test ./...
