@@ -38,7 +38,7 @@ func OutInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 		copy(dst.Impl.Data, logicalT(src))
 		return dst, nil
 	}
-	copy(dst.Impl.Data, src.Impl.Data)
+	copy(dst.Impl.Data, src.Impl.Data[src.Impl.Offset:src.Impl.Offset+src.Impl.Numel])
 	return dst, nil
 }
 

@@ -542,7 +542,7 @@ func copyInto[T DType](dst, src *Tensor[T]) (*Tensor[T], error) {
 	if len(dst.Impl.Data) < src.Impl.Numel {
 		return nil, fmt.Errorf("%w: dst storage %d < %d", ErrShapeMismatch, len(dst.Impl.Data), src.Impl.Numel)
 	}
-	copy(dst.Impl.Data[:src.Impl.Numel], src.Impl.Data)
+	copy(dst.Impl.Data[:src.Impl.Numel], src.Impl.Data[src.Impl.Offset:src.Impl.Offset+src.Impl.Numel])
 	if err := dst.Impl.SetSizesAndStrides(src.Impl.Sizes, nil); err != nil {
 		return nil, err
 	}

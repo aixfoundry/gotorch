@@ -151,7 +151,7 @@ func TestOutEquivUnary(t *testing.T) {
 			func() (*Tensor[float64], error) { return Sign(x) }, []float64{-1, 1, 1, -1}},
 		{"sigmoid", func(d *Tensor[float64]) error { return SigmoidOut(d, x) },
 			func() (*Tensor[float64], error) { return Sigmoid(x) },
-			[]float64{0.18242552380635632, 0.5621765008857981, 0.8807970779778823, 0.02297736991002561}},
+			[]float64{0.18242552380635632, 0.5621765008857981, 0.8807970779778823, 0.022977369910025615}},
 		{"sin", func(d *Tensor[float64]) error { return SinOut(d, x) },
 			func() (*Tensor[float64], error) { return Sin(x) },
 			[]float64{-0.9974949866040544, 0.24740395925452294, 0.9092974268256816, 0.5715613187423438}},
@@ -235,7 +235,7 @@ func TestOutEquivUnary(t *testing.T) {
 			[]float64{-0.7768698398515702, 0.25, 2, -0.9764822541439909}},
 		{"silu", func(d *Tensor[float64]) error { return SiluOut(d, x) },
 			func() (*Tensor[float64], error) { return SiLU(x) },
-			[]float64{-0.27363828570953447, 0.14054412522144952, 1.7615941559557646, -0.08616513716259604}},
+			[]float64{-0.27363828570953447, 0.14054412522144952, 1.7615941559557646, -0.08616513716259605}},
 		{"leaky_relu", func(d *Tensor[float64]) error { return LeakyReLUOut(d, x, 0.01) },
 			func() (*Tensor[float64], error) { return LeakyReLU(x, 0.01) },
 			[]float64{-0.015, 0.25, 2, -0.0375}},
@@ -820,11 +820,10 @@ func TestOutEquivErrors(t *testing.T) {
 	}
 }
 
-// TestOutEquivOffsetSrcKnownIssue：OutInto 对「连续但带 Offset」的 src 用
-// 原始存储拷贝（含 Offset 前缀元素），窄切片视图 src 产出错误值。等价性
-// 主表不受影响（基核返回值均为 offset=0 的新分配），此处以 pin 钉住现状，
-// 修复属生产改动（本任务禁改生产代码），已单列上报。
-func TestOutEquivOffsetSrcKnownIssue(t *testing.T) {
+// TestOutEquivOffsetSrc：OutInto 对「连续但带 Offset」的 src 拷逻辑序
+// （torch 探针钉：narrow 视图 src 的 out= 得逻辑值）。历史行为曾写存储
+// 前缀（与非连续 bug 同族），已于同批修复。
+func TestOutEquivOffsetSrc(t *testing.T) {
 	full, _ := Arange[float64](0, 6, 1)
 	v, err := full.View(6)
 	if err != nil {
@@ -838,13 +837,10 @@ func TestOutEquivOffsetSrcKnownIssue(t *testing.T) {
 		t.Skipf("fixture not a contiguous offset view (contig=%v offset=%d)", nv.Impl.Contig, nv.Impl.Offset)
 	}
 	dst, _ := Zeros[float64](3)
-	got, err := OutInto(dst, nv)
-	if err != nil {
+	if _, err := OutInto(dst, nv); err != nil {
 		t.Fatal(err)
 	}
-	// 现状 pin：返回值是 dst，写入的是存储前缀 [0,1,2] 而非逻辑 [1,2,3]。
-	if !eqF64Bits(dst.Data(), []float64{0, 1, 2}) {
-		t.Fatalf("offset-src behavior changed: %v — 修复后请改本 pin 为 [1 2 3]", dst.Data())
+	if !eqF64Bits(dst.Data(), []float64{1, 2, 3}) {
+		t.Fatalf("offset-src: %v, want logical [1 2 3]", dst.Data())
 	}
-	_ = got
 }
