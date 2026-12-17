@@ -1622,17 +1622,10 @@ func (input *Tensor[T]) AddMMActivation(m1, m2 *Tensor[T], beta, alpha T, useGEL
 	return AddMMActivation(beta, alpha, m1, m2, input, useGELU)
 }
 
-// AddRelu computes relu(t + b) as a thin fused shell over Add+Relu
-// (aten::_add_relu); b broadcasts.
-func AddRelu[T DType](t, b *Tensor[T]) (*Tensor[T], error) {
-	y, err := t.Add(b)
-	if err != nil {
-		return nil, err
-	}
-	return y.Relu()
-}
+// AddRelu 与 AddReluS 的实现迁至 fastpath.go（fused 协商试点）；此处仅保
+// 留跨文件引用的说明。
 
-// AddRelu is the method form of AddRelu.
+// AddRelu is the method form of AddRelu (实现见 fastpath.go).
 func (t *Tensor[T]) AddRelu(b *Tensor[T]) (*Tensor[T], error) {
 	return AddRelu(t, b)
 }

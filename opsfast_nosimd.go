@@ -18,3 +18,10 @@ func mmFastRange[F float32 | float64](out, ad, bd []F, d mmDims, lo, hi int) boo
 // binFastRange is the no-SIMD fallback for the elementwise parallel wrapper:
 // the caller falls back to the scalar range loop.
 func binFastRange[F float32 | float64](dst, a, b []F, op binOpCode, lo, hi int) bool { return false }
+
+// addReluF32Range/addReluF64Range are the no-SIMD fallbacks of the fused
+// AddRelu tier: this build has no fused kernel, so the negotiation declines
+// untouched (fastpath.go 契约条文 2) and AddRelu runs the recorded
+// Add+Relu composite.
+func addReluF32Range(dst, a, b []float32, lo, hi int) bool { return false }
+func addReluF64Range(dst, a, b []float64, lo, hi int) bool { return false }

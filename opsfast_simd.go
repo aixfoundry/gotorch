@@ -251,3 +251,50 @@ func mmFastF64Range(out, ad, bd []float64, d mmDims, lo, hi int) bool {
 	}
 	return true
 }
+
+// addReluF32Range is the simd fused add+relu kernel over [lo,hi) — dst[i] =
+// max(a[i]+b[i], 0), the fused tier of AddRelu (fastpath.go 契约条文 1-3：
+// 全写或全拒；本构建恒接受，拒门在 addReluTry 的 binPrepare). Lane
+// semantics bitwise-pinned to the scalar fallback: simd Add lane == scalar
+// +, zeros.IfElse(s<=0, s) == Go max(s,0)（探针：-0→+0 规范化、NaN 原样
+// 直通、±inf 保持，fastpath_test.go 对拍钉值）.
+func addReluF32Range(dst, a, b []float32, lo, hi int) bool {
+	var z simd.Float32s
+	vl := z.Len()
+	zeros := simd.BroadcastFloat32s(0)
+	i := lo
+	for ; i+vl <= hi; i += vl {
+		x := simd.LoadFloat32s(a[i:])
+		y := simd.LoadFloat32s(b[i:])
+		s := x.Add(y)
+		zeros.IfElse(s.LessEqual(zeros), s).Store(dst[i : i+vl])
+	}
+	if i < hi {
+		x, _ := simd.LoadFloat32sPart(a[i:hi])
+		y, _ := simd.LoadFloat32sPart(b[i:hi])
+		s := x.Add(y)
+		zeros.IfElse(s.LessEqual(zeros), s).StorePart(dst[i:hi])
+	}
+	return true
+}
+
+// addReluF64Range is addReluF32Range in float64（lane 语义同上）.
+func addReluF64Range(dst, a, b []float64, lo, hi int) bool {
+	var z simd.Float64s
+	vl := z.Len()
+	zeros := simd.BroadcastFloat64s(0)
+	i := lo
+	for ; i+vl <= hi; i += vl {
+		x := simd.LoadFloat64s(a[i:])
+		y := simd.LoadFloat64s(b[i:])
+		s := x.Add(y)
+		zeros.IfElse(s.LessEqual(zeros), s).Store(dst[i : i+vl])
+	}
+	if i < hi {
+		x, _ := simd.LoadFloat64sPart(a[i:hi])
+		y, _ := simd.LoadFloat64sPart(b[i:hi])
+		s := x.Add(y)
+		zeros.IfElse(s.LessEqual(zeros), s).StorePart(dst[i:hi])
+	}
+	return true
+}
