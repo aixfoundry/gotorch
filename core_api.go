@@ -194,3 +194,22 @@ func (s *GradScaler[T]) Update() {
 		s.stepsSinceGrow = 0
 	}
 }
+
+// Must returns t and panics on err — the (t, err) idiom compressed for
+// examples, tests and REPL-style code (E5b-A: eager errors already carry
+// full call-site context, so sticky-error chains buy no additional
+// diagnostics here; production code should handle errors explicitly).
+func Must[T DType](t *Tensor[T], err error) *Tensor[T] {
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// MustErr panics on err — the error-only companion of Must (Backward/Step
+// and friends). Same usage boundary as Must.
+func MustErr(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
