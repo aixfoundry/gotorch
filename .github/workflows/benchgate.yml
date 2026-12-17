@@ -1,0 +1,33 @@
+# E1 CI 性能门禁（benchgate）。
+# 基线 testdata/bench/baseline.txt 绑定单机型（见该目录 README），shared
+# runner 规格不可控且噪声大，因此首期固定 BENCHGATE_WARN=1 告警模式；
+# 待固定规格 runner 就位后：同规格机型 BENCHGATE_UPDATE=1 重建基线，
+# 删除 BENCHGATE_WARN 切换为阻塞模式。
+name: Benchgate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  benchgate:
+    runs-on: ubuntu-latest
+    env:
+      GOGC: "400"
+      BENCHGATE_WARN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.x
+          cache: true
+
+      # golang.org/x 允许（AGENTS.md）；go install @latest 不动 go.mod
+      - name: install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
+
+      # ci/benchgate.sh 自行在 $(go env GOPATH)/bin 找 benchstat
+      - name: benchgate
+        run: ci/benchgate.sh
