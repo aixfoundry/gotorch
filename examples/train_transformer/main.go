@@ -38,6 +38,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
 	"github.com/aixfoundry/gotorch/nn/initx"
+	"github.com/aixfoundry/gotorch/onnx"
 	"github.com/aixfoundry/gotorch/optim"
 )
 
@@ -59,6 +60,48 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("final token acc=%.4f loss=%.4f\n", acc, loss)
+	if err := runExport(); err != nil {
+		fmt.Fprintln(os.Stderr, "train_transformer:", err)
+		os.Exit(1)
+	}
+}
+
+// runExport dumps the teacher-forcing graph (token inputs int64 + causal
+// mask) to transformer.onnx via the multi-input export; parity acceptance
+// lives in onnx tests.
+func runExport() error {
+	initx.SetSeed(0)
+	model, err := newModel()
+	if err != nil {
+		return err
+	}
+	src, tgtIn, _, err := makeData()
+	if err != nil {
+		return err
+	}
+	tgtMask, err := causalMask()
+	if err != nil {
+		return err
+	}
+	if err := onnx.ExportN("transformer.onnx", nil, func() (*gotorch.Tensor[float32], error) {
+		srcEmb, err := model.embed.Forward(src)
+		if err != nil {
+			return nil, err
+		}
+		tgtEmb, err := model.embed.Forward(tgtIn)
+		if err != nil {
+			return nil, err
+		}
+		out, err := model.tf.Forward(srcEmb, tgtEmb, nil, tgtMask, nil, nil, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		return model.head.Forward(out)
+	}, src, tgtIn, tgtMask); err != nil {
+		return fmt.Errorf("onnx export: %w", err)
+	}
+	fmt.Println("exported transformer.onnx")
+	return nil
 }
 
 // seqModel groups the three stages (Embedding → Transformer → head) under one

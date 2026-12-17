@@ -150,12 +150,31 @@ func contains(s, sub string) bool {
 }
 
 // TestMappedTablePinned pins every mapped record name to its lowering
-// (documents the phase-one op surface; unmapped ops error loudly).
+// (documents the D7.2/D7.3 op surface; unmapped ops error loudly).
 func TestMappedTablePinned(t *testing.T) {
 	want := []string{
+		// D7.1 baseline
 		"Add", "Sub", "Mul", "Div", "Pow", "MatMul", "MM", "AddMM", "Addmm",
 		"Relu", "Sigmoid", "Tanh", "Exp", "Log", "Sqrt", "Abs", "Neg",
 		"Sign", "Erf", "T", "Contiguous", "Clone", "GELU", "GELUApprox", "SiLU",
+		// D7.2 activations
+		"LeakyRelu", "LeakyReLU", "ELU", "CELU", "Selu", "Softplus", "Softsign",
+		"Hardsigmoid", "Hardswish", "Softshrink",
+		"Clamp", "Hardtanh", "Relu6", "Hardshrink", "Threshold",
+		// D7.2 unary
+		"Floor", "Ceil", "Round", "Reciprocal", "Exp2", "Log2", "Log1p", "Expm1",
+		// D7.2 views
+		"Reshape", "View", "Transpose", "Permute", "Squeeze", "Unsqueeze", "Narrow",
+		// D7.2 conv/pool
+		"nn.Conv2d", "nn.Conv1d", "nn.Conv3d", "conv1d", "conv2d", "conv3d",
+		"ConvTranspose1d", "ConvTranspose2d", "ConvTranspose3d",
+		"nn.ConvTranspose1d", "nn.ConvTranspose2d", "nn.ConvTranspose3d",
+		"MaxPool1dWithIndices", "MaxPool2dWithIndices", "MaxPool3dWithIndices",
+		"AvgPool1d", "AvgPool2d", "AvgPool3d",
+		"AdaptiveAvgPool1d", "AdaptiveAvgPool2d", "AdaptiveAvgPool3d",
+		// D7.3
+		"LayerNorm", "BatchNorm", "nn.BatchNorm2d", "nn.BatchNorm1d", "nn.BatchNorm3d",
+		"Embedding", "nn.Embedding", "Softmax",
 	}
 	if len(mappedNodes) != len(want) {
 		t.Fatalf("mappedNodes has %d entries, want %d", len(mappedNodes), len(want))

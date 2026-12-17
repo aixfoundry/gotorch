@@ -28,6 +28,7 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 	inner := product(sizes[d+1:])
 	var outData []T
 	halfFwd := isHalfT[T]()
+	TraceAttrs("axis", int64(d))
 	return record("Softmax", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			xf := logicalFloats(t)

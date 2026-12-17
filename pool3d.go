@@ -120,6 +120,10 @@ func MaxPool3dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
+	if tracingMode {
+		TraceAttrs("k", append([]int{}, kernel...), "s", append([]int{}, stride...),
+			"p", []int{padding, padding, padding}, "d", []int{dilation, dilation, dilation})
+	}
 	out, err := record("MaxPool3dWithIndices", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			o, a, ferr := maxPool3dForward(x, pm)
@@ -205,6 +209,10 @@ func AvgPool3d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 	}
 	src := x.Impl.Sizes
 	var divs []int
+	if tracingMode {
+		TraceAttrs("k", append([]int{}, kernel...), "s", append([]int{}, stride...),
+			"p", []int{padding, padding, padding}, "cip", boolToInt64(countIncludePad))
+	}
 	return record("AvgPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			out, d, err := avgPool3dForward(x, pm, countIncludePad)
@@ -395,6 +403,7 @@ func AdaptiveAvgPool3d[T DType](x *Tensor[T], oD, oH, oW int) (*Tensor[T], error
 		return nil, fmt.Errorf("%w: adaptive_avg_pool3d output %dx%dx%d", ErrShapeMismatch, oD, oH, oW)
 	}
 	src := x.Impl.Sizes
+	TraceAttrs("out", []int{oD, oH, oW})
 	return record("AdaptiveAvgPool3d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPool3dForward(x, oD, oH, oW) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

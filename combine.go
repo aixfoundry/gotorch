@@ -132,6 +132,9 @@ func (t *Tensor[T]) Permute(dims ...int) (*Tensor[T], error) {
 		seen[j] = true
 		perm[i] = j
 	}
+	if tracingMode {
+		TraceAttrs("perm", append([]int{}, perm...))
+	}
 	return record("Permute", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return permuteView(t, perm), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -181,6 +184,7 @@ func (t *Tensor[T]) Narrow(dim, start, length int) (*Tensor[T], error) {
 		return nil, fmt.Errorf("%w: narrow [%d:%d] of size %d", ErrShapeMismatch, start, start+length, t.Impl.Sizes[d])
 	}
 	src := t.Impl.Sizes
+	TraceAttrs("dim", int64(d), "start", int64(st), "len", int64(length))
 	return record("Narrow", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return narrowView(t, d, st, length), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

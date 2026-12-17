@@ -453,6 +453,7 @@ func Hardswish[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Hardswish()
 // defaults are −1 and 1). Backward passes grad inside the closed interval,
 // zero outside — the Clamp mask.
 func (t *Tensor[T]) Hardtanh(minVal, maxVal T) (*Tensor[T], error) {
+	TraceAttrs("min", asFloat64(minVal), "max", asFloat64(maxVal))
 	return record("Hardtanh", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {
@@ -494,6 +495,7 @@ func Hardtanh[T DType](t *Tensor[T], minVal, maxVal T) (*Tensor[T], error) {
 // split.
 func (t *Tensor[T]) LeakyReLU(negativeSlope T) (*Tensor[T], error) {
 	slope := asFloat64(negativeSlope)
+	TraceAttrs("alpha", slope)
 	return record("LeakyReLU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {
@@ -569,6 +571,7 @@ func LeakyReLU[T DType](t *Tensor[T], negativeSlope T) (*Tensor[T], error) {
 // default alpha 1). Backward: x>0 → g, else g·out + alpha·g.
 func (t *Tensor[T]) ELU(alpha T) (*Tensor[T], error) {
 	a := asFloat64(alpha)
+	TraceAttrs("alpha", a)
 	return record("ELU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 {
@@ -839,6 +842,7 @@ func (t *Tensor[T]) CELU(alpha T) (*Tensor[T], error) {
 	if a == 0 {
 		return nil, fmt.Errorf("%w: celu alpha must be non-zero", ErrDimInvalid)
 	}
+	TraceAttrs("alpha", a)
 	return record("CELU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 {
@@ -967,6 +971,7 @@ func (t *Tensor[T]) Softshrink(lambd T) (*Tensor[T], error) {
 	if l < 0 {
 		return nil, fmt.Errorf("%w: softshrink lambd %v must be >= 0", ErrDimInvalid, l)
 	}
+	TraceAttrs("lambd", l)
 	return record("Softshrink", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 {
@@ -1007,6 +1012,7 @@ func (t *Tensor[T]) Hardshrink(lambd T) (*Tensor[T], error) {
 	if l < 0 {
 		return nil, fmt.Errorf("%w: hardshrink lambd %v must be >= 0", ErrDimInvalid, l)
 	}
+	TraceAttrs("lambd", l)
 	return record("Hardshrink", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 {
@@ -1037,6 +1043,7 @@ func Hardshrink[T DType](t *Tensor[T], lambd T) (*Tensor[T], error) { return t.H
 // (strict, matching ClampMin/Relu conventions).
 func (t *Tensor[T]) Threshold(threshold, value T) (*Tensor[T], error) {
 	thf := asFloat64(threshold)
+	TraceAttrs("threshold", thf, "value", asFloat64(value))
 	return record("Threshold", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {
@@ -1417,6 +1424,7 @@ func (t *Tensor[T]) RReluWithNoise(lower, upper float64, train bool, noise *Tens
 // 端点含闭性一致)。Clamp 薄壳但独立 record 以钉 relu6 名与端点语义。
 func (t *Tensor[T]) Relu6() (*Tensor[T], error) {
 	lo, hi := zeroTyped[T](), fromFloat64[T](6)
+	TraceAttrs("min", float64(0), "max", float64(6))
 	return record("Relu6", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {
@@ -1456,6 +1464,7 @@ func sigmoidStable(x float64) float64 {
 // otherwise (LeakyReluBackward 公式)；create_graph 分支经常数掩码 Mul——
 // 值逐位一致，掩码因子如 torch 不可导。
 func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
+	TraceAttrs("alpha", negativeSlope)
 	return record("LeakyRelu", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 {

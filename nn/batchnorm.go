@@ -107,6 +107,14 @@ func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], erro
 		numFeatures: b.numFeatures, training: b.Training,
 		runningMean: b.runningMean, runningVar: b.runningVar, tracked: b.numBatchesTracked,
 		weight: b.weight, bias: b.bias}
+	// ONNX 导出：eval BN 把 running_mean/var 注册为 trace 常量（initializer
+	// 路径），ID 经侧信道随 Custom 节点交给映射表（5 输入
+	// BatchNormalization）。本体是纯 Go 内核（无内部根 record），无需暂停。
+	if rmID, ok := gotorch.TraceMarkConst(b.runningMean); ok {
+		if rvID, ok2 := gotorch.TraceMarkConst(b.runningVar); ok2 {
+			gotorch.TraceAttrs("eps", b.eps, "rm", rmID, "rv", rvID)
+		}
+	}
 	out, err := m.forward(x, shape, "nn.BatchNorm2d")
 	if err != nil {
 		return nil, err

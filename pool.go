@@ -117,6 +117,10 @@ func MaxPool2dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 	src := x.Impl.Sizes
 	var arg []int
 	var idx *Tensor[int64]
+	if tracingMode {
+		TraceAttrs("k", append([]int{}, kernel...), "s", append([]int{}, stride...),
+			"p", []int{padding, padding}, "d", []int{dilation, dilation})
+	}
 	out, err := record("MaxPool2dWithIndices", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			o, a, ferr := maxPoolForward(x, pm)
@@ -213,6 +217,10 @@ func AvgPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 	}
 	src := x.Impl.Sizes
 	var divs []int
+	if tracingMode {
+		TraceAttrs("k", append([]int{}, kernel...), "s", append([]int{}, stride...),
+			"p", []int{padding, padding}, "cip", boolToInt64(countIncludePad))
+	}
 	return record("AvgPool2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			out, d, err := avgPoolForward(x, pm, countIncludePad)
@@ -318,6 +326,7 @@ func AdaptiveAvgPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 		return nil, fmt.Errorf("%w: adaptive_avg_pool2d output %dx%d", ErrShapeMismatch, oH, oW)
 	}
 	src := x.Impl.Sizes
+	TraceAttrs("out", []int{oH, oW})
 	return record("AdaptiveAvgPool2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return adaptiveAvgPoolForward(x, oH, oW) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

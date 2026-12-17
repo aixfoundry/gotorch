@@ -143,11 +143,17 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 	if b != nil {
 		inputs = append(inputs, b)
 	}
-	// jvp：conv 对 x/w 双线性、bias 常数——切线 = conv(tx, w, nil-b) +
-	// conv(x, tw, nil-b) + bias 切线广播（functional convND jvp 同款，
-	// torch.func.jvp 探针 conv_jvp*.py；规则层经 jvpRuleFloor 抑制）。
-	return gotorch.CustomJVP("nn.Conv2d", inputs,
+	// ONNX 导出：Custom 节点本体内部组合的根 record（MatMul 等）是实现细节
+	// 非调用者表达的计算图——trace 暂停/恢复包住本体；几何经 TraceAttrs 侧
+	// 信道随 Custom 节点出图（tracing 关闭时两者都是一次布尔判断，零回归）。
+	// 记录的 inputs 槽序与映射表约定一致：Conv [x, w, b?]。
+	gotorch.TraceAttrs("k", append([]int{}, c.KernelSize[:]...),
+		"s", append([]int{}, c.Stride[:]...), "p", append([]int{}, c.Padding[:]...),
+		"d", append([]int{}, c.Dilation[:]...), "group", int64(c.Groups))
+	gotorch.TracePause()
+	body, err := gotorch.CustomJVP("nn.Conv2d", inputs,
 		func() (*gotorch.Tensor[T], error) {
+			defer gotorch.TraceResume() // capture of THIS Custom node happens after the body returns
 			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
 				g := c.Groups
@@ -331,6 +337,7 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			}
 			return acc, nil
 		})
+	return body, err
 }
 
 // biasTanN broadcasts the bias tangent [oc] over the output shape (recorded
@@ -520,8 +527,13 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 	if b != nil {
 		inputs = append(inputs, b)
 	}
-	return gotorch.CustomJVP("nn.Conv3d", inputs,
+	gotorch.TraceAttrs("k", append([]int{}, c.KernelSize[:]...),
+		"s", append([]int{}, c.Stride[:]...), "p", append([]int{}, c.Padding[:]...),
+		"d", append([]int{}, c.Dilation[:]...), "group", int64(c.Groups))
+	gotorch.TracePause()
+	body, err := gotorch.CustomJVP("nn.Conv3d", inputs,
 		func() (*gotorch.Tensor[T], error) {
+			defer gotorch.TraceResume() // capture of THIS Custom node happens after the body returns
 			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
 				g := c.Groups
@@ -712,6 +724,7 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			}
 			return acc, nil
 		})
+	return body, err
 }
 
 // conv3dWeightGrad computes gw [ocg, icg, kD, kH, kW] = Σ_batch g @ xcolᵀ:
@@ -1356,6 +1369,11 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	gotorch.TraceAttrs("k", append([]int{}, c.KernelSize[:]...),
+		"s", append([]int{}, c.Stride[:]...), "p", append([]int{}, c.Padding[:]...),
+		"d", append([]int{}, c.Dilation[:]...), "group", int64(1),
+		"op", append([]int{}, c.OutputPadding[:]...))
+	gotorch.TracePause()
 	// transposed forward ≡ conv2d x-gradient via convGradInput (GEMM +
 	// col2im; see the kernel comment in conv_fast.go). kern is the shared
 	// (x, w, b)-kernel: the forward runs it on the primals, the jvp rule on
@@ -1380,8 +1398,11 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 		}
 		return gotorch.New(out, outShape...)
 	}
-	return gotorch.CustomJVP("nn.ConvTranspose2d", inputs,
-		func() (*gotorch.Tensor[T], error) { return kern(x, w, b) },
+	body, err := gotorch.CustomJVP("nn.ConvTranspose2d", inputs,
+		func() (*gotorch.Tensor[T], error) {
+			defer gotorch.TraceResume() // capture of THIS Custom node happens after the body returns
+			return kern(x, w, b)
+		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gd := g.Data()
 			wd := w.Data()
@@ -1493,6 +1514,7 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			}
 			return acc, nil
 		})
+	return body, err
 }
 
 // ConvTranspose1d is the strided transposed 1-D convolution module

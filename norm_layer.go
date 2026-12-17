@@ -42,6 +42,7 @@ func LayerNorm[T DType](x *Tensor[T], normalizedShape []int, weight, bias *Tenso
 	if bias != nil {
 		inputs = append(inputs, bias)
 	}
+	TraceAttrs("axis", int64(r-k), "eps", eps)
 	var xhat, stdv []float64
 	return record("LayerNorm", inputs,
 		func() (*Tensor[T], error) {
@@ -615,6 +616,7 @@ func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T],
 	if bias != nil {
 		inputs = append(inputs, bias)
 	}
+	TraceAttrs("eps", eps, "training", boolToInt64(training))
 	return record("BatchNorm", inputs,
 		func() (*Tensor[T], error) {
 			xf := logicalFloats(input)

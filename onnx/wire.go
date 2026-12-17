@@ -182,7 +182,20 @@ func (n *nodeBuilder) attrInts(name string, vs []int64) {
 	n.w.bytesField(5, a.b)
 }
 
-// tensorBuilder assembles a TensorProto message.
+// attrF64 writes a double attribute (type=10 DOUBLE, f=2 holds the double
+// as little-endian fixed64).
+func (n *nodeBuilder) attrF64(name string, v float64) {
+	var a buf
+	a.strField(1, name)
+	a.tag(2, 1) // f: fixed64
+	u := math.Float64bits(v)
+	for range 8 {
+		a.b = append(a.b, byte(u))
+		u >>= 8
+	}
+	a.intField(20, 10) // AttributeType.DOUBLE
+	n.w.bytesField(5, a.b)
+} // tensorBuilder assembles a TensorProto message.
 type tensorBuilder struct{ w buf }
 
 func (t *tensorBuilder) dims(vs []int64)         { t.w.packedInt64(1, vs) }
@@ -201,10 +214,21 @@ func (v *valueInfoBuilder) name(s string) { v.w.strField(1, s) }
 // tensorType writes type=2 → TypeProto{tensor_type=1 → Tensor{elem_type=1,
 // shape=2 → TensorShapeProto{dim=1 → Dimension{dim_value=1}}}}.
 func (v *valueInfoBuilder) tensorType(elem int64, shape []int64) {
+	v.tensorTypeDyn(elem, shape, nil)
+}
+
+// tensorTypeDyn writes the same TypeProto but names dims listed in dyn
+// (non-empty strings, by index) as dim_param instead of dim_value — the
+// symbolic-dynamic-shape form onnxruntime propagates on its own.
+func (v *valueInfoBuilder) tensorTypeDyn(elem int64, shape []int64, dyn []string) {
 	var shapeP, tensorP, typeP buf
-	for _, d := range shape {
+	for i, d := range shape {
 		var dim, one buf
-		one.intField(1, d)          // dim_value
+		if i < len(dyn) && dyn[i] != "" {
+			one.strField(2, dyn[i]) // dim_param
+		} else {
+			one.intField(1, d) // dim_value
+		}
 		dim.bytesField(1, one.b)    // Dimension wrapper
 		shapeP.bytesField(1, dim.b) // dim: repeated message, one per dim
 	}

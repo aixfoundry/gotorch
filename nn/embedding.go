@@ -67,8 +67,18 @@ func (e *Embedding[T]) Weight() *gotorch.Tensor[T] { return e.weight }
 func (e *Embedding[T]) Forward(indices *gotorch.Tensor[int64]) (*gotorch.Tensor[T], error) {
 	w := e.weight
 	rows, dim := e.NumEmbeddings, e.EmbeddingDim
+	// ONNX 导出：Gather 需要索引张量进图（int64 输入）——索引在此注册为
+	// trace 输入并把 ID 经 TraceAttrs 侧信道交给映射表；本体内部组合的
+	// 根 Embedding record 暂停（scatter 实现细节），defer 在本体闭包内
+	// 恢复——Custom 节点自身的捕获发生在 body 返回之后。
+	gotorch.TraceMarkInput(indices)
+	if idxID, ok := gotorch.TraceID(indices); ok {
+		gotorch.TraceAttrs("idx", idxID)
+	}
+	gotorch.TracePause()
 	return gotorch.Custom("nn.Embedding", []*gotorch.Tensor[T]{w},
 		func() (*gotorch.Tensor[T], error) {
+			defer gotorch.TraceResume() // this Custom's capture happens after the body returns
 			return gotorch.Embedding(w, indices)
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {

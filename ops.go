@@ -705,6 +705,7 @@ func Reciprocal[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Reciprocal
 // Clamp clamps elements to [min, max] (aten::clamp, scalar bounds).
 // Backward passes grad where min <= x <= max and zero outside.
 func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
+	TraceAttrs("min", asFloat64(min), "max", asFloat64(max))
 	return record("Clamp", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {

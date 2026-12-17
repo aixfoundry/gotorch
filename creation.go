@@ -1143,3 +1143,12 @@ func Meshgrid[T DType](tensors []*Tensor[T], indexing ...string) ([]*Tensor[T], 
 // packages call the exported form); thin shell keeps in-package call sites
 // unchanged.
 func tensorFrom[T DType](data []T, sizes []int) (*Tensor[T], error) { return TensorFrom(data, sizes) }
+
+// boolToInt64 keeps trace attrs in a single numeric domain (bool → 0/1);
+// consumed by the onnx exporter via TraceOp.Attrs (tracing-only value).
+func boolToInt64(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}

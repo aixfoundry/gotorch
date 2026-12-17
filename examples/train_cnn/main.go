@@ -20,6 +20,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
 	"github.com/aixfoundry/gotorch/nn/initx"
+	"github.com/aixfoundry/gotorch/onnx"
 	"github.com/aixfoundry/gotorch/optim"
 )
 
@@ -40,6 +41,29 @@ func main() {
 		fmt.Fprintln(os.Stderr, "train_cnn:", err)
 		os.Exit(1)
 	}
+	if err := runExport(); err != nil {
+		fmt.Fprintln(os.Stderr, "train_cnn:", err)
+		os.Exit(1)
+	}
+}
+
+// runExport dumps the trained-model-shaped graph to cnn.onnx (structure
+// acceptance — checker+onnxruntime parity live in onnx tests).
+func runExport() error {
+	initx.SetSeed(0)
+	model, err := newModel()
+	if err != nil {
+		return err
+	}
+	x, err := gotorch.New(make([]float32, 2*1*8*8), 2, 1, 8, 8)
+	if err != nil {
+		return err
+	}
+	if err := onnx.Export[float32](model, "cnn.onnx", x); err != nil {
+		return fmt.Errorf("onnx export: %w", err)
+	}
+	fmt.Println("exported cnn.onnx")
+	return nil
 }
 
 // makeStripes builds 1×8×8 images: class 0 has vertical stripes (columns 1,3

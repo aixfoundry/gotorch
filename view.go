@@ -8,6 +8,9 @@ import "fmt"
 // Backward reshapes the gradient back to the source shape (view backward).
 func (t *Tensor[T]) View(sizes ...int) (*Tensor[T], error) {
 	src := t.Impl.Sizes
+	if tracingMode {
+		TraceAttrs("shape", append([]int{}, sizes...))
+	}
 	return record("View", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.viewInto(sizes...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -76,6 +79,9 @@ func inferSizes(sizes []int, wantNumel int) ([]int, error) {
 // Backward reshapes the gradient back to the source shape.
 func (t *Tensor[T]) Reshape(sizes ...int) (*Tensor[T], error) {
 	src := t.Impl.Sizes
+	if tracingMode {
+		TraceAttrs("shape", append([]int{}, sizes...))
+	}
 	return record("Reshape", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.reshapeInto(sizes...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -109,6 +115,7 @@ func (t *Tensor[T]) reshapeInto(sizes ...int) (*Tensor[T], error) {
 func (t *Tensor[T]) Transpose(dim0, dim1 int) (*Tensor[T], error) {
 	n := len(t.Impl.Sizes)
 	i, j := normDim(dim0, n), normDim(dim1, n)
+	TraceAttrs("d0", int64(i), "d1", int64(j))
 	return record("Transpose", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			if i < 0 || j < 0 {
@@ -164,6 +171,9 @@ func (t *Tensor[T]) T() (*Tensor[T], error) {
 // Zero-copy view. Backward unsqueezes the dropped dims back.
 func (t *Tensor[T]) Squeeze(dim ...int) (*Tensor[T], error) {
 	src := t.Impl.Sizes
+	if tracingMode {
+		TraceAttrs("dims", append([]int{}, dim...))
+	}
 	return record("Squeeze", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.squeezeInto(dim...) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -259,6 +269,7 @@ func unsqueezeDropped[T DType](g *Tensor[T], src []int, dim []int) (*Tensor[T], 
 // Unsqueeze inserts a size-1 dim at dim. Zero-copy view.
 // Backward squeezes that dim out of the gradient.
 func (t *Tensor[T]) Unsqueeze(dim int) (*Tensor[T], error) {
+	TraceAttrs("dim", int64(dim))
 	return record("Unsqueeze", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return t.unsqueezeInto(dim) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

@@ -50,30 +50,84 @@ func Export[T torch.DType](model Forwarder[T], path string, sampleInputs ...*tor
 	return os.WriteFile(path, m, 0o644)
 }
 
+// ExportN traces a multi-input forward (the transformer shape: several
+// typed tensors — float activations plus int64 token indices) and writes
+// the ONNX model. markInputs declares each graph input in order (any
+// supported dtype); forward runs once and must return the graph output.
+// dyn names symbolic dims per graph input name → dim index → dim_param
+// (WithDynamicAxes semantics; onnxruntime propagates the shapes itself).
+func ExportN(path string, dyn map[string]map[int]string, forward func() (*torch.Tensor[float32], error), markInputs ...any) error {
+	torch.TraceGraphStart()
+	defer torch.TraceGraphTake()
+	for _, in := range markInputs {
+		torch.TraceMarkInputAny(in)
+	}
+	out, err := forward()
+	if err != nil {
+		return fmt.Errorf("onnx: trace forward: %w", err)
+	}
+	torch.TraceMarkOutputAny(out)
+	trace := torch.TraceGraphTake()
+	if len(trace.Ops) == 0 {
+		return fmt.Errorf("onnx: empty trace (no ops captured)")
+	}
+	// resolve dim_param specs from graph input names to positional maps
+	inputNames := make([]string, len(trace.Inputs))
+	for i, in := range trace.Inputs {
+		inputNames[i] = fmt.Sprintf("input_%d", in.ID)
+	}
+	dynPos := make([]map[int]string, len(trace.Inputs))
+	for name, m := range dyn {
+		for i, n := range inputNames {
+			if n == name {
+				dynPos[i] = m
+			}
+		}
+	}
+	m, err := buildModelDyn(trace, dynPos)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, m, 0o644)
+}
+
 // exporter carries one export run's state.
 type exporter struct {
-	trace    *torch.TraceGraph
-	wireName map[int64]string // trace ID → graph value name
-	nodeMsgs [][]byte
-	initMsgs [][]byte
-	valInfos [][]byte // value_info for op outputs
-	consts   map[string]int64
-	tmp      int
+	trace     *torch.TraceGraph
+	wireName  map[int64]string // trace ID → graph value name
+	nodeMsgs  [][]byte
+	initMsgs  [][]byte
+	valInfos  [][]byte // value_info for op outputs
+	consts    map[string]int64
+	tmp       int
+	dyn       []map[int]string // per graph input: dim index → dim_param name
+	lastShape []int64          // staged shape attrs (view/reshape double record)
 }
 
 // buildModel converts a trace into ModelProto wire bytes.
 func buildModel(trace *torch.TraceGraph) ([]byte, error) {
+	return buildModelDyn(trace, nil)
+}
+
+// buildModelDyn is buildModel with per-input dynamic dims (dim index →
+// dim_param name); nil keeps every dim static.
+func buildModelDyn(trace *torch.TraceGraph, dyn []map[int]string) ([]byte, error) {
 	e := &exporter{
 		trace:    trace,
 		wireName: map[int64]string{},
 		consts:   map[string]int64{},
+		dyn:      dyn,
 	}
 	g := &graphBuilder{}
-	for _, in := range trace.Inputs {
+	for i, in := range trace.Inputs {
 		e.wireName[in.ID] = fmt.Sprintf("input_%d", in.ID)
 		v := &valueInfoBuilder{}
 		v.name(e.wireName[in.ID])
-		v.tensorType(elemOf(in), dimsOf(in))
+		var dm map[int]string
+		if i < len(dyn) {
+			dm = dyn[i]
+		}
+		v.tensorTypeDyn(elemOf(in), dimsOf(in), dimNames(in, dm))
 		g.input(v.w.b)
 	}
 	for _, op := range trace.Ops {
@@ -94,7 +148,7 @@ func buildModel(trace *torch.TraceGraph) ([]byte, error) {
 		v.tensorType(elemOf(out), dimsOf(out))
 		g.output(v.w.b)
 	}
-	for _, t := range e.initMsgs {
+	for _, t := range e.shrinkDynConsts() {
 		g.initializer(t)
 	}
 	for _, n := range e.nodeMsgs {
@@ -108,6 +162,121 @@ func buildModel(trace *torch.TraceGraph) ([]byte, error) {
 	m.graph(g.w.b)
 	m.opsetImport("", opsetVersion) // default domain ai.onnx, opset 17
 	return m.w.b, nil
+}
+
+// shrinkDynConsts rewrites initializers whose shape carries a multiple of
+// the dynamic batch N and whose data is uniform (e.g. MHA's per-batch scale
+// [N·H,1,1] holding one repeated scalar) into 0-d scalars — ONNX broadcast
+// of a scalar equals the per-batch form elementwise, so numerics are
+// unchanged while the graph becomes batch-shape agnostic. Returns the
+// original slice when there is no dynamic dim.
+func (e *exporter) shrinkDynConsts() [][]byte {
+	d := int(e.dynBatchDim())
+	if d <= 1 {
+		return e.initMsgs
+	}
+	out := make([][]byte, len(e.initMsgs))
+	copy(out, e.initMsgs)
+	for i, raw := range e.initMsgs {
+		// decode the tensorBuilder wire: dims (field 1, packed), elem_type
+		// (2), float_data (4, packed), name (8)
+		dims, elem, f32s, rest := decodeTensorInit(raw)
+		_ = rest
+		if elem != elemFloat || len(dims) == 0 || len(f32s) == 0 {
+			continue
+		}
+		proportional := false
+		for _, dd := range dims {
+			if dd > 1 && int(dd)%d == 0 {
+				proportional = true
+			}
+		}
+		// rank ≥ 2 with a >1 dim keeps this to broadcast-scaffold shapes
+		// ([N·H,1,1] scales); rank-1 vectors (bias initializers consumed
+		// by Slice) keep their literal shape.
+		if !proportional || len(dims) < 2 {
+			continue
+		}
+		uniform := true
+		for _, v := range f32s {
+			if v != f32s[0] {
+				uniform = false
+				break
+			}
+		}
+		if !uniform {
+			continue
+		}
+		// rebuild as a 0-d scalar initializer
+		t := &tensorBuilder{}
+		t.name(rest)
+		t.dataType(elemFloat)
+		t.dims([]int64{})
+		t.floatData([]float32{f32s[0]})
+		out[i] = t.w.b
+	}
+	return out
+}
+
+// decodeTensorInit walks a TensorProto wire buffer for the fields the
+// shrink pass needs; rest is the name field value.
+func decodeTensorInit(raw []byte) (dims []int64, elem int64, f32s []float32, name string) {
+	i := 0
+	for i < len(raw) {
+		tag, n := consumeVarint(raw, i)
+		i = n
+		field, wt := int(tag>>3), int(tag&7)
+		switch {
+		case wt == 0:
+			v, n2 := consumeVarint(raw, i)
+			i = n2
+			if field == 2 {
+				elem = int64(v)
+			}
+		case wt == 2:
+			ln, n2 := consumeVarint(raw, i)
+			i = n2
+			body := raw[i : i+int(ln)]
+			i += int(ln)
+			switch field {
+			case 1: // packed dims
+				j := 0
+				for j < len(body) {
+					v, nj := consumeVarint(body, j)
+					j = nj
+					dims = append(dims, int64(v))
+				}
+			case 4: // packed float_data
+				for k := 0; k+4 <= len(body); k += 4 {
+					f32s = append(f32s, math.Float32frombits(binary.LittleEndian.Uint32(body[k:])))
+				}
+			case 9: // raw_data (little-endian f32)
+				for k := 0; k+4 <= len(body); k += 4 {
+					f32s = append(f32s, math.Float32frombits(binary.LittleEndian.Uint32(body[k:])))
+				}
+			case 8:
+				name = string(body)
+			}
+		default:
+			return
+		}
+	}
+	return
+}
+
+// consumeVarint reads one varint at i, returning (value, next offset).
+func consumeVarint(b []byte, i int) (uint64, int) {
+	var v uint64
+	var s uint
+	for {
+		c := b[i]
+		i++
+		v |= uint64(c&0x7f) << s
+		if c < 0x80 {
+			return v, i
+		}
+		s += 7
+	}
 }
 
 // elemOf maps a trace tensor's Go element type to an ONNX elem_type.
@@ -135,6 +304,17 @@ func dimsOf(t *torch.TraceTensor) []int64 {
 		dims[i] = int64(d)
 	}
 	return dims
+}
+
+// dimNames builds the dim_param slice for one input ("" = static).
+func dimNames(t *torch.TraceTensor, dm map[int]string) []string {
+	names := make([]string, len(t.Shape))
+	for i := range names {
+		if dm != nil {
+			names[i] = dm[i]
+		}
+	}
+	return names
 }
 
 // nameOf resolves the graph value name of a trace ID. Outputs are claimed

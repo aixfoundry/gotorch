@@ -244,6 +244,12 @@ func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []i
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	// ONNX 导出：几何参数是 Go 值非张量，trace 捕获不到——侧信道随 record
+	// 附带（tracing 关闭时 TraceAttrs 只多一次布尔判断，零分配）。
+	if tracingMode {
+		TraceAttrs("k", append([]int{}, k...), "s", append([]int{}, s...),
+			"p", append([]int{}, p...), "d", append([]int{}, d...), "group", int64(groups))
+	}
 	// jvp：conv 对 x/w 双线性、bias 常数——切线 = conv(tx, w, nil-b) +
 	// conv(x, tw, nil-b) + bias 切线广播（torch.func.jvp 探针：
 	// x/w/bias 三向、groups 变体一致；同几何重放，规则层经 jvpRuleFloor 抑制）。
@@ -550,6 +556,8 @@ func ConvTranspose1d[T DType](x, w, b *Tensor[T], stride, padding, dilation, out
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	TraceAttrs("k", []int{k}, "s", []int{stride}, "p", []int{padding},
+		"d", []int{dilation}, "group", int64(groups), "op", []int{outputPadding})
 	// jvp：转置卷积对 x/w 双线性、bias 常数——切线 = 同几何重放 + bias 广播
 	// （探针 conv_jvp*.py convt1d_*）。
 	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -807,6 +815,9 @@ func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	TraceAttrs("k", append([]int{}, ws[2:]...), "s", append([]int{}, strides...),
+		"p", append([]int{}, paddings...), "d", append([]int{}, dilations...),
+		"group", int64(groups), "op", append([]int{}, outputPaddings...))
 	// jvp：同几何重放 + bias 广播（探针 conv_jvp*.py convt2d_*）。
 	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
 		return jvpConvTangent(tans, o,
@@ -986,6 +997,9 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 	if b != nil {
 		inputs = append(inputs, b)
 	}
+	TraceAttrs("k", append([]int{}, ws[2:]...), "s", append([]int{}, strides...),
+		"p", append([]int{}, paddings...), "d", append([]int{}, dilations...),
+		"group", int64(groups), "op", append([]int{}, outputPaddings...))
 	half := isHalfT[T]()
 	// jvp：同几何重放 + bias 广播（探针 conv_jvp*.py convt3d_*）。
 	jvp := func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
