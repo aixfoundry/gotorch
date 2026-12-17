@@ -74,6 +74,35 @@ for epoch := 1; epoch <= 200; epoch++ {
 
 标准范式：**ZeroGrad → forward → loss → Backward → Step**。
 
+### 一行训练：train.Fit 与 nn.Parameters
+
+```go
+model, _ := nn.NewSequential[float32](l1, nn.NewGELU[float32](), l2)
+opt := optim.NewAdam(nn.Parameters[float32](&model.Module), optim.WithLR(0.01))
+
+loader := data.NewDataLoader(ds, 32, true, false) // batch/shuffle/dropLast
+res, err := train.Fit(model, opt, loader,
+	train.WithLoss[float32](func(logits, target *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+		l, err := logits.Reshape(-1, 3) // Loader 批量保样本维 [batch,1,...]
+		if err != nil {
+			return nil, err
+		}
+		return nn.CrossEntropyLoss[float32](l, classIds(target), nn.ReduceMean)
+	}),
+	train.WithEpochs[float32](200),
+	train.WithEval[float32](ds, func(in, tg *gotorch.Tensor[float32]) float64 {
+		return accuracy(in, tg) // 每 epoch NoGrad 下评分
+	}),
+	train.WithProgress[float32](func(epoch, step int, loss float64) { ... }))
+// res.TrainLoss（每 epoch 均值）/ res.Eval —— 等价于上面的手写循环
+//（f32/f64；half 训练留手工）。
+```
+
+`nn.Parameters(m)` 走模块注册表（构造期 RegisterParameter，插入序确定性）；
+`nn.NamedParameters(m)` 附点分名（对齐 named_parameters）。注意 Sequential
+等组合模块取参数要传 `&model.Module`。Fit 是手写循环的封装（non-finite
+loss 即中断）；手写范式在需要逐 step 定制时仍然是正当出口。
+
 ## 5. 保存加载
 
 ```go
