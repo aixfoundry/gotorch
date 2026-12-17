@@ -92,6 +92,34 @@ func (m *Module[T]) walkParams(prefix string, yield func(string, *gotorch.Tensor
 	return true
 }
 
+// NamedParameter pairs one dotted parameter name with its tensor.
+type NamedParameter[T gotorch.DType] struct {
+	Name   string
+	Tensor *gotorch.Tensor[T]
+}
+
+// Parameters collects the module's trainable parameters into a slice in
+// Parameters() prefix order — the one-call form optim.New* constructors
+// take. Collection rides the registration registry (every parameter enters
+// via RegisterParameter at construction), so no reflection is involved.
+func Parameters[T gotorch.DType](m *Module[T]) []*gotorch.Tensor[T] {
+	var ps []*gotorch.Tensor[T]
+	for _, p := range m.Parameters() {
+		ps = append(ps, p)
+	}
+	return ps
+}
+
+// NamedParameters collects the parameters with their dotted names, same
+// order as Parameters.
+func NamedParameters[T gotorch.DType](m *Module[T]) []NamedParameter[T] {
+	var ps []NamedParameter[T]
+	for name, p := range m.Parameters() {
+		ps = append(ps, NamedParameter[T]{Name: name, Tensor: p})
+	}
+	return ps
+}
+
 // Buffers walks registered buffers recursively in prefix order.
 func (m *Module[T]) Buffers() iter.Seq2[string, *gotorch.Tensor[T]] {
 	return func(yield func(string, *gotorch.Tensor[T]) bool) {
