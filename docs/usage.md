@@ -89,6 +89,29 @@ AddMM→MatMul+Add，共 25 个 record 名）；参数与常量烘焙为 initial
 对拍（MLP rel 1.7e-07）。控制流按实际执行路径固化（trace 语义）；导出前
 `model` 应置 eval（dropout 固化）。Conv/Reduce/Softmax 族为二期扩表项。
 
+**D7.2+D7.3 扩表后（66 个 record 名）**：conv1-3d/convtranspose（stride/pad/
+dilation/groups/output_padding 全 attrs）、max/avg/global-avg pool、
+BatchNormalization（eval 五输入）、LayerNormalization、Softmax(axis)、激活族
+（LeakyRelu/ELU/CELU/Selu/Softplus/Hardsigmoid/Hardswish/ReLU6/Clip/软收缩族
+——分解均探针钉等价）、视图族（Reshape/Transpose/Permute/Squeeze/Unsqueeze/
+Narrow→Slice）、Embedding→Gather（int64 索引入图输入）。三个 examples 全部
+端到端验收：train_mlp rel 1.7e-07、train_cnn rel 1.5e-07、train_transformer
+全图 rel 2.5e-07。多输入+动态 shape 用 `ExportN`（transformer 形态：float
+激活+int64 索引多输入；dyn 按图输入名→维序号→dim_param 命名，runtime 自行
+传播符号 shape）：
+
+```go
+err := onnx.ExportN("cnn.onnx",
+	map[string]map[int]string{"input": {0: "batch"}},
+	func() (*gotorch.Tensor[float32], error) { return model.Forward(x) },
+	x) // x 经 markInputs 声明图输入
+// 同一 .onnx 用不同 batch 跑 onnxruntime，各与 eager 对拍（rel ~3e-07）
+```
+
+限制（文档化）：BatchNorm 仅 eval 形态（torch.onnx.export 同惯例）；
+AvgPool `count_include_pad=false` 拒绝；transformer 动态批需符号形状传播
+（Reshape 目标 N·H 融合积不可恢复）——静态导出即可。
+
 ### 一行训练：train.Fit 与 nn.Parameters
 
 ```go
