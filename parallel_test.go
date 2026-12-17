@@ -456,3 +456,45 @@ func itoa(v int) string {
 	}
 	return string(b[i:])
 }
+
+// TestReduceKeepAddBitwise pins the direct-access add-reduction fast tier
+// (reduceKeepAdd) against the generic reduceKeep fold: same seeding, same
+// visitation order, same per-element add — bitwise across dtypes, shapes,
+// leading/trailing reductions and views (the F-R-F middle-block shape must
+// decline to the generic path and still match).
+func TestReduceKeepAddBitwise(t *testing.T) {
+	shapes := [][]int{{2048, 512}, {64, 300, 200}, {17, 513, 3}, {65537}, {1, 8}, {7}}
+	for _, s := range shapes {
+		for _, dims := range validDimSets(len(s)) {
+			tag := sumTag(s, dims)
+			t.Run(tag, func(t *testing.T) {
+				x := detTensor[float64](t, s)
+				runSerialParallel(t, tag+"/sum", func() (*Tensor[float64], error) { return Sum(x, dims...) })
+				runSerialParallel(t, tag+"/mean", func() (*Tensor[float64], error) { return Mean(x, dims...) })
+			})
+			s32 := make([]int, len(s))
+			for i, v := range s {
+				s32[i] = max(v/4, 1)
+			}
+			tag32 := sumTag(s32, dims)
+			t.Run(tag32+"/f32", func(t *testing.T) {
+				x := detTensor[float32](t, s32)
+				runSerialParallel(t, tag32+"/sum", func() (*Tensor[float32], error) { return Sum(x, dims...) })
+			})
+		}
+	}
+	t.Run("strided-view", func(t *testing.T) {
+		x := mustT(detTensor[float64](t, []int{700, 500}).Transpose(0, 1))
+		runSerialParallel(t, "view/sum1", func() (*Tensor[float64], error) { return Sum(x, 1) })
+		runSerialParallel(t, "view/sum0", func() (*Tensor[float64], error) { return Sum(x, 0) })
+	})
+	t.Run("f16", func(t *testing.T) {
+		x := detTensor[Float16](t, []int{800, 600})
+		runSerialParallel(t, "f16/sum0", func() (*Tensor[Float16], error) { return Sum(x, 0) })
+	})
+	t.Run("allreduce-big", func(t *testing.T) {
+		x := detTensor[float64](t, []int{4096, 1024})
+		runSerialParallel(t, "all", func() (*Tensor[float64], error) { return Sum(x) })
+		runSerialParallel(t, "all-mean", func() (*Tensor[float64], error) { return Mean(x) })
+	})
+}

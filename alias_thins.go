@@ -354,7 +354,7 @@ func SumToSize[T DType](t *Tensor[T], size ...int) (*Tensor[T], error) {
 			if len(dims) == 0 {
 				return t.Clone(), nil
 			}
-			return reduceKeep(t, dims, false, addRed[T])
+			return reduceKeepAdd(t, dims, false)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// sum_to_size backward（torch 钉值）：g 形状=输出形状。torch 用
