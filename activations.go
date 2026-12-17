@@ -167,14 +167,12 @@ func geluGrad[T DType](v T) T {
 	})
 }
 
-// sigmoidStable computes 1/(1+e^-x) with the exp(-|x|) form: for x<0 the
-// direct exp(-x) overflows (aten::sigmoid uses the same saturation trick).
+// SigmoidStable computes 1/(1+e^-x) with the direct formula, bit-exact to
+// torch f64 sigmoid (2.4.0 probe: 453-point sweep + overflow boundaries all
+// match; the exp(-|x|) saturation form differed at ~104/453 points by 1 ulp).
+// |x|>709.78 overflow → ±Inf → 1/±Inf = 1/0 = the correct limit.
 func SigmoidStable(x float64) float64 {
-	if x >= 0 {
-		return 1 / (1 + math.Exp(-x))
-	}
-	e := math.Exp(x)
-	return e / (1 + e)
+	return 1 / (1 + math.Exp(-x))
 }
 
 // Sigmoid returns 1/(1+e^-x) elementwise (aten::sigmoid). Backward:

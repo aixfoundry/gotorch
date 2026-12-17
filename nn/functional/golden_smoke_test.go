@@ -288,11 +288,9 @@ func TestFunctionalSmoke114(t *testing.T) {
 			x, _ = gotorch.ViewCopy(x, 1, 3)
 			return ReplicationPad1d(x, 1, 1)
 		}},
-		// ⚠ BUG（红单）：ReplicationPad3d 的 pad 序与 torch/ReflectionPad3d 相
-		// 反——torch (0,0,0,0,1,1) 落 D 维 2→4（[1,1,4,3,3]，F.pad replicate
-		// 探针确认），本实现 (1,1) 落 W 维（ReflectReplicatePad d := rank-nd+k
-		// 从前往后配对）。此断言钉当前行为，修复时应改为 [1,1,4,3,3]。
-		{"ReplicationPad3d", []int{1, 1, 2, 3, 5}, func() (*gotorch.Tensor[float64], error) {
+		// ReplicationPad3d (0,0,0,0,1,1) 落 D 维 2→4（torch 2.4.0 模块探针
+		// 逐位钉值，last-dim-first 配对）。
+		{"ReplicationPad3d", []int{1, 1, 4, 3, 3}, func() (*gotorch.Tensor[float64], error) {
 			x, _ := gotorch.Arange[float64](0, 18, 1)
 			x, _ = gotorch.ViewCopy(x, 1, 1, 2, 3, 3)
 			return ReplicationPad3d(x, []int{0, 0, 0, 0, 1, 1})

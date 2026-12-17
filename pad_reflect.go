@@ -101,8 +101,11 @@ func ReflectReplicatePad[T DType](x *Tensor[T], _ []int, pad []int, reflect bool
 	nd := len(pad) / 2
 	before := make([]int, rank)
 	outSizes := append([]int(nil), x.Impl.Sizes...)
+	// pairs run right-to-left (last-dim-first), matching torch F.pad /
+	// ReplicationPadNd kernels (2.4.0 probe: (0,0,0,0,1,1) on rank 5 pads
+	// the D dim for both reflect and replicate) — same pairing as _PadEnum.
 	for k := range nd {
-		d := rank - nd + k
+		d := rank - 1 - k
 		b, a := pad[2*k], pad[2*k+1]
 		size := x.Impl.Sizes[d]
 		if size+b+a <= 0 {
