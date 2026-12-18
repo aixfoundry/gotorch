@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"slices"
 
 	"github.com/aixfoundry/gotorch"
 )
@@ -75,9 +76,9 @@ func (d *ConcatDataset[T]) At(i int) (*gotorch.Tensor[T], *gotorch.Tensor[T], er
 	if i < 0 || i >= d.Len() {
 		return nil, nil, fmt.Errorf("data: concat index %d out of range [0,%d)", i, d.Len())
 	}
-	for k := len(d.offsets) - 1; k >= 0; k-- {
-		if i >= d.offsets[k] {
-			return d.datasets[k].At(i - d.offsets[k])
+	for k, v := range slices.Backward(d.offsets) {
+		if i >= v {
+			return d.datasets[k].At(i - v)
 		}
 	}
 	return nil, nil, fmt.Errorf("data: concat index %d unreachable", i) // unreachable

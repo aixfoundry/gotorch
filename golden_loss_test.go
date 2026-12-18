@@ -18,7 +18,6 @@ func TestGoldenLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.Meta.Op, func(t *testing.T) {
 			switch c.Meta.Op {
 			case "mse-l1-ce.CrossEntropyLoss":

@@ -18,7 +18,6 @@ func TestGoldenPoly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		c := c
 		n := int64(goldentest.ArgInt(c, "n"))
 		t.Run(c.Meta.Op, func(t *testing.T) {
 			if c.Gradients == nil {

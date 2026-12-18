@@ -17,7 +17,6 @@ func TestGoldenConv(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.Meta.Op, func(t *testing.T) {
 			withBias, _ := c.Meta.GenArgs["bias"].(bool)
 			leafNames := []string{"x", "weight"}

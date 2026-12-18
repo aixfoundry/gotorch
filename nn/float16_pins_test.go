@@ -184,8 +184,7 @@ func loadParams[T gotorch.DType](t *testing.T, mod *Module[T], params map[string
 
 func TestNNF16Fixture(t *testing.T) {
 	for _, c := range loadNNF16(t) {
-		c := c
-		fam := strings.Split(c.Name, ".")[0]
+		fam, _, _ := strings.Cut(c.Name, ".")
 		switch fam {
 		case "in", "bn", "mha", "transformer", "lrn", "loss":
 		default:

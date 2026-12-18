@@ -242,7 +242,6 @@ func f16RunT[T DType](t *testing.T, c f16Case, run func(m map[string]*Tensor[T])
 
 func TestFloat16Fixture(t *testing.T) {
 	for _, c := range loadF16Pins(t, "") {
-		c := c
 		switch f16Family(c.Name) {
 		case "in", "loss", "interp", "upsample", "pad", "grid", "col", "lrn", "convT3", "foreach":
 		default:

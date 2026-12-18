@@ -272,7 +272,6 @@ func tensorDataMaybe[T halfLike](t *gotorch.Tensor[T], want bool) []T {
 
 func runHalfPins[T halfLike](t *testing.T, cases []halfPinCase) {
 	for _, c := range cases {
-		c := c
 		t.Run(c.Name, func(t *testing.T) {
 			p, err := gotorch.New(halfBits[T](c.Ins["p0"].Bits), 4)
 			if err != nil {
@@ -281,7 +280,7 @@ func runHalfPins[T halfLike](t *testing.T, cases []halfPinCase) {
 			g1, g2, g3 := halfBits[T](c.Ins["g1"].Bits), halfBits[T](c.Ins["g2"].Bits), halfBits[T](c.Ins["g3"].Bits)
 			o := halfOptimizer(c.Cfg, p)
 			grads := [][]T{g1, g2, g3}
-			for k := 0; k < 3; k++ {
+			for k := range 3 {
 				gt, err := gotorch.New(append([]T(nil), grads[k]...), 4)
 				if err != nil {
 					t.Fatalf("New grad: %v", err)
