@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.2.0 — 2026-12-18
+
+matmul simd 内核重写 + 多项易用性更新。**行为变更**：`GOEXPERIMENT=simd`
+构建下的 matmul 结果位型改变（详见下）。
+
+### 性能（AMD 7950X，simd 构建 auto）
+
+- **panel-8 matmul 内核**：8 行 × vl lane 寄存器分块，Mul+Add 两段舍入
+- matmul f64 1024³：20.2ms → **10.7ms（1.9×**，聚合 ~200 GFLOP/s）
+- matmul f32 1024³：**1.8×**（9.7→5.4ms）；512³ 2.1×；尾块形状 1.7×
+- CI 门禁基准 GateMatMul：18.3 → 11.0ms
+
+### 行为变更（重要）
+
+- **simd 构建与默认构建的 matmul 结果恢复逐位一致**：此前 simd 内核使用
+  MulAdd（FMA 融合舍入），与默认构建标量核（Mul+Add 两段舍入）位级不同
+  （违反 fastpath 契约条文 4，被 f64 钉值 1e-12 容差掩盖）。替换后跨构建
+  逐位一致（对抗全矩阵含 subnormal/±0/±inf/NaN/尾块 17/17 断言）。若有
+  代码依赖 simd 构建下 matmul 的旧位型，需按新位型重钉。
+- 全仓 simd MulAdd 站点清零（含 nn conv colAxpyF32 同批对齐，conv bench
+  持平）。
+
+### 其他
+
+- 测试重写为跨构建位级断言 + 对抗全矩阵（subnormal/±0/±inf/NaN/尾块）
+- `slices.Backward` 等 gopls modernize 惯用法更新
+- docs/benchmarks.md：panel-8 数字与纯 Go 余量裁决记录（位级红线内
+  matmul ~200 GFLOP/s 已到纯 Go 形态上限）
+
 ## v0.1.0 — 2026-12-18
 
 首个公开版本。纯 Go 零第三方依赖（仅标准库 + `golang.org/x`）的
