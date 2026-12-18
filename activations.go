@@ -49,7 +49,12 @@ func Tanh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Tanh() }
 // 0.5*x*(1+erf(x/√2)) (aten::gelu). Backward is the closed-form derivative.
 func (t *Tensor[T]) GELU() (*Tensor[T], error) {
 	return record("GELU", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return unary(t, geluF[T]) },
+		func() (*Tensor[T], error) {
+			if out, ok := transFast(t, trGelu); ok {
+				return out, nil
+			}
+			return unary(t, geluF[T])
+		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				// ga = g·geluGrad(x)：geluGrad 含 erf，无法用现有 recorded
@@ -156,11 +161,9 @@ func GELUApprox[T DType](t *Tensor[T], approximate string) (*Tensor[T], error) {
 	return t.GELUApprox(approximate)
 }
 
-// geluF is the exact GELU.
+// geluF is the exact GELU (poly erf 基线；Erf 算子本体保持 math.Erf).
 func geluF[T DType](v T) T {
-	return floatKernel(v, func(x float64) float64 {
-		return 0.5 * x * (1 + math.Erf(x/math.Sqrt2))
-	})
+	return floatKernel(v, geluF64)
 }
 
 // geluGrad is d/dx of the exact GELU.
