@@ -34,6 +34,10 @@ type spCase struct {
 	want []float64
 }
 
+// spRelTol：poly sigmoid（expit）替换后与 scipy/torch 直式钉值的显式容差
+// （实测差 ≤1e-16，1e-12 覆盖）；其余行仍逐位。
+var spRelTol = map[string]float64{"expit": 1e-12}
+
 // runSpCase executes one row.
 func runSpCase(t *testing.T, c spCase) {
 	t.Helper()
@@ -51,7 +55,11 @@ func runSpCase(t *testing.T, c spCase) {
 	if !eqBits(dst.Data(), base.Data()) {
 		t.Errorf("%s: dst %v != base %v", c.name, dst.Data(), base.Data())
 	}
-	if !eqBits(dst.Data(), c.want) {
+	if tol, ok := spRelTol[c.name]; ok {
+		if !eqRel(dst.Data(), c.want, tol) {
+			t.Errorf("%s: dst %v != want %v (rel %v)", c.name, dst.Data(), c.want, tol)
+		}
+	} else if !eqBits(dst.Data(), c.want) {
 		t.Errorf("%s: dst %v != want %v", c.name, dst.Data(), c.want)
 	}
 	for i, v := range dst.Impl.Data {
@@ -278,4 +286,21 @@ func TestSpecialOutEquivErrors(t *testing.T) {
 		n, _ := gotorch.New([]int64{0, 1, 2, 3}, 4)
 		return n
 	}()))
+}
+
+// eqRel 按 rel 容差比较（poly 钉值行；NaN 位相等才算相等）。
+func eqRel(a, b []float64, tol float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if math.Float64bits(a[i]) == math.Float64bits(b[i]) {
+			continue
+		}
+		d := math.Abs(a[i] - b[i])
+		if !(d <= tol*math.Abs(b[i]) || d <= tol) {
+			return false
+		}
+	}
+	return true
 }

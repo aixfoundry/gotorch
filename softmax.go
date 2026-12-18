@@ -54,7 +54,7 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 					}
 					var sum float64
 					for j := range dn {
-						v := math.Exp(xf[base+j*inner] - mx)
+						v := polyExp64(xf[base+j*inner] - mx)
 						outData[base+j*inner] = fromFloat64[T](v)
 						sum += v
 					}
@@ -196,12 +196,12 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 					}
 					var sum float64
 					for j := range dn {
-						sum += math.Exp(xf[base+j*inner] - mx)
+						sum += polyExp64(xf[base+j*inner] - mx)
 					}
 					logZ := mx + math.Log(sum)
 					for j := range dn {
 						p := base + j*inner
-						probs[p] = math.Exp(xf[p] - logZ)
+						probs[p] = polyExp64(xf[p] - logZ)
 						out[p] = fromFloat64[T](xf[p] - logZ)
 					}
 				}

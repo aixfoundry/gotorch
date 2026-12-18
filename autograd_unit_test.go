@@ -95,8 +95,10 @@ func TestUnitBackwardValues(t *testing.T) {
 				l, err := e.Sum()
 				requireNoErr(t, err)
 				requireNoErr(t, l.Backward(nil))
-				if g := a.Grad().Impl.Data; !slices.Equal(g, []float64{1, math.E}) {
-					t.Fatalf("exp grads %v, want [1 e]", g)
+				// torch 钉值 [1, e] + 显式容差 1e-12：polyExp64 的 exp(1)
+				// 与 math.E 差 4.4e-15（poly 实测上限 4.8e-14）。
+				if g := a.Grad().Impl.Data; len(g) != 2 || math.Abs(g[0]-1) > 1e-12 || math.Abs(g[1]-math.E) > 1e-12*math.E {
+					t.Fatalf("exp grads %v, want [1 e] (tol 1e-12)", g)
 				}
 			},
 		},

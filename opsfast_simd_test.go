@@ -3,6 +3,7 @@
 package gotorch
 
 import (
+	"fmt"
 	"math"
 	"simd"
 	"testing"
@@ -375,4 +376,219 @@ func BenchmarkUnaryFastF64(b *testing.B) {
 			unaryFast(x, unClamp, 1.5, 4.5)
 		}
 	})
+}
+
+// TestTransFastBitwise 跨档位级断言：标量 poly 基准 vs 向量内核逐位一致
+// （常规 + 对抗矩阵 + 尾块 %vl + 阈值衔接点），exp/tanh/sigmoid/silu 全
+// op 覆盖，f64 直通、f32 经 f64 分级 scratch。
+func TestTransFastBitwise(t *testing.T) {
+	adv := []float64{
+		math.NaN(), math.Inf(1), math.Inf(-1), 0, math.Copysign(0, -1),
+		math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64,
+		1e-300, -1e-300, 1e-15, -1e-15, 1, -1, 0.5, -0.5,
+		tanhTh, -tanhTh, math.Nextafter(tanhTh, 0), math.Nextafter(tanhTh, 2),
+		2 * tanhTh, 10, -10, 20, -20, 100, -100, 300, -300, 500, -500,
+		700, -700, 709, -709, 709.782712893384, -709.782712893384,
+		88, -88, 88.5, -88.5, 103.9, -103.9,
+		745, -745, 745.1332191019411, -745.1332191019411, 746, -746,
+		math.MaxFloat64, -math.MaxFloat64,
+	}
+	scalar := map[transOpCode]func(float64) float64{
+		trExp:     polyExp64,
+		trTanh:    polyTanh64,
+		trSigmoid: SigmoidStable,
+		trSilu:    func(x float64) float64 { return x * SigmoidStable(x) },
+	}
+	scalar32 := map[transOpCode]func(float32) float32{
+		trExp:     polyExp32,
+		trTanh:    polyTanh32,
+		trSigmoid: sigmoidK32,
+		trSilu:    siluK32,
+	}
+	for op, sf := range scalar {
+		name := map[transOpCode]string{trExp: "exp", trTanh: "tanh", trSigmoid: "sigmoid", trSilu: "silu"}[op]
+		// f64：对抗矩阵逐位。
+		x, _ := New(adv, len(adv))
+		got, ok := transFast(x, op)
+		if !ok {
+			t.Fatalf("%s f64 declined", name)
+		}
+		want := make([]float64, len(adv))
+		for i, v := range adv {
+			want[i] = sf(v)
+		}
+		bitsVec(t, got.Data(), want, name+" f64 adv")
+		// f64 尾块（含 %vl 各余数）：伪随机幅值。
+		rng := uint64(88172645463325952)
+		next := func(scale float64) float64 {
+			rng ^= rng << 13
+			rng ^= rng >> 7
+			rng ^= rng << 17
+			return float64(int64(rng)) / float64(math.MaxInt64) * scale
+		}
+		var z simd.Float64s
+		vl := z.Len()
+		for tail := 1; tail <= vl+1; tail++ {
+			n := 2*vl + tail
+			data := make([]float64, n)
+			for i := range data {
+				data[i] = next(20) - 10
+			}
+			xt, _ := New(data, n)
+			g, ok := transFast(xt, op)
+			if !ok {
+				t.Fatalf("%s f64 tail=%d declined", name, tail)
+			}
+			w := make([]float64, n)
+			for i, v := range data {
+				w[i] = sf(v)
+			}
+			bitsVec(t, g.Data(), w, fmt.Sprintf("%s f64 tail%d", name, tail))
+		}
+		// f32：同矩阵按 f32 解码。
+		adv32 := make([]float32, len(adv))
+		for i, v := range adv {
+			adv32[i] = float32(v)
+		}
+		x32, _ := New(adv32, len(adv32))
+		got32, ok := transFast(x32, op)
+		if !ok {
+			t.Fatalf("%s f32 declined", name)
+		}
+		want32 := make([]float32, len(adv32))
+		for i, v := range adv32 {
+			want32[i] = scalar32[op](v)
+		}
+		bitsVec(t, got32.Data(), want32, name+" f32 adv")
+		// f32 尾块。
+		var z32 simd.Float32s
+		vl32 := z32.Len()
+		for tail := 1; tail <= vl32+1; tail++ {
+			n := 2*vl32 + tail
+			data := make([]float32, n)
+			for i := range data {
+				data[i] = float32(next(20) - 10)
+			}
+			xt, _ := New(data, n)
+			g, ok := transFast(xt, op)
+			if !ok {
+				t.Fatalf("%s f32 tail=%d declined", name, tail)
+			}
+			w := make([]float32, n)
+			for i, v := range data {
+				w[i] = scalar32[op](v)
+			}
+			bitsVec(t, g.Data(), w, fmt.Sprintf("%s f32 tail%d", name, tail))
+		}
+	}
+}
+
+// TestTransFastPublicOps 端到端（record/backward 接线完好）：simd 档公开
+// API 与标量 poly 基准逐位一致。
+func TestTransFastPublicOps(t *testing.T) {
+	adv := []float64{math.NaN(), -9, -0.3, 0, math.Copysign(0, -1), 0.7, 5.5, math.Inf(-1)}
+	x, _ := New(adv, len(adv))
+	ops := []struct {
+		name string
+		run  func() (*Tensor[float64], error)
+		f    func(float64) float64
+	}{
+		{"Exp", func() (*Tensor[float64], error) { return x.Exp() }, polyExp64},
+		{"Tanh", func() (*Tensor[float64], error) { return x.Tanh() }, polyTanh64},
+		{"Sigmoid", func() (*Tensor[float64], error) { return x.Sigmoid() }, SigmoidStable},
+		{"SiLU", func() (*Tensor[float64], error) { return x.SiLU() }, func(v float64) float64 { return v * SigmoidStable(v) }},
+	}
+	for _, o := range ops {
+		got, err := o.run()
+		if err != nil {
+			t.Fatalf("%s: %v", o.name, err)
+		}
+		want := make([]float64, len(adv))
+		for i, v := range adv {
+			want[i] = o.f(v)
+		}
+		bitsVec(t, got.Data(), want, o.name)
+	}
+	// 非连续输入拒绝快路径、仍走标量基准（同位）。
+	adv2 := append([]float64{}, adv...)
+	x2, _ := New(adv2, 2, len(adv)/2)
+	at, errT := x2.T()
+	if errT != nil {
+		t.Fatal(errT)
+	}
+	got, err := at.Exp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := adv
+	n2 := len(flat) / 2
+	// x2 是 [2,n2]；T() 后逻辑 (r,c) = x2(c,r) = flat[c*n2+r]，
+	// got.Data() 按逻辑序排布。
+	for r := range n2 {
+		for c := range 2 {
+			if math.Float64bits(got.Data()[r*2+c]) != math.Float64bits(polyExp64(flat[c*n2+r])) {
+				t.Fatalf("non-contig Exp[%d,%d] diverged", r, c)
+			}
+		}
+	}
+}
+
+// TestTransFastParallelBitwise 两级并行档位级断言：压低
+// elementwiseParallelThreshold 强制并行分段（worker 写互斥区间），输出
+// 仍与标量 poly 基准逐位一致（race 检查见 -race 跑同一测试）。
+func TestTransFastParallelBitwise(t *testing.T) {
+	setParallelKnob(t, 4)
+	oldT := elementwiseParallelThreshold
+	elementwiseParallelThreshold = 1
+	t.Cleanup(func() { elementwiseParallelThreshold = oldT })
+	rng := uint64(88172645463325952)
+	next := func(scale float64) float64 {
+		rng ^= rng << 13
+		rng ^= rng >> 7
+		rng ^= rng << 17
+		return float64(int64(rng))/float64(math.MaxInt64)*scale - scale/2
+	}
+	scalar := map[transOpCode]func(float64) float64{
+		trExp:     polyExp64,
+		trTanh:    polyTanh64,
+		trSigmoid: SigmoidStable,
+		trSilu:    func(x float64) float64 { return x * SigmoidStable(x) },
+	}
+	scalar32 := map[transOpCode]func(float32) float32{
+		trExp:     polyExp32,
+		trTanh:    polyTanh32,
+		trSigmoid: sigmoidK32,
+		trSilu:    siluK32,
+	}
+	for op, sf := range scalar {
+		name := map[transOpCode]string{trExp: "exp", trTanh: "tanh", trSigmoid: "sigmoid", trSilu: "silu"}[op]
+		data := make([]float64, 3001) // 非 vl 整除，尾块 + 并行分段并存
+		for i := range data {
+			data[i] = next(40)
+		}
+		x, _ := New(data, 3001)
+		got, ok := transFast(x, op)
+		if !ok {
+			t.Fatalf("%s f64 parallel declined", name)
+		}
+		want := make([]float64, 3001)
+		for i, v := range data {
+			want[i] = sf(v)
+		}
+		bitsVec(t, got.Data(), want, name+" f64 parallel")
+		data32 := make([]float32, 3001)
+		for i := range data32 {
+			data32[i] = float32(data[i])
+		}
+		x32, _ := New(data32, 3001)
+		got32, ok := transFast(x32, op)
+		if !ok {
+			t.Fatalf("%s f32 parallel declined", name)
+		}
+		want32 := make([]float32, 3001)
+		for i, v := range data32 {
+			want32[i] = scalar32[op](v)
+		}
+		bitsVec(t, got32.Data(), want32, name+" f32 parallel")
+	}
 }

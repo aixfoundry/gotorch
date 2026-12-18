@@ -196,6 +196,23 @@ const (
 	unAbs
 )
 
+// transOpCode enumerates the transcendental unary ops with simd fast kernels
+// (shared with opsfast_{simd,nosimd}.go; scalar fallback semantics are the
+// poly baselines in transcendental.go).
+type transOpCode uint8
+
+const (
+	trExp transOpCode = iota
+	trTanh
+	trSigmoid
+	trSilu
+
+	// trExp32 是 simd 构建内部档：f32 元素经 f64 分级的 exp lane 序列
+	// （s=4 平方链，与标量 polyExp32 同序）；f32 路径在 transFast 内把
+	// trExp 映射为它，标量基准无此分支。
+	trExp32
+)
+
 // binPrepare is the shared eligibility gate of the two elementwise fast
 // paths (binaryOpFast and binParallel): same-shape contiguous float32/64
 // operands and a dst that can be written linearly (allocated when nil, its
@@ -299,10 +316,17 @@ func BinaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error)
 }
 
 // Exp returns exp(t) elementwise.
-// derivatives.yaml exp: self: grad*result.
+// derivatives.yaml exp: self: grad*result. Scalar kernel is the poly baseline
+// (transcendental.go); the simd build negotiates the vector kernel with the
+// same lane dataflow.
 func (t *Tensor[T]) Exp() (*Tensor[T], error) {
 	return record("Exp", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return unary(t, fnExp[T]) },
+		func() (*Tensor[T], error) {
+			if out, ok := transFast(t, trExp); ok {
+				return out, nil
+			}
+			return unary(t, expK[T])
+		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				ga, err := g.Mul(out)

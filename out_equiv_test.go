@@ -24,6 +24,23 @@ func eqF64Bits(a, b []float64) bool {
 			return false
 		}
 	}
+	return len(a) == len(b)
+}
+
+// eqF64Rel 按 rel 容差比较（poly 钉值行用；NaN 位相等才算相等）。
+func eqF64Rel(a, b []float64, tol float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if math.Float64bits(a[i]) == math.Float64bits(b[i]) {
+			continue
+		}
+		d := math.Abs(a[i] - b[i])
+		if !(d <= tol*math.Abs(b[i]) || d <= tol) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -42,6 +59,16 @@ type outEquivCase[T DType] struct {
 	want []T
 }
 
+// outRelTol：poly 超越函数替换后与旧 math.Exp 钉值的显式相对容差
+// （torch f64 钉值保持原样；实测差 ≤2e-15，1e-12 覆盖）。dst vs base
+// 仍逐位——out= 变体等价红线不变。
+var outRelTol = map[string]float64{
+	"sigmoid": 1e-12,
+	"silu":    1e-12,
+	"glu":     1e-12,
+	"softmax": 1e-12,
+}
+
 // sentinel is the pre-fill value proving whole-buffer overwrite (non-zero).
 const outSentinel = 777.0
 
@@ -50,6 +77,7 @@ const outSentinel = 777.0
 // 通道：New 单元素 sizes==nil。
 func runOutEquivF64(t *testing.T, c outEquivCase[float64]) {
 	t.Helper()
+	tol := outRelTol[c.name]
 	n := len(c.want)
 	var dst *Tensor[float64]
 	var err error
@@ -77,7 +105,10 @@ func runOutEquivF64(t *testing.T, c outEquivCase[float64]) {
 	if !eqF64Bits(dst.Data(), base.Data()) {
 		t.Errorf("%s: dst %v != base %v", c.name, dst.Data(), base.Data())
 	}
-	if !eqF64Bits(dst.Data(), c.want) {
+	if tol > 0 && !eqF64Rel(dst.Data(), c.want, tol) {
+		t.Errorf("%s: dst %v != want %v (rel %v)", c.name, dst.Data(), c.want, tol)
+	}
+	if tol == 0 && !eqF64Bits(dst.Data(), c.want) {
 		t.Errorf("%s: dst %v != want %v", c.name, dst.Data(), c.want)
 	}
 	for i, v := range dst.Impl.Data {

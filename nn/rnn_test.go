@@ -530,7 +530,12 @@ func TestLSTMFD(t *testing.T) {
 	if !equalShape(hN.Shape(), []int{1, 2, 2}) || !equalShape(cN.Shape(), []int{1, 2, 2}) {
 		t.Fatalf("hN/cN shape %v/%v", hN.Shape(), cN.Shape())
 	}
-	fdCheckAll(t, "lstm", lossFn, map[string]*gotorch.Tensor[float32]{
+	// fdCheckAllLoose（abs 逃逸 5e-5 + rel 3e-2）：poly sigmoid 替换后 f32
+	// sum-loss 的 FD 量子噪声与近零梯度元素错位——实测 x[8] analytic
+	// -6.17e-6 vs numeric 单量子噪声 -1.1920929e-05（=12.5·2⁻²⁰，f32 loss
+	// 1 ulp / 2eps；eps=1e-2 的噪声底 ≈6e-6），abs 差 5.8e-6。紧版 harness
+	// 的 1e-5 双侧跳过窗恰好接不住这个错位（探针 2026-12-18）。
+	fdCheckAllLoose(t, "lstm", lossFn, map[string]*gotorch.Tensor[float32]{
 		"x": x, "h0": h0, "c0": c0,
 		"weight_ih_l0": l.cell(0, 0).weightIH, "weight_hh_l0": l.cell(0, 0).weightHH,
 		"bias_ih_l0": l.cell(0, 0).biasIH, "bias_hh_l0": l.cell(0, 0).biasHH,

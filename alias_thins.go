@@ -616,7 +616,9 @@ func SafeSoftmax[T DType](t *Tensor[T], dim int) (*Tensor[T], error) {
 					}
 					var sum float64
 					for j := range dn {
-						v := math.Exp(xf[base+j*inner] - mx)
+						// 与 Softmax 同核（polyExp64）：两函数位级一致由
+						// alias_thins_test 的对拍钉住。
+						v := polyExp64(xf[base+j*inner] - mx)
 						outData[base+j*inner] = fromFloat64[T](v)
 						sum += v
 					}
