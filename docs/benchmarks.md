@@ -65,6 +65,30 @@ chunk 首向量=0，串行正常；内联后消失）。当前全部并行 simd 
 内联进 range 内核」规避，**后续 simd 内核禁止跨函数按值传向量**（约束见
 opsfast_simd.go 内核注释）。
 
+## M1 panel-8 matmul 内核（2026-12-18 `11ddf19`）
+
+simd 构建 matmul 内核由 MulAdd(FMA) 形态换为 **panel-8（8 行 × vl lane 寄存器
+分块，Mul+Add 两段舍入）**。重要语义变更：**simd 构建的 matmul 结果此前与默认
+构建位级不同**（MulAdd 融合舍入 vs 两段舍入，实测 64/64 lane 位差——违反
+fastpath 条文 4「同链所有档位逐位一致」，被 f64 钉值 1e-12 容差掩盖）；替换后
+simd 与默认构建**逐位一致**（条文 4 合规恢复），全仓 simd MulAdd 站点清零
+（含 nn colAxpyF32 同批对齐，conv bench 持平）。测试重写为跨构建位级断言 +
+对抗全矩阵（subnormal/±0/±inf/NaN/尾块 17/17）。
+
+| 场景（simd 构建 auto） | 修前 | 修后 | 变化 |
+|---|------|------|------|
+| f64 1024³ | 20.2ms | 10.7-10.9ms | **1.9×**（聚合 ~200 GFLOP/s） |
+| f32 1024³ | 9.7ms | 5.4ms | 1.8× |
+| f64 512³ | 3.3ms | 1.6ms | 2.1× |
+| m<8 尾块 17×64×64 | 12.6ms | 7.3ms | 1.7× |
+| GateMatMul（CI 门禁） | 18.3ms | 11.0ms | 1.7× |
+| conv2d backward / ConvTranspose2d | — | 883/422µs | 持平（colAxpy 替换无回退） |
+
+纯 Go 余量探针（P lane）裁决留档：tB 专用核 -15%~0%（差距源自并行行分区而非
+访存序）、标量 blocking/staging 被 panel 吸收或无独立价值；FMA/MulAdd 形态
+64/64 lane 位异（对照保留）。位级红线内 matmul 空间已吃尽（~200 GFLOP/s），
+剩余差距需 FMA 融合（位级豁免）或手写汇编才能解锁。
+
 ## D3 全归约直访内核（2026-12-17 `bd26fe2`）
 
 `Sum()/Mean()/SumToSize()` 全归约（无 dims）此前被 IterSeq 闭包+里程计开销支配
