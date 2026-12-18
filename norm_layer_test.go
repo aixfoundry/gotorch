@@ -566,3 +566,143 @@ func TestBatchNormFunctionalPins(t *testing.T) {
 		t.Fatal("rank-1 batch_norm should error")
 	}
 }
+
+// refRMSNorm is an independent scalar reference for forward values.
+func refRMSNorm(x []float64, N int, w []float64, eps float64) []float64 {
+	out := make([]float64, len(x))
+	M := len(x) / N
+	for m := range M {
+		base := m * N
+		var ms float64
+		for n := range N {
+			ms += x[base+n] * x[base+n]
+		}
+		r := 1 / math.Sqrt(ms/float64(N)+eps)
+		for n := range N {
+			v := x[base+n] * r
+			if w != nil {
+				v *= w[n]
+			}
+			out[base+n] = v
+		}
+	}
+	return out
+}
+
+func TestRMSNormForward(t *testing.T) {
+	t.Run("last1dim", func(t *testing.T) {
+		xd := []float64{1, 2, 3, 4, 6, 8}
+		x, _ := New(xd, 2, 3)
+		w, _ := New([]float64{1, 1, 1}, 3)
+		y, err := RMSNorm(x, []int{3}, w, 1e-5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := refRMSNorm(xd, 3, []float64{1, 1, 1}, 1e-5)
+		if !slices.Equal(y.Shape(), []int{2, 3}) || !approxF(y.Data(), want, 1e-12) {
+			t.Fatalf("rmsnorm last1 %v want %v", y.Data(), want)
+		}
+	})
+	t.Run("torch-pins-f64", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			x, w []float64
+			want []float64
+			eps  float64
+			dims []int
+		}{
+			{"2x3x8 eps1e-5", rmsc1X, rmsc1W, rmsc1Y, 1e-5, []int{2, 3, 8}},
+			{"4x16 eps1e-6", rmsc3X, rmsc3W, rmsc3Y, 1e-6, []int{4, 16}},
+		} {
+			x, _ := New(c.x, c.dims...)
+			w, _ := New(c.w, len(c.w))
+			y, err := RMSNorm(x, []int{c.dims[len(c.dims)-1]}, w, c.eps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !approxF(y.Data(), refRMSNorm(c.x, len(c.w), c.w, c.eps), 1e-12) {
+				t.Fatalf("%s vs ref mismatch", c.name)
+			}
+			if !approxF(y.Data(), c.want, 1e-12) {
+				t.Fatalf("%s torch pin mismatch: %v", c.name, y.Data()[:4])
+			}
+		}
+	})
+	t.Run("torch-pin-f32", func(t *testing.T) {
+		x, _ := New(rmsc4X, 2, 3, 8)
+		w, _ := New(rmsc4W, 8)
+		y, err := RMSNorm(x, []int{8}, w, 1e-5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !approxF(y.Data(), rmsc4Y, 1e-6) {
+			t.Fatalf("f32 pin mismatch: %v", y.Data()[:4])
+		}
+	})
+}
+
+func TestRMSNormHalf(t *testing.T) {
+	t.Run("f16", func(t *testing.T) {
+		x := f16s(t, rmsc5X, 4, 16)
+		w := f16s(t, rmsc5W, 16)
+		y, err := RMSNorm(x, []int{16}, w, 1e-5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, wv := range rmsc5Y {
+			if g := float64(y.Impl.Data[i].Float32()); math.Abs(g-float64(wv)) > 2e-3 {
+				t.Fatalf("f16[%d] = %v, want %v (tol 2e-3)", i, g, wv)
+			}
+		}
+	})
+	t.Run("bf16", func(t *testing.T) {
+		x := bf16s(t, rmsc6X, 4, 16)
+		w := bf16s(t, rmsc6W, 16)
+		y, err := RMSNorm(x, []int{16}, w, 1e-5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, wv := range rmsc6Y {
+			if g := float64(y.Impl.Data[i].Float32()); math.Abs(g-float64(wv)) > 5e-2 {
+				t.Fatalf("bf16[%d] = %v, want %v (tol 5e-2)", i, g, wv)
+			}
+		}
+	})
+}
+
+func TestRMSNormErrors(t *testing.T) {
+	x, _ := New([]float64{1, 2, 3, 4, 5, 6}, 2, 3)
+	w, _ := New([]float64{1, 1}, 2)
+	if _, err := RMSNorm(x, []int{2}, nil, 1e-5); err == nil {
+		t.Fatal("normalizedShape size mismatch must error")
+	}
+	if _, err := RMSNorm(x, []int{}, nil, 1e-5); err == nil {
+		t.Fatal("empty normalizedShape must error")
+	}
+	if _, err := RMSNorm(x, []int{3}, w, 1e-5); err == nil {
+		t.Fatal("weight shape mismatch must error")
+	}
+}
+
+func TestFDRMSNorm(t *testing.T) {
+	t.Run("affineLast1", func(t *testing.T) {
+		x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6}, 2, 3)
+		w := fdLeafT([]float64{1.1, 0.7, 1.3}, 3)
+		runFDAll(t, "rmsnormAffine", []*Tensor[float64]{x, w}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return RMSNorm(ls[0], []int{3}, ls[1], 1e-5)
+		})
+	})
+	t.Run("noAffine", func(t *testing.T) {
+		x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6}, 2, 3)
+		runFDAll(t, "rmsnormNoAffine", []*Tensor[float64]{x}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return RMSNorm(ls[0], []int{3}, nil, 1e-5)
+		})
+	})
+	t.Run("last2dims", func(t *testing.T) {
+		x := fdLeafT([]float64{0.3, -1.1, 2.2, 0.8, 1.5, 0.6, 0.4, -0.7}, 2, 2, 2)
+		w := fdLeafT([]float64{1.1, 0.7, 1.3, 0.9}, 2, 2)
+		runFDAll(t, "rmsnorm2d", []*Tensor[float64]{x, w}, func(ls []*Tensor[float64]) (*Tensor[float64], error) {
+			return RMSNorm(ls[0], []int{2, 2}, ls[1], 1e-5)
+		})
+	})
+}

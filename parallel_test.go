@@ -3,6 +3,7 @@ package gotorch
 import (
 	"math"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -497,4 +498,33 @@ func TestReduceKeepAddBitwise(t *testing.T) {
 		runSerialParallel(t, "all", func() (*Tensor[float64], error) { return Sum(x) })
 		runSerialParallel(t, "all-mean", func() (*Tensor[float64], error) { return Mean(x) })
 	})
+}
+
+// TestParallelForPublic covers the exported wrapper: full disjoint coverage
+// of [0,total), the total<=0 no-op, and panic propagation.
+func TestParallelForPublic(t *testing.T) {
+	const total = 1000
+	seen := make([]int, total)
+	var mu sync.Mutex
+	ParallelFor(total, func(lo, hi int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := lo; i < hi; i++ {
+			seen[i]++
+		}
+	})
+	for i, c := range seen {
+		if c != 1 {
+			t.Fatalf("index %d visited %d times", i, c)
+		}
+	}
+	ParallelFor(0, func(lo, hi int) { t.Fatal("must not run for total=0") })
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("worker panic must propagate")
+			}
+		}()
+		ParallelFor(8, func(lo, hi int) { panic("boom") })
+	}()
 }

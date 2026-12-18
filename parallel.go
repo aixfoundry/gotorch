@@ -44,6 +44,9 @@ func parallelWorkerCount() int {
 // workers are awaited, and the panic is rethrown on the calling goroutine
 // (workers keep running to completion; no cancellation, API has no context).
 func parallelFor(total int, f func(lo, hi int)) {
+	if total <= 0 {
+		return
+	}
 	workers := min(parallelWorkerCount(), total)
 	chunk := (total + workers - 1) / workers
 	var (
@@ -66,6 +69,16 @@ func parallelFor(total int, f func(lo, hi int)) {
 	if raised != nil {
 		panic(raised)
 	}
+}
+
+// ParallelFor is the public parallel primitive for extension authors
+// (at::parallel_for equivalent): it partitions [0,total) into contiguous
+// chunks and runs f concurrently on each, joining before it returns. Each
+// invocation may write only within its own [lo,hi) range to keep parallel
+// results bit-identical to the serial order (fastpath clause 3); results
+// that accumulate across chunks are not bitwise-safe.
+func ParallelFor(total int, f func(lo, hi int)) {
+	parallelFor(total, f)
 }
 
 // mmParallel computes out = ad·bd for matmul geometry d with output rows

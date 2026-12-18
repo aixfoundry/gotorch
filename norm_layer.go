@@ -797,3 +797,127 @@ func onesFloat[T DType](n int) []float64 {
 func (x *Tensor[T]) BatchNorm(runningMean, runningVar, weight, bias *Tensor[T], training bool, momentum, eps float64) (*Tensor[T], error) {
 	return BatchNorm(x, runningMean, runningVar, weight, bias, training, momentum, eps)
 }
+
+// RMSNorm normalizes the last len(normalizedShape) dims of x to unit
+// root-mean-square (aten::rms_norm, torch 2.4+):
+//
+//	y = x / sqrt(mean(x²)+eps)
+//
+// followed by the optional affine weight (RMSNorm has no bias). weight,
+// when non-nil, must match normalizedShape. Unlike LayerNorm no mean is
+// subtracted and the variance is mean(x²).
+//
+// Backward uses the closed form
+//
+//	dx = gw*r - x*r³*mean(gw*x), dw = Σ_batch g*x*r
+//
+// with gw = g*weight and r = 1/sqrt(mean(x²)+eps) saved per row.
+func RMSNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], eps float64) (*Tensor[T], error) {
+	sizes := x.Impl.Sizes
+	r := len(sizes)
+	k := len(normalizedShape)
+	if k == 0 || k > r {
+		return nil, fmt.Errorf("%w: rms_norm normalizedShape %v for rank %d", ErrShapeMismatch, normalizedShape, r)
+	}
+	if !slices.Equal(sizes[r-k:], normalizedShape) {
+		return nil, fmt.Errorf("%w: rms_norm normalizedShape %v vs %v", ErrShapeMismatch, normalizedShape, sizes[r-k:])
+	}
+	if weight != nil && !slices.Equal(weight.Impl.Sizes, normalizedShape) {
+		return nil, fmt.Errorf("%w: rms_norm weight %v vs %v", ErrShapeMismatch, weight.Impl.Sizes, normalizedShape)
+	}
+	M := product(sizes[:r-k])
+	N := product(normalizedShape)
+	inputs := []*Tensor[T]{x}
+	if weight != nil {
+		inputs = append(inputs, weight)
+	}
+	TraceAttrs("axis", int64(r-k), "eps", eps)
+	var rr []float64
+	return record("RMSNorm", inputs,
+		func() (*Tensor[T], error) {
+			out, rs, err := rmsNormForward(x, M, N, weight, eps)
+			rr = rs
+			return out, err
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			return rmsNormBackward(g, x, rr, M, N, weight), nil
+		})
+}
+
+// RMSNorm is the method form of RMSNorm.
+func (x *Tensor[T]) RMSNorm(normalizedShape []int, weight *Tensor[T], eps float64) (*Tensor[T], error) {
+	return RMSNorm(x, normalizedShape, weight, eps)
+}
+
+func rmsNormForward[T DType](x *Tensor[T], M, N int, weight *Tensor[T], eps float64) (*Tensor[T], []float64, error) {
+	xf := logicalFloats(x)
+	var wf []float64
+	if weight != nil {
+		wf = logicalFloats(weight)
+	}
+	rr := make([]float64, M)
+	data := make([]T, len(xf))
+	for m := range M {
+		base := m * N
+		var ms float64
+		for n := range N {
+			ms += xf[base+n] * xf[base+n]
+		}
+		r := 1 / math.Sqrt(ms/float64(N)+eps)
+		rr[m] = r
+		for n := range N {
+			v := xf[base+n] * r
+			if wf != nil {
+				v *= wf[n]
+			}
+			data[base+n] = fromFloat64[T](v)
+		}
+	}
+	out, err := tensorFrom(data, x.Impl.Sizes)
+	return out, rr, err
+}
+
+func rmsNormBackward[T DType](g, x *Tensor[T], rr []float64, M, N int, weight *Tensor[T]) []*Tensor[T] {
+	gf := logicalFloats(g)
+	xf := logicalFloats(x)
+	var wf []float64
+	if weight != nil {
+		wf = logicalFloats(weight)
+	}
+	dx := make([]T, len(gf))
+	var dwAcc []float64
+	if weight != nil {
+		dwAcc = make([]float64, N)
+	}
+	for m := range M {
+		base := m * N
+		r := rr[m]
+		r3 := r * r * r
+		var gwx float64
+		for n := range N {
+			gi := gf[base+n]
+			if wf != nil {
+				gi *= wf[n]
+			}
+			gwx += gi * xf[base+n]
+		}
+		gwx /= float64(N)
+		for n := range N {
+			gi := gf[base+n]
+			if wf != nil {
+				gi *= wf[n]
+			}
+			dx[base+n] = fromFloat64[T](gi*r - xf[base+n]*r3*gwx)
+			if wf != nil {
+				dwAcc[n] += gf[base+n] * xf[base+n] * r
+			}
+		}
+	}
+	gx, _ := tensorFrom(dx, x.Impl.Sizes)
+	grads := []*Tensor[T]{gx}
+	if weight != nil {
+		gw, _ := tensorFrom(floatsAsT[T](dwAcc), weight.Impl.Sizes)
+		grads = append(grads, gw)
+	}
+	return grads
+}

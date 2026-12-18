@@ -226,6 +226,9 @@ func TestDualFormEmbeddingNorm(t *testing.T) {
 	ln, errLN := d.LayerNorm([]int{2}, nil, nil, 1e-5)
 	fln, errFLN := LayerNorm(d, []int{2}, nil, nil, 1e-5)
 	assertSameF64(t, "LayerNorm", ln, fln, errLN, errFLN)
+	rn, errRN := d.RMSNorm([]int{2}, nil, 1e-5)
+	frn, errFRN := RMSNorm(d, []int{2}, nil, 1e-5)
+	assertSameF64(t, "RMSNorm", rn, frn, errRN, errFRN)
 	nt, errNT := d.CountNonzero()
 	fnt, errFNT := CountNonzero(d)
 	if errNT != nil || errFNT != nil || nt.Impl.Data[0] != fnt.Impl.Data[0] {
