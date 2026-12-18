@@ -426,3 +426,152 @@ func addReluF64Range(dst, a, b []float64, lo, hi int) bool {
 	}
 	return true
 }
+
+// unPrepare is the unary eligibility gate (binPrepare minus broadcast):
+// contiguous f32/f64 source, fresh contiguous dst with the source shape.
+// The kernel result must stay bitwise-identical to the scalar unary lambda
+// for every accepted input (条文 4).
+func unPrepare[T DType](t *Tensor[T]) (*Tensor[T], int, bool) {
+	if !t.Impl.Contig {
+		return nil, 0, false
+	}
+	n := t.Impl.Numel
+	switch any(t.Impl.Data).(type) {
+	case []float32, []float64:
+	default:
+		return nil, 0, false
+	}
+	dst := &Tensor[T]{Impl: &TensorImpl[T]{Data: make([]T, n)}}
+	// setSizesAndStrides 不会失败：sizes 复制自合法源。
+	_ = dst.Impl.SetSizesAndStrides(t.Impl.Sizes, nil)
+	return dst, n, true
+}
+
+// unaryFast runs op elementwise over contiguous f32/f64 t with simd —
+// output-partitioned parallel above elementwiseParallelThreshold, single
+// range below (binParallel/binFast 两级同款). lo/hi carry the clamp scalars
+// (unused by unRelu/unAbs). (nil,false) declines before any write (条文 2).
+func unaryFast[T DType](t *Tensor[T], op unOpCode, lo, hi T) (*Tensor[T], bool) {
+	dst, n, ok := unPrepare(t)
+	if !ok {
+		return nil, false
+	}
+	flo, fhi := asFloat64(lo), asFloat64(hi)
+	switch x := any(dst.Impl.Data).(type) {
+	case []float32:
+		src := any(t.Impl.Data).([]float32)[t.Impl.Offset : t.Impl.Offset+n]
+		d := x[:n]
+		if parallelWorkerCount() >= 2 && n >= elementwiseParallelThreshold {
+			parallelFor(n, func(l, h int) { unFastF32Range(d, src, op, float32(flo), float32(fhi), l, h) })
+		} else {
+			unFastF32Range(d, src, op, float32(flo), float32(fhi), 0, n)
+		}
+		return dst, true
+	case []float64:
+		src := any(t.Impl.Data).([]float64)[t.Impl.Offset : t.Impl.Offset+n]
+		d := x[:n]
+		if parallelWorkerCount() >= 2 && n >= elementwiseParallelThreshold {
+			parallelFor(n, func(l, h int) { unFastF64Range(d, src, op, flo, fhi, l, h) })
+		} else {
+			unFastF64Range(d, src, op, flo, fhi, 0, n)
+		}
+		return dst, true
+	}
+	return nil, false
+}
+
+// unFastF32Range is the unary range kernel: op switch inlined per vector
+// (禁跨函数传向量), Part-store tails bounded to exactly [i,hi). Bitwise
+// mirror of the scalar lambdas (IfElse(mask,y)=mask?x:y，true 分支=接收者):
+// NaN 由 NotEqual 自检路由回 v（fnRelu=Go 内建 max 传播 NaN、零 tie 取 +0）；
+// clamp 保序 min>v 先于 v>max（退化 min>max 与标量一致）；±0 由 select 保位。
+func unFastF32Range(dst, src []float32, op unOpCode, lo, hi float32, l, h int) {
+	var z simd.Float32s
+	vl := z.Len()
+	zeros := simd.BroadcastFloat32s(0)
+	zlo := simd.BroadcastFloat32s(lo)
+	zhi := simd.BroadcastFloat32s(hi)
+	i := l
+	for ; i+vl <= h; i += vl {
+		v := simd.LoadFloat32s(src[i:])
+		isNan := v.NotEqual(v)
+		var r simd.Float32s
+		switch op {
+		case unRelu:
+			r = v.IfElse(isNan, v.IfElse(v.Greater(zeros), zeros))
+		case unClamp:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), zhi.IfElse(v.Greater(zhi), v)))
+		case unClampMin:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), v))
+		case unClampMax:
+			r = v.IfElse(isNan, zhi.IfElse(v.Greater(zhi), v))
+		default: // unAbs
+			r = v.Abs()
+		}
+		r.Store(dst[i : i+vl])
+	}
+	if i < h {
+		v, _ := simd.LoadFloat32sPart(src[i:h])
+		isNan := v.NotEqual(v)
+		var r simd.Float32s
+		switch op {
+		case unRelu:
+			r = v.IfElse(isNan, v.IfElse(v.Greater(zeros), zeros))
+		case unClamp:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), zhi.IfElse(v.Greater(zhi), v)))
+		case unClampMin:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), v))
+		case unClampMax:
+			r = v.IfElse(isNan, zhi.IfElse(v.Greater(zhi), v))
+		default: // unAbs
+			r = v.Abs()
+		}
+		r.StorePart(dst[i:h])
+	}
+}
+
+// unFastF64Range is unFastF32Range in float64（lane 语义同上）.
+func unFastF64Range(dst, src []float64, op unOpCode, lo, hi float64, l, h int) {
+	var z simd.Float64s
+	vl := z.Len()
+	zeros := simd.BroadcastFloat64s(0)
+	zlo := simd.BroadcastFloat64s(lo)
+	zhi := simd.BroadcastFloat64s(hi)
+	i := l
+	for ; i+vl <= h; i += vl {
+		v := simd.LoadFloat64s(src[i:])
+		isNan := v.NotEqual(v)
+		var r simd.Float64s
+		switch op {
+		case unRelu:
+			r = v.IfElse(isNan, v.IfElse(v.Greater(zeros), zeros))
+		case unClamp:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), zhi.IfElse(v.Greater(zhi), v)))
+		case unClampMin:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), v))
+		case unClampMax:
+			r = v.IfElse(isNan, zhi.IfElse(v.Greater(zhi), v))
+		default: // unAbs
+			r = v.Abs()
+		}
+		r.Store(dst[i : i+vl])
+	}
+	if i < h {
+		v, _ := simd.LoadFloat64sPart(src[i:h])
+		isNan := v.NotEqual(v)
+		var r simd.Float64s
+		switch op {
+		case unRelu:
+			r = v.IfElse(isNan, v.IfElse(v.Greater(zeros), zeros))
+		case unClamp:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), zhi.IfElse(v.Greater(zhi), v)))
+		case unClampMin:
+			r = v.IfElse(isNan, zlo.IfElse(zlo.Greater(v), v))
+		case unClampMax:
+			r = v.IfElse(isNan, zhi.IfElse(v.Greater(zhi), v))
+		default: // unAbs
+			r = v.Abs()
+		}
+		r.StorePart(dst[i:h])
+	}
+}

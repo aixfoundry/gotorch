@@ -456,6 +456,9 @@ func (t *Tensor[T]) Hardtanh(minVal, maxVal T) (*Tensor[T], error) {
 	TraceAttrs("min", asFloat64(minVal), "max", asFloat64(maxVal))
 	return record("Hardtanh", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unClamp, minVal, maxVal); ok {
+				return out, nil
+			}
 			return unary(t, func(v T) T {
 				switch {
 				case gtAny(any(minVal), any(v)):
@@ -1427,6 +1430,9 @@ func (t *Tensor[T]) Relu6() (*Tensor[T], error) {
 	TraceAttrs("min", float64(0), "max", float64(6))
 	return record("Relu6", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unClamp, lo, hi); ok {
+				return out, nil
+			}
 			return unary(t, func(v T) T {
 				switch {
 				case gtAny(any(lo), any(v)):

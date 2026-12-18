@@ -183,6 +183,19 @@ const (
 	opDiv
 )
 
+// unOpCode enumerates the unary ops with simd fast kernels (shared with
+// opsfast_{simd,nosimd}.go; scalar fallback semantics per op are the
+// existing lambdas).
+type unOpCode uint8
+
+const (
+	unRelu unOpCode = iota
+	unClamp
+	unClampMin
+	unClampMax
+	unAbs
+)
+
 // binPrepare is the shared eligibility gate of the two elementwise fast
 // paths (binaryOpFast and binParallel): same-shape contiguous float32/64
 // operands and a dst that can be written linearly (allocated when nil, its
@@ -372,7 +385,12 @@ func mulHalf[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // derivatives.yaml abs: self: grad*sign(self).
 func (t *Tensor[T]) Abs() (*Tensor[T], error) {
 	return record("Abs", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return unary(t, fnAbs[T]) },
+		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unAbs, zeroTyped[T](), zeroTyped[T]()); ok {
+				return out, nil
+			}
+			return unary(t, fnAbs[T])
+		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				// ga = g·sign(x)：sign 是常数掩码（torch sign 不可导，掩码
@@ -427,7 +445,12 @@ func Neg[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Neg() }
 // derivatives.yaml relu: self: grad*(result>0).
 func (t *Tensor[T]) Relu() (*Tensor[T], error) {
 	return record("Relu", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return unary(t, fnRelu[T]) },
+		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unRelu, zeroTyped[T](), zeroTyped[T]()); ok {
+				return out, nil
+			}
+			return unary(t, fnRelu[T])
+		},
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			var zero T
 			if graphingBackward() {
@@ -708,6 +731,9 @@ func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
 	TraceAttrs("min", asFloat64(min), "max", asFloat64(max))
 	return record("Clamp", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unClamp, min, max); ok {
+				return out, nil
+			}
 			return unary(t, func(v T) T {
 				switch {
 				case gtAny(any(min), any(v)):
@@ -1395,6 +1421,9 @@ func (a *Tensor[T]) Hypot(b *Tensor[T]) (*Tensor[T], error) { return Hypot(a, b)
 func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 	return record("ClampMin", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unClampMin, min, zeroTyped[T]()); ok {
+				return out, nil
+			}
 			return unary(t, func(v T) T {
 				if gtAny(any(min), any(v)) {
 					return min
@@ -1432,6 +1461,9 @@ func ClampMin[T DType](t *Tensor[T], min T) (*Tensor[T], error) { return t.Clamp
 func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 	return record("ClampMax", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if out, ok := unaryFast(t, unClampMax, zeroTyped[T](), max); ok {
+				return out, nil
+			}
 			return unary(t, func(v T) T {
 				if gtAny(any(v), any(max)) {
 					return max

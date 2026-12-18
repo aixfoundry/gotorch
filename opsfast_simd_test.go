@@ -278,3 +278,101 @@ func bitsVec[F float32 | float64](t *testing.T, got, want []F, label string) {
 		}
 	}
 }
+
+func TestUnaryFastF32(t *testing.T) { testUnaryFast[float32](t) }
+func TestUnaryFastF64(t *testing.T) { testUnaryFast[float64](t) }
+
+// testUnaryFast pins the unary fast tier bitwise against the scalar lambdas
+// (fnRelu = Go 内建 max：NaN 传播、零 tie 取 +0；clamp 系三分支保序).
+func testUnaryFast[F float32 | float64](t *testing.T) {
+	t.Helper()
+	ops := []struct {
+		name   string
+		code   unOpCode
+		lo, hi F
+		f      func(F) F
+	}{
+		{"relu", unRelu, 0, 0, func(v F) F { return max(v, 0) }},
+		{"clamp", unClamp, 1.5, 4.5, func(v F) F {
+			switch {
+			case 1.5 > v:
+				return F(1.5)
+			case v > 4.5:
+				return F(4.5)
+			default:
+				return v
+			}
+		}},
+		{"clampmin", unClampMin, -0.5, 0, func(v F) F {
+			if -0.5 > v {
+				return F(-0.5)
+			}
+			return v
+		}},
+		{"clampmax", unClampMax, 0, 6, func(v F) F {
+			if v > 6 {
+				return F(6)
+			}
+			return v
+		}},
+		{"abs", unAbs, 0, 0, func(v F) F { return F(math.Abs(float64(v))) }},
+	}
+	for _, sh := range [][]int{{1}, {7}, {16}, {17}, {63}, {4, 5}} {
+		n := product(sh)
+		x, _ := New(mk[F](n, 9), sh...)
+		for _, op := range ops {
+			got, ok := unaryFast(x, op.code, op.lo, op.hi)
+			if !ok {
+				t.Fatalf("%s %v: fast path declined contiguous input", op.name, sh)
+			}
+			want := make([]F, n)
+			xd := x.Impl.Data[x.Impl.Offset : x.Impl.Offset+n]
+			for i, v := range xd {
+				want[i] = op.f(v)
+			}
+			bitsVec(t, got.Data(), want, op.name)
+		}
+	}
+}
+
+// TestUnaryFastParallel pins the output-partitioned parallel tier against
+// the scalar loop (条文 3/4：worker 写互斥区间、逐位同标量).
+func TestUnaryFastParallel(t *testing.T) {
+	old := elementwiseParallelThreshold
+	elementwiseParallelThreshold = 1 << 10
+	t.Cleanup(func() { elementwiseParallelThreshold = old })
+	for _, dt := range []struct {
+		name string
+		run  func(n int) (*Tensor[float64], []float64)
+	}{
+		{"relu-f64", func(n int) (*Tensor[float64], []float64) {
+			x, _ := New(mk[float64](n, 11), n)
+			got, ok := unaryFast(x, unRelu, 0, 0)
+			if !ok {
+				t.Fatal("declined")
+			}
+			return got, x.Impl.Data[x.Impl.Offset : x.Impl.Offset+n]
+		}},
+	} {
+		got, src := dt.run(300000)
+		want := make([]float64, len(src))
+		for i, v := range src {
+			want[i] = max(v, 0)
+		}
+		bitsVec(t, got.Data(), want, dt.name)
+	}
+}
+
+func BenchmarkUnaryFastF64(b *testing.B) {
+	x, _ := New(mk[float64](1<<20, 5), 1<<20)
+	b.Run("relu", func(b *testing.B) {
+		for b.Loop() {
+			unaryFast(x, unRelu, 0, 0)
+		}
+	})
+	b.Run("clamp", func(b *testing.B) {
+		for b.Loop() {
+			unaryFast(x, unClamp, 1.5, 4.5)
+		}
+	})
+}

@@ -154,3 +154,122 @@ func pattern(n int, p []float64) []float64 {
 	}
 	return s
 }
+
+// TestUnaryFastAdversarial pins the unary fast tier on the adversarial
+// value matrix (NaN/±0/±Inf/subnormal/边界/退化 min>max) — bits vs scalar
+// lambdas, simd 内核与标量回退同值（条文 4）.
+func TestUnaryFastAdversarial(t *testing.T) {
+	adv := []float64{
+		math.NaN(), math.Inf(1), math.Inf(-1), 0, math.Copysign(0, -1),
+		1.5, 4.5, 6, -6, 5, 1, math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64,
+		math.MaxFloat64, -math.MaxFloat64, 0.5, -0.5, 2, -2,
+	}
+	cases := []struct {
+		name   string
+		code   unOpCode
+		lo, hi float64
+		f      func(float64) float64
+	}{
+		{"relu", unRelu, 0, 0, func(v float64) float64 { return max(v, 0) }},
+		{"clamp", unClamp, 1.5, 4.5, func(v float64) float64 {
+			switch {
+			case 1.5 > v:
+				return 1.5
+			case v > 4.5:
+				return 4.5
+			default:
+				return v
+			}
+		}},
+		{"clamp-degenerate", unClamp, 5, 1, func(v float64) float64 {
+			switch {
+			case 5 > v:
+				return 5
+			case v > 1:
+				return 1
+			default:
+				return v
+			}
+		}},
+		{"clampmin", unClampMin, 1.5, 0, func(v float64) float64 {
+			if 1.5 > v {
+				return 1.5
+			}
+			return v
+		}},
+		{"clampmax", unClampMax, 0, 1.5, func(v float64) float64 {
+			if v > 1.5 {
+				return 1.5
+			}
+			return v
+		}},
+		{"abs", unAbs, 0, 0, math.Abs},
+	}
+	for _, c := range cases {
+		x, _ := New(adv, len(adv))
+		got, ok := unaryFast(x, c.code, c.lo, c.hi)
+		if !ok {
+			t.Fatalf("%s declined", c.name)
+		}
+		want := make([]float64, len(adv))
+		for i, v := range adv {
+			want[i] = c.f(v)
+		}
+		bitsVec(t, got.Data(), want, c.name)
+	}
+}
+
+// TestUnaryFastPublicOps runs the public API end-to-end (record/backward
+// wiring intact) with adversarial data under the simd build.
+func TestUnaryFastPublicOps(t *testing.T) {
+	adv := []float64{math.NaN(), -3, 0, math.Copysign(0, -1), 2.2, 5.5, math.Inf(-1), 9}
+	x, _ := New(adv, len(adv))
+	for _, op := range []struct {
+		name string
+		run  func() (*Tensor[float64], error)
+		f    func(float64) float64
+	}{
+		{"Relu", func() (*Tensor[float64], error) { return x.Relu() }, func(v float64) float64 { return max(v, 0) }},
+		{"Abs", func() (*Tensor[float64], error) { return x.Abs() }, math.Abs},
+		{"Relu6", func() (*Tensor[float64], error) { return x.Relu6() }, func(v float64) float64 {
+			switch {
+			case 0 > v:
+				return 0
+			case v > 6:
+				return 6
+			default:
+				return v
+			}
+		}},
+		{"Clamp", func() (*Tensor[float64], error) { return x.Clamp(1, 5) }, func(v float64) float64 {
+			switch {
+			case 1 > v:
+				return 1
+			case v > 5:
+				return 5
+			default:
+				return v
+			}
+		}},
+		{"Hardtanh", func() (*Tensor[float64], error) { return x.Hardtanh(-1, 5) }, func(v float64) float64 {
+			switch {
+			case -1 > v:
+				return -1
+			case v > 5:
+				return 5
+			default:
+				return v
+			}
+		}},
+	} {
+		got, err := op.run()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]float64, len(adv))
+		for i, v := range adv {
+			want[i] = op.f(v)
+		}
+		bitsVec(t, got.Data(), want, op.name)
+	}
+}
