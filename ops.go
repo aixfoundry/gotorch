@@ -206,11 +206,9 @@ const (
 	trTanh
 	trSigmoid
 	trSilu
-
-	// trExp32 是 simd 构建内部档：f32 元素经 f64 分级的 exp lane 序列
-	// （s=4 平方链，与标量 polyExp32 同序）；f32 路径在 transFast 内把
-	// trExp 映射为它，标量基准无此分支。
-	trExp32
+	trGelu
+	trSoftplus
+	trLogSigmoid
 )
 
 // binPrepare is the shared eligibility gate of the two elementwise fast
@@ -1591,13 +1589,11 @@ func sigmoidF(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
 	return record("Softplus", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
+			if out, ok := transFast(t, trSoftplus); ok {
+				return out, nil
+			}
 			return unary(t, func(v T) T {
-				return floatKernel(v, func(x float64) float64 {
-					if x > 20 {
-						return x
-					}
-					return math.Log1p(math.Exp(x))
-				})
+				return floatKernel(v, softplusF64)
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

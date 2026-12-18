@@ -589,14 +589,10 @@ func transFast[T DType](t *Tensor[T], op transOpCode) (*Tensor[T], bool) {
 	switch x := any(dst.Impl.Data).(type) {
 	case []float32:
 		src := any(t.Impl.Data).([]float32)[t.Impl.Offset : t.Impl.Offset+n]
-		lop := op
-		if lop == trExp {
-			lop = trExp32 // f32 分级走 s=4 lane 序列（polyExp32 同序）
-		}
 		if parallelWorkerCount() >= 2 && n >= elementwiseParallelThreshold {
-			parallelFor(n, func(l, h int) { transFastF32Range(x[:n], src, lop, l, h) })
+			parallelFor(n, func(l, h int) { transFastF32Range(x[:n], src, op, l, h) })
 		} else {
-			transFastF32Range(x[:n], src, lop, 0, n)
+			transFastF32Range(x[:n], src, op, 0, n)
 		}
 		return dst, true
 	case []float64:
@@ -648,40 +644,97 @@ func transFastF64Range(dst, src []float64, op transOpCode, l, h int) {
 	one := simd.BroadcastFloat64s(1)
 	half := simd.BroadcastFloat64s(0.5)
 	two := simd.BroadcastFloat64s(2)
-	inv64 := simd.BroadcastFloat64s(inv64)
-	inv16 := simd.BroadcastFloat64s(inv16)
+	inv256 := simd.BroadcastFloat64s(inv256)
 	thB := simd.BroadcastFloat64s(tanhTh)
+	// erf/gelu lane 常量。
+	invS2 := simd.BroadcastFloat64s(invSqrt2)
+	thrB := simd.BroadcastFloat64s(erfTh)
+	t1B := simd.BroadcastFloat64s(erfT1)
+	negOne := simd.BroadcastFloat64s(-1)
+	var cG [21]simd.Float64s
+	for k, c := range erfC {
+		cG[k] = simd.BroadcastFloat64s(c)
+	}
+	var cQ [15]simd.Float64s
+	for k, c := range erfQC {
+		cQ[k] = simd.BroadcastFloat64s(c)
+	}
+	// log1p lane 常量（softplus/logsigmoid 共用）。
+	twentyB := simd.BroadcastFloat64s(20)
+	logThB := simd.BroadcastFloat64s(logTh)
+	sqrt2B := simd.BroadcastFloat64s(sqrt2C)
+	ln2B := simd.BroadcastFloat64s(ln2C)
+	var cLS [7]simd.Float64s
+	for k, c := range logSC {
+		cLS[k] = simd.BroadcastFloat64s(c)
+	}
+	var cLH [7]simd.Float64s
+	for k, c := range logHC {
+		cLH[k] = simd.BroadcastFloat64s(c)
+	}
+	mantMaskB := simd.BroadcastUint64s(mantMask)
+	oneTopB := simd.BroadcastUint64s(oneTop)
+	b1023I := simd.BroadcastInt64s(1023)
+	zeroI64 := simd.BroadcastInt64s(0)
+	oneI64 := simd.BroadcastInt64s(1)
+	oneShl := [5]simd.Int64s{simd.BroadcastInt64s(1), simd.BroadcastInt64s(2),
+		simd.BroadcastInt64s(4), simd.BroadcastInt64s(8), simd.BroadcastInt64s(16)}
+	wPow := [5]simd.Float64s{one, two, simd.BroadcastFloat64s(4),
+		simd.BroadcastFloat64s(8), simd.BroadcastFloat64s(16)}
+	// expC 常量 lane（Estrin 叶子用；一次广播，全程复用）。
+	var cB [28]simd.Float64s
+	for k, c := range expC {
+		cB[k] = simd.BroadcastFloat64s(c)
+	}
 	i := l
 	for ; i+vl <= h; i += vl {
 		v := simd.LoadFloat64s(src[i:])
 		var r simd.Float64s
 		switch op {
-		case trExp, trExp32:
-			// polyExp64/polyExp32(trExp32) lanes: |x|·inv → Horner(expC) →
-			// s 次平方链 → 负侧取 1/E（两分支同序仅 inv/次数不同）。
+		case trExp:
+			// polyExp64/polyExp32 lanes: |x|·inv256 → Estrin(expC) → 8 次
+			// 平方链 → 负侧取 1/E（f32 分级走同一 lane 序列，见 polyExp32）。
 			neg := v.Less(zero)
-			e := simd.BroadcastFloat64s(expC[58])
-			if op == trExp {
-				y := v.Abs().Mul(inv64)
-				for k := 57; k >= 0; k-- {
-					e = e.Mul(y).Add(simd.BroadcastFloat64s(expC[k]))
-				}
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-			} else {
-				y := v.Abs().Mul(inv16)
-				for k := 57; k >= 0; k-- {
-					e = e.Mul(y).Add(simd.BroadcastFloat64s(expC[k]))
-				}
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-			}
+			y := v.Abs().Mul(inv256)
+			y2 := y.Mul(y)
+			y4 := y2.Mul(y2)
+			y8 := y4.Mul(y4)
+			y16 := y8.Mul(y8)
+			p01 := y.Mul(cB[1]).Add(cB[0])
+			p23 := y.Mul(cB[3]).Add(cB[2])
+			p45 := y.Mul(cB[5]).Add(cB[4])
+			p67 := y.Mul(cB[7]).Add(cB[6])
+			p89 := y.Mul(cB[9]).Add(cB[8])
+			pAB := y.Mul(cB[11]).Add(cB[10])
+			pCD := y.Mul(cB[13]).Add(cB[12])
+			pEF := y.Mul(cB[15]).Add(cB[14])
+			pGH := y.Mul(cB[17]).Add(cB[16])
+			pIJ := y.Mul(cB[19]).Add(cB[18])
+			pKL := y.Mul(cB[21]).Add(cB[20])
+			pMN := y.Mul(cB[23]).Add(cB[22])
+			pOP := y.Mul(cB[25]).Add(cB[24])
+			pQR := y.Mul(cB[27]).Add(cB[26])
+			a0 := p23.Mul(y2).Add(p01)
+			a1 := p67.Mul(y2).Add(p45)
+			a2 := pAB.Mul(y2).Add(p89)
+			a3 := pEF.Mul(y2).Add(pCD)
+			a4 := pIJ.Mul(y2).Add(pGH)
+			a5 := pMN.Mul(y2).Add(pKL)
+			a6 := pQR.Mul(y2).Add(pOP)
+			b0 := a1.Mul(y4).Add(a0)
+			b1 := a3.Mul(y4).Add(a2)
+			b2 := a5.Mul(y4).Add(a4)
+			c0 := b1.Mul(y8).Add(b0)
+			c1 := a6.Mul(y8).Add(b2)
+			e := c1.Mul(y16).Add(c0)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
 			r = one.Div(e).IfElse(neg, e)
 		default: // trTanh/trSigmoid/trSilu 共享 tanh lane 序列（tanhCore64）
 			w := v
@@ -692,11 +745,40 @@ func transFastF64Range(dst, src []float64, op transOpCode, l, h int) {
 			big := ab.Greater(thB)
 			// 大 |x| 分支：e2 = expPos64(2|x|) lanes，t = 2/(e2+1)，
 			// 负侧 t−1、正侧 1−t（符号由公式恢复）。
-			e2 := simd.BroadcastFloat64s(expC[58])
-			y2 := ab.Mul(two).Mul(inv64)
-			for k := 57; k >= 0; k-- {
-				e2 = e2.Mul(y2).Add(simd.BroadcastFloat64s(expC[k]))
-			}
+			y2 := ab.Mul(two).Mul(inv256)
+			z4 := y2.Mul(y2)
+			z8 := z4.Mul(z4)
+			z16 := z8.Mul(z8)
+			z32 := z16.Mul(z16)
+			q01 := y2.Mul(cB[1]).Add(cB[0])
+			q23 := y2.Mul(cB[3]).Add(cB[2])
+			q45 := y2.Mul(cB[5]).Add(cB[4])
+			q67 := y2.Mul(cB[7]).Add(cB[6])
+			q89 := y2.Mul(cB[9]).Add(cB[8])
+			qAB := y2.Mul(cB[11]).Add(cB[10])
+			qCD := y2.Mul(cB[13]).Add(cB[12])
+			qEF := y2.Mul(cB[15]).Add(cB[14])
+			qGH := y2.Mul(cB[17]).Add(cB[16])
+			qIJ := y2.Mul(cB[19]).Add(cB[18])
+			qKL := y2.Mul(cB[21]).Add(cB[20])
+			qMN := y2.Mul(cB[23]).Add(cB[22])
+			qOP := y2.Mul(cB[25]).Add(cB[24])
+			qQR := y2.Mul(cB[27]).Add(cB[26])
+			r0 := q23.Mul(z4).Add(q01)
+			r1 := q67.Mul(z4).Add(q45)
+			r2 := qAB.Mul(z4).Add(q89)
+			r3 := qEF.Mul(z4).Add(qCD)
+			r4 := qIJ.Mul(z4).Add(qGH)
+			r5 := qMN.Mul(z4).Add(qKL)
+			r6 := qQR.Mul(z4).Add(qOP)
+			s0 := r1.Mul(z8).Add(r0)
+			s1 := r3.Mul(z8).Add(r2)
+			s2 := r5.Mul(z8).Add(r4)
+			t0 := s1.Mul(z16).Add(s0)
+			t1 := r6.Mul(z16).Add(s2)
+			e2 := t1.Mul(z32).Add(t0)
+			e2 = e2.Mul(e2)
+			e2 = e2.Mul(e2)
 			e2 = e2.Mul(e2)
 			e2 = e2.Mul(e2)
 			e2 = e2.Mul(e2)
@@ -720,6 +802,235 @@ func transFastF64Range(dst, src []float64, op transOpCode, l, h int) {
 			default:
 				r = th
 			}
+		case trGelu:
+			// geluF64 lanes: t=x·invSqrt2 → polyErf64 三段（|t|≥erfTh 钉
+			// ±1、|t|≤erfT1 奇式 t·g(t²)、补段 1−a·e^{−t²}·q(t²)）→
+			// 0.5·x·(1+erf)（0.5x 精确）。补段的 exp(-u) 复用 exp lane 序列
+			// （u=t²≥0 直入，无符号拆分）；运算序与标量 geluF64/polyErf64
+			// 逐运算同构。
+			tv := v.Mul(invS2)
+			ab := tv.Abs()
+			big := ab.Greater(thrB)
+			neg := tv.Less(zero)
+			u := tv.Mul(tv)
+			// 主段：Horner(erfC) 奇式。
+			gp := cG[20]
+			for k := 19; k >= 0; k-- {
+				gp = gp.Mul(u).Add(cG[k])
+			}
+			erfA := tv.Mul(gp)
+			// 补段：Horner(erfQC) + exp(-u) = 1/E。
+			qp := cQ[14]
+			for k := 13; k >= 0; k-- {
+				qp = qp.Mul(u).Add(cQ[k])
+			}
+			eu := u.Mul(inv256)
+			e2 := eu.Mul(eu)
+			e4 := e2.Mul(e2)
+			e8 := e4.Mul(e4)
+			e16 := e8.Mul(e8)
+			w01 := eu.Mul(cB[1]).Add(cB[0])
+			w23 := eu.Mul(cB[3]).Add(cB[2])
+			w45 := eu.Mul(cB[5]).Add(cB[4])
+			w67 := eu.Mul(cB[7]).Add(cB[6])
+			w89 := eu.Mul(cB[9]).Add(cB[8])
+			wAB := eu.Mul(cB[11]).Add(cB[10])
+			wCD := eu.Mul(cB[13]).Add(cB[12])
+			wEF := eu.Mul(cB[15]).Add(cB[14])
+			wGH := eu.Mul(cB[17]).Add(cB[16])
+			wIJ := eu.Mul(cB[19]).Add(cB[18])
+			wKL := eu.Mul(cB[21]).Add(cB[20])
+			wMN := eu.Mul(cB[23]).Add(cB[22])
+			wOP := eu.Mul(cB[25]).Add(cB[24])
+			wQR := eu.Mul(cB[27]).Add(cB[26])
+			x0 := w23.Mul(e2).Add(w01)
+			x1 := w67.Mul(e2).Add(w45)
+			x2 := wAB.Mul(e2).Add(w89)
+			x3 := wEF.Mul(e2).Add(wCD)
+			x4 := wIJ.Mul(e2).Add(wGH)
+			x5 := wMN.Mul(e2).Add(wKL)
+			x6 := wQR.Mul(e2).Add(wOP)
+			y0 := x1.Mul(e4).Add(x0)
+			y1 := x3.Mul(e4).Add(x2)
+			y2 := x5.Mul(e4).Add(x4)
+			z0 := y1.Mul(e8).Add(y0)
+			z1 := x6.Mul(e8).Add(y2)
+			eE := z1.Mul(e16).Add(z0)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			erfc := ab.Mul(one.Div(eE)).Mul(qp)
+			// neg ? erfc−1 : 1−erfc（IfElse(mask,y)=mask?接收者:y）；
+			// 主段/补段按 ab>erfT1 分（main），钉值按 ab>erfTh 分（big）。
+			erfB := erfc.Sub(one).IfElse(neg, one.Sub(erfc))
+			main := ab.Greater(t1B)
+			inner := erfB.IfElse(main, erfA)
+			pin := negOne.IfElse(neg, one)
+			erf := pin.IfElse(big, inner)
+			r = v.Mul(half).Mul(one.Add(erf))
+		case trSoftplus:
+			// softplusF64 lanes: x>20 钉 x（aten 阈值选择），否则
+			// log1p(exp(x))。exp lane 与 trExp 同构（负侧 1/E）；log1p
+			// lane 与 polyLog1p64 同构。
+			neg := v.Less(zero)
+			ay := v.Abs().Mul(inv256)
+			ey2 := ay.Mul(ay)
+			ey4 := ey2.Mul(ey2)
+			ey8 := ey4.Mul(ey4)
+			ey16 := ey8.Mul(ey8)
+			e01 := ay.Mul(cB[1]).Add(cB[0])
+			e23 := ay.Mul(cB[3]).Add(cB[2])
+			e45 := ay.Mul(cB[5]).Add(cB[4])
+			e67 := ay.Mul(cB[7]).Add(cB[6])
+			e89 := ay.Mul(cB[9]).Add(cB[8])
+			eAB := ay.Mul(cB[11]).Add(cB[10])
+			eCD := ay.Mul(cB[13]).Add(cB[12])
+			eEF := ay.Mul(cB[15]).Add(cB[14])
+			eGH := ay.Mul(cB[17]).Add(cB[16])
+			eIJ := ay.Mul(cB[19]).Add(cB[18])
+			eKL := ay.Mul(cB[21]).Add(cB[20])
+			eMN := ay.Mul(cB[23]).Add(cB[22])
+			eOP := ay.Mul(cB[25]).Add(cB[24])
+			eQR := ay.Mul(cB[27]).Add(cB[26])
+			ea0 := e23.Mul(ey2).Add(e01)
+			ea1 := e67.Mul(ey2).Add(e45)
+			ea2 := eAB.Mul(ey2).Add(e89)
+			ea3 := eEF.Mul(ey2).Add(eCD)
+			ea4 := eIJ.Mul(ey2).Add(eGH)
+			ea5 := eMN.Mul(ey2).Add(eKL)
+			ea6 := eQR.Mul(ey2).Add(eOP)
+			eb0 := ea1.Mul(ey4).Add(ea0)
+			eb1 := ea3.Mul(ey4).Add(ea2)
+			eb2 := ea5.Mul(ey4).Add(ea4)
+			ec0 := eb1.Mul(ey8).Add(eb0)
+			ec1 := ea6.Mul(ey8).Add(eb2)
+			ee := ec1.Mul(ey16).Add(ec0)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			u := one.Div(ee).IfElse(neg, ee)
+			gt20 := v.Greater(twentyB)
+			// polyLog1p64 lane（0 ≤ u ≤ ~2^29；与标量 polyLog1p64 逐
+			// 运算同构）：NaN 直通；小参数奇式级数；主域位提取归约
+			// （m∈[1,2) 位掩码精确 → √2 分界 0.5 缩放、k 经指数域整数
+			// → 5 位加权选和浮点化）。
+			small := u.Less(logThB)
+			nanM := u.NotEqual(u)
+			vv := one.Add(u)
+			bi := vv.ToBits()
+			eInt := bi.ShiftAllRight(52).BitsToInt64().Sub(b1023I)
+			m := bi.And(mantMaskB).Or(oneTopB).BitsToFloat64()
+			bigM := m.Greater(sqrt2B)
+			m2 := m.Mul(half).IfElse(bigM, m)
+			kI := eInt.Add(oneI64.IfElse(bigM, zeroI64))
+			kF := zero
+			for pj := 0; pj < 5; pj++ {
+				kF = kF.Add(wPow[pj].IfElse(kI.And(oneShl[pj]).Greater(zeroI64), zero))
+			}
+			f := m2.Sub(one)
+			s := f.Div(two.Add(f))
+			w := s.Mul(s)
+			h := cLH[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				h = h.Mul(w).Add(cLH[k2])
+			}
+			lg := kF.Mul(ln2B).Add(s.Mul(h))
+			sp := cLS[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				sp = sp.Mul(u).Add(cLS[k2])
+			}
+			lg = u.Mul(sp).IfElse(small, lg)
+			lg = u.IfElse(nanM, lg)
+			r = v.IfElse(gt20, lg)
+		case trLogSigmoid:
+			// logSigmoidF64 lanes: u = exp(−|x|)（expPos 同构，无符号
+			// 拆分），lg = log1p(u)（与 trSoftplus 同一条 lane 序列），
+			// x<0 取 x−lg、否则 −lg（NaN 经 x−lg 直通）。
+			abv := v.Abs()
+			ay := abv.Mul(inv256)
+			ey2 := ay.Mul(ay)
+			ey4 := ey2.Mul(ey2)
+			ey8 := ey4.Mul(ey4)
+			ey16 := ey8.Mul(ey8)
+			e01 := ay.Mul(cB[1]).Add(cB[0])
+			e23 := ay.Mul(cB[3]).Add(cB[2])
+			e45 := ay.Mul(cB[5]).Add(cB[4])
+			e67 := ay.Mul(cB[7]).Add(cB[6])
+			e89 := ay.Mul(cB[9]).Add(cB[8])
+			eAB := ay.Mul(cB[11]).Add(cB[10])
+			eCD := ay.Mul(cB[13]).Add(cB[12])
+			eEF := ay.Mul(cB[15]).Add(cB[14])
+			eGH := ay.Mul(cB[17]).Add(cB[16])
+			eIJ := ay.Mul(cB[19]).Add(cB[18])
+			eKL := ay.Mul(cB[21]).Add(cB[20])
+			eMN := ay.Mul(cB[23]).Add(cB[22])
+			eOP := ay.Mul(cB[25]).Add(cB[24])
+			eQR := ay.Mul(cB[27]).Add(cB[26])
+			ea0 := e23.Mul(ey2).Add(e01)
+			ea1 := e67.Mul(ey2).Add(e45)
+			ea2 := eAB.Mul(ey2).Add(e89)
+			ea3 := eEF.Mul(ey2).Add(eCD)
+			ea4 := eIJ.Mul(ey2).Add(eGH)
+			ea5 := eMN.Mul(ey2).Add(eKL)
+			ea6 := eQR.Mul(ey2).Add(eOP)
+			eb0 := ea1.Mul(ey4).Add(ea0)
+			eb1 := ea3.Mul(ey4).Add(ea2)
+			eb2 := ea5.Mul(ey4).Add(ea4)
+			ec0 := eb1.Mul(ey8).Add(eb0)
+			ec1 := ea6.Mul(ey8).Add(eb2)
+			ee := ec1.Mul(ey16).Add(ec0)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			u := one.Div(ee)
+			negV := v.Less(zero)
+			// polyLog1p64 lane（0 ≤ u ≤ ~2^29；与标量 polyLog1p64 逐
+			// 运算同构）：NaN 直通；小参数奇式级数；主域位提取归约
+			// （m∈[1,2) 位掩码精确 → √2 分界 0.5 缩放、k 经指数域整数
+			// → 5 位加权选和浮点化）。
+			small := u.Less(logThB)
+			nanM := u.NotEqual(u)
+			vv := one.Add(u)
+			bi := vv.ToBits()
+			eInt := bi.ShiftAllRight(52).BitsToInt64().Sub(b1023I)
+			m := bi.And(mantMaskB).Or(oneTopB).BitsToFloat64()
+			bigM := m.Greater(sqrt2B)
+			m2 := m.Mul(half).IfElse(bigM, m)
+			kI := eInt.Add(oneI64.IfElse(bigM, zeroI64))
+			kF := zero
+			for pj := 0; pj < 5; pj++ {
+				kF = kF.Add(wPow[pj].IfElse(kI.And(oneShl[pj]).Greater(zeroI64), zero))
+			}
+			f := m2.Sub(one)
+			s := f.Div(two.Add(f))
+			w := s.Mul(s)
+			h := cLH[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				h = h.Mul(w).Add(cLH[k2])
+			}
+			lg := kF.Mul(ln2B).Add(s.Mul(h))
+			sp := cLS[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				sp = sp.Mul(u).Add(cLS[k2])
+			}
+			lg = u.Mul(sp).IfElse(small, lg)
+			lg = u.IfElse(nanM, lg)
+			r = v.Sub(lg).IfElse(negV, lg.Neg())
 		}
 		r.Store(dst[i : i+vl])
 	}
@@ -727,30 +1038,48 @@ func transFastF64Range(dst, src []float64, op transOpCode, l, h int) {
 		v, _ := simd.LoadFloat64sPart(src[i:h])
 		var r simd.Float64s
 		switch op {
-		case trExp, trExp32:
+		case trExp:
 			neg := v.Less(zero)
-			e := simd.BroadcastFloat64s(expC[58])
-			if op == trExp {
-				y := v.Abs().Mul(inv64)
-				for k := 57; k >= 0; k-- {
-					e = e.Mul(y).Add(simd.BroadcastFloat64s(expC[k]))
-				}
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-			} else {
-				y := v.Abs().Mul(inv16)
-				for k := 57; k >= 0; k-- {
-					e = e.Mul(y).Add(simd.BroadcastFloat64s(expC[k]))
-				}
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-				e = e.Mul(e)
-			}
+			y := v.Abs().Mul(inv256)
+			y2 := y.Mul(y)
+			y4 := y2.Mul(y2)
+			y8 := y4.Mul(y4)
+			y16 := y8.Mul(y8)
+			p01 := y.Mul(cB[1]).Add(cB[0])
+			p23 := y.Mul(cB[3]).Add(cB[2])
+			p45 := y.Mul(cB[5]).Add(cB[4])
+			p67 := y.Mul(cB[7]).Add(cB[6])
+			p89 := y.Mul(cB[9]).Add(cB[8])
+			pAB := y.Mul(cB[11]).Add(cB[10])
+			pCD := y.Mul(cB[13]).Add(cB[12])
+			pEF := y.Mul(cB[15]).Add(cB[14])
+			pGH := y.Mul(cB[17]).Add(cB[16])
+			pIJ := y.Mul(cB[19]).Add(cB[18])
+			pKL := y.Mul(cB[21]).Add(cB[20])
+			pMN := y.Mul(cB[23]).Add(cB[22])
+			pOP := y.Mul(cB[25]).Add(cB[24])
+			pQR := y.Mul(cB[27]).Add(cB[26])
+			a0 := p23.Mul(y2).Add(p01)
+			a1 := p67.Mul(y2).Add(p45)
+			a2 := pAB.Mul(y2).Add(p89)
+			a3 := pEF.Mul(y2).Add(pCD)
+			a4 := pIJ.Mul(y2).Add(pGH)
+			a5 := pMN.Mul(y2).Add(pKL)
+			a6 := pQR.Mul(y2).Add(pOP)
+			b0 := a1.Mul(y4).Add(a0)
+			b1 := a3.Mul(y4).Add(a2)
+			b2 := a5.Mul(y4).Add(a4)
+			c0 := b1.Mul(y8).Add(b0)
+			c1 := a6.Mul(y8).Add(b2)
+			e := c1.Mul(y16).Add(c0)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
+			e = e.Mul(e)
 			r = one.Div(e).IfElse(neg, e)
 		default:
 			w := v
@@ -759,11 +1088,40 @@ func transFastF64Range(dst, src []float64, op transOpCode, l, h int) {
 			}
 			ab := w.Abs()
 			big := ab.Greater(thB)
-			e2 := simd.BroadcastFloat64s(expC[58])
-			y2 := ab.Mul(two).Mul(inv64)
-			for k := 57; k >= 0; k-- {
-				e2 = e2.Mul(y2).Add(simd.BroadcastFloat64s(expC[k]))
-			}
+			ty := ab.Mul(two).Mul(inv256)
+			tz4 := ty.Mul(ty)
+			tz8 := tz4.Mul(tz4)
+			tz16 := tz8.Mul(tz8)
+			tz32 := tz16.Mul(tz16)
+			tq01 := ty.Mul(cB[1]).Add(cB[0])
+			tq23 := ty.Mul(cB[3]).Add(cB[2])
+			tq45 := ty.Mul(cB[5]).Add(cB[4])
+			tq67 := ty.Mul(cB[7]).Add(cB[6])
+			tq89 := ty.Mul(cB[9]).Add(cB[8])
+			tqAB := ty.Mul(cB[11]).Add(cB[10])
+			tqCD := ty.Mul(cB[13]).Add(cB[12])
+			tqEF := ty.Mul(cB[15]).Add(cB[14])
+			tqGH := ty.Mul(cB[17]).Add(cB[16])
+			tqIJ := ty.Mul(cB[19]).Add(cB[18])
+			tqKL := ty.Mul(cB[21]).Add(cB[20])
+			tqMN := ty.Mul(cB[23]).Add(cB[22])
+			tqOP := ty.Mul(cB[25]).Add(cB[24])
+			tqQR := ty.Mul(cB[27]).Add(cB[26])
+			tr0 := tq23.Mul(tz4).Add(tq01)
+			tr1 := tq67.Mul(tz4).Add(tq45)
+			tr2 := tqAB.Mul(tz4).Add(tq89)
+			tr3 := tqEF.Mul(tz4).Add(tqCD)
+			tr4 := tqIJ.Mul(tz4).Add(tqGH)
+			tr5 := tqMN.Mul(tz4).Add(tqKL)
+			tr6 := tqQR.Mul(tz4).Add(tqOP)
+			ts0 := tr1.Mul(tz8).Add(tr0)
+			ts1 := tr3.Mul(tz8).Add(tr2)
+			ts2 := tr5.Mul(tz8).Add(tr4)
+			tt0 := ts1.Mul(tz16).Add(ts0)
+			tt1 := tr6.Mul(tz16).Add(ts2)
+			e2 := tt1.Mul(tz32).Add(tt0)
+			e2 = e2.Mul(e2)
+			e2 = e2.Mul(e2)
 			e2 = e2.Mul(e2)
 			e2 = e2.Mul(e2)
 			e2 = e2.Mul(e2)
@@ -786,6 +1144,222 @@ func transFastF64Range(dst, src []float64, op transOpCode, l, h int) {
 			default:
 				r = th
 			}
+		case trGelu:
+			tv := v.Mul(invS2)
+			ab := tv.Abs()
+			big := ab.Greater(thrB)
+			neg := tv.Less(zero)
+			u := tv.Mul(tv)
+			gp := cG[20]
+			for k := 19; k >= 0; k-- {
+				gp = gp.Mul(u).Add(cG[k])
+			}
+			erfA := tv.Mul(gp)
+			qp := cQ[14]
+			for k := 13; k >= 0; k-- {
+				qp = qp.Mul(u).Add(cQ[k])
+			}
+			eu := u.Mul(inv256)
+			e2 := eu.Mul(eu)
+			e4 := e2.Mul(e2)
+			e8 := e4.Mul(e4)
+			e16 := e8.Mul(e8)
+			w01 := eu.Mul(cB[1]).Add(cB[0])
+			w23 := eu.Mul(cB[3]).Add(cB[2])
+			w45 := eu.Mul(cB[5]).Add(cB[4])
+			w67 := eu.Mul(cB[7]).Add(cB[6])
+			w89 := eu.Mul(cB[9]).Add(cB[8])
+			wAB := eu.Mul(cB[11]).Add(cB[10])
+			wCD := eu.Mul(cB[13]).Add(cB[12])
+			wEF := eu.Mul(cB[15]).Add(cB[14])
+			wGH := eu.Mul(cB[17]).Add(cB[16])
+			wIJ := eu.Mul(cB[19]).Add(cB[18])
+			wKL := eu.Mul(cB[21]).Add(cB[20])
+			wMN := eu.Mul(cB[23]).Add(cB[22])
+			wOP := eu.Mul(cB[25]).Add(cB[24])
+			wQR := eu.Mul(cB[27]).Add(cB[26])
+			x0 := w23.Mul(e2).Add(w01)
+			x1 := w67.Mul(e2).Add(w45)
+			x2 := wAB.Mul(e2).Add(w89)
+			x3 := wEF.Mul(e2).Add(wCD)
+			x4 := wIJ.Mul(e2).Add(wGH)
+			x5 := wMN.Mul(e2).Add(wKL)
+			x6 := wQR.Mul(e2).Add(wOP)
+			y0 := x1.Mul(e4).Add(x0)
+			y1 := x3.Mul(e4).Add(x2)
+			y2 := x5.Mul(e4).Add(x4)
+			z0 := y1.Mul(e8).Add(y0)
+			z1 := x6.Mul(e8).Add(y2)
+			eE := z1.Mul(e16).Add(z0)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			eE = eE.Mul(eE)
+			erfc := ab.Mul(one.Div(eE)).Mul(qp)
+			// neg ? erfc−1 : 1−erfc（IfElse(mask,y)=mask?接收者:y）；
+			// 主段/补段按 ab>erfT1 分（main），钉值按 ab>erfTh 分（big）。
+			erfB := erfc.Sub(one).IfElse(neg, one.Sub(erfc))
+			main := ab.Greater(t1B)
+			inner := erfB.IfElse(main, erfA)
+			pin := negOne.IfElse(neg, one)
+			erf := pin.IfElse(big, inner)
+			r = v.Mul(half).Mul(one.Add(erf))
+		case trSoftplus:
+			neg := v.Less(zero)
+			ay := v.Abs().Mul(inv256)
+			ey2 := ay.Mul(ay)
+			ey4 := ey2.Mul(ey2)
+			ey8 := ey4.Mul(ey4)
+			ey16 := ey8.Mul(ey8)
+			e01 := ay.Mul(cB[1]).Add(cB[0])
+			e23 := ay.Mul(cB[3]).Add(cB[2])
+			e45 := ay.Mul(cB[5]).Add(cB[4])
+			e67 := ay.Mul(cB[7]).Add(cB[6])
+			e89 := ay.Mul(cB[9]).Add(cB[8])
+			eAB := ay.Mul(cB[11]).Add(cB[10])
+			eCD := ay.Mul(cB[13]).Add(cB[12])
+			eEF := ay.Mul(cB[15]).Add(cB[14])
+			eGH := ay.Mul(cB[17]).Add(cB[16])
+			eIJ := ay.Mul(cB[19]).Add(cB[18])
+			eKL := ay.Mul(cB[21]).Add(cB[20])
+			eMN := ay.Mul(cB[23]).Add(cB[22])
+			eOP := ay.Mul(cB[25]).Add(cB[24])
+			eQR := ay.Mul(cB[27]).Add(cB[26])
+			ea0 := e23.Mul(ey2).Add(e01)
+			ea1 := e67.Mul(ey2).Add(e45)
+			ea2 := eAB.Mul(ey2).Add(e89)
+			ea3 := eEF.Mul(ey2).Add(eCD)
+			ea4 := eIJ.Mul(ey2).Add(eGH)
+			ea5 := eMN.Mul(ey2).Add(eKL)
+			ea6 := eQR.Mul(ey2).Add(eOP)
+			eb0 := ea1.Mul(ey4).Add(ea0)
+			eb1 := ea3.Mul(ey4).Add(ea2)
+			eb2 := ea5.Mul(ey4).Add(ea4)
+			ec0 := eb1.Mul(ey8).Add(eb0)
+			ec1 := ea6.Mul(ey8).Add(eb2)
+			ee := ec1.Mul(ey16).Add(ec0)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			u := one.Div(ee).IfElse(neg, ee)
+			gt20 := v.Greater(twentyB)
+			// polyLog1p64 lane（0 ≤ u ≤ ~2^29；与标量 polyLog1p64 逐
+			// 运算同构）：NaN 直通；小参数奇式级数；主域位提取归约
+			// （m∈[1,2) 位掩码精确 → √2 分界 0.5 缩放、k 经指数域整数
+			// → 5 位加权选和浮点化）。
+			small := u.Less(logThB)
+			nanM := u.NotEqual(u)
+			vv := one.Add(u)
+			bi := vv.ToBits()
+			eInt := bi.ShiftAllRight(52).BitsToInt64().Sub(b1023I)
+			m := bi.And(mantMaskB).Or(oneTopB).BitsToFloat64()
+			bigM := m.Greater(sqrt2B)
+			m2 := m.Mul(half).IfElse(bigM, m)
+			kI := eInt.Add(oneI64.IfElse(bigM, zeroI64))
+			kF := zero
+			for pj := 0; pj < 5; pj++ {
+				kF = kF.Add(wPow[pj].IfElse(kI.And(oneShl[pj]).Greater(zeroI64), zero))
+			}
+			f := m2.Sub(one)
+			s := f.Div(two.Add(f))
+			w := s.Mul(s)
+			h := cLH[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				h = h.Mul(w).Add(cLH[k2])
+			}
+			lg := kF.Mul(ln2B).Add(s.Mul(h))
+			sp := cLS[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				sp = sp.Mul(u).Add(cLS[k2])
+			}
+			lg = u.Mul(sp).IfElse(small, lg)
+			lg = u.IfElse(nanM, lg)
+			r = v.IfElse(gt20, lg)
+		case trLogSigmoid:
+			abv := v.Abs()
+			ay := abv.Mul(inv256)
+			ey2 := ay.Mul(ay)
+			ey4 := ey2.Mul(ey2)
+			ey8 := ey4.Mul(ey4)
+			ey16 := ey8.Mul(ey8)
+			e01 := ay.Mul(cB[1]).Add(cB[0])
+			e23 := ay.Mul(cB[3]).Add(cB[2])
+			e45 := ay.Mul(cB[5]).Add(cB[4])
+			e67 := ay.Mul(cB[7]).Add(cB[6])
+			e89 := ay.Mul(cB[9]).Add(cB[8])
+			eAB := ay.Mul(cB[11]).Add(cB[10])
+			eCD := ay.Mul(cB[13]).Add(cB[12])
+			eEF := ay.Mul(cB[15]).Add(cB[14])
+			eGH := ay.Mul(cB[17]).Add(cB[16])
+			eIJ := ay.Mul(cB[19]).Add(cB[18])
+			eKL := ay.Mul(cB[21]).Add(cB[20])
+			eMN := ay.Mul(cB[23]).Add(cB[22])
+			eOP := ay.Mul(cB[25]).Add(cB[24])
+			eQR := ay.Mul(cB[27]).Add(cB[26])
+			ea0 := e23.Mul(ey2).Add(e01)
+			ea1 := e67.Mul(ey2).Add(e45)
+			ea2 := eAB.Mul(ey2).Add(e89)
+			ea3 := eEF.Mul(ey2).Add(eCD)
+			ea4 := eIJ.Mul(ey2).Add(eGH)
+			ea5 := eMN.Mul(ey2).Add(eKL)
+			ea6 := eQR.Mul(ey2).Add(eOP)
+			eb0 := ea1.Mul(ey4).Add(ea0)
+			eb1 := ea3.Mul(ey4).Add(ea2)
+			eb2 := ea5.Mul(ey4).Add(ea4)
+			ec0 := eb1.Mul(ey8).Add(eb0)
+			ec1 := ea6.Mul(ey8).Add(eb2)
+			ee := ec1.Mul(ey16).Add(ec0)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			ee = ee.Mul(ee)
+			u := one.Div(ee)
+			negV := v.Less(zero)
+			// polyLog1p64 lane（0 ≤ u ≤ ~2^29；与标量 polyLog1p64 逐
+			// 运算同构）：NaN 直通；小参数奇式级数；主域位提取归约
+			// （m∈[1,2) 位掩码精确 → √2 分界 0.5 缩放、k 经指数域整数
+			// → 5 位加权选和浮点化）。
+			small := u.Less(logThB)
+			nanM := u.NotEqual(u)
+			vv := one.Add(u)
+			bi := vv.ToBits()
+			eInt := bi.ShiftAllRight(52).BitsToInt64().Sub(b1023I)
+			m := bi.And(mantMaskB).Or(oneTopB).BitsToFloat64()
+			bigM := m.Greater(sqrt2B)
+			m2 := m.Mul(half).IfElse(bigM, m)
+			kI := eInt.Add(oneI64.IfElse(bigM, zeroI64))
+			kF := zero
+			for pj := 0; pj < 5; pj++ {
+				kF = kF.Add(wPow[pj].IfElse(kI.And(oneShl[pj]).Greater(zeroI64), zero))
+			}
+			f := m2.Sub(one)
+			s := f.Div(two.Add(f))
+			w := s.Mul(s)
+			h := cLH[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				h = h.Mul(w).Add(cLH[k2])
+			}
+			lg := kF.Mul(ln2B).Add(s.Mul(h))
+			sp := cLS[6]
+			for k2 := 5; k2 >= 0; k2-- {
+				sp = sp.Mul(u).Add(cLS[k2])
+			}
+			lg = u.Mul(sp).IfElse(small, lg)
+			lg = u.IfElse(nanM, lg)
+			r = v.Sub(lg).IfElse(negV, lg.Neg())
 		}
 		r.StorePart(dst[i:h])
 	}

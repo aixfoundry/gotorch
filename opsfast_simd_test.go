@@ -388,25 +388,35 @@ func TestTransFastBitwise(t *testing.T) {
 		1e-300, -1e-300, 1e-15, -1e-15, 1, -1, 0.5, -0.5,
 		tanhTh, -tanhTh, math.Nextafter(tanhTh, 0), math.Nextafter(tanhTh, 2),
 		2 * tanhTh, 10, -10, 20, -20, 100, -100, 300, -300, 500, -500,
+		erfT1, -erfT1, math.Nextafter(erfT1, 0), math.Nextafter(erfT1, 2),
+		erfTh, -erfTh, math.Nextafter(erfTh, 0), math.Nextafter(erfTh, 2),
+		4.24, -4.24, 7.36, -7.36,
+		-6.907755278982137, math.Nextafter(-6.907755278982137, 0), 20, 21,
 		700, -700, 709, -709, 709.782712893384, -709.782712893384,
 		88, -88, 88.5, -88.5, 103.9, -103.9,
 		745, -745, 745.1332191019411, -745.1332191019411, 746, -746,
 		math.MaxFloat64, -math.MaxFloat64,
 	}
 	scalar := map[transOpCode]func(float64) float64{
-		trExp:     polyExp64,
-		trTanh:    polyTanh64,
-		trSigmoid: SigmoidStable,
-		trSilu:    func(x float64) float64 { return x * SigmoidStable(x) },
+		trExp:        polyExp64,
+		trTanh:       polyTanh64,
+		trSigmoid:    SigmoidStable,
+		trSilu:       func(x float64) float64 { return x * SigmoidStable(x) },
+		trGelu:       geluF64,
+		trSoftplus:   softplusF64,
+		trLogSigmoid: logSigmoidF64,
 	}
 	scalar32 := map[transOpCode]func(float32) float32{
-		trExp:     polyExp32,
-		trTanh:    polyTanh32,
-		trSigmoid: sigmoidK32,
-		trSilu:    siluK32,
+		trExp:        polyExp32,
+		trTanh:       polyTanh32,
+		trSigmoid:    sigmoidK32,
+		trSilu:       siluK32,
+		trGelu:       geluK32,
+		trSoftplus:   softplusK32,
+		trLogSigmoid: logSigmoidK32,
 	}
 	for op, sf := range scalar {
-		name := map[transOpCode]string{trExp: "exp", trTanh: "tanh", trSigmoid: "sigmoid", trSilu: "silu"}[op]
+		name := map[transOpCode]string{trExp: "exp", trTanh: "tanh", trSigmoid: "sigmoid", trSilu: "silu", trGelu: "gelu", trSoftplus: "softplus", trLogSigmoid: "logsigmoid"}[op]
 		// f64：对抗矩阵逐位。
 		x, _ := New(adv, len(adv))
 		got, ok := transFast(x, op)
@@ -497,6 +507,9 @@ func TestTransFastPublicOps(t *testing.T) {
 		{"Tanh", func() (*Tensor[float64], error) { return x.Tanh() }, polyTanh64},
 		{"Sigmoid", func() (*Tensor[float64], error) { return x.Sigmoid() }, SigmoidStable},
 		{"SiLU", func() (*Tensor[float64], error) { return x.SiLU() }, func(v float64) float64 { return v * SigmoidStable(v) }},
+		{"GELU", func() (*Tensor[float64], error) { return x.GELU() }, geluF64},
+		{"Softplus", func() (*Tensor[float64], error) { return x.Softplus() }, softplusF64},
+		{"LogSigmoid", func() (*Tensor[float64], error) { return x.LogSigmoid() }, logSigmoidF64},
 	}
 	for _, o := range ops {
 		got, err := o.run()
@@ -549,19 +562,25 @@ func TestTransFastParallelBitwise(t *testing.T) {
 		return float64(int64(rng))/float64(math.MaxInt64)*scale - scale/2
 	}
 	scalar := map[transOpCode]func(float64) float64{
-		trExp:     polyExp64,
-		trTanh:    polyTanh64,
-		trSigmoid: SigmoidStable,
-		trSilu:    func(x float64) float64 { return x * SigmoidStable(x) },
+		trExp:        polyExp64,
+		trTanh:       polyTanh64,
+		trSigmoid:    SigmoidStable,
+		trSilu:       func(x float64) float64 { return x * SigmoidStable(x) },
+		trGelu:       geluF64,
+		trSoftplus:   softplusF64,
+		trLogSigmoid: logSigmoidF64,
 	}
 	scalar32 := map[transOpCode]func(float32) float32{
-		trExp:     polyExp32,
-		trTanh:    polyTanh32,
-		trSigmoid: sigmoidK32,
-		trSilu:    siluK32,
+		trExp:        polyExp32,
+		trTanh:       polyTanh32,
+		trSigmoid:    sigmoidK32,
+		trSilu:       siluK32,
+		trGelu:       geluK32,
+		trSoftplus:   softplusK32,
+		trLogSigmoid: logSigmoidK32,
 	}
 	for op, sf := range scalar {
-		name := map[transOpCode]string{trExp: "exp", trTanh: "tanh", trSigmoid: "sigmoid", trSilu: "silu"}[op]
+		name := map[transOpCode]string{trExp: "exp", trTanh: "tanh", trSigmoid: "sigmoid", trSilu: "silu", trGelu: "gelu", trSoftplus: "softplus", trLogSigmoid: "logsigmoid"}[op]
 		data := make([]float64, 3001) // 非 vl 整除，尾块 + 并行分段并存
 		for i := range data {
 			data[i] = next(40)
