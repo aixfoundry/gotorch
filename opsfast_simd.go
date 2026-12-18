@@ -138,8 +138,13 @@ func binFastRange[F float32 | float64](dst, a, b []F, op binOpCode, lo, hi int) 
 }
 
 // mmFast vectorizes the matmul inner loop when b's last dim is contiguous
-// (bN==1, the row-major case). Each (i,j) block accumulates k-dot products in
-// a register via MulAdd; any other b layout returns false for the scalar loop.
+// (bN==1, the row-major case); any other b layout returns false for the
+// scalar loop. The kernel is the panel-8 Mul+Add form: 8 output rows × one
+// vl-lane B segment share each B row load, and the per-lane accumulation is
+// RNE-mul + RNE-add (acc.Add(av.Mul(bseg)) — 禁止 MulAdd/FMA: VFMADD 合并
+// 舍入与标量两段舍入逐位不同，探针 64/64 lane 位异；Mul/Add 指令
+// VMULPS/VADDPS 语义与标量 MULSS/ADDSS 一致，因此跨 GOEXPERIMENT 档位
+// 与标量 mmLoop 逐位相同，fastpath.go 条文 4).
 func mmFast[F float32 | float64](out, ad, bd []F, d mmDims) bool {
 	switch any(ad).(type) {
 	case []float32:
@@ -166,6 +171,61 @@ func mmFastRange[F float32 | float64](out, ad, bd []F, d mmDims, lo, hi int) boo
 	return false
 }
 
+// mmRowPanel8F32 computes rows [0,rows) of one batch slot's local view:
+// out[i*n+j] = Σ_k a[i*k+kk]·b[kk*n+j], 8-row register blocking over vl-lane
+// B segments. Requires n%vl==0 (caller declines otherwise) and a/b already
+// shifted to the slot (a row stride = k).
+func mmRowPanel8F32(out, ad, bd []float32, n, k, rows int) {
+	var z simd.Float32s
+	vl := z.Len()
+	i8 := rows - rows%8
+	for s := 0; s < i8; s += 8 {
+		for j := 0; j < n; j += vl {
+			var accs [8]simd.Float32s
+			for kk := range k {
+				bseg := simd.LoadFloat32s(bd[kk*n+j:])
+				for ii := range 8 {
+					av := simd.BroadcastFloat32s(ad[(s+ii)*k+kk])
+					accs[ii] = accs[ii].Add(av.Mul(bseg))
+				}
+			}
+			for ii := range 8 {
+				accs[ii].Store(out[(s+ii)*n+j:])
+			}
+		}
+	}
+	if i8 < rows {
+		mmRowVL1F32(out, ad, bd, n, k, i8, rows)
+	}
+}
+
+// mmRowVL1F32 is the 1×vl tail variant of mmRowPanel8F32 (rows i0..i1 of
+// the local view).
+func mmRowVL1F32(out, ad, bd []float32, n, k, i0, i1 int) {
+	var z simd.Float32s
+	vl := z.Len()
+	for i := i0; i < i1; i++ {
+		row := out[i*n : (i+1)*n]
+		for j := 0; j < n; j += vl {
+			var acc simd.Float32s
+			for kk := range k {
+				av := simd.BroadcastFloat32s(ad[i*k+kk])
+				acc = acc.Add(av.Mul(simd.LoadFloat32s(bd[kk*n+j:])))
+			}
+			acc.Store(row[j:])
+		}
+	}
+}
+
+// mmFastF32Range is the row-range kernel over [lo,hi) of the flattened
+// (batch,row) unit space. Rejects non-row-major b (bN!=1, b 行内跨步 bK!=n)
+// and non-vl-multiple n up front (条文 2: 拒绝无副作用); the empty range is
+// complete with zero writes (条文 3). Strided A views (aT, backward gradW
+// 路径) are gathered into per-slot row-major scratch so the panel kernel
+// keeps streaming — accept, not decline. The per-lane visitation order stays
+// k-increasing, so every output element matches the scalar mmLoop bitwise
+// (条文 4), and workers own disjoint (batch,row) units (条文 3 并行:
+// worker 写互斥输出).
 func mmFastF32Range(out, ad, bd []float32, d mmDims, lo, hi int) bool {
 	if d.bN != 1 {
 		return false
@@ -173,44 +233,103 @@ func mmFastF32Range(out, ad, bd []float32, d mmDims, lo, hi int) bool {
 	if d.m == 0 || lo >= hi {
 		return true // 空输出：与串行空循环等价
 	}
+	n, k := d.n, d.k
 	var z simd.Float32s
-	vl := z.Len()
-	m, n, k := d.m, d.n, d.k
+	if n%z.Len() != 0 || d.bK != n {
+		return false // 尾 lane / b 行内非连续：整段拒绝，回标量核
+	}
+	aCont := d.aM == k && d.aK == 1 && k > 0
+	m := d.m
 	u := lo
 	for flat := lo / m; u < hi; flat++ {
 		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
 		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
-		base := flat * m * n
-		for i := u - flat*m; i < m && u < hi; i, u = i+1, u+1 {
-			aRow := ao + i*d.aM
-			row := out[base+i*n : base+(i+1)*n]
-			for j := 0; j < n; j += vl {
-				var acc simd.Float32s
-				for kk := range k {
-					av := simd.BroadcastFloat32s(ad[aRow+kk*d.aK])
-					seg := bd[bo+kk*d.bK+j:]
-					if n-j >= vl {
-						acc = av.MulAdd(simd.LoadFloat32s(seg), acc)
-					} else {
-						bv, _ := simd.LoadFloat32sPart(seg[:n-j])
-						acc = av.MulAdd(bv, acc)
-					}
-				}
-				if n-j >= vl {
-					acc.Store(row[j:])
-				} else {
-					acc.StorePart(row[j:])
-				}
-			}
+		i0 := u - flat*m
+		i1 := min(hi-u+i0, m)
+		rows := i1 - i0
+		// row 0 of the local view = global row i0 (must not reset to slot
+		// row 0 — the panel kernel writes out rows [0,rows) and A rows are
+		// indexed from i0).
+		u += rows
+		if rows <= 0 {
+			continue
 		}
+		base := flat*m*n + i0*n
+		asrc := ad[ao:]
+		if !aCont {
+			asrc = gatherRowsF32(ad[ao:], d.aM, d.aK, i0, rows, k)
+		} else {
+			asrc = asrc[i0*k:]
+		}
+		mmRowPanel8F32(out[base:base+rows*n], asrc, bd[bo:], n, k, rows)
 	}
 	return true
+}
+
+// gatherRowsF32 materializes rows [i0,i0+rows) of a strided A view into
+// row-major scratch so the panel kernel can stream A contiguously.
+func gatherRowsF32(ad []float32, aM, aK, i0, rows, k int) []float32 {
+	scratch := make([]float32, rows*k)
+	for i := range rows {
+		arow := ad[(i0+i)*aM:]
+		srow := scratch[i*k:]
+		for kk := range k {
+			srow[kk] = arow[kk*aK]
+		}
+	}
+	return scratch
 }
 
 func mmFastF64(out, ad, bd []float64, d mmDims) bool {
 	return mmFastF64Range(out, ad, bd, d, 0, product(d.batch)*d.m)
 }
 
+// mmRowPanel8F64 computes rows [0,rows) of one batch slot's local view
+// (f64 twin of mmRowPanel8F32).
+func mmRowPanel8F64(out, ad, bd []float64, n, k, rows int) {
+	var z simd.Float64s
+	vl := z.Len()
+	i8 := rows - rows%8
+	for s := 0; s < i8; s += 8 {
+		for j := 0; j < n; j += vl {
+			var accs [8]simd.Float64s
+			for kk := range k {
+				bseg := simd.LoadFloat64s(bd[kk*n+j:])
+				for ii := range 8 {
+					av := simd.BroadcastFloat64s(ad[(s+ii)*k+kk])
+					accs[ii] = accs[ii].Add(av.Mul(bseg))
+				}
+			}
+			for ii := range 8 {
+				accs[ii].Store(out[(s+ii)*n+j:])
+			}
+		}
+	}
+	if i8 < rows {
+		mmRowVL1F64(out, ad, bd, n, k, i8, rows)
+	}
+}
+
+// mmRowVL1F64 is the 1×vl tail variant of mmRowPanel8F64 (rows i0..i1 of
+// the local view).
+func mmRowVL1F64(out, ad, bd []float64, n, k, i0, i1 int) {
+	var z simd.Float64s
+	vl := z.Len()
+	for i := i0; i < i1; i++ {
+		row := out[i*n : (i+1)*n]
+		for j := 0; j < n; j += vl {
+			var acc simd.Float64s
+			for kk := range k {
+				av := simd.BroadcastFloat64s(ad[i*k+kk])
+				acc = acc.Add(av.Mul(simd.LoadFloat64s(bd[kk*n+j:])))
+			}
+			acc.Store(row[j:])
+		}
+	}
+}
+
+// mmFastF64Range is the float64 twin of mmFastF32Range (拒绝/空区间/位级
+// 契约同上，跨步 A 同样 gather 保档).
 func mmFastF64Range(out, ad, bd []float64, d mmDims, lo, hi int) bool {
 	if d.bN != 1 {
 		return false
@@ -218,38 +337,47 @@ func mmFastF64Range(out, ad, bd []float64, d mmDims, lo, hi int) bool {
 	if d.m == 0 || lo >= hi {
 		return true // 空输出：与串行空循环等价
 	}
+	n, k := d.n, d.k
 	var z simd.Float64s
-	vl := z.Len()
-	m, n, k := d.m, d.n, d.k
+	if n%z.Len() != 0 || d.bK != n {
+		return false // 尾 lane / b 行内非连续：整段拒绝，回标量核
+	}
+	aCont := d.aM == k && d.aK == 1 && k > 0
+	m := d.m
 	u := lo
 	for flat := lo / m; u < hi; flat++ {
 		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
 		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
-		base := flat * m * n
-		for i := u - flat*m; i < m && u < hi; i, u = i+1, u+1 {
-			aRow := ao + i*d.aM
-			row := out[base+i*n : base+(i+1)*n]
-			for j := 0; j < n; j += vl {
-				var acc simd.Float64s
-				for kk := range k {
-					av := simd.BroadcastFloat64s(ad[aRow+kk*d.aK])
-					seg := bd[bo+kk*d.bK+j:]
-					if n-j >= vl {
-						acc = av.MulAdd(simd.LoadFloat64s(seg), acc)
-					} else {
-						bv, _ := simd.LoadFloat64sPart(seg[:n-j])
-						acc = av.MulAdd(bv, acc)
-					}
-				}
-				if n-j >= vl {
-					acc.Store(row[j:])
-				} else {
-					acc.StorePart(row[j:])
-				}
-			}
+		i0 := u - flat*m
+		i1 := min(hi-u+i0, m)
+		rows := i1 - i0
+		u += rows
+		if rows <= 0 {
+			continue
 		}
+		base := flat*m*n + i0*n
+		asrc := ad[ao:]
+		if !aCont {
+			asrc = gatherRowsF64(ad[ao:], d.aM, d.aK, i0, rows, k)
+		} else {
+			asrc = asrc[i0*k:]
+		}
+		mmRowPanel8F64(out[base:base+rows*n], asrc, bd[bo:], n, k, rows)
 	}
 	return true
+}
+
+// gatherRowsF64 is the float64 twin of gatherRowsF32.
+func gatherRowsF64(ad []float64, aM, aK, i0, rows, k int) []float64 {
+	scratch := make([]float64, rows*k)
+	for i := range rows {
+		arow := ad[(i0+i)*aM:]
+		srow := scratch[i*k:]
+		for kk := range k {
+			srow[kk] = arow[kk*aK]
+		}
+	}
+	return scratch
 }
 
 // addReluF32Range is the simd fused add+relu kernel over [lo,hi) — dst[i] =

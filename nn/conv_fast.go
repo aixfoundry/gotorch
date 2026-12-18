@@ -13,7 +13,7 @@ import "github.com/aixfoundry/gotorch"
 // callers without reordering: conv2d's weight [oc,ic,kH·kW] supplies the
 // transposed copy (r=oc, C=ic), the ConvTranspose2d/3d torch-order weight
 // [ic,oc,k…] is read directly (r=ic, C=oc). The contraction row-axpy
-// goes through colAxpyF32 (simd builds: MulAdd vector loop; see
+// goes through colAxpyF32 (simd builds: Mul+Add vector loop; see
 // conv_axpy_simd.go — routing through root MatMul instead regresses the
 // default build ~1.8× because mmLoop strides over the Wᵀ view).
 // Benchmarks: BenchmarkConv2dBackward / BenchmarkConvTranspose2d /

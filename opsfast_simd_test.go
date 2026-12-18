@@ -4,17 +4,22 @@ package gotorch
 
 import (
 	"math"
+	"simd"
 	"testing"
 )
 
-// These tests verify the GOEXPERIMENT=simd fast paths against the scalar
-// kernels. MulAdd and vector reductions reorder/add differently than the
-// scalar sum, so tolerances are explicit: f32 1e-5, f64 1e-12 (relative).
+// These tests pin the GOEXPERIMENT=simd fast paths bitwise against the
+// scalar kernels (fastpath.go 条文 4 位级一致红线: 档位选择不影响数值).
+// The simd matmul kernel uses Mul+Add two-rounding (acc.Add(av.Mul(bseg)));
+// MulAdd/FMA is forbidden — VFMADD fused rounding differs bitwise from the
+// scalar two-round sequence (probe: 64/64 lanes differ). simd Mul/Add are
+// VMULPS/VADDPS with IEEE RNE per-lane semantics identical to scalar
+// MULSS/ADDSS, so the same bits come out of both builds.
 
-func TestBinaryOpFastF32(t *testing.T) { testBinaryFast[float32](t, 1e-5) }
-func TestBinaryOpFastF64(t *testing.T) { testBinaryFast[float64](t, 1e-12) }
+func TestBinaryOpFastF32(t *testing.T) { testBinaryFast[float32](t) }
+func TestBinaryOpFastF64(t *testing.T) { testBinaryFast[float64](t) }
 
-func testBinaryFast[F float32 | float64](t *testing.T, tol float64) {
+func testBinaryFast[F float32 | float64](t *testing.T) {
 	t.Helper()
 	ops := []struct {
 		name string
@@ -39,7 +44,7 @@ func testBinaryFast[F float32 | float64](t *testing.T, tol float64) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			closeVec(t, got.Data(), want.Data(), tol, op.name)
+			bitsVec(t, got.Data(), want.Data(), op.name)
 		}
 	}
 }
@@ -58,31 +63,47 @@ func TestBinaryOpFastNonContiguous(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := binaryOp(nil, at, b, func(x, y float64) float64 { return x + y })
-	closeVec(t, got.Data(), want.Data(), 1e-12, "fallback add")
+	bitsVec(t, got.Data(), want.Data(), "fallback add")
 }
 
-func TestMMFastF32(t *testing.T) { testMMFast[float32](t, 1e-5) }
-func TestMMFastF64(t *testing.T) { testMMFast[float64](t, 1e-12) }
+func TestMMFastF32(t *testing.T) { testMMFast[float32](t) }
+func TestMMFastF64(t *testing.T) { testMMFast[float64](t) }
 
-func testMMFast[F float32 | float64](t *testing.T, tol float64) {
+// testMMFast pins the simd kernel bitwise against the scalar mmLoop over
+// row-major shapes. n%vl==0 shapes must be accepted; anything else
+// (n=1,3,5,7 < vl; prime tails) is declined cleanly to the scalar tier
+// (decline-gate contract, task 5 小形状门).
+func testMMFast[F float32 | float64](t *testing.T) {
 	t.Helper()
-	for _, s := range [][3]int{{1, 1, 1}, {3, 3, 3}, {7, 7, 7}, {16, 16, 16}, {17, 17, 17}, {64, 64, 64}, {2, 3, 5}, {5, 7, 3}} {
+	for _, s := range [][3]int{
+		{1, 1, 1}, {3, 3, 3}, {7, 7, 7}, {16, 16, 16}, {17, 17, 17},
+		{64, 64, 64}, {2, 3, 5}, {5, 7, 3}, {8, 8, 8}, {1, 32, 32},
+		{9, 64, 64}, {17, 64, 64}, {5, 64, 64}, {8, 64, 64},
+	} {
 		m, k, n := s[0], s[1], s[2]
 		av, bv := mk[F](m*k, 2), mk[F](k*n, 7)
 		d := mmDims{m: m, n: n, k: k, aM: k, aK: 1, bN: 1, bK: n}
-		out := make([]F, m*n)
-		if !mmFast(out, av, bv, d) {
-			t.Fatalf("%dx%dx%d: mmFast declined row-major inputs", m, k, n)
-		}
 		want := make([]F, m*n)
 		mmLoop(want, av, bv, d)
-		closeVec(t, out, want, tol, "mm")
+		out := make([]F, m*n)
+		ok := mmFast(out, av, bv, d)
+		if n%simdVL(out[:0]) != 0 {
+			if ok {
+				t.Fatalf("%dx%dx%d: mmFast accepted n%%vl!=0 (decline gate)", m, k, n)
+			}
+			copy(out, want) // scalar tier result — same bits by construction
+			continue
+		}
+		if !ok {
+			t.Fatalf("%dx%dx%d: mmFast declined row-major vl-multiple inputs", m, k, n)
+		}
+		bitsVec(t, out, want, "mm")
 	}
 }
 
-// TestMMFastBatch covers broadcast batch dims through mmFast.
+// TestMMFastBatch covers broadcast batch dims through mmFast, bitwise.
 func TestMMFastBatch(t *testing.T) {
-	const m, k, n, batches = 2, 2, 2, 3
+	const m, k, n, batches = 8, 8, 8, 3
 	av, bv := mk[float64](batches*m*k, 1), mk[float64](batches*k*n, 4)
 	d := mmDims{m: m, n: n, k: k, batch: []int{batches}, aBatch: []int{m * k}, bBatch: []int{k * n},
 		aM: k, aK: 1, bN: 1, bK: n}
@@ -92,10 +113,11 @@ func TestMMFastBatch(t *testing.T) {
 	}
 	want := make([]float64, batches*m*n)
 	mmLoop(want, av, bv, d)
-	closeVec(t, got, want, 1e-12, "batched mm")
+	bitsVec(t, got, want, "batched mm")
 }
 
-// TestMMFastEndToEnd verifies mmFast is wired into MatMul for float64 and f32.
+// TestMMFastEndToEnd verifies mmFast is wired into MatMul for float64 and
+// f32, with the scalar loop as the bitwise oracle.
 func TestMMFastEndToEnd(t *testing.T) {
 	a, _ := New(mk[float64](3*7, 2), 3, 7)
 	b, _ := New(mk[float64](7*5, 6), 7, 5)
@@ -106,7 +128,7 @@ func TestMMFastEndToEnd(t *testing.T) {
 	want := make([]float64, 3*5)
 	mmLoop(want, a.Data(), b.Data(),
 		mmDims{m: 3, n: 5, k: 7, aM: 7, aK: 1, bN: 1, bK: 5})
-	closeVec(t, got.Data(), want, 1e-12, "matmul")
+	bitsVec(t, got.Data(), want, "matmul")
 
 	af, _ := New(mk[float32](3*7, 2), 3, 7)
 	bf, _ := New(mk[float32](7*5, 6), 7, 5)
@@ -114,20 +136,103 @@ func TestMMFastEndToEnd(t *testing.T) {
 	wantF := make([]float32, 3*5)
 	mmLoop(wantF, af.Data(), bf.Data(),
 		mmDims{m: 3, n: 5, k: 7, aM: 7, aK: 1, bN: 1, bK: 5})
-	closeVec(t, gotF.Data(), wantF, 1e-5, "matmul f32")
+	bitsVec(t, gotF.Data(), wantF, "matmul f32")
 }
 
-// closeVec compares with a relative tolerance (absolute floor of 1).
-func closeVec[F float32 | float64](t *testing.T, got, want []F, tol float64, label string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("%s: len %d want %d", label, len(got), len(want))
-	}
-	for i := range got {
-		g, w := float64(got[i]), float64(want[i])
-		if diff := math.Abs(g - w); diff > tol*math.Max(1, math.Abs(w)) {
-			t.Fatalf("%s[%d] = %v want %v (diff %v > %v)", label, i, g, w, diff, tol)
+// TestMMFastStridedA pins the gather path: a non-contiguous A view (aT
+// shape) must produce the same bits as the scalar loop over the same
+// geometry (backward gradW hot path).
+func TestMMFastStridedA(t *testing.T) {
+	for _, s := range [][3]int{{16, 16, 16}, {17, 64, 64}, {9, 32, 32}, {33, 64, 32}} {
+		m, k, n := s[0], s[1], s[2]
+		// logical A [m,k] stored as [k,m] row-major (aT view)
+		av, bv := mk[float64](m*k, 2), mk[float64](k*n, 7)
+		d := mmDims{m: m, n: n, k: k, aM: 1, aK: m, bN: 1, bK: n}
+		want := make([]float64, m*n)
+		mmLoop(want, av, bv, d)
+		out := make([]float64, m*n)
+		if !mmFastF64Range(out, av, bv, d, 0, m) {
+			t.Fatalf("%dx%dx%d: strided-A mmFast declined", m, k, n)
 		}
+		bitsVec(t, out, want, "mm strided A")
+	}
+}
+
+// TestMMFastRangeSlices pins the parallel wrapper entry: any row subrange
+// [lo,hi) written alone must land exactly the bits the full-range kernel
+// writes (条文 3 并行分区 — worker 写互斥输出, 空区间 true+零写入).
+func TestMMFastRangeSlices(t *testing.T) {
+	for _, s := range [][3]int{{16, 16, 16}, {17, 64, 64}, {512, 512, 512}, {8, 8, 64}} {
+		m, k, n := s[0], s[1], s[2]
+		av, bv := mk[float64](m*k, 2), mk[float64](k*n, 7)
+		d := mmDims{m: m, n: n, k: k, aM: k, aK: 1, bN: 1, bK: n}
+		full := make([]float64, m*n)
+		if !mmFastF64Range(full, av, bv, d, 0, m) {
+			t.Fatalf("%dx%dx%d: full-range declined", m, k, n)
+		}
+		for _, r := range [][2]int{{0, 1}, {1, 9}, {8, 16}, {m - 1, m}, {0, m}, {5, 5}, {m / 2, m}} {
+			if r[1] > m {
+				r[1] = m
+			}
+			out := make([]float64, m*n)
+			if !mmFastF64Range(out, av, bv, d, r[0], r[1]) {
+				t.Fatalf("%dx%dx%d: range %v declined", m, k, n, r)
+			}
+			// untouched rows must be zero (no out-of-range writes)
+			for i := 0; i < r[0]*n; i++ {
+				if out[i] != 0 {
+					t.Fatalf("%dx%dx%d range %v: wrote below lo at %d", m, k, n, r, i)
+				}
+			}
+			for i := r[1] * n; i < m*n; i++ {
+				if out[i] != 0 {
+					t.Fatalf("%dx%dx%d range %v: wrote above hi at %d", m, k, n, r, i)
+				}
+			}
+			bitsVec(t, out[r[0]*n:r[1]*n], full[r[0]*n:r[1]*n], "mm range")
+		}
+	}
+}
+
+// TestMMFastEmpty pins the empty-range contract: m==0, empty batch and
+// lo>=hi return true with zero writes (条文 3).
+func TestMMFastEmpty(t *testing.T) {
+	d := mmDims{m: 0, n: 8, k: 3, aM: 3, aK: 1, bN: 1, bK: 8}
+	if !mmFastF64Range(nil, nil, make([]float64, 24), d, 0, 0) {
+		t.Fatal("m==0 must accept as complete")
+	}
+	out := make([]float64, 16)
+	d2 := mmDims{m: 2, n: 8, k: 3, aM: 3, aK: 1, bN: 1, bK: 8}
+	if !mmFastF64Range(out, make([]float64, 6), make([]float64, 24), d2, 2, 2) {
+		t.Fatal("empty range must accept")
+	}
+	for i := range out {
+		if out[i] != 0 {
+			t.Fatalf("empty range wrote out[%d]=%v", i, out[i])
+		}
+	}
+	// decline: non-row-major b
+	d3 := mmDims{m: 2, n: 8, k: 3, aM: 3, aK: 1, bN: 3, bK: 1}
+	if mmFastF64Range(out, make([]float64, 6), make([]float64, 24), d3, 0, 2) {
+		t.Fatal("bN!=1 must decline")
+	}
+	// decline: non-vl-multiple n
+	d4 := mmDims{m: 2, n: 3, k: 3, aM: 3, aK: 1, bN: 1, bK: 3}
+	if mmFastF64Range(out[:6], make([]float64, 6), make([]float64, 9), d4, 0, 2) {
+		t.Fatal("non-vl-multiple n must decline")
+	}
+}
+
+// simdVL returns the lane count of the simd vector for F (platform
+// dependent: 16/8 on AVX-512).
+func simdVL[F float32 | float64](v []F) int {
+	switch any(v).(type) {
+	case []float32:
+		var z simd.Float32s
+		return z.Len()
+	default:
+		var z simd.Float64s
+		return z.Len()
 	}
 }
 
@@ -147,4 +252,29 @@ func mkPos[F float32 | float64](n, seed int) []F {
 		v[i] = F(1 + math.Abs(math.Sin(float64(i+seed))))
 	}
 	return v
+}
+
+// bitsVec compares two slices element-wise at the bit level (NaN payloads,
+// ±0 and subnormals included — the red line for fastpath 条文 4).
+func bitsVec[F float32 | float64](t *testing.T, got, want []F, label string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: len %d want %d", label, len(got), len(want))
+	}
+	for i := range got {
+		switch g := any(got[i]).(type) {
+		case float32:
+			w := any(want[i]).(float32)
+			if math.Float32bits(g) != math.Float32bits(w) {
+				t.Fatalf("%s[%d] bits %08x want %08x (%v vs %v)", label, i,
+					math.Float32bits(g), math.Float32bits(w), g, w)
+			}
+		case float64:
+			w := any(want[i]).(float64)
+			if math.Float64bits(g) != math.Float64bits(w) {
+				t.Fatalf("%s[%d] bits %016x want %016x (%v vs %v)", label, i,
+					math.Float64bits(g), math.Float64bits(w), g, w)
+			}
+		}
+	}
 }
