@@ -229,8 +229,8 @@ func opEmitter(e *exporter, op *torch.TraceOp) error {
 	return nil
 }
 
-// ---- attrs readers (trace side channel; defaults keep hand-built traces
-// from D7.1 tests working) ----
+// ---- attrs readers（trace 侧信道；手搭测试 trace 提供默认值，使共享映射
+// 表同时覆盖基线集与扩表集）----
 
 func attrsInt(a map[string]any, key string, def int64) int64 {
 	if a == nil {
@@ -789,7 +789,7 @@ func (e *exporter) constI64(key string, v int64) int64 {
 // mappedNodes documents the mapping table (record name → ONNX lowering);
 // tests assert coverage against it.
 var mappedNodes = map[string]string{
-	// D7.1 baseline
+	// 基线集（MLP 路径）
 	"Add": "Add", "Sub": "Sub", "Mul": "Mul", "Div": "Div", "Pow": "Pow",
 	"MatMul": "MatMul", "MM": "MatMul",
 	"AddMM": "MatMul+Add", "Addmm": "MatMul+Add",
@@ -800,7 +800,7 @@ var mappedNodes = map[string]string{
 	"GELU":       "erf decomposition: Mul,Mul,Erf,Add,Mul,Mul",
 	"GELUApprox": "tanh decomposition",
 	"SiLU":       "Sigmoid+Mul",
-	// D7.2 activations (direct + attrs)
+	// 激活族（直映+attrs）
 	"LeakyRelu": "LeakyRelu(alpha)", "LeakyReLU": "LeakyRelu(alpha)",
 	"ELU": "Elu(alpha)", "CELU": "Elu(alpha=α)", "Selu": "Selu",
 	"Softplus": "Softplus", "Softsign": "Softsign",
@@ -808,15 +808,15 @@ var mappedNodes = map[string]string{
 	"Softshrink": "Shrink(bias=0,lambd)",
 	"Clamp":      "Clip(min,max inputs)", "Hardtanh": "Clip", "Relu6": "Clip(0,6)",
 	"Hardshrink": "Where(Greater(Abs,λ),x,0)", "Threshold": "Where(Greater(t),x,v)",
-	// D7.2 unary additions
+	// 一元补全
 	"Floor": "Floor", "Ceil": "Ceil", "Round": "Round", "Reciprocal": "Reciprocal",
 	"Exp2": "Exp(x·ln2)", "Log2": "Div(Log,ln2)", "Log1p": "Log(Add(1,x))",
 	"Expm1": "Sub(Exp,1)",
-	// D7.2 views
+	// 视图族
 	"Reshape": "Reshape(shape init)", "View": "Reshape(shape init)", "Transpose": "Transpose(perm swap)",
 	"Permute": "Transpose(perm)", "Squeeze": "Squeeze(axes)",
 	"Unsqueeze": "Unsqueeze(axes)", "Narrow": "Slice(start,end,axis)",
-	// D7.2 conv/pool
+	// conv/pool 族（attrs 几何）
 	"nn.Conv2d": "Conv(k,s,pads,dil,group)", "nn.Conv1d": "Conv",
 	"nn.Conv3d": "Conv", "conv1d": "Conv", "conv2d": "Conv", "conv3d": "Conv",
 	"ConvTranspose1d": "ConvTranspose(+output_padding)", "ConvTranspose2d": "ConvTranspose",
@@ -827,7 +827,7 @@ var mappedNodes = map[string]string{
 	"AvgPool1d":            "AveragePool(cip only)", "AvgPool2d": "AveragePool", "AvgPool3d": "AveragePool",
 	"AdaptiveAvgPool1d": "GlobalAveragePool(all-1 only)", "AdaptiveAvgPool2d": "GlobalAveragePool",
 	"AdaptiveAvgPool3d": "GlobalAveragePool",
-	// D7.3 norm/embedding/softmax
+	// norm/embedding/softmax
 	"LayerNorm":      "LayerNormalization(axis,eps)",
 	"BatchNorm":      "BatchNormalization(eval,5 inputs)",
 	"nn.BatchNorm2d": "BatchNormalization(eval,5 inputs)",

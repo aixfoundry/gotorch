@@ -1,82 +1,98 @@
 # gotorch
 
-用纯 Go 实现 PyTorch 风格的深度学习框架（不依赖 CGO / libtorch）。
+用纯 Go 实现 PyTorch 风格的深度学习框架（不依赖 CGO / libtorch，零第三方
+依赖——仅标准库 + `golang.org/x`）。
 
 ## 目标
 
-- **Tensor**：多维数组、dtype（含复数 complex64/128）、广播运算、切片索引
-- **Autograd**：动态计算图、反向传播（对标 `torch.Tensor.requires_grad`）
-- **NN**：常见模块（Linear、Conv1d/2d/3d、RNN/LSTM/GRU、Transformer、
-  Embedding、各类 Norm、损失等）
-- **Optim**：SGD、Adam、AdamW 等 13 类 + 5 种调度器
-- **设备**：CPU 优先，接口预留后端扩展
+- **Tensor**：多维数组、dtype 全谱系（f32/f64/f16/bf16/复数/整型/bool）、
+  广播运算、切片索引/视图（含非连续 offset 语义）
+- **Autograd**：动态计算图、反向传播、**二阶导（create_graph）**、
+  **前向 AD（`torch.func.jvp` 全族对齐）**、GradScaler（AMP 风格）
+- **NN**：常见模块（Linear、Conv1d/2d/3d/Transpose、RNN/LSTM/GRU、
+  Transformer/SDPA、Embedding、各类 Norm、Pad、损失等）+ `nn.functional`/
+  `nn.initx`
+- **Optim**：SGD、Adam、AdamW 等 13 类 + 15 种调度器，f16/bf16 half parity
+- **训练**：`train.Fit` 一行训练循环（Loss/Epochs/Eval/Progress options）+
+  `nn.Parameters` 自动参数收集 + DataLoader（range-over-func 批迭代）
+- **ONNX 导出**：`onnx.Export/ExportN`（66 个算子映射，opset 17，动态 shape
+  支持），验收链 = onnx.checker + onnxruntime 三示例端到端对拍
+- **设备**：CPU 优先，多线程内核（输出分区，结果与串行**逐位一致**）
 
 ## 状态
 
-**可用**：张量/autograd/NN（CNN、RNN/LSTM/GRU、Transformer、Embedding、
-LayerNorm/BatchNorm/GroupNorm/InstanceNorm）/优化器（SGD/Adam/AdamW/Adadelta/
-Adagrad/Adamax/ASGD/LBFGS/NAdam/RAdam/RMSProp/Rprop + 15 种调度器，含
-ChainedScheduler/OneCycleLR/ReduceLROnPlateau 等）/泛型
-`Module[T]`/`Optimizer[T]`/linalg 分解（Cholesky/Svd/Eigh/Solve/LDL 等）/
-FFT（1D/2D/N-D，2 幂 radix-2 快路径）/反向公式算子（`*Backward` 系列）/
-DataLoader（map-style Dataset + range-over-func 批迭代）/GradScaler（AMP 风格
-梯度缩放）/序列化（GTCH 自有格式 + **PyTorch `.pt`/`.pth` 互操作** SavePT/LoadPT 双向 bit-exact + **HuggingFace `safetensors` 互操作** SaveST/LoadST，含 f16/bf16 位级写出）/可选 SIMD（`GOEXPERIMENT=simd`）。详见 [docs/](docs/) 与
-[examples/](examples/)（端到端训练示例）。算子支持清单见
-[docs/reference/ops.md](docs/reference/ops.md)（2002/2599）、功能清单见
-[docs/reference/features.md](docs/reference/features.md)（304/307，未做项
-autocast 与 torch.compile 均 N/A）。
+**可用**：张量/autograd（一阶+二阶+JVP+autocast+GradScaler）/NN（CNN、
+RNN/LSTM/GRU、Transformer/SDPA、Embedding、LayerNorm/BatchNorm/GroupNorm/
+InstanceNorm、Pad 全族）/优化器 13 类 + 15 调度器/泛型 `Module[T]`/
+`Optimizer[T]`/linalg 分解（Cholesky/Svd/Eigh/Solve/LDL 等）/FFT（含
+Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**train.Fit**/
+序列化（**PyTorch `.pt`/`.pth` 互操作** 双向 bit-exact + **HuggingFace
+`safetensors` 互操作** 含 f16/bf16）/ **ONNX 导出**（三个训练示例端到端验收，
+`mlp.onnx`/`cnn.onnx`/`transformer.onnx`）。
 
-基准参考：[docs/benchmarks.md](docs/benchmarks.md)。并发：`go test -race
-./...` 全量通过（零 data race）。
+数值正确性以**真 PyTorch 探针钉值**为 oracle（位级/容差双轨），测试覆盖
+**86.5%**（跨包语句归因）；`go test -race ./...` 全量通过（零 data race）。
+算子清单 [docs/reference/ops.md](docs/reference/ops.md)（2067/2599）、功能
+清单 [docs/reference/features.md](docs/reference/features.md)（306/307，唯一
+未做 `torch.compile`——纯 Go 定位不做）。
+
+性能（AMD 7950X，详见 [docs/benchmarks.md](docs/benchmarks.md)）：
+
+- matmul f64 1024³ 多线程 **20-24×**（输出分区，simd 组合 7.3×）
+- 全归约 Sum/Mean 直访内核 **129×**（310ms→2.4ms/4M）
+- Bmm 13×、GEMV 3.5×、elementwise 并行 2.2-2.7×
+- 可选 SIMD：`GOEXPERIMENT=simd`（matmul/conv/elementwise 快路径）
 
 ## 包布局（对齐 torch）
 
 | 包 | torch 对应 | 内容 |
 |---|---|---|
-| `gotorch`（根） | `torch` 顶层 | `Tensor[T]`/DType/autograd 引擎 + 顶层算子（激活/conv/pool/loss/linalg/creation…） |
+| `gotorch`（根） | `torch` 顶层 | `Tensor[T]`/DType/autograd 引擎（一阶+二阶+JVP）+ 顶层算子 + GradScaler/Must |
+| `gotorch/onnx` | `torch.onnx` | 导出（trace 复用 record 基建；手写 wire，零依赖） |
 | `gotorch/fft` | `torch.fft` | Fft/Ifft/Rfft/Hfft 系 + Stft/Istft + Out 形态 |
 | `gotorch/special` | `torch.special` | 多项式/Bessel/Gamma 深件 + torch.special 名 wrapper |
-| `gotorch/linalg` | `torch.linalg` | 分解（Cholesky/Svd/Eig/Ldl/Geqrf）/求解（Solve/Inv/Tensorinv）/范数（LinalgNorm/Vecdot）+ Out 形态 |
-| `gotorch/nn` | `torch.nn` | 泛型 `Module[T]` 与全部层 |
-| `gotorch/nn/functional` | `torch.nn.functional` | 函数面（`import F "…"`），激活/conv/pool/loss/pad/归一化/dropout |
+| `gotorch/linalg` | `torch.linalg` | 分解/求解/范数 + Out 形态 |
+| `gotorch/nn` | `torch.nn` | 泛型 `Module[T]` 与全部层 + `Parameters` |
+| `gotorch/nn/functional` | `torch.nn.functional` | 函数面（`import F "…"`） |
 | `gotorch/nn/initx` | `torch.nn.init` | Kaiming/Xavier/Orthogonal… 初始化族 |
+| `gotorch/train` | —（高层训练） | `Fit` 一行训练循环（Loss/Epochs/Eval/Progress） |
 | `gotorch/data` | `torch.utils.data` | DataLoader/TensorDataset |
 | `gotorch/optim` | `torch.optim` | 优化器 + 15 调度器 |
 
 ```go
 import (
     "github.com/aixfoundry/gotorch"
-    "github.com/aixfoundry/gotorch/fft"
-    "github.com/aixfoundry/gotorch/special"
+    "github.com/aixfoundry/gotorch/nn"
+    "github.com/aixfoundry/gotorch/optim"
+    "github.com/aixfoundry/gotorch/onnx"
+    "github.com/aixfoundry/gotorch/train"
 )
 
-y, err := fft.Fft[float64, complex128](x, 0, "backward") // torch.fft.fft(t, dim, norm)
-v, err := special.Zeta(a, b)                             // torch.special.zeta(a, b)
-u, s, vh, err := linalg.Svd(m, true)                     // torch.linalg.svd
-h, err := F.Relu(x) // torch.nn.functional.relu
-if err != nil {
-    panic(err)
-}
-_ = h
+model, _ := nn.NewSequential[float32](l1, nn.NewGELU[float32](), l2)
+opt := optim.NewAdam(nn.Parameters[float32](&model.Module), optim.WithLR(1e-3))
+res, err := train.Fit(model, opt, loader,
+    train.WithLoss[float32](lossFn), train.WithEpochs[float32](200),
+    train.WithEval[float32](testDS, accFn))
+err = onnx.Export[float32](model, "model.onnx", x)
 ```
 
 ## 与 torch 的已知差异（divergence）
 
-对齐以 torch 2.12.1 探针钉值为准；以下为**有意保留**的实现差异：
+对齐以真 torch 探针钉值为准；以下为**有意保留**的实现差异：
 
-- **floor_divide 0 除**：torch 2.12.1 实测 float 0 除 → ±Inf（真除后取
-  floor）；本仓库 `FloorDivide`/`FloorDivideS` 对 0 除数统一报错（进入计算图
-  前校验），in-place 变体在写回前失败，不产生部分写入。
+- **floor_divide 0 除**：torch 实测 float 0 除 → ±Inf（真除后取 floor）；
+  本仓库 `FloorDivide`/`FloorDivideS` 对 0 除数统一报错（进入计算图前校验）。
 - **BatchNorm running_var 有偏**：训练态 running 统计用有偏 batch 方差
-  （除 n）；torch 用 n/(n−1) 无偏。eval 归一化数值不受影响的前提是同源数据
-  长训收敛，短训钉值对比会有小偏差（见 nn/norm_rank_test.go 注释）。
+  （除 n）；torch 用 n/(n−1) 无偏。eval 归一化不受影响。
 - **RNG 非同源**：随机流是自有 Go 实现（Seed/ManualSeed 可复现），不追求与
-  torch 的 MT19937/Philox 序列逐位一致；期望值须用 torch 生成后写死钉值，
-  不能靠同 seed 复现 torch 随机数。
-- **DataLoader 迭代协议**：用 Go range-over-func（`Batches()`）替代
-  torch 的 `__iter__`/`next`，语义等价（map-style、shuffle、drop_last）。
-- **无 float16/bfloat16**：GradScaler 的溢出跳步逻辑已实现并用注入非有限
-  梯度测试，但库内无真 half dtype 可触发自然溢出。
+  torch 序列逐位一致；期望值须用 torch 生成后写死钉值。
+- **DataLoader 迭代协议**：Go range-over-func（`Batches()`）替代
+  `__iter__`/`next`，语义等价。
+- **f32 sigmoid 深负数**：torch 自身 kernel 在标量/向量化路径间不一致
+  （30/438 实测分歧），f64 侧已与 torch 逐位对齐；f32 全值域位级对齐客观
+  不可达（见 docs/benchmarks.md 披露）。
+- **ONNX 导出**：BatchNorm 仅 eval 形态（torch.onnx.export 同惯例）；
+  transformer 动态批需符号形状传播（暂用静态导出）。
 
 ## 使用
 
@@ -84,8 +100,11 @@ _ = h
 import "github.com/aixfoundry/gotorch"
 ```
 
-快速上手与各能力用法（含 linalg 分解、FFT、DataLoader、GradScaler）见
-[docs/usage.md](docs/usage.md)。
+快速上手与各能力用法（含 ONNX 导出、train.Fit、linalg 分解、FFT、
+DataLoader、GradScaler、GradCheck）见 [docs/usage.md](docs/usage.md)。
+端到端示例：[examples/train_mlp](examples/train_mlp)（acc=1.0，含 ONNX
+导出段）、[examples/train_cnn](examples/train_cnn)、
+[examples/train_transformer](examples/train_transformer)。
 
 ## License
 

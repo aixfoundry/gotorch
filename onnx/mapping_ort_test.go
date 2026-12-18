@@ -133,7 +133,7 @@ func randF32(rng *rand.Rand, n int) []float32 {
 	return d
 }
 
-// ---- D7.2 acceptance A: train_cnn model export → checker → onnxruntime ----
+// ---- 验收 A：train_cnn 模型导出 → checker → onnxruntime ----
 
 func buildCNN() (*nn.Sequential[float32], error) {
 	conv, err := nn.NewConv2d[float32](1, 4, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
@@ -169,7 +169,7 @@ func TestAcceptanceCNNORT(t *testing.T) {
 	t.Logf("acceptance A (train_cnn): %s", msg)
 }
 
-// ---- D7.2 conv-family operator matrix (stride/pad/dilation/groups) ----
+// ---- conv 族算子矩阵（stride/pad/dilation/groups）----
 
 func TestConvFamilyMatrixORT(t *testing.T) {
 	cases := []struct {
@@ -396,7 +396,7 @@ func TestNormViewFamilyORT(t *testing.T) {
 	}
 }
 
-// ---- D7.2.3: ConvTranspose matrix ----
+// ---- ConvTranspose 矩阵（含 output_padding）----
 
 func TestConvTransposeFamilyORT(t *testing.T) {
 	cases := []struct {

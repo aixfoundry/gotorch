@@ -150,29 +150,29 @@ func contains(s, sub string) bool {
 }
 
 // TestMappedTablePinned pins every mapped record name to its lowering
-// (documents the D7.2/D7.3 op surface; unmapped ops error loudly).
+// （覆盖全部 op 面；映射外算子响亮报错）。
 func TestMappedTablePinned(t *testing.T) {
 	want := []string{
-		// D7.1 baseline
+		// 基线集
 		"Add", "Sub", "Mul", "Div", "Pow", "MatMul", "MM", "AddMM", "Addmm",
 		"Relu", "Sigmoid", "Tanh", "Exp", "Log", "Sqrt", "Abs", "Neg",
 		"Sign", "Erf", "T", "Contiguous", "Clone", "GELU", "GELUApprox", "SiLU",
-		// D7.2 activations
+		// 激活族
 		"LeakyRelu", "LeakyReLU", "ELU", "CELU", "Selu", "Softplus", "Softsign",
 		"Hardsigmoid", "Hardswish", "Softshrink",
 		"Clamp", "Hardtanh", "Relu6", "Hardshrink", "Threshold",
-		// D7.2 unary
+		// 一元
 		"Floor", "Ceil", "Round", "Reciprocal", "Exp2", "Log2", "Log1p", "Expm1",
-		// D7.2 views
+		// 视图族
 		"Reshape", "View", "Transpose", "Permute", "Squeeze", "Unsqueeze", "Narrow",
-		// D7.2 conv/pool
+		// conv/pool 族
 		"nn.Conv2d", "nn.Conv1d", "nn.Conv3d", "conv1d", "conv2d", "conv3d",
 		"ConvTranspose1d", "ConvTranspose2d", "ConvTranspose3d",
 		"nn.ConvTranspose1d", "nn.ConvTranspose2d", "nn.ConvTranspose3d",
 		"MaxPool1dWithIndices", "MaxPool2dWithIndices", "MaxPool3dWithIndices",
 		"AvgPool1d", "AvgPool2d", "AvgPool3d",
 		"AdaptiveAvgPool1d", "AdaptiveAvgPool2d", "AdaptiveAvgPool3d",
-		// D7.3
+		// norm/embedding/softmax
 		"LayerNorm", "BatchNorm", "nn.BatchNorm2d", "nn.BatchNorm1d", "nn.BatchNorm3d",
 		"Embedding", "nn.Embedding", "Softmax",
 	}
