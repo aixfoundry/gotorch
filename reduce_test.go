@@ -991,3 +991,199 @@ func TestFDCumMaxMin(t *testing.T) {
 		return v, err
 	})
 }
+
+// --- 极值归约直访内核：torch 探针钉值 + 位级并行（reduce_extreme） ---
+
+// TestReduceExtremeTorchPins torch 2.4.0+cu121 探针钉值（2026-12 实测，
+// max/min/argmax/argmin 与 f16/f32/f64/bf16 一致）：
+//   - max/min：NaN 恒胜（结果=最后一个 NaN）、平局保留后值（±0 取后者）；
+//   - argmax/argmin：值大者胜，tie 与 NaN 取更小索引（NaN 算极值）。
+func TestReduceExtremeTorchPins(t *testing.T) {
+	nanB := math.Float64bits(math.NaN())
+	pz, nz := math.Float64bits(0), math.Float64bits(math.Copysign(0, -1))
+	cases := []struct {
+		name       string
+		data       []float64
+		maxB, minB uint64
+		amax, amin int64
+	}{
+		{"tie", []float64{1, 5, 5, 2}, math.Float64bits(5), math.Float64bits(1), 1, 0},
+		{"nan_mid", []float64{1, math.NaN(), 3}, nanB, nanB, 1, 1},
+		{"nan_lead_dup", []float64{math.NaN(), math.NaN(), 3}, nanB, nanB, 0, 0},
+		{"nan_vs_inf", []float64{1, math.Inf(1), math.Inf(-1), math.NaN()}, nanB, nanB, 3, 3},
+		{"negzero_then_zero", []float64{math.Copysign(0, -1), 0}, pz, pz, 0, 0},
+		{"zero_then_negzero", []float64{0, math.Copysign(0, -1)}, nz, nz, 0, 0},
+		{"inf_max", []float64{1, math.Inf(1), 2}, math.Float64bits(math.Inf(1)), math.Float64bits(1), 1, 0},
+		{"inf_min", []float64{math.Inf(-1), 1, 2}, math.Float64bits(2), math.Float64bits(math.Inf(-1)), 2, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			x := f64T(t, c.data, len(c.data))
+			mx, err := x.Max()
+			if err != nil {
+				t.Fatal(err)
+			}
+			mn, _ := x.Min()
+			am, _ := x.ArgMax()
+			an, _ := x.ArgMin()
+			if v, _ := mx.Item(); math.Float64bits(v) != c.maxB {
+				t.Fatalf("max bits %x want %x", math.Float64bits(v), c.maxB)
+			}
+			if v, _ := mn.Item(); math.Float64bits(v) != c.minB {
+				t.Fatalf("min bits %x want %x", math.Float64bits(v), c.minB)
+			}
+			if v, _ := am.Item(); v != c.amax {
+				t.Fatalf("argmax %d want %d", v, c.amax)
+			}
+			if v, _ := an.Item(); v != c.amin {
+				t.Fatalf("argmin %d want %d", v, c.amin)
+			}
+		})
+	}
+	t.Run("int64 argmax", func(t *testing.T) {
+		x, _ := New([]int64{3, 1, 4, 1}, 4)
+		am, _ := x.ArgMax()
+		if v, _ := am.Item(); v != 2 {
+			t.Fatalf("int argmax %d want 2", v)
+		}
+		an, _ := x.ArgMin()
+		if v, _ := an.Item(); v != 1 {
+			t.Fatalf("int argmin %d want 1", v)
+		}
+	})
+}
+
+// TestReduceExtremePinsF32 mirrors the pinned matrix in f32 (half 域经
+// boxed fold，规则同 f32 探针).
+func TestReduceExtremePinsF32(t *testing.T) {
+	x, _ := New([]float32{1, 5, 5, 2}, 4)
+	am, _ := x.ArgMax()
+	if v, _ := am.Item(); v != 1 {
+		t.Fatalf("argmax %v want 1", v)
+	}
+	nz := math.Float32bits(float32(math.Copysign(0, -1)))
+	y, _ := New([]float32{0, float32(math.Copysign(0, -1))}, 2)
+	mx, _ := y.Max()
+	if v, _ := mx.Item(); math.Float32bits(v) != nz {
+		t.Fatalf("max(+0,-0) bits %x want -0", math.Float32bits(v))
+	}
+}
+
+// TestReduceProdPins prod 数值参考（torch 探针：容差显式——乘序舍入差异
+// 限 1e-6 相对）与特殊值（0/NaN/Inf 传播与顺序无关）.
+func TestReduceProdPins(t *testing.T) {
+	x := f64T(t, []float64{1.1, 2.2, 3.3}, 3)
+	p, _ := x.Prod()
+	if v, _ := p.Item(); !approxF([]float64{v}, []float64{7.986000000000001}, 1e-12) {
+		t.Fatalf("prod f64 %v", v)
+	}
+	x32, _ := New([]float32{1.1, 2.2, 3.3}, 3)
+	p32, _ := x32.Prod()
+	if v, _ := p32.Item(); !approxF([]float32{v}, []float32{7.986000061035156}, 1e-6) {
+		t.Fatalf("prod f32 %v", v)
+	}
+	pd, _ := ProdDims(f64T(t, []float64{1.1, 2.2, 3.3, 4.4}, 2, 2), []int{0}, false)
+	if !approxF(pd.Data(), []float64{3.6300000000000003, 9.680000000000001}, 1e-12) {
+		t.Fatalf("prod dim0 %v", pd.Data())
+	}
+	z, _ := New([]float64{2, 0, 3}, 3)
+	pz, _ := z.Prod()
+	if v, _ := pz.Item(); v != 0 {
+		t.Fatalf("prod zero %v", v)
+	}
+	n, _ := New([]float64{1.5, math.NaN(), 2.5}, 3)
+	pn, _ := n.Prod()
+	if v, _ := pn.Item(); !math.IsNaN(v) {
+		t.Fatalf("prod nan %v", v)
+	}
+	i, _ := New([]float64{math.Inf(1), 2, 0.5}, 3)
+	pi, _ := i.Prod()
+	if v, _ := pi.Item(); !math.IsInf(v, 1) {
+		t.Fatalf("prod inf %v", v)
+	}
+}
+
+// TestReduceExtremeBitwiseParallel 强制并行（threshold=1、4 workers）与
+// 串行内核逐位一致：det 数据 + NaN/±0/±Inf/dup-max 对抗数据，contig 直访
+// 与 strided 回退两路.
+func TestReduceExtremeBitwiseParallel(t *testing.T) {
+	det := detTensor[float64](t, []int{3, 5, 7})
+	runSerialParallel(t, "max_det", func() (*Tensor[float64], error) { return det.Max() })
+	runSerialParallel(t, "min_det", func() (*Tensor[float64], error) { return det.Min() })
+	runSerialParallel(t, "argmax_det", func() (*Tensor[int64], error) { return det.ArgMax() })
+	runSerialParallel(t, "argmin_det", func() (*Tensor[int64], error) { return det.ArgMin() })
+	runSerialParallel(t, "prod_all_det", func() (*Tensor[float64], error) { return det.Prod() })
+	runSerialParallel(t, "prod_dim0_det", func() (*Tensor[float64], error) { return ProdDims(det, []int{0}, false) })
+	runSerialParallel(t, "prod_dim1_keep_det", func() (*Tensor[float64], error) { return ProdDims(det, []int{1}, true) })
+	runSerialParallel(t, "prod_dim_all_det", func() (*Tensor[float64], error) { return ProdDims(det, nil, false) })
+
+	// 对抗值：NaN 首中尾、重复极值、±0、±Inf（无舍入类逐位、prod 只走
+	// 槽内串行序——同序即同位）。
+	adv := f64T(t, []float64{
+		5, math.NaN(), 5, 0, math.Copysign(0, -1),
+		math.Inf(1), math.Inf(-1), math.NaN(), 5, -9,
+	}, 2, 5)
+	runSerialParallel(t, "max_adv", func() (*Tensor[float64], error) { return adv.Max() })
+	runSerialParallel(t, "min_adv", func() (*Tensor[float64], error) { return adv.Min() })
+	runSerialParallel(t, "argmax_adv", func() (*Tensor[int64], error) { return adv.ArgMax() })
+	runSerialParallel(t, "argmin_adv", func() (*Tensor[int64], error) { return adv.ArgMin() })
+
+	// strided 回退（Transpose 视图）与 contig 直访结果一致。
+	sq := f64T(t, []float64{1, 5, 5, 2}, 2, 2)
+	tr, _ := sq.Transpose(0, 1)
+	cf := tr.Contiguous()
+	m1, _ := tr.Max()
+	m2, _ := cf.Max()
+	bitsEqual(t, "max_strided", m2, m1)
+	a1, _ := tr.ArgMax()
+	a2, _ := cf.ArgMax()
+	bitsEqual(t, "argmax_strided", a2, a1)
+	p1, _ := ProdDims(tr, []int{0}, false)
+	p2, _ := ProdDims(cf, []int{0}, false)
+	bitsEqual(t, "prod_strided", p2, p1)
+}
+
+// TestReduceExtremeWorkerMatrix 合并律钉值：任意 worker 数（含非整除块）
+// 的并行结果与串行逐位一致——tie→后块、NaN→最后一个 NaN、argmax 首现.
+func TestReduceExtremeWorkerMatrix(t *testing.T) {
+	oldT := parallelThreshold
+	parallelThreshold = 1
+	t.Cleanup(func() { parallelThreshold = oldT })
+	// n=977 素数 → 块长非整除；数据埋入首/中/尾 NaN 与重复极值。
+	n := 977
+	data := make([]float64, n)
+	for i := range data {
+		data[i] = float64((i*97)%131) - 65
+	}
+	data[0] = math.Copysign(0, -1)
+	data[1] = 5
+	data[488] = 5
+	data[489] = 0
+	data[975] = math.NaN()
+	data[976] = 5
+	x := f64T(t, data, n)
+	setParallelKnob(t, 1)
+	refMax, _ := x.Max()
+	refMin, _ := x.Min()
+	refAM, _ := x.ArgMax()
+	refAN, _ := x.ArgMin()
+	for _, k := range []int{2, 3, 5, 8, 16} {
+		setParallelKnob(t, k)
+		mx, _ := x.Max()
+		bitsEqual(t, "max", refMax, mx)
+		mn, _ := x.Min()
+		bitsEqual(t, "min", refMin, mn)
+		am, _ := x.ArgMax()
+		bitsEqual(t, "argmax", refAM, am)
+		an, _ := x.ArgMin()
+		bitsEqual(t, "argmin", refAN, an)
+	}
+	// max/min 语义钉值（并行合并律成立的前提）：NaN 在 975 恒胜 → argmax
+	// 首现 NaN 索引。
+	if v, _ := refMax.Item(); !math.IsNaN(v) {
+		t.Fatalf("max %v want NaN", v)
+	}
+	if v, _ := refAM.Item(); v != 975 {
+		t.Fatalf("argmax %d want 975", v)
+	}
+}

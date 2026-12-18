@@ -444,9 +444,10 @@ func TestF16ReducePins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// torch min([1,5,5,-0,0]) → -0.0（首见 tie 保持）。
-	if v, _ := mn.Item(); v.bits != 0x8000 {
-		t.Fatalf("min: 0x%04x, want -0.0", v.bits)
+	// torch 2.4.0+cu121 探针（2026-12 重钉）：min([1,5,5,-0,0]) → +0.0
+	// （tie 保留后值——f16/f32/f64/bf16 一致；argmin 索引仍首现 3）。
+	if v, _ := mn.Item(); v.bits != 0x0000 {
+		t.Fatalf("min: 0x%04x, want +0.0", v.bits)
 	}
 }
 

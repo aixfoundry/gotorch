@@ -99,11 +99,13 @@ func meanInto[T DType](t *Tensor[T], dims []int, count int) (*Tensor[T], error) 
 }
 
 // Max returns the maximum over all elements as a 0-dim tensor.
-// Backward scatters the gradient onto the first-seen maximum.
+// torch 探针钉值（2026-12）：NaN 恒胜（结果=最后一个 NaN）、平局保留后值
+// （±0 取后者）。Backward scatters the gradient onto the extremum position
+// (first occurrence of the winning value — the NaN position when NaN wins).
 func (t *Tensor[T]) Max() (*Tensor[T], error) {
 	src := t
 	return record("Max", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return reduceKeep(t, nil, true, maxRed[T]) },
+		func() (*Tensor[T], error) { return reduceKeepMinMax(t, true) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				// ga = g·onehot(first-seen max)：onehot 为常数掩码，值与
@@ -124,11 +126,12 @@ func (t *Tensor[T]) Max() (*Tensor[T], error) {
 func Max[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Max() }
 
 // Min returns the minimum over all elements as a 0-dim tensor.
-// Backward scatters the gradient onto the first-seen minimum.
+// 探针钉值同 Max（NaN 恒胜、平局取后值）。Backward scatters the gradient
+// onto the extremum position.
 func (t *Tensor[T]) Min() (*Tensor[T], error) {
 	src := t
 	return record("Min", []*Tensor[T]{t},
-		func() (*Tensor[T], error) { return reduceKeep(t, nil, true, minRed[T]) },
+		func() (*Tensor[T], error) { return reduceKeepMinMax(t, false) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				mask, err := extremeMask(src, false)
@@ -143,8 +146,9 @@ func (t *Tensor[T]) Min() (*Tensor[T], error) {
 		})
 }
 
-// extremeMask builds the constant first-seen extreme one-hot mask shared by
-// the create_graph Max/Min backward (same tie rule as scatterExtreme).
+// extremeMask builds the constant extremum one-hot mask shared by the
+// create_graph Max/Min backward (same probed tie/NaN rule as the forward
+// fold: first occurrence of the winning value, NaN position when NaN wins).
 func extremeMask[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: scatter grad needs non-empty input", ErrShapeMismatch)
@@ -153,7 +157,7 @@ func extremeMask[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
 	flat := 0
 	i := 0
 	for v := range t.IterSeq() {
-		if (wantMax && gtAny(any(v), any(best))) || (!wantMax && gtAny(any(best), any(v))) {
+		if (wantMax && argMaxBeats(v, best)) || (!wantMax && argMinBeats(v, best)) {
 			best, flat = v, i
 		}
 		i++
@@ -170,21 +174,12 @@ func extremeMask[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
 func Min[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Min() }
 
 // ArgMax returns the first-index-of-maximum as a 0-dim int64 tensor.
+// torch 探针钉值（2026-12）：值大者胜，tie 与 NaN 取更小索引（NaN 算最大：
+// [1,NaN,3] → 1、[NaN,NaN,3] → 0）。
 // Non-differentiable: never recorded (no float input gradient exists;
 // PyTorch marks argmax nondifferentiable).
 func (t *Tensor[T]) ArgMax() (*Tensor[int64], error) {
-	if t.Impl.Numel == 0 {
-		return nil, fmt.Errorf("%w: argmax of empty tensor", ErrShapeMismatch)
-	}
-	best, bestIdx := t.Impl.Data[t.Impl.Offset], 0
-	i := 0
-	for v := range t.IterSeq() {
-		if gtAny(any(v), any(best)) {
-			best, bestIdx = v, i
-		}
-		i++
-	}
-	return scalarTensor(int64(bestIdx)), nil
+	return reduceKeepArg(t, true)
 }
 
 // ArgMax is the function form of (*Tensor[T]).ArgMax.
@@ -391,7 +386,9 @@ func foldAddContig[F float32 | float64](data, src []F, outNumel int) {
 // addRed returns the numeric add fold via arith.
 func addRed[T DType](a, b T) T { return arith[T]().add(a, b) }
 
-// maxRed folds with greater-than, first-seen wins ties.
+// maxRed folds with greater-than, first-seen wins ties (NaN 恒败：IEEE 语义，
+// fmax/fmin/Maximum/nanExtreme 依赖). Reduce-extremum forward kernels use
+// maxFoldTorch instead — torch 探针钉值（2026-12，2.4.0+cu121）。
 func maxRed[T DType](a, b T) T {
 	if gtAny(any(b), any(a)) {
 		return b
@@ -405,6 +402,327 @@ func minRed[T DType](a, b T) T {
 		return b
 	}
 	return a
+}
+
+// --- 归约极值直访内核（torch 探针钉值 2.4.0+cu121，2026-12 实测） ---
+//
+// 钉值：max/min 平局保留后值（±0：max([-0,+0])=+0、max([+0,-0])=-0，标量
+// 与向量化尺寸一致）；NaN 恒胜 → 结果为最后一个 NaN（min 同理）。
+// argmax/argmin 首现规则：值大者胜，tie 与 NaN 取更小索引（argmax([NaN,
+// NaN])=0；[1,NaN,3] → 1）。旧 maxRed/minRed（严格比较，NaN 恒败）保留给
+// fmax/fmin（IEEE NaN 恒败语义）与 Maximum/Minimum。
+//
+// 并行：max/min 在钉值规则下合并律成立（tie→后块、NaN→最后出现的 NaN），
+// 输入分块各串行折叠、按块序串行合并 → 逐位同串行；argmax 部分按块序
+// 合并、严格更优才替换 → 全局首现一致。乘积有舍入不可结合 → prod 只做
+// 跨输出槽分区并行（槽内保持串行乘序）。
+
+// maxFoldTorch folds max with the probed torch rule (tie→later, NaN wins).
+func maxFoldTorch[T DType](a, b T) T {
+	if gtAny(any(b), any(a)) || eqAny(any(b), any(a)) || isNaNT(b) {
+		return b
+	}
+	return a
+}
+
+// minFoldTorch is the mirrored min fold.
+func minFoldTorch[T DType](a, b T) T {
+	if ltAny(any(b), any(a)) || eqAny(any(b), any(a)) || isNaNT(b) {
+		return b
+	}
+	return a
+}
+
+// argMaxBeats reports whether candidate v beats the current best (值大者胜；
+// NaN 胜有限值，NaN 不换 NaN → 首现 NaN 保持).
+func argMaxBeats[T DType](v, best T) bool {
+	return gtAny(any(v), any(best)) || (isNaNT(v) && !isNaNT(best))
+}
+
+// argMinBeats is the mirrored argmin comparison.
+func argMinBeats[T DType](v, best T) bool {
+	return ltAny(any(v), any(best)) || (isNaNT(v) && !isNaNT(best))
+}
+
+// extremeRangeF is the native max/min range fold, bitwise equal to
+// maxFoldTorch/minFoldTorch (tie→later, NaN wins).
+func extremeRangeF[F float32 | float64](src []F, wantMax bool) F {
+	acc := src[0]
+	if wantMax {
+		for _, v := range src[1:] {
+			if v > acc || v == acc || v != v {
+				acc = v
+			}
+		}
+		return acc
+	}
+	for _, v := range src[1:] {
+		if v < acc || v == acc || v != v {
+			acc = v
+		}
+	}
+	return acc
+}
+
+// extremeParallelF partitions the input into worker chunks, folds each
+// serially, and merges the partials in chunk order — bitwise identical to
+// the serial fold under the pinned rules (below the gate it just runs the
+// serial fold).
+func extremeParallelF[F float32 | float64](src []F, wantMax bool) F {
+	n := len(src)
+	w := min(parallelWorkerCount(), n)
+	if w < 2 || n < parallelThreshold {
+		return extremeRangeF(src, wantMax)
+	}
+	chunk := (n + w - 1) / w
+	partials := make([]F, w)
+	parallelFor(w, func(lo, hi int) {
+		for id := lo; id < hi; id++ {
+			partials[id] = extremeRangeF(src[id*chunk:min((id+1)*chunk, n)], wantMax)
+		}
+	})
+	return extremeRangeF(partials, wantMax)
+}
+
+// argRangeF is the native argmax/argmin range fold returning the flat index
+// of the winner (tie/NaN → smaller index).
+func argRangeF[F float32 | float64](src []F, wantMax bool) int {
+	best, at := src[0], 0
+	if wantMax {
+		for i := 1; i < len(src); i++ {
+			if v := src[i]; (v != v && best == best) || v > best {
+				best, at = v, i
+			}
+		}
+		return at
+	}
+	for i := 1; i < len(src); i++ {
+		if v := src[i]; (v != v && best == best) || v < best {
+			best, at = v, i
+		}
+	}
+	return at
+}
+
+// argParallelF is argRangeF with input partitioning: worker partials carry
+// (chunk value, global first index) and merge in chunk order, strictly
+// improving only — ties keep the earlier chunk, so the global first
+// occurrence survives, bitwise identical to the serial walk.
+func argParallelF[F float32 | float64](src []F, wantMax bool) int {
+	n := len(src)
+	w := min(parallelWorkerCount(), n)
+	if w < 2 || n < parallelThreshold {
+		return argRangeF(src, wantMax)
+	}
+	chunk := (n + w - 1) / w
+	type part struct {
+		v F
+		i int
+	}
+	partials := make([]part, w)
+	parallelFor(w, func(lo, hi int) {
+		for id := lo; id < hi; id++ {
+			s := src[id*chunk : min((id+1)*chunk, n)]
+			i := argRangeF(s, wantMax)
+			partials[id] = part{s[i], id*chunk + i}
+		}
+	})
+	best := partials[0]
+	for _, p := range partials[1:] {
+		if (wantMax && p.v > best.v) || (!wantMax && p.v < best.v) || (p.v != p.v && best.v == best.v) {
+			best = p
+		}
+	}
+	return best.i
+}
+
+// argRangeT is the generic (int64/half/bool) argmax/argmin walk, same rule
+// as argRangeF via the boxed comparisons.
+func argRangeT[T DType](src []T, wantMax bool) int {
+	best, at := src[0], 0
+	for i := 1; i < len(src); i++ {
+		v := src[i]
+		if (wantMax && argMaxBeats(v, best)) || (!wantMax && argMinBeats(v, best)) {
+			best, at = v, i
+		}
+	}
+	return at
+}
+
+// reduceKeepMinMax computes the 0-dim max/min (Max/Min are all-reduce only —
+// the dims form is Amax/Amin) on the direct walk: native f32/f64 fold with
+// parallel input partitioning, generic fold for int64/half; non-contiguous
+// or empty input defers to reduceKeep with the pinned fold.
+func reduceKeepMinMax[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
+	f := maxFoldTorch[T]
+	if !wantMax {
+		f = minFoldTorch[T]
+	}
+	if !t.Impl.Contig || t.Impl.Numel == 0 {
+		return reduceKeep(t, nil, true, f)
+	}
+	src := t.Impl.Data[t.Impl.Offset : t.Impl.Offset+t.Impl.Numel]
+	var acc T
+	switch aa := any(src).(type) {
+	case []float32:
+		acc = any(extremeParallelF(aa, wantMax)).(T)
+	case []float64:
+		acc = any(extremeParallelF(aa, wantMax)).(T)
+	default:
+		acc = src[0]
+		for _, v := range src[1:] {
+			acc = f(acc, v)
+		}
+	}
+	// 旧契约：keepdim 全归约形状（全 1，秩不变）——reduceKeep keep=true 同款。
+	sizes := make([]int, len(t.Impl.Sizes))
+	for i := range sizes {
+		sizes[i] = 1
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: []T{acc}}}
+	// setSizesAndStrides 不会失败：全 1 sizes 来自合法源。
+	_ = out.Impl.SetSizesAndStrides(sizes, nil)
+	return out, nil
+}
+
+// reduceKeepArg returns the 0-dim argmax/argmin int64 scalar with the probed
+// torch rules: contiguous input takes the native (parallel) or generic
+// direct walk in flat order; strided input walks the logical order — same
+// rules, identical results.
+func reduceKeepArg[T DType](t *Tensor[T], wantMax bool) (*Tensor[int64], error) {
+	if t.Impl.Numel == 0 {
+		return nil, fmt.Errorf("%w: argmax of empty tensor", ErrShapeMismatch)
+	}
+	if !t.Impl.Contig {
+		best, bestIdx := t.Impl.Data[t.Impl.Offset], 0
+		i := 0
+		for v := range t.IterSeq() {
+			if (wantMax && argMaxBeats(v, best)) || (!wantMax && argMinBeats(v, best)) {
+				best, bestIdx = v, i
+			}
+			i++
+		}
+		return scalarTensor(int64(bestIdx)), nil
+	}
+	src := t.Impl.Data[t.Impl.Offset : t.Impl.Offset+t.Impl.Numel]
+	var idx int
+	switch aa := any(src).(type) {
+	case []float32:
+		idx = argParallelF(aa, wantMax)
+	case []float64:
+		idx = argParallelF(aa, wantMax)
+	default:
+		idx = argRangeT(src, wantMax)
+	}
+	return scalarTensor(int64(idx)), nil
+}
+
+// foldProdContig runs the contiguous block-folded product on native float
+// slices (outNumel ≥ 1; per slot the serial visitation order of reduceKeep).
+func foldProdContig[F float32 | float64](data, src []F, outNumel int) {
+	if outNumel == 1 {
+		acc := src[0]
+		for _, v := range src[1:] {
+			acc *= v
+		}
+		data[0] = acc
+		return
+	}
+	copy(data, src[:outNumel])
+	for i := outNumel; i < len(src); i += outNumel {
+		blk := src[i : i+outNumel]
+		for of := range outNumel {
+			data[of] *= blk[of]
+		}
+	}
+}
+
+// prodParallelF folds the contiguous block product: serial column walk below
+// the parallel gate; above it the output slots partition across workers —
+// each slot folds its own slice in the same serial order (bitwise
+// identical); the single-slot all-reduce product never parallelizes (乘法
+// 舍入不可结合，拆块即变序).
+func prodParallelF[F float32 | float64](data, src []F, outNumel int) {
+	if outNumel > 1 && parallelWorkerCount() >= 2 && len(src) >= parallelThreshold {
+		parallelFor(outNumel, func(lo, hi int) {
+			for of := lo; of < hi; of++ {
+				acc := src[of]
+				for i := outNumel + of; i < len(src); i += outNumel {
+					acc *= src[i]
+				}
+				data[of] = acc
+			}
+		})
+		return
+	}
+	foldProdContig(data, src, outNumel)
+}
+
+// reduceKeepProd is the prod twin of reduceKeepAdd: on contiguous tensors
+// whose reduced dims form a prefix/suffix block, each output slot folds its
+// contributing elements in the serial visitation order (乘法有舍入 — 槽内
+// 串行序保位级，跨槽输出分区并行)；everything else defers to reduceKeep.
+func reduceKeepProd[T DType](t *Tensor[T], dims []int, keep bool) (*Tensor[T], error) {
+	n := len(t.Impl.Sizes)
+	drop := map[int]bool{}
+	if len(dims) == 0 {
+		for i := range n {
+			drop[i] = true
+		}
+	} else {
+		for _, d := range dims {
+			j := normDim(d, n)
+			if j < 0 {
+				return nil, fmt.Errorf("%w: reduce dim %d of %d-dim tensor", ErrDimInvalid, d, n)
+			}
+			drop[j] = true
+		}
+	}
+	var sizes []int
+	for i := range n {
+		switch {
+		case !drop[i]:
+			sizes = append(sizes, t.Impl.Sizes[i])
+		case keep:
+			sizes = append(sizes, 1)
+		}
+	}
+	if t.Impl.Contig && blockFoldable(n, drop) {
+		outNumel := product(sizes)
+		data := make([]T, outNumel)
+		src := t.Impl.Data[t.Impl.Offset : t.Impl.Offset+t.Impl.Numel]
+		switch aa := any(src).(type) {
+		case []float32:
+			prodParallelF(any(data).([]float32), aa, outNumel)
+		case []float64:
+			prodParallelF(any(data).([]float64), aa, outNumel)
+		default:
+			mul := arith[T]().mul
+			if outNumel == 1 {
+				acc := src[0]
+				for _, v := range src[1:] {
+					acc = mul(acc, v)
+				}
+				data[0] = acc
+			} else {
+				copy(data, src[:outNumel])
+				for i := outNumel; i < t.Impl.Numel; i += outNumel {
+					blk := src[i : i+outNumel]
+					for of := range outNumel {
+						data[of] = mul(data[of], blk[of])
+					}
+				}
+			}
+		}
+		if sizes == nil {
+			sizes = []int{}
+		}
+		out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+		// setSizesAndStrides 不会失败：sizes 来自合法源。
+		_ = out.Impl.SetSizesAndStrides(sizes, nil)
+		return out, nil
+	}
+	return reduceKeep(t, dims, keep, arith[T]().mul)
 }
 
 // reduceMask returns a per-dim drop mask: empty dims drops all, otherwise
@@ -473,21 +791,11 @@ func expandReduced[T DType](g *Tensor[T], sizes []int, drop []bool) (*Tensor[T],
 	return out, nil
 }
 
-// ArgMin returns the first-index-of-minimum as a 0-dim int64 tensor.
+// ArgMin returns the first-index-of-minimum as a 0-dim int64 tensor
+// (探针钉值同 ArgMax 镜像).
 // Non-differentiable (aten::argmin with dim=None).
 func (t *Tensor[T]) ArgMin() (*Tensor[int64], error) {
-	if t.Impl.Numel == 0 {
-		return nil, fmt.Errorf("%w: argmin of empty tensor", ErrShapeMismatch)
-	}
-	best, bestIdx := t.Impl.Data[t.Impl.Offset], 0
-	i := 0
-	for v := range t.IterSeq() {
-		if gtAny(any(best), any(v)) {
-			best, bestIdx = v, i
-		}
-		i++
-	}
-	return scalarTensor(int64(bestIdx)), nil
+	return reduceKeepArg(t, false)
 }
 
 // ArgMin is the function form of (*Tensor[T]).ArgMin.
@@ -1934,11 +2242,11 @@ func cumExtremeForward[T DType](t *Tensor[T], d int, maximize bool) (*Tensor[T],
 // --- 归约补缺（prod dim 变体 / sum dims / mean dtype） ---
 
 // ProdDims returns the product along dims (aten::prod.int; keepDim 保持
-// size-1 维).
+// size-1 维) — reduceKeepProd 直访内核（槽内串行乘序位级，跨槽并行）.
 //
 // shortcut: forward-only——torch 有 prod.dim 导数（切片余子积），本壳未建
 // 图（沿 Polar/lu 族的 no-backward 报告裁量），需要梯度时升级为逐切片余子
 // 积反向.
 func ProdDims[T DType](t *Tensor[T], dims []int, keepDim bool) (*Tensor[T], error) {
-	return reduceKeep(t, dims, keepDim, arith[T]().mul)
+	return reduceKeepProd(t, dims, keepDim)
 }

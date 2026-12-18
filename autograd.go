@@ -480,9 +480,9 @@ func sumDim0[T DType](t *Tensor[T]) (*Tensor[T], error) {
 	return t.Sum(0)
 }
 
-// scatterExtreme scatters the scalar gradient onto the first-seen max (or
-// min) element of t, zeros elsewhere (PyTorch max backward). Ties go to the
-// first position in row-major order, matching maxRed/minRed folding.
+// scatterExtreme scatters the scalar gradient onto the extremum element of
+// t, zeros elsewhere (PyTorch max backward). 首现规则同 reduceKeepMinMax
+// 探针钉值 fold（tie/NaN 取更小位置）。
 func scatterExtreme[T DType](t, g *Tensor[T], wantMax bool) (*Tensor[T], error) {
 	if t.Impl.Numel == 0 || g.Impl.Numel != 1 {
 		return nil, fmt.Errorf("%w: scatter grad needs non-empty input and scalar grad", ErrShapeMismatch)
@@ -491,7 +491,7 @@ func scatterExtreme[T DType](t, g *Tensor[T], wantMax bool) (*Tensor[T], error) 
 	flat := 0
 	i := 0
 	for v := range t.IterSeq() {
-		if (wantMax && gtAny(any(v), any(best))) || (!wantMax && gtAny(any(best), any(v))) {
+		if (wantMax && argMaxBeats(v, best)) || (!wantMax && argMinBeats(v, best)) {
 			best, flat = v, i
 		}
 		i++

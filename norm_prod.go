@@ -192,12 +192,9 @@ func (t *Tensor[T]) Prod() (*Tensor[T], error) {
 	}
 	return record("Prod", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			mul := arith[T]().mul
-			p := oneTyped[T]()
-			for _, v := range vals {
-				p = mul(p, v)
-			}
-			return scalarTensor(p), nil
+			// reduceKeepProd：直访内核（f32/f64 原生 fold 与旧逐元素
+			// arith mul 逐位一致；seeding 首元素与 oneTyped·x 等价）。
+			return reduceKeepProd(t, nil, false)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			gv, err := g.Item()
