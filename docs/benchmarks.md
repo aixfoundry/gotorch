@@ -89,6 +89,48 @@ simd 与默认构建**逐位一致**（条文 4 合规恢复），全仓 simd Mu
 64/64 lane 位异（对照保留）。位级红线内 matmul 空间已吃尽（~200 GFLOP/s），
 剩余差距需 FMA 融合（位级豁免）或手写汇编才能解锁。
 
+## unary simd 快档（2026-12-18 `4507c8d`）
+
+simd 构建 unary 快路径：ReLU/ReLU6/Hardtanh/Clamp/ClampMin/ClampMax/Abs，
+select 形态（IfElse mask 链）**位级镜像**标量 lambda——NaN 经 NotEqual 自检
+路由回 v（fnRelu=Go 内建 max：传播 NaN、零 tie 取 +0）、clamp 三分支保序
+（退化 min>max 一致）、±0 select 保位。两级协商（并行 > elementwiseParallel
+Threshold → 单线程 → 标量）沿 binParallel/binFast 框架。
+
+| 项 | 修前 | 修后 | 加速 |
+|---|------|------|------|
+| relu 1M f64（默认构建标量基线） | 4.53ms | 0.79ms | **5.7×** |
+
+LeakyReLU 未接：标量乘走 f64-staging（scaleFloat），f32 单乘镜像不了——
+留待 Convert 原语评估。
+
+## 归约极值/argmax/prod 直访内核（2026-12-19 `ea9790c`）
+
+Max/Min/ArgMax/ArgMin/Prod 此前走 reduceKeep 泛型 fold（每元素一次 lambda
+闭包调用、未并行）。直访内核 + 输出分区并行（slice 内串行 fold 保位级）。
+**语义按 torch 2.4.0 实测钉值修正**：NaN 恒胜（旧实现恒败=真分歧）、值 tie
+保留后值、arg tie/NaN 取更小索引、±0 符号随后者；scatterExtreme backward
+同步。fmax/fmin/Maximum 族 IEEE 语义不动。
+
+| 项 | 修前 | 修后 | 加速（1M/4M） |
+|---|------|------|------|
+| max f64 | 8.15/32.9ms | 0.95/0.368ms | 8.6× / **89×** |
+| max f32 | 8.27/33.1ms | 0.148/0.400ms | 56× / **83×** |
+| argmax f64 | 3.47/13.9ms | 1.38/0.503ms | 2.5× / **27.7×** |
+| prod_dim f64 | 7.44/29.8ms | 0.639/2.59ms | 11.6× / 11.5× |
+| prod 全归约 | 4.75/22.3ms | 3.88/16.7ms | 1.2×/1.3×（**有意不并行**：乘法舍入不可结合） |
+
+## 超越函数 poly 基线实验（2026-12-19 落地后回退）
+
+canonical poly（固定分裂+平方链，标量/向量同数据流图保跨构建位级）接
+Exp/Tanh/Sigmoid/Silu/Softmax 系：实测并行 simd exp **1.43ns/e vs math
+3.90（2.85×）**、f32 对 math-staged 0 位差、f64 max rel 1.2e-13。**回退裁决**：
+收益归 opt-in simd 少数（LLM decode 折算 ≈3%），代价摊默认构建多数
+（标量 poly 3.4× 慢于 math → 大张量 softmax/sigmoid 系 **慢 30-40%**）+
+标量/向量人工镜像维护——不划算，`1882a9a` 全量回退。系数生成方法与误差
+数据留档 git 历史（`2ad7e76`/`855f1f7`）；未来若改契约（超越函数=跨构建
+容差档，torch 自身 f32 sigmoid 即不逐位自洽）可直接复用，不必重走探针路。
+
 ## D3 全归约直访内核（2026-12-17 `bd26fe2`）
 
 `Sum()/Mean()/SumToSize()` 全归约（无 dims）此前被 IterSeq 闭包+里程计开销支配

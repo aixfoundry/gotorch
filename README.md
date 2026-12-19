@@ -23,6 +23,7 @@
 
 **可用**：张量/autograd（一阶+二阶+JVP+autocast+GradScaler）/NN（CNN、
 RNN/LSTM/GRU、Transformer/SDPA、Embedding、LayerNorm/BatchNorm/GroupNorm/
+**RMSNorm**（torch 2.4+ 语义）/
 InstanceNorm、Pad 全族）/优化器 13 类 + 15 调度器/泛型 `Module[T]`/
 `Optimizer[T]`/linalg 分解（Cholesky/Svd/Eigh/Solve/LDL 等）/FFT（含
 Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**train.Fit**/
@@ -40,8 +41,10 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 
 - matmul f64 1024³ 多线程 **20-24×**（输出分区，simd 组合 7.3×）
 - 全归约 Sum/Mean 直访内核 **129×**（310ms→2.4ms/4M）
+- 归约极值直访内核 max **89×**、argmax **27.7×**（NaN/tie 语义对齐 torch）
 - Bmm 13×、GEMV 3.5×、elementwise 并行 2.2-2.7×
-- 可选 SIMD：`GOEXPERIMENT=simd`（matmul/conv/elementwise 快路径）
+- 可选 SIMD：`GOEXPERIMENT=simd`（matmul/conv/elementwise/unary 快路径，
+  relu 5.7×）
 
 ## 包布局（对齐 torch）
 

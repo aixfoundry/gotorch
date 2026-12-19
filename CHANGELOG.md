@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.3.0 — 2026-12-19
+
+simd 快路径扩容（unary/归约）+ gollm 扩展作者公共面。**行为变更**：
+Max/Min/ArgMax/ArgMin 的 NaN/tie 语义对齐 torch（详见下）。
+
+### 新公共 API（gollm 扩展作者面，D4.0）
+
+- **`ParallelFor(total, f)`**：`at::parallel_for` 等价的公共并行原语
+  （输出分区契约条文 3 明示于 doc comment）
+- **`RMSNorm`**（`aten::rms_norm`，torch 2.4+ 语义）：y = x/sqrt(mean(x²)+eps)
+  + 可选仿射 weight（无 bias）；融合 forward + 闭式 backward，双形态方法
+
+### 性能（AMD 7950X）
+
+- **unary simd 快档**：ReLU/ReLU6/Hardtanh/Clamp/ClampMin/ClampMax/Abs——
+  select 形态位级镜像标量 lambda；relu 1M f64 4.53ms→**0.79ms（5.7×）**
+- **归约极值直访内核**：max **89×**、argmax **27.7×**、prod_dim **11.6×**
+  （4M f64/f32）；prod 全归约保持串行（乘法舍入不可结合，有意不并行）
+
+### 行为变更（重要）
+
+- **Max/Min/ArgMax/ArgMin 的 NaN/tie 语义对齐 torch（真分歧修正）**：
+  旧实现 NaN 恒败、值 tie 保留首见；torch 2.4.0 实测钉值为 **NaN 恒胜、
+  值 tie 保留后值、arg tie/NaN 取更小索引、±0 符号随后者**。forward 与
+  scatterExtreme backward 一并对齐；一处既有 f16 min ±0 钉值经重探针修正。
+  依赖旧 NaN 语义的代码需按新语义调整。
+- fmax/fmin/Maximum/Minimum 族 IEEE 语义不受影响。
+
+### 其他
+
+- 超越函数 poly 基线实验（simd 向量化 exp/tanh 族）已**落地并回退**：
+  实测并行 2.85×/标量 3.4× 慢于 math——收益归 opt-in simd 少数、代价摊
+  默认构建多数，裁决不保留（数据与系数留档 git 历史 `2ad7e76`/`855f1f7`）。
+
 ## v0.2.0 — 2026-12-18
 
 matmul simd 内核重写 + 多项易用性更新。**行为变更**：`GOEXPERIMENT=simd`
