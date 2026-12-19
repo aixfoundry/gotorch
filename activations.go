@@ -10,12 +10,7 @@ import (
 // Backward: grad*(1 - out²).
 func (t *Tensor[T]) Tanh() (*Tensor[T], error) {
 	return record("Tanh", []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
-			if out, ok := transFast(t, trTanh); ok {
-				return out, nil
-			}
-			return unary(t, tanhK[T])
-		},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Tanh) }) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				sq, err := out.Mul(out)
@@ -172,26 +167,19 @@ func geluGrad[T DType](v T) T {
 	})
 }
 
-// SigmoidStable 是 sigmoid 的 f64 标量内核：tanh 形态 0.5·(tanh(x/2)+1)
-// （标量+向量同式，polyTanh64 路径；任务规格拍板，取代原 1/(1+e^−x) 直式）。
-// 边界语义：|x|→∞ → 0/1、NaN→NaN、sigmoid(−0)=0.5。与 torch 直式的差：
-// [-10,10] abs ≤1.9e-15；tanh 形态的 +1 使输出量化到 2^-54 阶梯，相对
-// 误差随值变小按 q/val 增长（x≈−30 处最坏 ~3e-4，abs 仍 <3e-16）；
-// x ≲ −36.7 时 tanh(x/2) 舍入为 −1，结果为 +0（真值 <1.2e-16）。
+// SigmoidStable computes 1/(1+e^-x) with the direct formula, bit-exact to
+// torch f64 sigmoid (2.4.0 probe: 453-point sweep + overflow boundaries all
+// match; the exp(-|x|) saturation form differed at ~104/453 points by 1 ulp).
+// |x|>709.78 overflow → ±Inf → 1/±Inf = 1/0 = the correct limit.
 func SigmoidStable(x float64) float64 {
-	return (polyTanh64(x*0.5) + 1) * 0.5
+	return 1 / (1 + math.Exp(-x))
 }
 
 // Sigmoid returns 1/(1+e^-x) elementwise (aten::sigmoid). Backward:
 // grad·out·(1−out), evaluated on the saved output.
 func (t *Tensor[T]) Sigmoid() (*Tensor[T], error) {
 	return record("Sigmoid", []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
-			if out, ok := transFast(t, trSigmoid); ok {
-				return out, nil
-			}
-			return unary(t, sigmoidK[T])
-		},
+		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, sigmoidStable) }) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				// ga = g·out·(1−out)：与 fused 同序 ((g·out)·(1−out))。
@@ -273,12 +261,7 @@ func siluKernel(x float64) float64 { return x * sigmoidStable(x) }
 // g·σ(x)·(1 + x·(1−σ(x))).
 func (t *Tensor[T]) SiLU() (*Tensor[T], error) {
 	return record("SiLU", []*Tensor[T]{t},
-		func() (*Tensor[T], error) {
-			if out, ok := transFast(t, trSilu); ok {
-				return out, nil
-			}
-			return unary(t, siluK[T])
-		},
+		func() (*Tensor[T], error) { return unary(t, floatFn1[T](siluKernel)) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
 				// ga = g·σ·(1 + x·(1−σ))：与 fused 同序的 recorded 复合。

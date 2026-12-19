@@ -1809,11 +1809,10 @@ func TestJvpModeHygiene(t *testing.T) {
 			t.Fatalf("primal bits diverge at %d", i)
 		}
 	}
-	// 切线 = 2·σ'·t（torch sigmoid 钉 ×2；复合舍入序差 + poly sigmoid 的
-	// tanh 形态量化 ≤1ulp，实测差 1.5e-15——容差放宽到 1e-14）。
+	// 切线 = 2·σ'·t（torch sigmoid 钉 ×2；复合舍入序差 ≤1ulp）。
 	pin := jvpPins["sigmoid"]["f64"]
 	for i, w := range flatFloats(tan) {
-		if math.Abs(w-2*pin[i]) > 1e-14 {
+		if math.Abs(w-2*pin[i]) > 1e-15 {
 			t.Fatalf("tangent[%d]=%v, want %v", i, w, 2*pin[i])
 		}
 	}
