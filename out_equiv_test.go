@@ -63,12 +63,10 @@ type outEquivCase[T DType] struct {
 // （torch f64 钉值保持原样；实测差 ≤2e-15，1e-12 覆盖）。dst vs base
 // 仍逐位——out= 变体等价红线不变。
 var outRelTol = map[string]float64{
-	"sigmoid":     1e-12,
-	"silu":        1e-12,
-	"glu":         1e-12,
-	"softmax":     1e-12,
-	"log_softmax": 1e-12, // 2026-12-19 poly exp 基线（实测 rel ≤2.5e-15）
-	"softplus":    1e-12, // 2026-12-19 poly log1p 基线（实测 rel ≤4.6e-14）
+	"sigmoid": 1e-12,
+	"silu":    1e-12,
+	"glu":     1e-12,
+	"softmax": 1e-12,
 }
 
 // sentinel is the pre-fill value proving whole-buffer overwrite (non-zero).

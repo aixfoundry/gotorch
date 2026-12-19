@@ -159,8 +159,7 @@ func TestScalarSeedOnes(t *testing.T) {
 	requireNoErr(t, err)
 	requireNoErr(t, loss.Backward(nil))
 	want := math.Exp(5)
-	// 容差 1e-12（poly exp 基线实测差 1e-14 量级：backward = polyExp(5)）。
-	if g := a.Grad().Impl.Data[0]; math.Abs(g-want) > 1e-12*math.Abs(want) {
+	if g := a.Grad().Impl.Data[0]; math.Abs(g-want) > 1e-12 {
 		t.Fatalf("d(exp)/da = %v, want %v", g, want)
 	}
 }

@@ -622,9 +622,7 @@ func TestActivationForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// tanh(1)：poly 基线实测差 8e-15，容差 1e-15→2e-14
-	// （2026-12-19 s=8 Estrin 基线，见 transcendental_test.go）。
-	if math.Abs(th.Data()[0]) > 1e-15 || math.Abs(th.Data()[1]-math.Tanh(1)) > 2e-14 {
+	if math.Abs(th.Data()[0]) > 1e-15 || math.Abs(th.Data()[1]-math.Tanh(1)) > 1e-15 {
 		t.Fatalf("tanh %v", th.Data())
 	}
 	g, _ := x.GELU()

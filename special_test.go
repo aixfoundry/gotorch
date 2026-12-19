@@ -1105,9 +1105,7 @@ func TestLogSigmoidPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 容差 1e-15 → 1e-13（2026-12-19 poly log1p 基线：实测 rel 差
-	// 9.3e-15 @ x=−1，全值域 ≤1.1e-13，见 transcendental.go polyLog1p64）。
-	checkF64(t, "logsigmoid pins", out.Data(), want, 1e-13)
+	checkF64(t, "logsigmoid pins", out.Data(), want, 1e-15)
 	if !math.IsInf(out.Data()[6], -1) == false && out.Data()[6] != 0 {
 		t.Fatalf("logsigmoid(800) = %v want 0", out.Data()[6])
 	}

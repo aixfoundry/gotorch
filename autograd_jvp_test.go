@@ -2162,10 +2162,7 @@ func TestJvpActTangentGraphConnected(t *testing.T) {
 			want = []float64{0, 0, 0, 0, 0}
 		}
 		for i := range want {
-			// gelu''：经 Exp（poly 基线）传导，容差 1e-15→1e-12 rel
-			// （2026-12-19 s=8 Estrin 基线，实测 rel 差 5.7e-14）。
-			tol := 1e-12 * math.Abs(want[i])
-			if math.Abs(got[i]-want[i]) > max(tol, 1e-15) {
+			if math.Abs(got[i]-want[i]) > 1e-15 {
 				t.Fatalf("%s: d(tangent)/dx[%d]=%v, want %v", a.name, i, got[i], want[i])
 			}
 		}

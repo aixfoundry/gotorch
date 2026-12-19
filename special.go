@@ -2022,11 +2022,13 @@ func SpecialXlog1py[T DType](t, y *Tensor[T]) (*Tensor[T], error) { return t.Xlo
 func (t *Tensor[T]) LogSigmoid() (*Tensor[T], error) {
 	return record("LogSigmoid", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			if out, ok := transFast(t, trLogSigmoid); ok {
-				return out, nil
-			}
 			return unary(t, func(v T) T {
-				return floatKernel(v, logSigmoidF64)
+				return floatKernel(v, func(x float64) float64 {
+					if x < 0 {
+						return x - math.Log1p(math.Exp(x))
+					}
+					return -math.Log1p(math.Exp(-x))
+				})
 			})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
