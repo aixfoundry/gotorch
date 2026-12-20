@@ -71,12 +71,19 @@ torch 乘序）；dim 归约的每输出元素仍是独立 slice 的串行乘序
 | 项 | 数字 |
 |---|---|
 | 二元 Add/Sub/Mul/Div（simd+并行） | 1<<20 auto f32 **2.2×**、f64 2.7×；1<<24 封顶 ~1.9×（带宽墙）；in-place/out 变体共享内核自动受益 |
+| 二元（默认构建，<1<<20 单线程快档） | 512² add 262µs、1000² 1.24ms（线性扫描 ~1ns/elem）；同形连续 f32/f64 走 binScalarRange，与串行广播循环位级一致 |
 | AddRelu（fused） | 协商快档（simd select 形态，位级镜像标量） |
 | unary ReLU/ReLU6/Hardtanh/Clamp/ClampMin/ClampMax/Abs（simd） | relu 1M f64 **0.79ms（5.7×** vs 标量 4.53ms）；select 形态位级镜像标量 lambda（NaN 自检路由、clamp 三分支保序、±0 保位） |
 | GEMV 8192×8192 @ [8192,1] | 19.5µs（**3.5×**） |
 
 LeakyReLU 未接 simd：标量乘走 f64-staging（scaleFloat），f32 单乘镜像不了
 ——留待 Convert 原语评估。
+
+**阈值悬崖（已修复，`8a60abe`）**：并行阈值下的同形连续输入曾直接落
+`BinaryOp` 泛型广播 odometer（每元素 broadcastIndex/revMapOffset），
+1000² add 5.3ms 反而比 1024²（≥阈值走并行）的 1.2ms **慢 4.4×**——
+尺寸变大反而更慢的尺寸悬崖。修复为单线程快档（binFastRange/binScalarRange
+复用并行档同款 range 内核）；广播/非连续/int64/半精度守卫不变。
 
 ## nn 包（simd 构建）
 
