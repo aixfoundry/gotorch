@@ -95,6 +95,36 @@ func BenchmarkParallelElementwiseScaling(b *testing.B) {
 	}
 }
 
+// BenchmarkParallelBinFastpath measures the f64 same-shape contiguous
+// Add/Sub tier selection at the sizes bracketing elementwiseParallelThreshold
+// (1<<20): 512²/1000² below it, 1024²/4M at-or-above it (pre-fix, the
+// below-threshold sizes dropped to the broadcast odometer).
+func BenchmarkParallelBinFastpath(b *testing.B) {
+	for _, c := range []struct {
+		name string
+		n    int
+	}{
+		{"512x512", 512 * 512},
+		{"1000x1000", 1000 * 1000},
+		{"1024x1024", 1024 * 1024},
+		{"4M", 1 << 22},
+	} {
+		for _, op := range []string{"add", "sub"} {
+			b.Run(fmt.Sprintf("f64/%s/%s", c.name, op), func(b *testing.B) {
+				a := benchTensor[float64](b, c.n)
+				x := benchTensor[float64](b, c.n)
+				for b.Loop() {
+					if op == "add" {
+						_, _ = a.Add(x)
+					} else {
+						_, _ = a.Sub(x)
+					}
+				}
+			})
+		}
+	}
+}
+
 // BenchmarkParallelInt64MatmulScaling measures the scalar int64 matmul
 // range-parallel path (no simd inner kernel; rows partition across workers).
 func BenchmarkParallelInt64MatmulScaling(b *testing.B) {

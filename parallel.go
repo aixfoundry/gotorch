@@ -245,16 +245,39 @@ func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop map[int]boo
 // so the result is bitwise identical to the serial fast path — the simd
 // lanes compute the same IEEE add/sub/mul/div as the scalar ops. It returns
 // (nil,false) whenever the call must fall through to binaryOpFast/binaryOp:
-// below elementwiseParallelThreshold, broadcast shapes, non-contiguous
-// inputs, non-float dtypes, or a dst that cannot be written linearly
-// (identical eligibility to binaryOpFast).
+// broadcast shapes, non-contiguous inputs, non-float dtypes, or a dst that
+// cannot be written linearly (identical eligibility to binaryOpFast). Below
+// elementwiseParallelThreshold or with a single worker the same kernels run
+// on one thread instead of declining (the nosimd binaryOpFast stub would
+// otherwise drop these sizes into the broadcast odometer).
 func binParallel[T DType](dst, a, b *Tensor[T], op binOpCode) (*Tensor[T], bool) {
 	dst, n, ok := binPrepare(dst, a, b)
 	if !ok {
 		return nil, false
 	}
 	if parallelWorkerCount() < 2 || n < elementwiseParallelThreshold {
-		return nil, false
+		// 单线程档：同形连续已由 binPrepare 确认；binFastRange 单线程调用
+		// （simd 构建）或 binScalarRange（nosimd 构建 fallback），与串行广播
+		// 循环逐位一致（binScalarRange 注释已声明该契约）。
+		ad := a.Impl.Data[a.Impl.Offset : a.Impl.Offset+n]
+		bd := b.Impl.Data[b.Impl.Offset : b.Impl.Offset+n]
+		switch dd := any(dst.Impl.Data).(type) {
+		case []float32:
+			dd = dd[:n]
+			a32, b32 := any(ad).([]float32), any(bd).([]float32)
+			if !binFastRange(dd, a32, b32, op, 0, n) {
+				binScalarRange(dd, a32, b32, op, 0, n)
+			}
+		case []float64:
+			dd = dd[:n]
+			a64, b64 := any(ad).([]float64), any(bd).([]float64)
+			if !binFastRange(dd, a64, b64, op, 0, n) {
+				binScalarRange(dd, a64, b64, op, 0, n)
+			}
+		default:
+			return nil, false
+		}
+		return dst, true
 	}
 	ad := a.Impl.Data[a.Impl.Offset : a.Impl.Offset+n]
 	bd := b.Impl.Data[b.Impl.Offset : b.Impl.Offset+n]

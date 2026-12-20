@@ -366,15 +366,171 @@ func TestParallelElementwiseGate(t *testing.T) {
 	if _, ok := binParallel(at, a64, b64, opAdd); ok {
 		t.Fatal("non-contiguous dst must decline")
 	}
-	// 阈值门控：workers=1 或 n < 阈值 → 退出。
+	// 阈值门控：workers=1 或 n < 阈值 → 单线程快档接入（不再退出）。
 	setParallelKnob(t, 1)
-	if _, ok := binParallel[float64](nil, a64, b64, opAdd); ok {
-		t.Fatal("workers=1 must decline")
+	if _, ok := binParallel[float64](nil, a64, b64, opAdd); !ok {
+		t.Fatal("workers=1 must engage the single-threaded tier")
 	}
 	setParallelKnob(t, 4)
 	elementwiseParallelThreshold = 1 << 20
-	if _, ok := binParallel[float64](nil, a64, b64, opAdd); ok {
-		t.Fatal("below elementwiseParallelThreshold must decline")
+	if _, ok := binParallel[float64](nil, a64, b64, opAdd); !ok {
+		t.Fatal("below elementwiseParallelThreshold must engage the single-threaded tier")
+	}
+}
+
+// adversarialTensor builds a same-shape contiguous tensor tiled with
+// bit-hostile values (NaN, ±0, ±Inf, subnormals, max, mixed signs).
+func adversarialTensor[T DType](t *testing.T, n int) *Tensor[T] {
+	t.Helper()
+	var vals []float64
+	switch any(*new(T)).(type) {
+	case float32:
+		vals = []float64{
+			float64(math.NaN()), float64(math.Inf(1)), float64(math.Inf(-1)),
+			float64(math.Copysign(0, -1)), 0, 1.5, -2.25,
+			float64(math.SmallestNonzeroFloat32), float64(-math.SmallestNonzeroFloat32),
+			float64(math.MaxFloat32), float64(-math.MaxFloat32), 1e-20, -1e-20,
+		}
+	default:
+		vals = []float64{
+			math.NaN(), math.Inf(1), math.Inf(-1), math.Copysign(0, -1), 0,
+			1.5, -2.25, math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64,
+			math.MaxFloat64, -math.MaxFloat64, 1e-300, -1e-300,
+		}
+	}
+	data := make([]T, n)
+	for i := range n {
+		data[i] = fromFloat64[T](vals[(i*7+len(vals)-i/3)%len(vals)])
+	}
+	x, err := tensorFrom(data, []int{n})
+	if err != nil {
+		t.Fatalf("adversarialTensor: %v", err)
+	}
+	return x
+}
+
+// binTierBitwise runs Add/Sub/Mul/Div on an adversarial same-shape
+// contiguous tensor through the three binParallel tiers — forced single
+// (threshold 1<<30), forced parallel (threshold 1) and the default
+// threshold — and requires all pairwise bitwise equality.
+func binTierBitwise[T float32 | float64](t *testing.T, n int) {
+	t.Helper()
+	a, b := adversarialTensor[T](t, n), adversarialTensor[T](t, n)
+	oldT := elementwiseParallelThreshold
+	t.Cleanup(func() { elementwiseParallelThreshold = oldT })
+	ops := []struct {
+		name string
+		f    func() (*Tensor[T], error)
+	}{
+		{"add", func() (*Tensor[T], error) { return a.Add(b) }},
+		{"sub", func() (*Tensor[T], error) { return a.Sub(b) }},
+		{"mul", func() (*Tensor[T], error) { return a.Mul(b) }},
+		{"div", func() (*Tensor[T], error) { return a.Div(b) }},
+	}
+	tiers := []struct {
+		name string
+		th   int
+	}{
+		{"single", 1 << 30},
+		{"parallel", 1},
+		{"default", 1 << 20},
+	}
+	for _, o := range ops {
+		res := map[string]*Tensor[T]{}
+		for _, tier := range tiers {
+			elementwiseParallelThreshold = tier.th
+			x, err := o.f()
+			if err != nil {
+				t.Fatalf("%s/%s: %v", o.name, tier.name, err)
+			}
+			res[tier.name] = x
+			for _, prev := range tiers {
+				if prev.name == tier.name {
+					break
+				}
+				bitsEqual(t, o.name+"/"+tier.name+"-vs-"+prev.name, res[prev.name], x)
+			}
+		}
+	}
+}
+
+// TestBinParallelSingleTierBitwise pins the single-threaded fast tier
+// (below elementwiseParallelThreshold or single worker) against the parallel
+// tier at the threshold boundary sizes on NaN/±0/±Inf/subnormal/max data.
+func TestBinParallelSingleTierBitwise(t *testing.T) {
+	setParallelKnob(t, 4)
+	for _, dt := range []string{"f32", "f64"} {
+		for _, n := range []int{(1 << 20) - 1, 1 << 20} {
+			t.Run(dt+"/"+itoa(n), func(t *testing.T) {
+				if dt == "f32" {
+					binTierBitwise[float32](t, n)
+				} else {
+					binTierBitwise[float64](t, n)
+				}
+			})
+		}
+	}
+}
+
+// TestBinParallelSingleTierValue pins the single-threaded tier result values
+// for the below-threshold same-shape contiguous case (the bug scenario:
+// 1000×1000 previously dropped into the broadcast odometer).
+func TestBinParallelSingleTierValue(t *testing.T) {
+	oldT := elementwiseParallelThreshold
+	elementwiseParallelThreshold = 1 << 30
+	t.Cleanup(func() { elementwiseParallelThreshold = oldT })
+	a := detTensor[float64](t, []int{1000, 1000})
+	b := detTensor[float64](t, []int{1000, 1000})
+	got, err := a.Add(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ga, gb := a.Impl.Data, b.Impl.Data
+	for i := range got.Impl.Data {
+		if want := ga[i] + gb[i]; got.Impl.Data[i] != want {
+			t.Fatalf("element %d: got %v want %v", i, got.Impl.Data[i], want)
+		}
+	}
+}
+
+// TestBinParallelGuardsUnchanged pins the binPrepare guards the fix must not
+// touch: int64 same-shape contiguous still routes to the generic BinaryOp
+// path and broadcast shapes still go through BinaryOp — binParallel declines
+// both and the public ops return correct values without panicking.
+func TestBinParallelGuardsUnchanged(t *testing.T) {
+	// int64 同形连续：泛型路径，数值正确。
+	a, b := detTensor[int64](t, []int{64, 64}), detTensor[int64](t, []int{64, 64})
+	if _, ok := binParallel[int64](nil, a, b, opAdd); ok {
+		t.Fatal("int64 same-shape contiguous must decline")
+	}
+	got, err := a.Add(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range got.Impl.Data {
+		if want := a.Impl.Data[i] + b.Impl.Data[i]; got.Impl.Data[i] != want {
+			t.Fatalf("int64 element %d: got %d want %d", i, got.Impl.Data[i], want)
+		}
+	}
+	// 广播形状 [1,n]+[m,1]：仍走 BinaryOp，不 panic 且数值正确。
+	x := detTensor[float64](t, []int{1, 8})
+	y := detTensor[float64](t, []int{5, 1})
+	if _, ok := binParallel(nil, x, y, opAdd); ok {
+		t.Fatal("broadcast shape must decline")
+	}
+	bc, err := x.Add(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(bc.Shape(), []int{5, 8}) {
+		t.Fatalf("broadcast shape: got %v", bc.Shape())
+	}
+	for i := range 5 {
+		for j := range 8 {
+			if want := x.Impl.Data[j] + y.Impl.Data[i]; bc.Impl.Data[i*8+j] != want {
+				t.Fatalf("broadcast element (%d,%d): got %v want %v", i, j, bc.Impl.Data[i*8+j], want)
+			}
+		}
 	}
 }
 
