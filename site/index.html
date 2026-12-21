@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gotorch — PyTorch-style deep learning in pure Go</title>
+<meta name="description" content="gotorch is a zero-third-party-dependency Go deep learning framework with PyTorch semantics: tensors, dynamic autograd (first + second order, JVP, autocast), NN modules, 13 optimizers, train.Fit, ONNX export — no CGO, no libtorch.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f5f0">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a111e">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap header-row">
+    <a class="brand" href="#main" aria-label="gotorch home">
+      <svg class="brand-mark" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+        <rect x="1"  y="1"  width="7" height="7" rx="2" class="mk mk-a"/>
+        <rect x="9.5" y="1"  width="7" height="7" rx="2" class="mk mk-b"/>
+        <rect x="18" y="1"  width="7" height="7" rx="2" class="mk mk-a"/>
+        <rect x="1"  y="9.5" width="7" height="7" rx="2" class="mk mk-b"/>
+        <rect x="9.5" y="9.5" width="7" height="7" rx="2" class="mk mk-a"/>
+        <rect x="18" y="9.5" width="7" height="7" rx="2" class="mk mk-a"/>
+        <rect x="1"  y="18" width="7" height="7" rx="2" class="mk mk-a"/>
+        <rect x="9.5" y="18" width="7" height="7" rx="2" class="mk mk-a"/>
+        <rect x="18" y="18" width="7" height="7" rx="2" class="mk mk-b"/>
+      </svg>
+      <span class="brand-name">gotorch</span>
+    </a>
+    <p class="tagline">PyTorch-style deep learning in pure Go</p>
+    <nav class="site-nav" aria-label="Site">
+      <a href="https://github.com/aixfoundry/gotorch">GitHub</a>
+      <a href="https://pkg.go.dev/github.com/aixfoundry/gotorch">pkg.go.dev</a>
+      <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/usage.md">Docs</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ============ Hero ============ -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <h1 id="hero-title">
+          <span class="rise r1">PyTorch semantics.</span>
+          <span class="rise r2">Go generics.</span>
+          <span class="rise r3 accent">Zero dependencies.</span>
+        </h1>
+        <p class="lede rise r4">Dynamic autograd with first- and second-order gradients, forward-mode
+        JVP, autocast + GradScaler; NN modules from Linear to Transformer/SDPA; 13 optimizers and 15
+        schedulers; a one-line <code>train.Fit</code>; ONNX export — implemented on the Go standard
+        library alone. No CGO, no libtorch, no BLAS.</p>
+
+        <div class="install rise r5" role="group" aria-label="Install command">
+          <span class="prompt" aria-hidden="true">$</span>
+          <code>go get github.com/aixfoundry/gotorch@v0.3.0</code>
+        </div>
+        <p class="micro rise r5">Requires Go 1.27 or later.</p>
+
+        <div class="cta rise r6">
+          <a class="btn btn-primary" href="https://github.com/aixfoundry/gotorch">GitHub</a>
+          <a class="btn" href="https://pkg.go.dev/github.com/aixfoundry/gotorch">pkg.go.dev</a>
+          <a class="btn" href="https://github.com/aixfoundry/gotorch/blob/main/docs/usage.md">Documentation</a>
+        </div>
+      </div>
+
+      <div class="hero-art rise r4" aria-hidden="true">
+        <svg class="array-svg" viewBox="0 0 300 230" role="presentation" focusable="false">
+          <!-- input x (2,3) -->
+          <text x="10" y="20" class="lbl">x (2,3)</text>
+          <g>
+            <rect x="10"  y="30" width="50" height="38" rx="8" class="cell"/>
+            <rect x="66"  y="30" width="50" height="38" rx="8" class="cell"/>
+            <rect x="122" y="30" width="50" height="38" rx="8" class="cell"/>
+            <rect x="10"  y="74" width="50" height="38" rx="8" class="cell"/>
+            <rect x="66"  y="74" width="50" height="38" rx="8" class="cell"/>
+            <rect x="122" y="74" width="50" height="38" rx="8" class="cell"/>
+            <text x="35"  y="55" text-anchor="middle" class="num">0.1</text>
+            <text x="91"  y="55" text-anchor="middle" class="num">0.2</text>
+            <text x="147" y="55" text-anchor="middle" class="num">0.3</text>
+            <text x="35"  y="99" text-anchor="middle" class="num">0.4</text>
+            <text x="91"  y="99" text-anchor="middle" class="num">0.5</text>
+            <text x="147" y="99" text-anchor="middle" class="num">0.6</text>
+          </g>
+          <!-- leaf weight w (3,2) -->
+          <text x="210" y="20" class="lbl">w (3,2) · leaf</text>
+          <g>
+            <rect x="210" y="30" width="34" height="26" rx="6" class="cell cell-b"/>
+            <rect x="250" y="30" width="34" height="26" rx="6" class="cell cell-b"/>
+            <rect x="210" y="62" width="34" height="26" rx="6" class="cell cell-b"/>
+            <rect x="250" y="62" width="34" height="26" rx="6" class="cell cell-b"/>
+            <rect x="210" y="94" width="34" height="26" rx="6" class="cell cell-b"/>
+            <rect x="250" y="94" width="34" height="26" rx="6" class="cell cell-b"/>
+          </g>
+          <!-- forward edges -->
+          <path d="M 150 118 C 150 140 110 148 80 154" class="arrow"/>
+          <path d="M 227 122 C 227 138 160 146 118 154" class="arrow"/>
+          <!-- output y (2,2) -->
+          <text x="10" y="150" class="lbl lbl-b">y = x @ w  (2,2)</text>
+          <g>
+            <rect x="10"  y="158" width="40" height="30" rx="7" class="cell cell-b"/>
+            <rect x="56"  y="158" width="40" height="30" rx="7" class="cell cell-b"/>
+            <rect x="10"  y="194" width="40" height="30" rx="7" class="cell cell-b"/>
+            <rect x="56"  y="194" width="40" height="30" rx="7" class="cell cell-b"/>
+          </g>
+          <!-- backward edge -->
+          <path d="M 200 202 C 244 202 264 160 264 118" class="arrow"/>
+          <text x="196" y="218" class="lbl lbl-b">∂L/∂w flows back</text>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Features ============ -->
+  <section class="section" aria-labelledby="features-title">
+    <div class="wrap">
+      <p class="kicker">why gotorch</p>
+      <h2 id="features-title">A PyTorch you can ship inside a Go binary</h2>
+      <div class="feature-grid">
+        <article class="card">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+          <h3>PyTorch semantics, Go generics</h3>
+          <p>Ops come in both forms — <code>a.Add(b)</code> and <code>gotorch.Add(a,b)</code> — over a
+          full dtype spectrum (f32/f64/f16/bf16/complex/int/bool). Models are generic
+          <code>Module[T]</code> values; <code>nn.Parameters</code> collects them for you.</p>
+        </article>
+        <article class="card">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+          <h3>Full autograd</h3>
+          <p>Dynamic graph, reverse-mode first and second order (<code>create_graph</code>),
+          forward-mode <code>JVP</code> matching <code>torch.func</code>, autocast + GradScaler,
+          closed-form backward for fused modules like RMSNorm.</p>
+        </article>
+        <article class="card">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <h3>Numbers you can trust</h3>
+          <p>Correctness is pinned against real PyTorch 2.4 probes (bitwise + tolerance dual-track).
+          Parallel and SIMD kernels keep bitwise identity with the serial kernel — acceleration
+          never changes a value. NaN/tie semantics match torch, not folklore.</p>
+        </article>
+        <article class="card">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3 5 13h5l-1 8 8-10h-5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+          <h3>Opt-in <code>GOEXPERIMENT=simd</code></h3>
+          <p>Two build modes: a default pure-Go build with multi-threaded kernels, and an opt-in SIMD
+          build with panel-8 matmul at ~200 GFLOP/s. Bitwise contracts hold in both.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Performance ============ -->
+  <section class="section section-alt" aria-labelledby="perf-title">
+    <div class="wrap">
+      <p class="kicker">performance</p>
+      <h2 id="perf-title">Where gotorch is fast — measured, not claimed</h2>
+
+      <ul class="perf-points">
+        <li>Multi-threaded kernels are output-partitioned by contract: every output element keeps
+            its serial accumulation order, so results are <strong>bitwise identical</strong> —
+            verified against adversarial NaN/±0/±Inf matrices in both builds.</li>
+        <li>MatMul f64 1024³ runs 2.25 s serial → 111 ms multi-threaded (20×); the opt-in SIMD
+            build reaches 10.7 ms, ~200 GFLOP/s aggregate.</li>
+        <li>Reductions are direct-walk kernels, not closure folds: Sum/Mean 129×, Max 89×,
+            ArgMax 27.7× on 4M elements.</li>
+        <li>Elementwise got a below-threshold single-thread fast tier too: 512² Add 5.5×,
+            ReLU 5.7× (SIMD), Conv2d 7.3× (SIMD).</li>
+      </ul>
+
+      <div class="table-scroll">
+        <table class="perf-table">
+          <caption class="sr-only">Selected gotorch speedups over its own serial kernel, AMD Ryzen 9 7950X</caption>
+          <thead>
+            <tr><th scope="col">Operation</th><th scope="col" class="r">Size</th><th scope="col" class="r">Serial</th><th scope="col" class="r">gotorch fast path</th><th scope="col" class="r">Speedup</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><code>MatMul</code> f64</th><td class="r mono">1024³</td><td class="r mono">2.25 s</td><td class="r mono">111 ms <span class="badge">SIMD: 10.7 ms</span></td><td class="r"><span class="badge badge-win">20× faster</span></td></tr>
+            <tr><th scope="row"><code>Sum</code>/<code>Mean</code> f64</th><td class="r mono">4M</td><td class="r mono">310 ms</td><td class="r mono">2.40 ms</td><td class="r"><span class="badge badge-win">129× faster</span></td></tr>
+            <tr><th scope="row"><code>Max</code> f64</th><td class="r mono">4M</td><td class="r mono">32.9 ms</td><td class="r mono">0.368 ms</td><td class="r"><span class="badge badge-win">89× faster</span></td></tr>
+            <tr><th scope="row"><code>ArgMax</code> f64</th><td class="r mono">4M</td><td class="r mono">13.9 ms</td><td class="r mono">0.503 ms</td><td class="r"><span class="badge badge-win">27.7× faster</span></td></tr>
+            <tr><th scope="row"><code>Conv2d</code> f64</th><td class="r mono">simd build</td><td class="r mono">2.25 ms</td><td class="r mono">0.31 ms</td><td class="r"><span class="badge badge-win">7.3× faster</span></td></tr>
+            <tr><th scope="row"><code>ReLU</code> f64</th><td class="r mono">1M · simd build</td><td class="r mono">4.53 ms</td><td class="r mono">0.79 ms</td><td class="r"><span class="badge badge-win">5.7× faster</span></td></tr>
+            <tr><th scope="row"><code>Add</code> f64</th><td class="r mono">512²</td><td class="r mono">1.45 ms</td><td class="r mono">0.26 ms</td><td class="r"><span class="badge badge-win">5.5× faster</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="footnote">AMD Ryzen 9 7950X single-machine snapshot · fast path = multi-threaded
+      parallel (default build) or SIMD where noted · higher is better ·
+      <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/benchmarks.md">full methodology and all benchmarks</a></p>
+
+      <aside class="simd-callout" aria-labelledby="simd-title">
+        <h3 id="simd-title">With <code>GOEXPERIMENT=simd</code></h3>
+        <p class="simd-note">Go 1.27's experimental <code>simd</code> package is wired into matmul,
+        conv, unary and elementwise kernels; same machine, bitwise-identical results.</p>
+        <div class="table-scroll">
+          <table class="simd-table">
+            <caption class="sr-only">Benchmarks with the opt-in GOEXPERIMENT=simd build versus the default build</caption>
+            <thead>
+              <tr><th scope="col">Benchmark</th><th scope="col" class="r">Default build</th><th scope="col" class="r">GOEXPERIMENT=simd</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">MatMul 1024³ f64</th><td class="r mono">~111 ms</td><td class="r mono"><strong>~10.7 ms</strong> — ~200 GFLOP/s aggregate</td></tr>
+              <tr><th scope="row">Conv2d</th><td class="r mono">~2.25 ms</td><td class="r mono"><strong>~0.31 ms</strong> (7.3×)</td></tr>
+              <tr><th scope="row">ReLU, 1M f64</th><td class="r mono">~4.53 ms</td><td class="r mono"><strong>~0.79 ms</strong> (5.7×)</td></tr>
+              <tr><th scope="row">Elementwise Add/Sub/Mul/Div, ≥1M</th><td class="r mono">—</td><td class="r mono">2.2–2.7× (memory-bandwidth bound)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ Quick start ============ -->
+  <section class="section" id="quickstart" aria-labelledby="qs-title">
+    <div class="wrap">
+      <p class="kicker">quick start</p>
+      <h2 id="qs-title">From <code>go get</code> to a trained model in one file</h2>
+      <div class="code-card">
+        <div class="code-bar" aria-hidden="true">
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="code-file">main.go</span>
+        </div>
+<pre class="code"><code><span class="kw">package</span> main
+
+<span class="kw">import</span> (
+    <span class="str">"fmt"</span>
+
+    gotorch <span class="str">"github.com/aixfoundry/gotorch"</span>
+    <span class="str">"github.com/aixfoundry/gotorch/data"</span>
+    <span class="str">"github.com/aixfoundry/gotorch/nn"</span>
+    <span class="str">"github.com/aixfoundry/gotorch/nn/initx"</span>
+    <span class="str">"github.com/aixfoundry/gotorch/optim"</span>
+    <span class="str">"github.com/aixfoundry/gotorch/train"</span>
+)
+
+<span class="kw">func</span> <span class="fn">main</span>() {
+    initx.<span class="fn">SetSeed</span>(<span class="num">0</span>)
+    feats, _ := gotorch.<span class="fn">New</span>([]<span class="kw">float32</span>{<span class="num">0</span>, <span class="num">0</span>, <span class="num">1</span>, <span class="num">1</span>, <span class="num">2</span>, <span class="num">2</span>, <span class="num">3</span>, <span class="num">3</span>}, <span class="num">4</span>, <span class="num">2</span>)
+    targets, _ := gotorch.<span class="fn">New</span>([]<span class="kw">float32</span>{<span class="num">0</span>, <span class="num">1</span>, <span class="num">0</span>, <span class="num">1</span>}, <span class="num">4</span>, <span class="num">1</span>)
+    ds, _ := data.<span class="fn">NewTensorDataset</span>[<span class="kw">float32</span>]([]*gotorch.<span class="kw">Tensor</span>[<span class="kw">float32</span>]{feats}, []*gotorch.<span class="kw">Tensor</span>[<span class="kw">float32</span>]{targets})
+    loader := data.<span class="fn">NewDataLoader</span>(ds, <span class="num">4</span>, <span class="kw">false</span>, <span class="kw">false</span>)   <span class="cmt">// range-over-func batches</span>
+
+    l1, _ := nn.<span class="fn">NewLinear</span>[<span class="kw">float32</span>](<span class="num">2</span>, <span class="num">32</span>, <span class="kw">true</span>)
+    l2, _ := nn.<span class="fn">NewLinear</span>[<span class="kw">float32</span>](<span class="num">32</span>, <span class="num">2</span>, <span class="kw">true</span>)
+    model, _ := nn.<span class="fn">NewSequential</span>[<span class="kw">float32</span>](l1, nn.<span class="fn">NewGELU</span>[<span class="kw">float32</span>](), l2)
+    opt := optim.<span class="fn">NewAdam</span>(nn.<span class="fn">Parameters</span>[<span class="kw">float32</span>](&amp;model.Module), optim.<span class="fn">WithLR</span>(<span class="num">0.01</span>))
+
+    res, _ := train.<span class="fn">Fit</span>(model, opt, loader,
+        train.<span class="fn">WithLoss</span>[<span class="kw">float32</span>](<span class="kw">func</span>(logits, target *gotorch.<span class="kw">Tensor</span>[<span class="kw">float32</span>]) (*gotorch.<span class="kw">Tensor</span>[<span class="kw">float32</span>], <span class="kw">error</span>) {
+            logits, _ = logits.<span class="fn">Reshape</span>(-<span class="num">1</span>, <span class="num">2</span>)
+            ids := <span class="fn">make</span>([]<span class="kw">int64</span>, target.<span class="fn">Numel</span>())
+            <span class="kw">for</span> i, v := <span class="kw">range</span> target.<span class="fn">Data</span>() {
+                ids[i] = <span class="kw">int64</span>(v)
+            }
+            <span class="kw">return</span> nn.<span class="fn">CrossEntropyLoss</span>[<span class="kw">float32</span>](logits, ids, nn.ReduceMean)
+        }),
+        train.<span class="fn">WithEpochs</span>[<span class="kw">float32</span>](<span class="num">50</span>),
+    )
+    fmt.<span class="fn">Println</span>(res.Epochs, res.TrainLoss[len(res.TrainLoss)-1])
+}</code></pre>
+      </div>
+      <p class="footnote">Numerical correctness is verified against golden fixtures generated from
+      real PyTorch 2.4; a small set of surfaces are intentionally out of scope
+      (<code>torch.compile</code>, GPU devices) — see the
+      <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/reference/features.md">feature parity notes</a>
+      and the <a href="https://github.com/aixfoundry/gotorch/blob/main/examples">runnable examples</a>
+      (MLP / CNN / Transformer, each exporting ONNX).</p>
+    </div>
+  </section>
+
+  <!-- ============ Packages ============ -->
+  <section class="section section-alt" aria-labelledby="pkg-title">
+    <div class="wrap">
+      <p class="kicker">packages</p>
+      <h2 id="pkg-title">Nine packages, torch module by module</h2>
+      <div class="pkg-grid">
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch">gotorch</a>
+          <p><code>Tensor[T]</code> with the full dtype spectrum, broadcasting, views; dynamic
+          autograd (reverse first/second order, JVP, autocast, GradScaler); 2000+ ops in method +
+          function dual forms</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/nn">gotorch/nn</a>
+          <p><code>torch.nn</code>: Linear, Conv1d/2d/3d, RNN/LSTM/GRU, Transformer/SDPA, Embedding,
+          Norms (incl. RMSNorm), Pad, losses + <code>nn.functional</code> / <code>nn.initx</code></p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/optim">gotorch/optim</a>
+          <p><code>torch.optim</code>: SGD, Adam, AdamW and friends — 13 optimizers + 15 schedulers,
+          f16/bf16 half parity</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/train">gotorch/train</a>
+          <p>One-line training loop: <code>train.Fit</code> with Loss/Epochs/Eval/Progress options,
+          parameter collection via <code>nn.Parameters</code></p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/data">gotorch/data</a>
+          <p><code>DataLoader</code> with Go range-over-func batch iteration, TensorDataset,
+          samplers</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/onnx">gotorch/onnx</a>
+          <p><code>onnx.Export/ExportN</code>: 66-operator mapping, opset 17, dynamic shapes —
+          verified end-to-end against onnxruntime</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/linalg">gotorch/linalg</a>
+          <p><code>torch.linalg</code>: Cholesky, SVD, Eigh, Solve and friends, pure Go</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/fft">gotorch/fft</a>
+          <p><code>torch.fft</code>: mixed-radix Cooley–Tukey + Bluestein for prime lengths, STFT</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/special">gotorch/special</a>
+          <p><code>torch.special</code>: Bessel, gamma, polynomial kernels — bitwise-pinned against
+          golden tables</p>
+        </article>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-row">
+    <p>MIT · Copyright 2026 AIX Foundry · Pure Go (standard library only, plus
+    <code>golang.org/x</code>); no CGO, no libtorch.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <a href="https://github.com/aixfoundry/gotorch">GitHub</a>
+      <a href="https://pkg.go.dev/github.com/aixfoundry/gotorch">pkg.go.dev</a>
+      <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/benchmarks.md">Benchmarks</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
