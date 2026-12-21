@@ -139,6 +139,12 @@ func (c *Conv2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 // reuse the groups=1 kernels — im2col/convWeightGrad/convGradInput from
 // conv_fast.go — on per-group channel slices.
 func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, c *Conv2d[T]) (*gotorch.Tensor[T], error) {
+	// the forward/backward bodies read x storage with flat NCHW indexing,
+	// which only matches non-contiguous views after materialization (grads
+	// then flow through the passthrough Contiguous node to the real input)
+	if !x.Impl.Contig {
+		x = x.Contiguous()
+	}
 	inputs := []*gotorch.Tensor[T]{x, w}
 	if b != nil {
 		inputs = append(inputs, b)
@@ -222,6 +228,9 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gs := g.Shape()
 			n, oh, ow := gs[0], gs[2], gs[3]
+			if !g.Impl.Contig {
+				g = g.Contiguous()
+			}
 			gd := g.Data()
 			xs := x.Shape()
 			inH, inW := xs[2], xs[3]
@@ -523,6 +532,10 @@ func (c *Conv3d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 // reusing the groups=1 kernels on per-group channel slices, mirroring
 // conv2dForward.
 func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, c *Conv3d[T]) (*gotorch.Tensor[T], error) {
+	// same flat-storage reads as conv2dForward: materialize views first
+	if !x.Impl.Contig {
+		x = x.Contiguous()
+	}
 	inputs := []*gotorch.Tensor[T]{x, w}
 	if b != nil {
 		inputs = append(inputs, b)
@@ -610,6 +623,9 @@ func conv3dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gs := g.Shape()
 			n, oD, oH, oW := gs[0], gs[2], gs[3], gs[4]
+			if !g.Impl.Contig {
+				g = g.Contiguous()
+			}
 			gd := g.Data()
 			xs := x.Shape()
 			inD, inH, inW := xs[2], xs[3], xs[4]
