@@ -111,4 +111,4 @@ DataLoader、GradScaler、GradCheck）见 [docs/usage.md](docs/usage.md)。
 
 ## License
 
-MIT
+[MITNC-1.0](https://github.com/the-shop/mitnc) (MIT + NO CLAUDE) — Copyright 2026 AIX Foundry.
