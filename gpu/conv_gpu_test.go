@@ -19,11 +19,12 @@ func TestConv2DGPUVsCPU(t *testing.T) {
 		name                         string
 		b, cIn, h, w                 int
 		cOut, kh, kw, sH, sW, pH, pW int
+		dh, dw                       int
 	}{
-		{"basic", 2, 3, 6, 6, 4, 3, 3, 1, 1, 0, 0},
-		{"pad1", 2, 2, 5, 5, 3, 3, 3, 1, 1, 1, 1},
-		{"stride2", 2, 3, 7, 7, 4, 3, 3, 2, 2, 1, 1},
-		{"pointwise", 2, 3, 5, 5, 4, 1, 1, 1, 1, 0, 0},
+		{"basic", 2, 3, 6, 6, 4, 3, 3, 1, 1, 0, 0, 1, 1},
+		{"pad1", 2, 2, 5, 5, 3, 3, 3, 1, 1, 1, 1, 1, 1},
+		{"stride2", 2, 3, 7, 7, 4, 3, 3, 2, 2, 1, 1, 1, 1},
+		{"pointwise", 2, 3, 5, 5, 4, 1, 1, 1, 1, 0, 0, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(13))
@@ -33,7 +34,7 @@ func TestConv2DGPUVsCPU(t *testing.T) {
 			k := [2]int{tc.kh, tc.kw}
 			s := [2]int{tc.sH, tc.sW}
 			p := [2]int{tc.pH, tc.pW}
-			d := [2]int{1, 1}
+			d := [2]int{tc.dh, tc.dw}
 
 			build := func(device bool) (*nn.Sequential[float32], *nn.Conv2d[float32]) {
 				gotorch.ManualSeed(1)

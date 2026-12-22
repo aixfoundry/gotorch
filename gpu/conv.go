@@ -18,6 +18,7 @@ type ConvGeometry struct {
 	COut, OH, OW   int
 	KH, KW, SH, SW int
 	PH, PW         int
+	KDH, KDW       int // kernel dilation
 }
 
 // Conv2DForward 前向内核组合，返回驻留 out。x/w 须驻留连续；
@@ -31,7 +32,7 @@ func Conv2DForward(x, w, b *gotorch.Tensor[float32], geo ConvGeometry) (*gotorch
 	}
 	defer col.Free()
 	if err := igpu.Im2Col2DNCHWF32(x.Impl.Dev.Ptr(), col.Ptr(),
-		geo.B, geo.CIn, geo.H, geo.W, geo.OH, geo.OW, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW); err != nil {
+		geo.B, geo.CIn, geo.H, geo.W, geo.OH, geo.OW, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, geo.KDH, geo.KDW); err != nil {
 		return nil, err
 	}
 	out, err := newResident(geo.B*geo.COut*ohw, geo.B, geo.COut, geo.OH, geo.OW)
@@ -92,7 +93,7 @@ func Conv2DBackward(x, w, g *gotorch.Tensor[float32], geo ConvGeometry, withBias
 	}
 	defer col.Free()
 	if err := igpu.Im2Col2DNCHWF32(x.Impl.Dev.Ptr(), col.Ptr(),
-		geo.B, geo.CIn, geo.H, geo.W, geo.OH, geo.OW, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW); err != nil {
+		geo.B, geo.CIn, geo.H, geo.W, geo.OH, geo.OW, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, geo.KDH, geo.KDW); err != nil {
 		return nil, nil, nil, err
 	}
 	// dW(cOut,k) = Σ_b g_b·col_bᵀ（β 链累加）
@@ -121,7 +122,7 @@ func Conv2DBackward(x, w, g *gotorch.Tensor[float32], geo ConvGeometry, withBias
 	// dx scatter：dx(b,c,ih,iw) += g·W（col2im_2d_nchw 是 transposed-conv
 	// 专用，stride 语义不符——compute-cuda conv_pool_bn.cu 源码核实）
 	if err := igpu.ConvInputGradF32(g.Impl.Dev.Ptr(), w.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(),
-		geo.B, geo.COut, geo.CIn, geo.OH, geo.OW, geo.H, geo.W, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW); err != nil {
+		geo.B, geo.COut, geo.CIn, geo.OH, geo.OW, geo.H, geo.W, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, geo.KDH, geo.KDW); err != nil {
 		return nil, nil, nil, err
 	}
 	// db(cOut) = Σ_{b,oh,ow} g：先行归约 (B·cOut,ohw)→(B·cOut)（Σ_ohw），

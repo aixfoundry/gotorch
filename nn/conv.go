@@ -184,7 +184,7 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 					o, handled, err := gotorch.GPUHook.Conv2DForward(xf, wf, bf,
 						xs[0], c.InChannels, inH, inW, c.OutChannels,
 						c.KernelSize[0], c.KernelSize[1], c.Stride[0], c.Stride[1],
-						c.Padding[0], c.Padding[1])
+						c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1])
 					if err != nil {
 						return err
 					}
@@ -312,7 +312,7 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 				dx, dw, db, handled, err := gotorch.GPUHook.Conv2DBackward(xf, wf, gf,
 					n, c.InChannels, xs[2], xs[3], c.OutChannels, oh, ow,
 					c.KernelSize[0], c.KernelSize[1], c.Stride[0], c.Stride[1],
-					c.Padding[0], c.Padding[1], b != nil)
+					c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1], b != nil)
 				if err != nil {
 					return nil, err
 				}

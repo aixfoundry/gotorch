@@ -28,7 +28,7 @@ func init() {
 }
 
 // dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。
-func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW int) (*gotorch.Tensor[float32], bool, error) {
+func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW, kdh, kdw int) (*gotorch.Tensor[float32], bool, error) {
 	if x.Impl.Dev == nil && w.Impl.Dev == nil {
 		return nil, false, nil
 	}
@@ -49,7 +49,7 @@ func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, c
 	if b != nil && b.Impl.Dev == nil {
 		return nil, true, fmt.Errorf("%w: conv bias must be device-resident with resident input", ErrUnsupported)
 	}
-	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW}
+	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw}
 	geo.OH = (h+2*pH-kH)/sH + 1
 	geo.OW = (wDim+2*pW-kW)/sW + 1
 	out, err := Conv2DForward(x, w, b, geo)
@@ -57,7 +57,7 @@ func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, c
 }
 
 // dispatchConv2DBackward nn.Conv2d Custom 反向闭包的 GPU 分发入口。
-func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW int, withBias bool) (dx, dw, db *gotorch.Tensor[float32], handled bool, err error) {
+func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw int, withBias bool) (dx, dw, db *gotorch.Tensor[float32], handled bool, err error) {
 	if g.Impl.Dev == nil {
 		return nil, nil, nil, false, nil
 	}
@@ -74,7 +74,7 @@ func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, 
 	if !g.Impl.Contig {
 		return nil, nil, nil, true, fmt.Errorf("%w: conv backward g must be contiguous", ErrUnsupported)
 	}
-	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW}
+	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw}
 	dx, dw, db, err2 := Conv2DBackward(x, w, g, geo, withBias)
 	return dx, dw, db, true, err2
 }

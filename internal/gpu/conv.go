@@ -94,7 +94,7 @@ func ensureConvModule() error {
 }
 
 // ConvInputGradF32 标准 conv 输入梯度（scatter atomicAdd）：dx 须预清零。
-func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw int) error {
+func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, kdh, kdw int) error {
 	if err := ensureConvModule(); err != nil {
 		return err
 	}
@@ -110,6 +110,7 @@ func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, 
 		unsafe.Pointer(&kh), unsafe.Pointer(&kw),
 		unsafe.Pointer(&sh), unsafe.Pointer(&sw),
 		unsafe.Pointer(&ph), unsafe.Pointer(&pw),
+		unsafe.Pointer(&kdh), unsafe.Pointer(&kdw),
 	}
 	total := uint64(b * co * oh * ow)
 	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
@@ -117,7 +118,7 @@ func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, 
 
 // Im2Col2DNCHWF32 NCHW 输入 → col(K=C·kh·kw, oH·oW) 每 batch 段。
 // col 总长 B·K·outHW；total 为元素数。
-func Im2Col2DNCHWF32(in, col DevicePtr, b, cIn, inH, inW, oH, oW, kh, kw, sh, sw, ph, pw int) error {
+func Im2Col2DNCHWF32(in, col DevicePtr, b, cIn, inH, inW, oH, oW, kh, kw, sh, sw, ph, pw, kdh, kdw int) error {
 	if err := ensureConvModule(); err != nil {
 		return err
 	}
@@ -129,7 +130,7 @@ func Im2Col2DNCHWF32(in, col DevicePtr, b, cIn, inH, inW, oH, oW, kh, kw, sh, sw
 		Batch: uint32(b), InH: uint32(inH), InW: uint32(inW), CIn: uint32(cIn),
 		OutH: uint32(oH), OutW: uint32(oW), KH: uint32(kh), KW: uint32(kw),
 		StrideH: uint32(sh), StrideW: uint32(sw), PadH: int32(ph), PadW: int32(pw),
-		KDilH: 1, KDilW: 1, InDilH: 1, InDilW: 1,
+		KDilH: uint32(kdh), KDilW: uint32(kdw), InDilH: 1, InDilW: 1,
 	}
 	total := uint64(b * cIn * kh * kw * oH * oW) // col 元素数（B·K·outHW）
 	args := []unsafe.Pointer{unsafe.Pointer(&in), unsafe.Pointer(&col), unsafe.Pointer(&total), unsafe.Pointer(&spec)}
