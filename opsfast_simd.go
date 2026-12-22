@@ -180,7 +180,8 @@ func mmRowPanel8F32(out, ad, bd []float32, n, k, rows int) {
 	vl := z.Len()
 	i8 := rows - rows%8
 	for s := 0; s < i8; s += 8 {
-		for j := 0; j < n; j += vl {
+		j := 0
+		for ; j+vl <= n; j += vl {
 			var accs [8]simd.Float32s
 			for kk := range k {
 				bseg := simd.LoadFloat32s(bd[kk*n+j:])
@@ -192,6 +193,11 @@ func mmRowPanel8F32(out, ad, bd []float32, n, k, rows int) {
 			for ii := range 8 {
 				accs[ii].Store(out[(s+ii)*n+j:])
 			}
+		}
+		if j < n {
+			// 标量尾列：与向量 lane 相同的 RNE mul/add 与 kk 升序折叠，
+			// 逐位一致（条文 4）
+			mmRowScalarBlockF32(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, n)
 		}
 	}
 	if i8 < rows {
@@ -206,13 +212,17 @@ func mmRowVL1F32(out, ad, bd []float32, n, k, i0, i1 int) {
 	vl := z.Len()
 	for i := i0; i < i1; i++ {
 		row := out[i*n : (i+1)*n]
-		for j := 0; j < n; j += vl {
+		j := 0
+		for ; j+vl <= n; j += vl {
 			var acc simd.Float32s
 			for kk := range k {
 				av := simd.BroadcastFloat32s(ad[i*k+kk])
 				acc = acc.Add(av.Mul(simd.LoadFloat32s(bd[kk*n+j:])))
 			}
 			acc.Store(row[j:])
+		}
+		if j < n {
+			mmRowScalarBlockF32(out[i*n:(i+1)*n], ad[i*k:], bd, n, k, 1, j, n)
 		}
 	}
 }
@@ -234,9 +244,8 @@ func mmFastF32Range(out, ad, bd []float32, d mmDims, lo, hi int) bool {
 		return true // 空输出：与串行空循环等价
 	}
 	n, k := d.n, d.k
-	var z simd.Float32s
-	if n%z.Len() != 0 || d.bK != n {
-		return false // 尾 lane / b 行内非连续：整段拒绝，回标量核
+	if d.bK != n {
+		return false // b 行内非连续：整段拒绝，回标量核
 	}
 	aCont := d.aM == k && d.aK == 1 && k > 0
 	m := d.m
@@ -291,7 +300,8 @@ func mmRowPanel8F64(out, ad, bd []float64, n, k, rows int) {
 	vl := z.Len()
 	i8 := rows - rows%8
 	for s := 0; s < i8; s += 8 {
-		for j := 0; j < n; j += vl {
+		j := 0
+		for ; j+vl <= n; j += vl {
 			var accs [8]simd.Float64s
 			for kk := range k {
 				bseg := simd.LoadFloat64s(bd[kk*n+j:])
@@ -303,6 +313,9 @@ func mmRowPanel8F64(out, ad, bd []float64, n, k, rows int) {
 			for ii := range 8 {
 				accs[ii].Store(out[(s+ii)*n+j:])
 			}
+		}
+		if j < n {
+			mmRowScalarBlockF64(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, n)
 		}
 	}
 	if i8 < rows {
@@ -317,13 +330,217 @@ func mmRowVL1F64(out, ad, bd []float64, n, k, i0, i1 int) {
 	vl := z.Len()
 	for i := i0; i < i1; i++ {
 		row := out[i*n : (i+1)*n]
-		for j := 0; j < n; j += vl {
+		j := 0
+		for ; j+vl <= n; j += vl {
 			var acc simd.Float64s
 			for kk := range k {
 				av := simd.BroadcastFloat64s(ad[i*k+kk])
 				acc = acc.Add(av.Mul(simd.LoadFloat64s(bd[kk*n+j:])))
 			}
 			acc.Store(row[j:])
+		}
+		if j < n {
+			mmRowScalarBlockF64(out[i*n:(i+1)*n], ad[i*k:], bd, n, k, 1, j, n)
+		}
+	}
+}
+
+// mmFastBlockRange is the 2D-tile simd kernel over rows [lo,hi) × cols
+// [clo,chi) of the flattened (batch,row) unit space — the parallel wrapper's
+// split for skinny-M/huge-N conv GEMMs. Same row-major-b gates as
+// mmFastF32Range (bN==1, bK==n); any col range works (partial vl tails fall
+// to the scalar sub-loop, same Mul/Add rounding ⇒ bitwise vs the scalar
+// mmBlockRange). Per-element accumulation stays the ascending-kk left fold.
+func mmFastBlockRange[F float32 | float64](out, ad, bd []F, d mmDims, lo, hi, clo, chi int) bool {
+	switch ao := any(ad).(type) {
+	case []float32:
+		return mmFastF32Block(any(out).([]float32), ao, any(bd).([]float32), d, lo, hi, clo, chi)
+	case []float64:
+		return mmFastF64Block(any(out).([]float64), ao, any(bd).([]float64), d, lo, hi, clo, chi)
+	}
+	return false
+}
+
+func mmFastF32Block(out, ad, bd []float32, d mmDims, lo, hi, clo, chi int) bool {
+	if d.bN != 1 || d.bK != d.n {
+		return false
+	}
+	if d.m == 0 || lo >= hi || clo >= chi {
+		return true // 空 tile：与串行空循环等价
+	}
+	n, k := d.n, d.k
+	aCont := d.aM == k && d.aK == 1 && k > 0
+	m := d.m
+	u := lo
+	for flat := lo / m; u < hi; flat++ {
+		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
+		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
+		i0 := u - flat*m
+		i1 := min(hi-u+i0, m)
+		rows := i1 - i0
+		u += rows
+		if rows <= 0 {
+			continue
+		}
+		base := flat*m*n + i0*n
+		asrc := ad[ao:]
+		if !aCont {
+			asrc = gatherRowsF32(ad[ao:], d.aM, d.aK, i0, rows, k)
+		} else {
+			asrc = asrc[i0*k:]
+		}
+		mmRowPanel8BlockF32(out[base:base+rows*n], asrc, bd[bo:], n, k, rows, clo, chi)
+	}
+	return true
+}
+
+// mmRowPanel8BlockF32 computes rows [0,rows) × cols [clo,chi) of one slot's
+// local view: out[i*n+j] = Σ_k a[i*k+kk]·b[kk*n+j], the 8-row register panel
+// over vl-lane B segments with a scalar partial-vl tail.
+func mmRowPanel8BlockF32(out, ad, bd []float32, n, k, rows, clo, chi int) {
+	var z simd.Float32s
+	vl := z.Len()
+	i8 := rows - rows%8
+	for s := 0; s < i8; s += 8 {
+		j := clo
+		for ; j+vl <= chi; j += vl {
+			var accs [8]simd.Float32s
+			for kk := range k {
+				bseg := simd.LoadFloat32s(bd[kk*n+j:])
+				for ii := range 8 {
+					av := simd.BroadcastFloat32s(ad[(s+ii)*k+kk])
+					accs[ii] = accs[ii].Add(av.Mul(bseg))
+				}
+			}
+			for ii := range 8 {
+				accs[ii].Store(out[(s+ii)*n+j:])
+			}
+		}
+		if j < chi {
+			mmRowScalarBlockF32(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, chi)
+		}
+	}
+	if i8 < rows {
+		rowsTail := rows - i8
+		j := clo
+		for ; j+vl <= chi; j += vl {
+			for ii := range rowsTail {
+				row := out[(i8+ii)*n : (i8+ii+1)*n]
+				var acc simd.Float32s
+				for kk := range k {
+					av := simd.BroadcastFloat32s(ad[(i8+ii)*k+kk])
+					acc = acc.Add(av.Mul(simd.LoadFloat32s(bd[kk*n+j:])))
+				}
+				acc.Store(row[j:])
+			}
+		}
+		if j < chi {
+			mmRowScalarBlockF32(out[i8*n:], ad[i8*k:], bd, n, k, rowsTail, j, chi)
+		}
+	}
+}
+
+// mmRowScalarBlockF32 is the scalar sub-loop for partial-vl column tails:
+// rows [0,rr) × cols [clo,chi), one strict ascending-kk left fold per
+// element — identical rounding to the vector lanes.
+func mmRowScalarBlockF32(out, ad, bd []float32, n, k, rr, clo, chi int) {
+	for i := range rr {
+		for j := clo; j < chi; j++ {
+			var s float32
+			for kk := range k {
+				s += ad[i*k+kk] * bd[kk*n+j]
+			}
+			out[i*n+j] = s
+		}
+	}
+}
+
+func mmFastF64Block(out, ad, bd []float64, d mmDims, lo, hi, clo, chi int) bool {
+	if d.bN != 1 || d.bK != d.n {
+		return false
+	}
+	if d.m == 0 || lo >= hi || clo >= chi {
+		return true
+	}
+	n, k := d.n, d.k
+	aCont := d.aM == k && d.aK == 1 && k > 0
+	m := d.m
+	u := lo
+	for flat := lo / m; u < hi; flat++ {
+		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
+		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
+		i0 := u - flat*m
+		i1 := min(hi-u+i0, m)
+		rows := i1 - i0
+		u += rows
+		if rows <= 0 {
+			continue
+		}
+		base := flat*m*n + i0*n
+		asrc := ad[ao:]
+		if !aCont {
+			asrc = gatherRowsF64(ad[ao:], d.aM, d.aK, i0, rows, k)
+		} else {
+			asrc = asrc[i0*k:]
+		}
+		mmRowPanel8BlockF64(out[base:base+rows*n], asrc, bd[bo:], n, k, rows, clo, chi)
+	}
+	return true
+}
+
+// mmRowPanel8BlockF64 is the f64 twin of mmRowPanel8BlockF32.
+func mmRowPanel8BlockF64(out, ad, bd []float64, n, k, rows, clo, chi int) {
+	var z simd.Float64s
+	vl := z.Len()
+	i8 := rows - rows%8
+	for s := 0; s < i8; s += 8 {
+		j := clo
+		for ; j+vl <= chi; j += vl {
+			var accs [8]simd.Float64s
+			for kk := range k {
+				bseg := simd.LoadFloat64s(bd[kk*n+j:])
+				for ii := range 8 {
+					av := simd.BroadcastFloat64s(ad[(s+ii)*k+kk])
+					accs[ii] = accs[ii].Add(av.Mul(bseg))
+				}
+			}
+			for ii := range 8 {
+				accs[ii].Store(out[(s+ii)*n+j:])
+			}
+		}
+		if j < chi {
+			mmRowScalarBlockF64(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, chi)
+		}
+	}
+	if i8 < rows {
+		rowsTail := rows - i8
+		j := clo
+		for ; j+vl <= chi; j += vl {
+			for ii := range rowsTail {
+				row := out[(i8+ii)*n : (i8+ii+1)*n]
+				var acc simd.Float64s
+				for kk := range k {
+					av := simd.BroadcastFloat64s(ad[(i8+ii)*k+kk])
+					acc = acc.Add(av.Mul(simd.LoadFloat64s(bd[kk*n+j:])))
+				}
+				acc.Store(row[j:])
+			}
+		}
+		if j < chi {
+			mmRowScalarBlockF64(out[i8*n:], ad[i8*k:], bd, n, k, rowsTail, j, chi)
+		}
+	}
+}
+
+// mmRowScalarBlockF64 is the f64 twin of mmRowScalarBlockF32.
+func mmRowScalarBlockF64(out, ad, bd []float64, n, k, rr, clo, chi int) {
+	for i := range rr {
+		for j := clo; j < chi; j++ {
+			var s float64
+			for kk := range k {
+				s += ad[i*k+kk] * bd[kk*n+j]
+			}
+			out[i*n+j] = s
 		}
 	}
 }
@@ -338,9 +555,8 @@ func mmFastF64Range(out, ad, bd []float64, d mmDims, lo, hi int) bool {
 		return true // 空输出：与串行空循环等价
 	}
 	n, k := d.n, d.k
-	var z simd.Float64s
-	if n%z.Len() != 0 || d.bK != n {
-		return false // 尾 lane / b 行内非连续：整段拒绝，回标量核
+	if d.bK != n {
+		return false // b 行内非连续：整段拒绝，回标量核
 	}
 	aCont := d.aM == k && d.aK == 1 && k > 0
 	m := d.m

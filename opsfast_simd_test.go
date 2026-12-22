@@ -70,9 +70,9 @@ func TestMMFastF32(t *testing.T) { testMMFast[float32](t) }
 func TestMMFastF64(t *testing.T) { testMMFast[float64](t) }
 
 // testMMFast pins the simd kernel bitwise against the scalar mmLoop over
-// row-major shapes. n%vl==0 shapes must be accepted; anything else
-// (n=1,3,5,7 < vl; prime tails) is declined cleanly to the scalar tier
-// (decline-gate contract, task 5 小形状门).
+// row-major shapes. All row-major b (bN==1, bK==n) shapes are accepted —
+// non-vl-multiple n runs full vectors plus the scalar tail sub-loop, which
+// matches the scalar tier bitwise (条文 4); only non-row-major b declines.
 func testMMFast[F float32 | float64](t *testing.T) {
 	t.Helper()
 	for _, s := range [][3]int{
@@ -86,16 +86,8 @@ func testMMFast[F float32 | float64](t *testing.T) {
 		want := make([]F, m*n)
 		mmLoop(want, av, bv, d)
 		out := make([]F, m*n)
-		ok := mmFast(out, av, bv, d)
-		if n%simdVL(out[:0]) != 0 {
-			if ok {
-				t.Fatalf("%dx%dx%d: mmFast accepted n%%vl!=0 (decline gate)", m, k, n)
-			}
-			copy(out, want) // scalar tier result — same bits by construction
-			continue
-		}
-		if !ok {
-			t.Fatalf("%dx%dx%d: mmFast declined row-major vl-multiple inputs", m, k, n)
+		if !mmFast(out, av, bv, d) {
+			t.Fatalf("%dx%dx%d: mmFast declined row-major inputs", m, k, n)
 		}
 		bitsVec(t, out, want, "mm")
 	}
@@ -216,11 +208,16 @@ func TestMMFastEmpty(t *testing.T) {
 	if mmFastF64Range(out, make([]float64, 6), make([]float64, 24), d3, 0, 2) {
 		t.Fatal("bN!=1 must decline")
 	}
-	// decline: non-vl-multiple n
+	// accept: non-vl-multiple n now runs vectors + scalar tail (bitwise vs
+	// the scalar tier), so the former decline gate is gone
 	d4 := mmDims{m: 2, n: 3, k: 3, aM: 3, aK: 1, bN: 1, bK: 3}
-	if mmFastF64Range(out[:6], make([]float64, 6), make([]float64, 9), d4, 0, 2) {
-		t.Fatal("non-vl-multiple n must decline")
+	out4 := make([]float64, 6)
+	if !mmFastF64Range(out4, make([]float64, 6), make([]float64, 9), d4, 0, 2) {
+		t.Fatal("row-major non-vl-multiple n must be accepted (scalar tail)")
 	}
+	want4 := make([]float64, 6)
+	mmLoopRange(want4, make([]float64, 6), make([]float64, 9), d4, 0, 2)
+	bitsVec(t, out4, want4, "non-vl n")
 }
 
 // simdVL returns the lane count of the simd vector for F (platform

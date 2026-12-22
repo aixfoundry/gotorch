@@ -20,6 +20,12 @@ func unaryFast[T DType](t *Tensor[T], op unOpCode, lo, hi T) (*Tensor[T], bool) 
 // falls back to the scalar range loop.
 func mmFastRange[F float32 | float64](out, ad, bd []F, d mmDims, lo, hi int) bool { return false }
 
+// mmFastBlockRange is the no-SIMD fallback for the 2D-tile parallel split:
+// the caller runs the scalar block kernel when this returns false.
+func mmFastBlockRange[F float32 | float64](out, ad, bd []F, d mmDims, lo, hi, clo, chi int) bool {
+	return false
+}
+
 // binFastRange is the no-SIMD fallback for the elementwise parallel wrapper:
 // the caller falls back to the scalar range loop.
 func binFastRange[F float32 | float64](dst, a, b []F, op binOpCode, lo, hi int) bool { return false }

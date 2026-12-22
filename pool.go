@@ -3,6 +3,7 @@ package gotorch
 import (
 	"fmt"
 	"slices"
+	"sync/atomic"
 )
 
 // pool2dParams is the normalized geometry of a 2-D pooling window.
@@ -167,6 +168,52 @@ func maxPoolForward[T DType](x *Tensor[T], pm pool2dParams) (*Tensor[T], []int, 
 	data := make([]T, outNum)
 	arg := make([]int, outNum)
 	sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
+	// 连续 f32/f64/int64 输入走类型化内核：窗口内直接双重循环（无
+	// forEachPoolPos 闭包），比较用具体类型 >（无 gtAny 接口装箱）。
+	// 窗口位置序 (ih, iw) 升序、严格 > 首见者优先，与通用路径逐位且
+	// argmax 一致。(ni,ci) 输出不相交，可并行。
+	if x.Impl.Contig {
+		nc := pm.n * pm.c
+		fill := func(lo, hi int) bool {
+			for nci := lo; nci < hi; nci++ {
+				ni, ci := nci/pm.c, nci%pm.c
+				base := x.Impl.Offset + ni*x.Impl.Strides[0] + ci*x.Impl.Strides[1]
+				on := nci * pm.outH * pm.outW
+				switch src := any(x.Impl.Data).(type) {
+				case []float32:
+					if !maxPoolTyped(src, any(data).([]float32)[on:], arg[on:], base, sh, sw, pm, nci) {
+						return false
+					}
+				case []float64:
+					if !maxPoolTyped(src, any(data).([]float64)[on:], arg[on:], base, sh, sw, pm, nci) {
+						return false
+					}
+				case []int64:
+					if !maxPoolTyped(src, any(data).([]int64)[on:], arg[on:], base, sh, sw, pm, nci) {
+						return false
+					}
+				default:
+					return false
+				}
+			}
+			return true
+		}
+		var failed atomic.Bool
+		if nc >= 8 && outNum >= 1<<16 && parallelWorkerCount() >= 2 {
+			parallelFor(nc, func(lo, hi int) {
+				if !fill(lo, hi) {
+					failed.Store(true)
+				}
+			})
+		} else {
+			failed.Store(!fill(0, nc))
+		}
+		if !failed.Load() {
+			out, err := tensorFrom(data, []int{pm.n, pm.c, pm.outH, pm.outW})
+			return out, arg, err
+		}
+		// 类型化内核拒绝（如 bool / 空窗）：回通用路径，data 全量重算
+	}
 	on := 0
 	for ni := range pm.n {
 		for ci := range pm.c {
@@ -193,6 +240,45 @@ func maxPoolForward[T DType](x *Tensor[T], pm pool2dParams) (*Tensor[T], []int, 
 	}
 	out, err := tensorFrom(data, []int{pm.n, pm.c, pm.outH, pm.outW})
 	return out, arg, err
+}
+
+// maxPoolTyped is the monomorphic max-pool window kernel over one (n,c)
+// channel slice: writes outH·outW outputs from data[0], argmax in global
+// flat coordinates ((nci·h+ih)·w+iw). Returns false when a window is empty
+// (caller falls back to the generic path).
+func maxPoolTyped[F float32 | float64 | int64](src, data []F, arg []int, base, sh, sw int, pm pool2dParams, nci int) bool {
+	on := 0
+	for oh := range pm.outH {
+		hs := oh*pm.sH - pm.pH
+		for ow := range pm.outW {
+			ws := ow*pm.sW - pm.pW
+			var best F
+			bestFlat := -1
+			seen := false
+			for i := range pm.kH {
+				ih := hs + i*pm.dH
+				if ih < 0 || ih >= pm.h {
+					continue
+				}
+				for j := range pm.kW {
+					iw := ws + j*pm.dW
+					if iw < 0 || iw >= pm.w {
+						continue
+					}
+					v := src[base+ih*sh+iw*sw]
+					if !seen || v > best {
+						best, bestFlat, seen = v, (nci*pm.h+ih)*pm.w+iw, true
+					}
+				}
+			}
+			if !seen {
+				return false
+			}
+			data[on], arg[on] = best, bestFlat
+			on++
+		}
+	}
+	return true
 }
 
 // scatterPoolGrad adds the per-output gradient at the recorded argmax

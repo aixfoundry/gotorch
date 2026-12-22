@@ -684,3 +684,127 @@ func TestParallelForPublic(t *testing.T) {
 		ParallelFor(8, func(lo, hi int) { panic("boom") })
 	}()
 }
+
+// detData is detTensor without the tensor wrapper (raw deterministic data).
+func detData[T DType](n int) []T {
+	data := make([]T, n)
+	for i := range n {
+		data[i] = fromFloat64[T](float64((i*37)%211-105) / 8)
+	}
+	return data
+}
+
+// TestMMRowKernelBitwise pins the contiguous-b fast path (bN==1, kk-outer
+// with 8 column registers) bitwise against the strided slow path (same
+// values, b transposed) and against a naive reference kernel — per-element
+// accumulation must stay the strict ascending-kk left fold in every layout,
+// covering the n%8 tail and both float widths.
+func TestMMRowKernelBitwise(t *testing.T) {
+	type shape struct {
+		m, n, k int
+	}
+	shapes := []shape{
+		{400, 512, 1024},
+		{17, 71, 263}, // 质数：n%8、k 不对齐
+		{1, 85, 1024}, // decode 头部形态（m=1，走尾循环）
+		{5, 8, 8},     // n==8 无尾
+		{3, 7, 9},     // 全尾
+	}
+	for _, s := range shapes {
+		m, n, k := s.m, s.n, s.k
+		t.Run(itoa(m)+"x"+itoa(n)+"x"+itoa(k), func(t *testing.T) {
+			for _, ad := range []any{detData[float32](m * k), detData[float64](m * k)} {
+				switch ad := ad.(type) {
+				case []float32:
+					rowKernelCase(t, m, n, k, ad)
+				case []float64:
+					rowKernelCase(t, m, n, k, ad)
+				}
+			}
+		})
+	}
+}
+
+// rowKernelCase runs one shape/dtype case: fast path (row-major b) vs slow
+// path (transposed-view b) vs naive reference, all bitwise.
+func rowKernelCase[F float32 | float64](t *testing.T, m, n, k int, a []F) {
+	t.Helper()
+	bRow := detData[F](k * n)
+	bCol := make([]F, n*k) // bCol[j*k+kk] == bRow[kk*n+j]：同值转置布局
+	for kk := range k {
+		for j := range n {
+			bCol[j*k+kk] = bRow[kk*n+j]
+		}
+	}
+	dRow := mmDims{m: m, n: n, k: k, batch: []int{},
+		ao: 0, bo: 0, aM: k, aK: 1, bN: 1, bK: n}
+	outRow := make([]F, m*n)
+	mmLoopRange(outRow, a, bRow, dRow, 0, m)
+
+	dCol := mmDims{m: m, n: n, k: k, batch: []int{},
+		ao: 0, bo: 0, aM: k, aK: 1, bN: k, bK: 1}
+	outCol := make([]F, m*n)
+	mmLoopRange(outCol, a, bCol, dCol, 0, m)
+
+	ref := make([]F, m*n)
+	for i := range m {
+		for j := range n {
+			var s F
+			for kk := range k {
+				s += a[i*k+kk] * bRow[kk*n+j]
+			}
+			ref[i*n+j] = s
+		}
+	}
+
+	// 分块区间也要与全区间逐位一致（并行 chunk 边界：行切分与 2D 列切分）
+	outSplit := make([]F, m*n)
+	mmLoopRange(outSplit, a, bRow, dRow, 0, m/3)
+	mmLoopRange(outSplit, a, bRow, dRow, m/3, (2*m)/3)
+	mmLoopRange(outSplit, a, bRow, dRow, (2*m)/3, m)
+
+	// 2D tile 切分（mmParallel 大 n 小 m 时的列分块路径）
+	outTile := make([]F, m*n)
+	for rl := 0; rl < m; rl += 8 {
+		for cl := 0; cl < n; {
+			ch := min(1000, n-cl)
+			mmBlockRange(outTile, a, bRow, dRow, rl, min(rl+8, m), cl, cl+ch)
+			cl += ch
+		}
+	}
+	// simd 分块内核（nosimd 构建恒拒绝跳过）：tile 边界含非 vl 对齐尾列
+	outSimd := make([]F, m*n)
+	simdOk := mmFastBlockRange(outSimd, a, bRow, dRow, 0, m, 0, n)
+	if simdOk {
+		d2 := mmDims{m: m, n: n, k: k, batch: []int{},
+			ao: 0, bo: 0, aM: k, aK: 1, bN: 1, bK: n}
+		clear(outSimd)
+		for cl := 0; cl < n; {
+			ch := min(1000+3, n-cl) // 故意非 vl 对齐
+			if !mmFastBlockRange(outSimd, a, bRow, d2, 3, m-2, cl, cl+ch) {
+				t.Fatal("mmFastBlockRange accepted full range but rejected tile")
+			}
+			cl += ch
+		}
+		for i := 3 * n; i < (m-2)*n; i++ {
+			if outSimd[i] != ref[i] {
+				t.Fatalf("simd block path differs from reference at %d: %v vs %v", i, outSimd[i], ref[i])
+			}
+		}
+	}
+
+	for i := range outRow {
+		if outRow[i] != ref[i] {
+			t.Fatalf("fast path differs from reference at %d: %v vs %v", i, outRow[i], ref[i])
+		}
+		if outCol[i] != ref[i] {
+			t.Fatalf("transposed-b path differs from reference at %d: %v vs %v", i, outCol[i], ref[i])
+		}
+		if outSplit[i] != ref[i] {
+			t.Fatalf("split-range path differs from reference at %d: %v vs %v", i, outSplit[i], ref[i])
+		}
+		if outTile[i] != ref[i] {
+			t.Fatalf("2D-tile path differs from reference at %d: %v vs %v", i, outTile[i], ref[i])
+		}
+	}
+}

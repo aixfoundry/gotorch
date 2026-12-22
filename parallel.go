@@ -95,19 +95,85 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 		return false
 	}
 	units := product(d.batch) * d.m
-	parallelFor(units, func(lo, hi int) {
-		switch ao := any(ad).(type) {
-		case []float32:
-			if mmFastRange(any(out).([]float32), ao, any(bd).([]float32), d, lo, hi) {
-				return
+	// 标量核按 4 行分组共享 b 读取；行分块至少 4 行避免退化为逐行重流。
+	// m/8 不足以铺满机器时（conv 布局 m=out_channels 只有 32~64、n=batch·H·W
+	// 达十万级），按 oneDNN/MKL 的输出 2D 切分再分列——列块互相不交，逐元素
+	// 仍由单一 worker 按 kk 升序折叠，结果逐位一致。simd 构建优先走
+	// panel-8 分块内核（8 行组），拒绝时回标量块核。
+	if d.bN == 1 && d.bK == d.n && d.n >= 4096 && units/8 < parallelWorkerCount() {
+		rowGroups := (units + 7) / 8
+		colGroups := max(parallelWorkerCount()/rowGroups, 1)
+		colChunk := ((d.n+colGroups-1)/colGroups + 15) &^ 15 // vl 对齐列块
+		tasks := rowGroups * min(colGroups, (d.n+colChunk-1)/colGroups)
+		var (
+			wg     sync.WaitGroup
+			once   sync.Once
+			raised any
+		)
+		for task := 0; task < tasks; task++ {
+			rl := (task / colGroups) * 8
+			cl := (task % colGroups) * colChunk
+			if rl >= units || cl >= d.n {
+				continue
 			}
-		case []float64:
-			if mmFastRange(any(out).([]float64), ao, any(bd).([]float64), d, lo, hi) {
-				return
-			}
+			wg.Go(func() {
+				defer func() {
+					if p := recover(); p != nil {
+						once.Do(func() { raised = p })
+					}
+				}()
+				rl, hi, cl, chi := rl, min(rl+8, units), cl, min(cl+colChunk, d.n)
+				switch ao := any(ad).(type) {
+				case []float32:
+					if mmFastBlockRange(any(out).([]float32), ao, any(bd).([]float32), d, rl, hi, cl, chi) {
+						return
+					}
+				case []float64:
+					if mmFastBlockRange(any(out).([]float64), ao, any(bd).([]float64), d, rl, hi, cl, chi) {
+						return
+					}
+				}
+				mmBlockRange(out, ad, bd, d, rl, hi, cl, chi)
+			})
 		}
-		mmLoopRange(out, ad, bd, d, lo, hi)
-	})
+		wg.Wait()
+		if raised != nil {
+			panic(raised)
+		}
+		return true
+	}
+	workers := min(parallelWorkerCount(), max(units/4, 1))
+	chunk := (units + workers - 1) / workers
+	var (
+		wg     sync.WaitGroup
+		once   sync.Once
+		raised any
+	)
+	for lo := 0; lo < units; lo += chunk {
+		hi := min(lo+chunk, units)
+		wg.Go(func() {
+			defer func() {
+				if p := recover(); p != nil {
+					once.Do(func() { raised = p })
+				}
+			}()
+			switch ao := any(ad).(type) {
+			case []float32:
+				if mmFastRange(any(out).([]float32), ao, any(bd).([]float32), d, lo, hi) {
+					return
+				}
+			case []float64:
+				if mmFastRange(any(out).([]float64), ao, any(bd).([]float64), d, lo, hi) {
+					return
+				}
+			}
+			mmLoopRange(out, ad, bd, d, lo, hi)
+		})
+	}
+	wg.Wait()
+	if raised != nil {
+		panic(raised)
+	}
 	return true
 }
 
@@ -115,6 +181,15 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 // (batch slot, row) unit space; per-row arithmetic and visitation order are
 // identical to the serial mmLoop.
 func mmLoopRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi int) {
+	mmBlockRange(out, ad, bd, d, lo, hi, 0, d.n)
+}
+
+// mmBlockRange is mmLoopRange restricted to output rows [lo,hi) and columns
+// [clo,chi) of each row — the 2D tile the parallel wrapper hands out. Each
+// output element is computed by exactly one call with the same strict
+// ascending-kk left fold as the full-range kernel, so any split is bitwise
+// identical to it.
+func mmBlockRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi, clo, chi int) {
 	if d.m == 0 || lo >= hi {
 		return // 空 matmul / 空区间：与串行空循环等价
 	}
@@ -123,14 +198,103 @@ func mmLoopRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi 
 	for flat := lo / m; u < hi; flat++ {
 		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
 		bo := d.bo + revMapOffset(d.batch, d.bBatch, flat)
-		for i := u - flat*m; i < m && u < hi; i, u = i+1, u+1 {
-			for j := range n {
-				var s F
-				for kk := range k {
-					s += ad[ao+i*d.aM+kk*d.aK] * bd[bo+j*d.bN+kk*d.bK]
+		for i := u - flat*m; i < m && u < hi; {
+			if d.bN == 1 && hi-i >= 4 && m-i >= 4 {
+				// b 行内连续（j 步长 1）：4 行分组 × 4 列微块，每组 kk
+				// 循环读一次 b[kk][j0..j0+4] 共享给 4 行——逐元素仍按
+				// kk 升序严格左折，与原逐行核逐位一致。原核每输出行
+				// 独立重流整个 b（conv 布局 b = im2col 达数十 MB，内存
+				// 带宽即墙）；行分组把 b 流量除以 4。
+				r0 := ad[ao+i*d.aM:]
+				r1 := ad[ao+(i+1)*d.aM:]
+				r2 := ad[ao+(i+2)*d.aM:]
+				r3 := ad[ao+(i+3)*d.aM:]
+				obase := flat*m*n + i*n
+				for j0 := clo; j0+4 <= chi; j0 += 4 {
+					var s00, s01, s02, s03, s10, s11, s12, s13,
+						s20, s21, s22, s23, s30, s31, s32, s33 F
+					for kk := range k {
+						bp := bd[bo+kk*d.bK+j0:]
+						b0, b1, b2, b3 := bp[0], bp[1], bp[2], bp[3]
+						a0 := r0[kk*d.aK]
+						a1 := r1[kk*d.aK]
+						a2 := r2[kk*d.aK]
+						a3 := r3[kk*d.aK]
+						s00 += a0 * b0
+						s01 += a0 * b1
+						s02 += a0 * b2
+						s03 += a0 * b3
+						s10 += a1 * b0
+						s11 += a1 * b1
+						s12 += a1 * b2
+						s13 += a1 * b3
+						s20 += a2 * b0
+						s21 += a2 * b1
+						s22 += a2 * b2
+						s23 += a2 * b3
+						s30 += a3 * b0
+						s31 += a3 * b1
+						s32 += a3 * b2
+						s33 += a3 * b3
+					}
+					out[obase+j0], out[obase+j0+1], out[obase+j0+2], out[obase+j0+3] = s00, s01, s02, s03
+					out[obase+n+j0], out[obase+n+j0+1], out[obase+n+j0+2], out[obase+n+j0+3] = s10, s11, s12, s13
+					out[obase+2*n+j0], out[obase+2*n+j0+1], out[obase+2*n+j0+2], out[obase+2*n+j0+3] = s20, s21, s22, s23
+					out[obase+3*n+j0], out[obase+3*n+j0+1], out[obase+3*n+j0+2], out[obase+3*n+j0+3] = s30, s31, s32, s33
 				}
-				out[flat*m*n+i*n+j] = s
+				// 列区间非 4 对齐的尾列：每行独立点积（仅本 tile 负责）
+				for j := max(chi-((chi-clo)%4), clo); j < chi; j++ {
+					for r := range 4 {
+						arow := ad[ao+(i+r)*d.aM:]
+						var s F
+						for kk := range k {
+							s += arow[kk*d.aK] * bd[bo+kk*d.bK+j]
+						}
+						out[obase+r*n+j] = s
+					}
+				}
+				i, u = i+4, u+4
+				continue
 			}
+			// 行分组不足 8（区间/槽尾）或 b 行内跨步：逐行处理
+			outRow := out[flat*m*n+i*n : flat*m*n+(i+1)*n]
+			arow := ad[ao+i*d.aM:]
+			if d.bN == 1 {
+				j0 := clo
+				for ; j0+8 <= chi; j0 += 8 {
+					var s0, s1, s2, s3, s4, s5, s6, s7 F
+					for kk := range k {
+						av := arow[kk*d.aK]
+						bp := bd[bo+kk*d.bK+j0:]
+						s0 += av * bp[0]
+						s1 += av * bp[1]
+						s2 += av * bp[2]
+						s3 += av * bp[3]
+						s4 += av * bp[4]
+						s5 += av * bp[5]
+						s6 += av * bp[6]
+						s7 += av * bp[7]
+					}
+					outRow[j0], outRow[j0+1], outRow[j0+2], outRow[j0+3] = s0, s1, s2, s3
+					outRow[j0+4], outRow[j0+5], outRow[j0+6], outRow[j0+7] = s4, s5, s6, s7
+				}
+				for j := j0; j < chi; j++ {
+					var s F
+					for kk := range k {
+						s += arow[kk*d.aK] * bd[bo+kk*d.bK+j]
+					}
+					outRow[j] = s
+				}
+			} else {
+				for j := clo; j < chi; j++ {
+					var s F
+					for kk := range k {
+						s += arow[kk*d.aK] * bd[bo+j*d.bN+kk*d.bK]
+					}
+					outRow[j] = s
+				}
+			}
+			i, u = i+1, u+1
 		}
 	}
 }

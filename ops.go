@@ -482,11 +482,24 @@ func Relu[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu() }
 
 // unary applies f elementwise into a fresh contiguous tensor.
 func unary[T DType](t *Tensor[T], f func(T) T) (*Tensor[T], error) {
-	data := make([]T, t.Impl.Numel)
-	i := 0
-	for v := range t.IterSeq() {
-		data[i] = f(v)
-		i++
+	n := t.Impl.Numel
+	data := make([]T, n)
+	if t.Impl.Contig && parallelWorkerCount() >= 2 && n >= elementwiseParallelThreshold {
+		// 连续大张量：元素并行。f 逐元素无交叉状态，每个元素的计算
+		// 与串行完全一致（结果逐位一致）。
+		parallelFor(n, func(lo, hi int) {
+			src := t.Impl.Data[t.Impl.Offset+lo : t.Impl.Offset+hi]
+			dst := data[lo:hi]
+			for i, v := range src {
+				dst[i] = f(v)
+			}
+		})
+	} else {
+		i := 0
+		for v := range t.IterSeq() {
+			data[i] = f(v)
+			i++
+		}
 	}
 	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
 	// setSizesAndStrides 不会失败：sizes 复制自合法源。

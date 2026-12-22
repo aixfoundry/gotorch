@@ -171,6 +171,44 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 				pp := oh * ow
 				kk := c.KernelSize[0] * c.KernelSize[1]
 				wd := w.Data()
+				// 推理快路径（n==1 且 groups==1）：x 组拷贝、权重拷贝与
+				// mm→full 交错拷贝在 n=1/g=1 下都是恒等搬运，直接用零拷贝
+				// 视图与 mm 自身存储（mm 为 NoGrad 内新分配的中间量，原地
+				// 加 bias 安全）；数值路径与慢路径逐位一致。
+				if n == 1 && g == 1 && w.Impl.Contig {
+					wm, err := gotorch.New(wd, ocg, icg*kk)
+					if err != nil {
+						return err
+					}
+					var colB *gotorch.Tensor[T]
+					if c.KernelSize == [2]int{1, 1} && c.Stride == [2]int{1, 1} &&
+						c.Padding == [2]int{0, 0} && c.Dilation == [2]int{1, 1} {
+						// 1×1 s1 p0 的 im2col 是 x 的 [icg, H·W] 恒等视图
+						colB, err = gotorch.New(x.Data(), icg, pp)
+						if err != nil {
+							return err
+						}
+					} else {
+						colB = im2col(x, c)
+					}
+					mm, err := gotorch.MatMul(wm, colB)
+					if err != nil {
+						return err
+					}
+					md := mm.Data()
+					if b != nil {
+						bd := b.Data()
+						for ocI := range oc {
+							dst := md[ocI*pp : (ocI+1)*pp]
+							for p := range dst {
+								dst[p] = tAdd(dst[p], bd[ocI])
+							}
+						}
+					}
+					o, nerr := gotorch.New(md, outShape...)
+					out = o
+					return nerr
+				}
 				// out flat [n, oc, oh·ow] (the graph contract; interleave
 				// MatMul's [ocg, n·pp] blocks back to n-major below).
 				full := make([]T, n*oc*pp)
@@ -379,27 +417,51 @@ func im2col[T gotorch.DType](x *gotorch.Tensor[T], c *Conv2d[T]) *gotorch.Tensor
 	rows := ic * kh * kw
 	colsPerSample := oh * ow
 	cols := make([]T, rows*n*colsPerSample)
-	for nI := range n {
-		for i := range oh {
-			for j := range ow {
-				outCol := nI*colsPerSample + i*ow + j
-				for icI := range ic {
-					for khI := range kh {
-						yIn := i*sH - pH + khI*dH
+	// tap 外层、位置内层：每个 tap 行的读（x 沿 j 连续）与写（cols 行沿
+	// outCol 连续）都是顺序流；原 j 外层序每元素写跨越 rows·n·colsPerSample
+	// 步长，cache line 写放大 rows 倍。i 行在 worker 间不相交，逐元素赋值
+	// 与串行一致（结果逐位一致）。
+	iTask := func(lo, hi int) {
+		for nI := range n {
+			for icI := range ic {
+				for khI := range kh {
+					yIn := lo*sH - pH + khI*dH
+					for i := lo; i < hi; i, yIn = i+1, yIn+sH {
 						if yIn < 0 || yIn >= inH {
 							continue
 						}
+						xsrc := xd[(nI*ic+icI)*inH*inW+yIn*inW:]
+						rowBase := ((icI*kh+khI)*kw)*n*colsPerSample + nI*colsPerSample + i*ow
 						for kwI := range kw {
-							xIn := j*sW - pW + kwI*dW
-							if xIn < 0 || xIn >= inW {
-								continue // zero pad stays 0
+							xIn := -pW + kwI*dW
+							// 有效 j：0 ≤ xIn + j·sW < inW（上取整边界），
+							// 零填充区保持 make 的零值
+							if rem := inW - xIn; rem <= 0 {
+								continue
+							} else {
+								jLo, jHi := 0, ow
+								if xIn < 0 {
+									jLo = (-xIn + sW - 1) / sW
+								}
+								if lim := (rem + sW - 1) / sW; lim < jHi {
+									jHi = lim
+								}
+								dst := cols[rowBase+kwI*n*colsPerSample:]
+								for j := jLo; j < jHi; j++ {
+									dst[j] = xsrc[xIn+j*sW]
+								}
 							}
-							cols[((icI*kh+khI)*kw+kwI)*n*colsPerSample+outCol] = xd[(nI*ic+icI)*inH*inW+yIn*inW+xIn]
 						}
 					}
 				}
 			}
 		}
+	}
+	if oh >= 16 {
+		// ParallelFor 内部按 GOMAXPROCS 分块（不足则单块串行）
+		gotorch.ParallelFor(oh, iTask)
+	} else {
+		iTask(0, oh)
 	}
 	t, _ := gotorch.New(cols, rows, n*colsPerSample)
 	return t

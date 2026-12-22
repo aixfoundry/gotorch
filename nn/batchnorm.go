@@ -205,9 +205,32 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 			}
 			out := make([]T, len(in))
 			w, bi := s.weight.Data(), s.bias.Data()
-			for i, v := range in {
-				ch := (i / per) % c
-				out[i] = fromF64[T]((toF64(v)-mean[ch])*invstd[ch]*toF64(w[ch]) + toF64(bi[ch]))
+			if s.training {
+				for i, v := range in {
+					ch := (i / per) % c
+					out[i] = fromF64[T]((toF64(v)-mean[ch])*invstd[ch]*toF64(w[ch]) + toF64(bi[ch]))
+				}
+			} else {
+				// eval：Data() 线性序即 [n,c,per]，通道块连续——按块取
+				// 标量系数（通道索引与除法移出内层，逐元素表达式不变，
+				// 逐位一致），块间不相交可并行。
+				block := func(lo, hi int) {
+					for blk := lo; blk < hi; blk++ {
+						ch := blk % c
+						m, iv, wv, bv := mean[ch], invstd[ch], toF64(w[ch]), toF64(bi[ch])
+						seg := in[blk*per : (blk+1)*per]
+						dst := out[blk*per : (blk+1)*per]
+						for i, v := range seg {
+							dst[i] = fromF64[T]((toF64(v)-m)*iv*wv + bv)
+						}
+					}
+				}
+				blocks := len(in) / per
+				if blocks >= 8 && len(in) >= 1<<20 {
+					gotorch.ParallelFor(blocks, block)
+				} else {
+					block(0, blocks)
+				}
 			}
 			// save batch statistics for backward
 			saved.mean, saved.invstd = mean, invstd

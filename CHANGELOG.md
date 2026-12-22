@@ -4,6 +4,29 @@
 
 ### 性能（AMD 7950X，默认构建）
 
+- **CPU 前向推理内核提速（goyolo yolov7 640：forward 6.9s → 2.2s，GOEXPERIMENT=simd
+  再到 1.2s；PyTorch 4 线程 0.33s）**，全部逐位一致（每元素 kk 升序严格左折不变）：
+  - **matmul 标量核**：内层 kk 跨步 bK（行主 b = n）每元素独占一条 cache line
+    → bN==1 时换 kk 外层 + 4 行×4 列寄存器微块（4 行共享一次 b 读取，b 流量 ÷4）；
+  - **conv GEMM 2D 切分**：conv 布局 m=out_channels（32~1024）、n=batch·H·W
+    （十万级），B=im2col 达 44~236MB、每输出行重流一遍即内存带宽墙——
+    m/8 不足以铺满机器时按 oneDNN/MKL 输出 2D 切分行×列，simd 构建走
+    panel-8 分块内核（新增 `mmFastBlockRange`，非 vl 对齐尾列走标量子循环，
+    位级一致）；
+  - **simd 收尾列**：panel-8 内核不再因 n%vl≠0 整段拒绝（原 20×15 小图全落
+    标量档），全矢量 + 标量尾列位级拼接；
+  - **conv n=1/g=1 推理快路径**：x 组拷贝、权重拷贝、mm→full 交错拷贝均为
+    恒等搬运，改零拷贝视图 + mm 自身存储原地 bias；1×1 s1 p0 的 im2col 是
+    x 的 [ic,H·W] 恒等视图，直接零拷贝；
+  - **im2col 流式化**：原 j 外层每写跨 rows·cols 步长（cache line 写放大
+    rows 倍），换 tap 外层位置内层（读写均顺序流），并按 oh 行并行；
+  - **unary 元素并行**：SiLU/Sigmoid 等 exp 类逐元素 op 原为串行（layer0
+    13.1M 元素 SiLU ≈ 200ms），连续大张量按元素分区并行；
+  - **eval BatchNorm 通道块并行**：通道索引与除法移出内层（逐元素表达式
+    不变），块间不相交；
+  - **MaxPool 类型化内核**：原每窗口闭包调用 + gtAny 接口装箱（370ns/输出）
+    → f32/f64/int64 单态内核（无闭包无装箱），通道并行，argmax 全局索引
+    与 tie 规则不变。
 - **elementwise 阈值悬崖修复**：并行阈值（1<<20）下的同形连续 f32/f64
   Add/Sub/Mul/Div 曾落泛型广播 odometer（1000² add 5.3ms，比 1024² 的
   1.2ms 慢 4.4×——尺寸变大反而更慢）；现走单线程快档（与并行档同款
