@@ -29,7 +29,7 @@ type GPUDispatch struct {
 	// 前向由 nn.Conv2d 的 Custom 前向体调用（NoGrad 内，直接出内核结果）；
 	// 反向由 Custom 反向闭包调用（g 为 (B,cOut,oH,oW) 驻留梯度），返回
 	// (dx, dw, db)；db 为 nil 当 withBias=false。
-	Conv2DForward func(x, w, b *Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW int) (*Tensor[float32], bool, error)
+	Conv2DForward  func(x, w, b *Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW int) (*Tensor[float32], bool, error)
 	Conv2DBackward func(x, w, g *Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW int, withBias bool) (dx, dw, db *Tensor[float32], handled bool, err error)
 }
 
