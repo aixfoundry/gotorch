@@ -195,9 +195,9 @@ func mmRowPanel8F32(out, ad, bd []float32, n, k, rows int) {
 			}
 		}
 		if j < n {
-			// 标量尾列：与向量 lane 相同的 RNE mul/add 与 kk 升序折叠，
+			// 部分向量尾列：Part lane 与向量 body 同款 RNE mul/add，
 			// 逐位一致（条文 4）
-			mmRowScalarBlockF32(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, n)
+			mmRowPanelTailF32(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, n)
 		}
 	}
 	if i8 < rows {
@@ -222,7 +222,7 @@ func mmRowVL1F32(out, ad, bd []float32, n, k, i0, i1 int) {
 			acc.Store(row[j:])
 		}
 		if j < n {
-			mmRowScalarBlockF32(out[i*n:(i+1)*n], ad[i*k:], bd, n, k, 1, j, n)
+			mmRowPanelTailF32(out[i*n:(i+1)*n], ad[i*k:], bd, n, k, 1, j, n)
 		}
 	}
 }
@@ -315,7 +315,7 @@ func mmRowPanel8F64(out, ad, bd []float64, n, k, rows int) {
 			}
 		}
 		if j < n {
-			mmRowScalarBlockF64(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, n)
+			mmRowPanelTailF64(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, n)
 		}
 	}
 	if i8 < rows {
@@ -340,7 +340,7 @@ func mmRowVL1F64(out, ad, bd []float64, n, k, i0, i1 int) {
 			acc.Store(row[j:])
 		}
 		if j < n {
-			mmRowScalarBlockF64(out[i*n:(i+1)*n], ad[i*k:], bd, n, k, 1, j, n)
+			mmRowPanelTailF64(out[i*n:(i+1)*n], ad[i*k:], bd, n, k, 1, j, n)
 		}
 	}
 }
@@ -418,7 +418,7 @@ func mmRowPanel8BlockF32(out, ad, bd []float32, n, k, rows, clo, chi int) {
 			}
 		}
 		if j < chi {
-			mmRowScalarBlockF32(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, chi)
+			mmRowPanelTailF32(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, chi)
 		}
 	}
 	if i8 < rows {
@@ -436,7 +436,7 @@ func mmRowPanel8BlockF32(out, ad, bd []float32, n, k, rows, clo, chi int) {
 			}
 		}
 		if j < chi {
-			mmRowScalarBlockF32(out[i8*n:], ad[i8*k:], bd, n, k, rowsTail, j, chi)
+			mmRowPanelTailF32(out[i8*n:], ad[i8*k:], bd, n, k, rowsTail, j, chi)
 		}
 	}
 }
@@ -453,6 +453,73 @@ func mmRowScalarBlockF32(out, ad, bd []float32, n, k, rr, clo, chi int) {
 			}
 			out[i*n+j] = s
 		}
+	}
+}
+
+// mmRowPanelTailF32 is the partial-vl column tail ([clo,chi), len < vl) of
+// the 8-row panel, computed on Part lanes — the same Mul/Add rounding as the
+// full-vector body (only lanes [clo,chi) load/store), so the result stays
+// bitwise identical to the scalar tail it replaces.
+func mmRowPanelTailF32(out, ad, bd []float32, n, k, rows, clo, chi int) {
+	var z simd.Float32s
+	vl := z.Len()
+	if chi-clo >= vl || chi <= clo {
+		mmRowScalarBlockF32(out, ad, bd, n, k, rows, clo, chi)
+		return
+	}
+	i8 := rows - rows%8
+	for s := 0; s < i8; s += 8 {
+		var accs [8]simd.Float32s
+		for kk := range k {
+			bseg, _ := simd.LoadFloat32sPart(bd[kk*n+clo : kk*n+chi])
+			for ii := range 8 {
+				av := simd.BroadcastFloat32s(ad[(s+ii)*k+kk])
+				accs[ii] = accs[ii].Add(av.Mul(bseg))
+			}
+		}
+		for ii := range 8 {
+			accs[ii].StorePart(out[ii*n+clo : ii*n+chi])
+		}
+	}
+	for i := i8; i < rows; i++ {
+		var acc simd.Float32s
+		for kk := range k {
+			bseg, _ := simd.LoadFloat32sPart(bd[kk*n+clo : kk*n+chi])
+			acc = acc.Add(simd.BroadcastFloat32s(ad[i*k+kk]).Mul(bseg))
+		}
+		acc.StorePart(out[i*n+clo : i*n+chi])
+	}
+}
+
+// mmRowPanelTailF64 is the f64 twin of mmRowPanelTailF32.
+func mmRowPanelTailF64(out, ad, bd []float64, n, k, rows, clo, chi int) {
+	var z simd.Float64s
+	vl := z.Len()
+	if chi-clo >= vl || chi <= clo {
+		mmRowScalarBlockF64(out, ad, bd, n, k, rows, clo, chi)
+		return
+	}
+	i8 := rows - rows%8
+	for s := 0; s < i8; s += 8 {
+		var accs [8]simd.Float64s
+		for kk := range k {
+			bseg, _ := simd.LoadFloat64sPart(bd[kk*n+clo : kk*n+chi])
+			for ii := range 8 {
+				av := simd.BroadcastFloat64s(ad[(s+ii)*k+kk])
+				accs[ii] = accs[ii].Add(av.Mul(bseg))
+			}
+		}
+		for ii := range 8 {
+			accs[ii].StorePart(out[ii*n+clo : ii*n+chi])
+		}
+	}
+	for i := i8; i < rows; i++ {
+		var acc simd.Float64s
+		for kk := range k {
+			bseg, _ := simd.LoadFloat64sPart(bd[kk*n+clo : kk*n+chi])
+			acc = acc.Add(simd.BroadcastFloat64s(ad[i*k+kk]).Mul(bseg))
+		}
+		acc.StorePart(out[i*n+clo : i*n+chi])
 	}
 }
 
@@ -510,7 +577,7 @@ func mmRowPanel8BlockF64(out, ad, bd []float64, n, k, rows, clo, chi int) {
 			}
 		}
 		if j < chi {
-			mmRowScalarBlockF64(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, chi)
+			mmRowPanelTailF64(out[s*n:(s+8)*n], ad[s*k:], bd, n, k, 8, j, chi)
 		}
 	}
 	if i8 < rows {
@@ -528,7 +595,7 @@ func mmRowPanel8BlockF64(out, ad, bd []float64, n, k, rows, clo, chi int) {
 			}
 		}
 		if j < chi {
-			mmRowScalarBlockF64(out[i8*n:], ad[i8*k:], bd, n, k, rowsTail, j, chi)
+			mmRowPanelTailF64(out[i8*n:], ad[i8*k:], bd, n, k, rowsTail, j, chi)
 		}
 	}
 }

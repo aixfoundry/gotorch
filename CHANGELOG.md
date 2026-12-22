@@ -20,6 +20,10 @@
     x 的 [ic,H·W] 恒等视图，直接零拷贝；
   - **im2col 流式化**：原 j 外层每写跨 rows·cols 步长（cache line 写放大
     rows 倍），换 tap 外层位置内层（读写均顺序流），并按 oh 行并行；
+    sW==1 时整段 memmove；
+  - **simd 尾列 Part 化**：n%vl 尾列原走逐元素标量子循环，改 LoadPart/
+    StorePart 部分向量（lane 语义与全矢量 body 一致，逐位相同）——
+    尾列多的形状（19×19 等小图）不再以标量速率拖尾；
   - **unary 元素并行**：SiLU/Sigmoid 等 exp 类逐元素 op 原为串行（layer0
     13.1M 元素 SiLU ≈ 200ms），连续大张量按元素分区并行；
   - **eval BatchNorm 通道块并行**：通道索引与除法移出内层（逐元素表达式

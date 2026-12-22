@@ -447,8 +447,14 @@ func im2col[T gotorch.DType](x *gotorch.Tensor[T], c *Conv2d[T]) *gotorch.Tensor
 									jHi = lim
 								}
 								dst := cols[rowBase+kwI*n*colsPerSample:]
-								for j := jLo; j < jHi; j++ {
-									dst[j] = xsrc[xIn+j*sW]
+								if sW == 1 {
+									// xIn+j 单调连续：整段 memmove（零填充段
+									// 由 make 零值承担，语义与逐元素赋值一致）
+									copy(dst[jLo:jHi], xsrc[xIn+jLo:xIn+jHi])
+								} else {
+									for j := jLo; j < jHi; j++ {
+										dst[j] = xsrc[xIn+j*sW]
+									}
 								}
 							}
 						}
