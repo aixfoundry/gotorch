@@ -32,6 +32,16 @@
 
 ## 内嵌内核 ABI 契约（冻结于 compute-cuda v0.1.10 快照）
 
+内嵌 PTX 资产清单（`internal/gpu/ptx/`，测试 TestPTXAssetsPresent 覆盖加载）：
+
+- `gen_conv_pool_bn.ptx` — compute-cuda v0.1.10 快照（133 内核，conv/pool/bn 域）
+- `gen_conv_grad.ptx` — 自有 MIT 内核，源码在 `ptx/src/conv_input_grad.cu`
+  （标准 conv 输入梯度 scatter，atomicAdd；离线 nvcc 12.0 编译）
+- 其余 gen_*.ptx — compute-cuda 快照（elem_vm / reduce / shape / unary /
+  binary / convert / bootstrap）
+
+逐字节布局契约：
+
 - `ElemVMProgram`（536B）/`ElemVMPtrs`（144B）/`ElemVMMultiBatch`（2224B）/
   `ReduceSpec`（528B）逐字节布局以 `elem_vm_core.cuh` + `elem_vm_specs.go` 为准，
   Go 侧镜像在 internal/gpu/vm.go、reduce.go，init 哨兵断言兜底
@@ -54,6 +64,66 @@
 4. PTX 冻结 compute_75：低于 Turing 的 GPU 驱动拒绝 JIT（Init 里查 capability，
    <7.5 报 ErrGPUNotAvailable）；新架构由驱动前向兼容（sm_86 实证）
 5. module 常驻不 unload（连续 load/unload 会触发 201）
+6. **cudaMalloc 不清零**：显存分配是垃圾值起步。优化器动量状态若不显式
+   memset，更新方向从垃圾起步被静默毁掉——`ZerosResident` 必须 memset
+   （748d295 调试实证）
+7. **Builder Emit 自动分配寄存器会静默耗尽**：内核程序寄存器上限 16，
+   Adam 融合程序 4 输入 + 7 常量 + 临时需 15/16，Emit 自动分配要 23 个，
+   alloc 失败回卷寄存器 0 → 静默垃圾输出（不报错）。必须用 EmitInto/
+   LoadConstInto 手工分配（748d295 调试实证）
+8. **compute-cuda 的 col2im_2d_nchw 是 transposed-conv 专用**（stride =
+   input dilation 语义，conv_pool_bn.cu 源码核实），不可用于标准 conv
+   backward——标准 conv 输入梯度走自有 scatter 内核 conv_input_grad.cu
+   （gen_conv_grad.ptx，atomicAdd）（2ec7989）
+9. **Conv2D 内核标定参数易反**：bias 广播 DIV_MOD 参数应为
+   (i/(OH·OW))%cOut（初版误用 (i/W)%C）；db 首次归约是行归约（初版
+   归约轴用反）（2ec7989 调试实证）
+10. **MSELoss 语义核对**：root 层前向曾返回 sum 而非 mean（梯度差 n 倍），
+    上层读出后手除掩盖了错误——融合 GPU 分发后此类语义必须在算子层
+    就位（d18c575 调试实证修复）
+
+## GPU 分发钩子（GPUHook）约定
+
+root 算子（MatMul/Add/Relu/MseLoss/SGDStep/AdamStep/Conv2D*）经
+gpu_hook.go 的 GPUDispatch 分发，nn/optim 零改动接入（d18c575/748d295/
+2ec7989）。红线约定（gpu_hook.go 注释为准）：
+
+- **无操作数驻留 → 回落 CPU**（handled=false），GPU 与 CPU 路径可混跑
+- **任一操作数驻留而不支持 → error**：拒绝静默错值，绝不把驻留张量漏进
+  读 Data 的 CPU 内核
+- `Tensor.Data()` 遇驻留张量 panic（Data 为 nil，CPU 侧消费方此前会
+  静默 no-op 循环零次）（748d295）
+- 仅 f32：内核资产 v1 只覆盖 float32 域；非朴素超参（SGD momentum 之外的
+  Adam wd/amsgrad/maximize）显式 panic，不做静默 CPU 回落
+- 宿主操作数自动 H2D 暂存；视图构造传播 Dev 字段（转置视图保持驻留）；
+  `Item()` 驻留标量 D2H（Fit 每 step 读 loss）；`gpu.ToDevice` 模块参数
+  递归就地驻留（训练循环前一次调用）
+
+### 确定性与随机数
+
+参数初始化用 nn/initx 包内独立 RNG（defaultRNG），与 root 生成器
+（ManualSeed/GetRNGState，torch.manual_seed 语义）是两条独立流：跨 run
+复现确定性须调 `initx.SetSeed`，只 ManualSeed 不钉住初始化（d18c575
+测试实证两处都钉）。DefaultRNG 仅供 initx 分裂前已消费该流的老模块
+（如 Dropout mask）续用。
+
+## 异步执行模型（033afbc）
+
+每 op `cuCtxSynchronize` 已去除：内核与 cuBLAS 全部 stream 0 排队按序
+执行，同步点收敛到 H2D/D2H 阻塞拷贝（Go 切片生命周期天然安全）。
+后果：**内核错误归因点后移**——launch 本身不再同步报错，错误要到下一个
+阻塞拷贝处才显现，调试时勿按 launch 位置归因。cuMemFree 对在用显存
+驱动延迟回收，无 use-after-free。RTX 3090 实测各 op 时延 -26%~-46%。
+
+## 端到端验收结论（08b3037）
+
+TestFitGPUCNN：train.Fit + Sequential(Conv2d 3×3 pad1 → Relu → Flatten →
+Linear) + MseLoss + SGD，60 epochs 全循环 GPU 执行（conv im2col/GEMM/
+bias 前向、scatter/GEMM/双归约反向、逐元素、优化器、loss 读取）。
+RTX 3090 验证：gpu final 3.58982e-05 vs cpu 3.58983e-05（相对差 2.7e-6），
+双侧收敛阈值 <1e-3 全过。Relu 已解除 1D/2D 秩限制（逐元素 op 与秩无关，
+连续性守卫已有）。此前 MLP 级验收（d18c575）：300ep 收敛 1.5e-9，
+gpu/cpu 相对差 8.8e-7。
 
 ## 验证环境
 
@@ -61,3 +131,13 @@
 - 远端 pana@192.168.1.175：4×RTX 3090（sm_86），go 在 /usr/local/go/bin，
   `GOTOOLCHAIN=auto CGO_ENABLED=0 go test ./internal/gpu/`（需 sshpass 同步
   internal/gpu/ 后远端构建）
+
+
+## PTX 供给政策（不全量自生成）
+
+快照 PTX 与自有 PTX 双轨并存，**不要把快照 .cu 全量 fork 重编**：
+- 快照 PTX 是已验证状态（28+ 对拍），nvcc 版本差异（上游 CL-34097967 vs 本地 12.0）会引入未验证产物
+- 快照原样保留差异为零，追上游（v0.1.11+）= 重新拷 PTX 即可
+- 自有内核（conv_input_grad / pool_input_grad）一律 `.cu` 放 `ptx/src/` 自编译，`go generate ./internal/gpu/ptx` 复现（需 nvcc 12.x 机器）
+- 需要改快照内核语义时：按需 fork 单个 .cu 进 `src/`（文件头标注 fork 来源与差异），编译替换对应 gen_*.ptx
+- 触发全量重编的条件：环境驱动过旧不认快照 `.version 8.4`（目前驱动 JIT 无此问题）

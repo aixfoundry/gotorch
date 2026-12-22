@@ -5,6 +5,20 @@
 // kernels/gomlx/elem_vm_core.cuh 为准，由 internal/gpu/vm.go 镜像。
 // 新架构 GPU 经驱动 JIT 前向兼容；缺内核时用离线 nvcc 编译自有 .cu
 // 后加入本目录 embed（go:generate），不做运行时编译。
+//
+// PTX 供给政策（不要全量 fork 快照 .cu 自编译——已验证产物不可轻易
+// 替换，且 nvcc 版本差异会引入未验证状态）：
+//
+//   - compute-cuda 有且语义相符 → 直接用快照 PTX 原样
+//
+//   - compute-cuda 没有 / 语义不符 / 需改行为 → fork 对应单个 .cu 到
+//     src/（文件头标注 fork 来源与差异点），离线编译替换：
+//
+//     go generate ./internal/gpu/ptx   # 需要有 nvcc 12.x 的机器（远端）
+//     或手动： nvcc -arch=compute_75 -ptx src/<name>.cu -o gen_<name>.ptx
+//
+// 触发全量重编的条件：某些环境的驱动过旧不认快照的 .version 8.4
+// （目前权威校验=驱动 JIT，无此问题）。
 package ptx
 
 import (
