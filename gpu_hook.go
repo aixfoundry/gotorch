@@ -17,12 +17,14 @@ type GPUDispatch struct {
 	Relu func(x *Tensor[float32]) (*Tensor[float32], bool, error)
 	// MseLoss mean 归约（融合单内核）；Sum/None 回落 CPU。
 	MseLoss func(input, target *Tensor[float32]) (*Tensor[float32], bool, error)
-	// SGDStep vanilla SGD（lr-only）单参数原地更新；momentum 等
-	// 非朴素超参返回 error（设备张量无 CPU 回落路径）。
-	SGDStep func(p *Tensor[float32], lr float32) (bool, error)
-	// AdamStep vanilla Adam 单参数原地更新（无 weight_decay/amsgrad/
-	// maximize，调用方负责超参校验与状态创建）。m/v 为驻留动量状态。
-	AdamStep func(p, m, v *Tensor[float32], lr, beta1, beta2, eps float64, step int64) (bool, error)
+	// CrossEntropy [N,C] logits + []int64 target，Mean 归约；Sum/None 回落 CPU。
+	CrossEntropy func(input *Tensor[float32], target []int64) (*Tensor[float32], bool, error)
+	// SGDStep 单参数原地更新：buf=nil 为 vanilla（p -= lr·g）；buf 非 nil
+	// 为 momentum 路径（buf' = μ·buf + g，p -= lr·buf'，dampening=0）。
+	SGDStep func(p, buf *Tensor[float32], lr, momentum float64) (bool, error)
+	// AdamStep 单参数原地更新（vanilla 或 AdamW decoupled weight decay，
+	// weightDecay>0 时先 p·(1-lr·wd)）；不支持 coupled L2/amsgrad/maximize。
+	AdamStep func(p, m, v *Tensor[float32], lr, beta1, beta2, eps, weightDecay float64, step int64) (bool, error)
 	// ZerosResident 创建全零驻留张量（优化器设备状态初始化）。
 	ZerosResident func(shape []int) (*Tensor[float32], error)
 	// Conv2DForward/Conv2DBackward NCHW f32 conv（groups=1，dilation=1）。

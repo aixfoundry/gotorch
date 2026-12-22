@@ -218,9 +218,9 @@ func dispatchMSE(input, target *gotorch.Tensor[float32]) (*gotorch.Tensor[float3
 	return out, true, err
 }
 
-// dispatchSGD vanilla SGD（lr-only）单参数 fused 原地更新。
-// 驻留参数遇 momentum/weight_decay 等超参 → error（无 CPU 回落）。
-func dispatchSGD(p *gotorch.Tensor[float32], lr float32) (bool, error) {
+// dispatchSGD 单参数原地更新：buf=nil 为 vanilla；buf 非 nil 为 momentum
+// 路径（dampening=0 语义，torch sgd.py:366）。
+func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum float64) (bool, error) {
 	if p.Impl.Dev == nil {
 		return false, nil
 	}
@@ -231,9 +231,45 @@ func dispatchSGD(p *gotorch.Tensor[float32], lr float32) (bool, error) {
 	if g.Impl.Dev == nil {
 		return true, fmt.Errorf("%w: sgd grad must be device-resident", ErrUnsupported)
 	}
-	prog := sgdProgram(lr)
-	if err := launchSGDMulti(prog, [2]*igpu.Buffer{p.Impl.Dev, g.Impl.Dev}); err != nil {
-		return true, err
+	if buf == nil {
+		prog := sgdProgram(float32(lr))
+		if err := launchSGDMulti(prog, [2]*igpu.Buffer{p.Impl.Dev, g.Impl.Dev}); err != nil {
+			return true, err
+		}
+		return true, nil
 	}
-	return true, nil
+	if buf.Impl.Dev == nil {
+		return true, fmt.Errorf("%w: sgd momentum buffer must be device-resident", ErrUnsupported)
+	}
+	prog := momentumSGDProgram(float32(lr), float32(momentum))
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(p.Impl.Dev.Ptr())
+	ptrs.InPtrs[1] = uint64(g.Impl.Dev.Ptr())
+	ptrs.InPtrs[2] = uint64(buf.Impl.Dev.Ptr())
+	ptrs.OutPtrs[0] = uint64(p.Impl.Dev.Ptr())
+	ptrs.OutPtrs[1] = uint64(buf.Impl.Dev.Ptr())
+	return true, igpu.LaunchElemVM(prog, &ptrs, uint64(p.Impl.Numel))
+}
+
+// momentumSGDProgram buf' = μ·buf + g；p' = p - lr·buf'（原地）。
+// 首步 buf=g 的语义由调用方在 step==1 时以 vanilla 代跑并写 buf。
+func momentumSGDProgram(lr, mu float32) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0) // p
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0) // g
+	b.SetInput(2, igpu.DTF32, igpu.ModeFull, 0, 0) // buf
+	b.SetOutputDType(1, igpu.DTF32)
+	rp, _ := b.LoadInput(0)
+	rg, _ := b.LoadInput(1)
+	rb, _ := b.LoadInput(2)
+	cmu, _ := b.LoadConstF32(mu)
+	clr, _ := b.LoadConstF32(lr)
+	nb, _ := b.Emit(igpu.OpMul, rb, cmu)      // μ·buf
+	bg, _ := b.Emit(igpu.OpAdd, nb, rg)       // μ·buf + g（damp=0）
+	stepped, _ := b.Emit(igpu.OpMul, bg, clr) // lr·buf'
+	pd, _ := b.Emit(igpu.OpSub, rp, stepped)
+	b.Store(0, pd)
+	b.Store(1, bg)
+	p, _ := b.Program()
+	return p
 }

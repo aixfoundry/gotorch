@@ -25,7 +25,7 @@ func TestAdamProgram(t *testing.T) {
 	vb.Write(igpu.F32Bytes(v))
 	for step := int64(1); step <= 2; step++ {
 		gb.Write(igpu.F32Bytes(g)) // 同梯度两步（宿主参考同步用新 g 值）
-		prog, err := adamProgram(lr, b1, b2, eps, step)
+		prog, err := adamProgram(lr, b1, b2, eps, 0, step)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -669,6 +669,13 @@ func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (
 // nn.CrossEntropyLoss). One fused record node: forward computes log_softmax
 // stably, backward scatters (softmax(x) − onehot(y))/N.
 func CrossEntropyLoss[T DType](input *Tensor[T], target []int64, reduction Reduction) (*Tensor[T], error) {
+	if reduction == ReduceMean && GPUHook != nil && GPUHook.CrossEntropy != nil {
+		if inf, ok := any(input).(*Tensor[float32]); ok {
+			if out, handled, err := GPUHook.CrossEntropy(inf, target); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
 	shape := input.Shape()
 	if len(shape) != 2 {
 		return nil, fmt.Errorf("%w: cross entropy expects [N,C] logits, got %v", ErrShapeMismatch, shape)

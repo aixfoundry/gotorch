@@ -87,10 +87,30 @@ func (o *SGD[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	case *gotorch.Tensor[gotorch.BFloat16]:
 		sgdStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]sgdState[gotorch.BFloat16]), tp, g)
 	case *gotorch.Tensor[float32]:
-		// 设备驻留参数走 GPU 分发（vanilla lr-only 为 fused 单参数更新；
-		// momentum 等非朴素超参返回 error——驻留张量无 CPU 回落路径）。
-		if gotorch.GPUHook != nil && gotorch.GPUHook.SGDStep != nil && tp.Impl.Dev != nil {
-			if _, err := gotorch.GPUHook.SGDStep(tp, float32(g.LR)); err != nil {
+		// 设备驻留参数走 GPU 分发：vanilla 或 momentum（dampening=0）。
+		// wd/nesterov/maximize 无设备路径，显式 panic（无 CPU 回落）。
+		if tp.Impl.Dev != nil {
+			if g.WeightDecay != 0 || g.Nesterov || g.Maximize || g.Dampening != 0 {
+				panic("optim: gpu sgd supports vanilla and momentum(dampening=0) only")
+			}
+			if gotorch.GPUHook == nil || gotorch.GPUHook.SGDStep == nil {
+				panic("optim: device-resident param requires the gotorch/gpu package (GPUHook unregistered)")
+			}
+			var buf *gotorch.Tensor[float32]
+			if g.Momentum != 0 {
+				stm := any(o.State).(map[*gotorch.Tensor[float32]]sgdState[float32])
+				st := stm[tp]
+				if st.MomentumBuffer == nil {
+					z, err := gotorch.GPUHook.ZerosResident(tp.Shape())
+					if err != nil {
+						panic("optim: gpu sgd state: " + err.Error())
+					}
+					st.MomentumBuffer = z
+					stm[tp] = st
+				}
+				buf = st.MomentumBuffer
+			}
+			if _, err := gotorch.GPUHook.SGDStep(tp, buf, g.LR, g.Momentum); err != nil {
 				panic("optim: gpu sgd step: " + err.Error())
 			}
 			return

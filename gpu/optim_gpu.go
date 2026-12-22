@@ -17,10 +17,11 @@ func init() {
 	if gotorch.GPUHook == nil {
 		gotorch.RegisterGPUHook(&gotorch.GPUDispatch{})
 	}
-	gotorch.GPUHook.AdamStep = dispatchAdam
+	gotorch.GPUHook.AdamStep = dispatchAdamW
 	gotorch.GPUHook.ZerosResident = zerosResident
 	gotorch.GPUHook.Conv2DForward = dispatchConv2DForward
 	gotorch.GPUHook.Conv2DBackward = dispatchConv2DBackward
+	gotorch.GPUHook.CrossEntropy = dispatchCE
 }
 
 // dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。
@@ -100,7 +101,7 @@ func zerosResident(shape []int) (*gotorch.Tensor[float32], error) {
 //
 // 手写寄存器分配：4 输入 + 7 常量 = 11 个 load 寄存器，加临时共 15 ≤ 16
 // 上限——Emit 自动分配需 23 个会静默耗尽（寄存器文件上限），必须 EmitInto。
-func adamProgram(lr, beta1, beta2, eps float64, step int64) (*igpu.Program, error) {
+func adamProgram(lr, beta1, beta2, eps, weightDecay float64, step int64) (*igpu.Program, error) {
 	if beta1 <= 0 || beta1 >= 1 || beta2 <= 0 || beta2 >= 1 {
 		return nil, fmt.Errorf("%w: adam betas out of (0,1): %v %v", ErrUnsupported, beta1, beta2)
 	}
@@ -113,7 +114,8 @@ func adamProgram(lr, beta1, beta2, eps float64, step int64) (*igpu.Program, erro
 		rp, rg, rm, rv     = 0, 1, 2, 3 // 输入
 		cb1, om1, cb2, om2 = 4, 5, 6, 7 // β 常量
 		ceps, css, cisb2   = 8, 9, 10   // 其余常量
-		t1, t2, t3         = 11, 12, 13 // 临时
+		cwd                = 11         // 1-lr·wd（AdamW decoupled；wd=0 → 恒等乘）
+		t1, t2, t3         = 12, 13, 14 // 临时
 	)
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	for slot := uint8(0); slot < 4; slot++ {
@@ -131,7 +133,7 @@ func adamProgram(lr, beta1, beta2, eps float64, step int64) (*igpu.Program, erro
 		v   float32
 	}{{cb1, float32(beta1)}, {om1, float32(1 - beta1)}, {cb2, float32(beta2)},
 		{om2, float32(1 - beta2)}, {ceps, float32(eps)}, {css, float32(lr / bc1)},
-		{cisb2, float32(1 / math.Sqrt(bc2))}} {
+		{cisb2, float32(1 / math.Sqrt(bc2))}, {cwd, float32(1 - lr*weightDecay)}} {
 		if err := b.LoadConstInto(c.reg, c.v); err != nil {
 			return nil, err
 		}
@@ -177,10 +179,11 @@ func adamProgram(lr, beta1, beta2, eps float64, step int64) (*igpu.Program, erro
 		{t2, igpu.OpSqrt, []uint8{t3}},
 		{t2, igpu.OpMul, []uint8{t2, cisb2}},
 		{t2, igpu.OpAdd, []uint8{t2, ceps}},
-		// p' = p - stepSize·(m'/denom)
+		// p' = p·(1-lr·wd) - stepSize·(m'/denom)（wd=0 时 cwd=1 恒等）
 		{t1, igpu.OpDiv, []uint8{t1, t2}},
 		{t1, igpu.OpMul, []uint8{t1, css}},
-		{rp, igpu.OpSub, []uint8{rp, t1}},
+		{t3, igpu.OpMul, []uint8{rp, cwd}},
+		{rp, igpu.OpSub, []uint8{t3, t1}},
 	} {
 		if err := b.EmitInto(inst.dst, inst.op, inst.srcs...); err != nil {
 			return nil, err
@@ -192,8 +195,9 @@ func adamProgram(lr, beta1, beta2, eps float64, step int64) (*igpu.Program, erro
 	return b.Program()
 }
 
-// dispatchAdam vanilla Adam 单参数融合更新（p 原地，m/v 状态原地）。
-func dispatchAdam(p, m, v *gotorch.Tensor[float32], lr, beta1, beta2, eps float64, step int64) (bool, error) {
+// dispatchAdamW 单参数融合更新（p 原地，m/v 状态原地）。weightDecay>0
+// 为 AdamW decoupled 语义（adam.py:419-420：先 p·(1-lr·wd) 再无 wd 梯度更新）。
+func dispatchAdamW(p, m, v *gotorch.Tensor[float32], lr, beta1, beta2, eps, weightDecay float64, step int64) (bool, error) {
 	if p.Impl.Dev == nil {
 		return false, nil
 	}
@@ -205,7 +209,7 @@ func dispatchAdam(p, m, v *gotorch.Tensor[float32], lr, beta1, beta2, eps float6
 	if !p.Impl.Contig || p.Impl.Numel != m.Impl.Numel || p.Impl.Numel != v.Impl.Numel || p.Impl.Numel != p.Impl.Grad.Impl.Numel {
 		return true, fmt.Errorf("%w: adam param/state shape mismatch", ErrUnsupported)
 	}
-	prog, err := adamProgram(lr, beta1, beta2, eps, step)
+	prog, err := adamProgram(lr, beta1, beta2, eps, weightDecay, step)
 	if err != nil {
 		return true, err
 	}
