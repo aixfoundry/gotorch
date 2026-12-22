@@ -257,6 +257,7 @@ func (t *Tensor[T]) nanExtreme(dims []int, wantMax bool) (*Tensor[T], error) {
 // int64 tensor (numpy nanargmax convention: NaN skipped, first-seen wins).
 // All-NaN input errors. Non-differentiable (like ArgMax).
 func (t *Tensor[T]) NanArgmax() (*Tensor[int64], error) {
+	t = hostIfResident(t) // 驻留输入 D2H 兜底
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: nanargmax of empty tensor", ErrShapeMismatch)
 	}
@@ -281,6 +282,7 @@ func NanArgmax[T DType](t *Tensor[T]) (*Tensor[int64], error) { return t.NanArgm
 // NanArgmin returns the flat index of the minimum ignoring NaN. All-NaN
 // input errors. Non-differentiable.
 func (t *Tensor[T]) NanArgmin() (*Tensor[int64], error) {
+	t = hostIfResident(t) // 驻留输入 D2H 兜底
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: nanargmin of empty tensor", ErrShapeMismatch)
 	}

@@ -3,6 +3,7 @@ package gpu
 import (
 	"testing"
 
+	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
@@ -56,4 +57,32 @@ func TestCol2Im1x1(t *testing.T) {
 		}
 	}
 	t.Log("1x1 col2im identity ok")
+}
+
+// TestArgmaxResidentFallback 驻留张量 argmax/argmin/nan 变体 D2H 兜底。
+func TestArgmaxResidentFallback(t *testing.T) {
+	requireGPU(t)
+	v := []float32{3, -1, 5, 2, 5, 0}
+	xt, _ := gotorch.New(v, 2, 3)
+	xr, err := Resident(xt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	am, err := xr.ArgMax()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if am.Impl.Dev != nil {
+		t.Fatal("argmax output should be host")
+	}
+	if got := am.Impl.Data[0]; got != 2 { // 首个 5 在 idx 2
+		t.Fatalf("argmax=%d want 2", got)
+	}
+	an, err := xr.ArgMin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := an.Impl.Data[0]; got != 1 {
+		t.Fatalf("argmin=%d want 1", got)
+	}
 }

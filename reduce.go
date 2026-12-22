@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/aixfoundry/gotorch/internal/kernel"
+	"unsafe"
 )
 
 // Sum returns the sum of all elements as a 0-dim tensor, or along dims
@@ -585,11 +586,29 @@ func reduceKeepMinMax[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
 	return out, nil
 }
 
+// hostIfResident 驻留张量的 CPU 兜底视图：D2H 拷贝（非可导小归约
+// 如 argmax/argmin 走 CPU 内核即可，输出落宿主）。
+func hostIfResident[T DType](t *Tensor[T]) *Tensor[T] {
+	if t.Impl.Dev == nil {
+		return t
+	}
+	data := make([]T, t.Impl.Numel)
+	b := unsafe.Slice((*byte)(unsafe.Pointer(&data[0])), unsafe.Sizeof(*new(T))*uintptr(len(data)))
+	if err := t.Impl.Dev.Read(b); err != nil {
+		panic("gotorch: fetch resident tensor for cpu fallback: " + err.Error())
+	}
+	out := &TensorImpl[T]{Data: data}
+	// 尺寸复制自合法张量，不会失败。
+	_ = out.SetSizesAndStrides(t.Impl.Sizes, nil)
+	return &Tensor[T]{Impl: out}
+}
+
 // reduceKeepArg returns the 0-dim argmax/argmin int64 scalar with the probed
 // torch rules: contiguous input takes the native (parallel) or generic
 // direct walk in flat order; strided input walks the logical order — same
 // rules, identical results.
 func reduceKeepArg[T DType](t *Tensor[T], wantMax bool) (*Tensor[int64], error) {
+	t = hostIfResident(t) // 驻留输入 D2H 兜底（argmax/argmin 无设备内核）
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: argmax of empty tensor", ErrShapeMismatch)
 	}
