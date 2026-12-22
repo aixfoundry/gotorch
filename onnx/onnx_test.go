@@ -20,7 +20,7 @@ func buildMLP() (*nn.Sequential[float32], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.NewSequential[float32](l1, nn.NewGELU[float32](), l2)
+	return nn.NewSequential(l1, nn.NewGELU[float32](), l2)
 }
 
 // TestExportMLPGraph runs the acceptance chain inside Go (structure level):

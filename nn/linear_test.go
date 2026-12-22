@@ -98,7 +98,7 @@ func TestEndToEndGraph(t *testing.T) {
 	initx.SetSeed(5)
 	fc1, _ := NewLinear[float32](3, 4, true)
 	fc2, _ := NewLinear[float32](4, 2, true)
-	seq, _ := NewSequential[float32](fc1, NewReLU[float32](), fc2)
+	seq, _ := NewSequential(fc1, NewReLU[float32](), fc2)
 	seq.Train(true)
 	x, _ := gotorch.New([]float32{0.5, -1, 2}, 1, 3)
 	y, _ := gotorch.New([]float32{1, 0}, 1, 2)

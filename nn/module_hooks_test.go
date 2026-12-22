@@ -222,8 +222,8 @@ func TestSequentialHookDepthFirstOrder(t *testing.T) {
 	l1, _ := NewLinear[float32](2, 2, false)
 	l2, _ := NewLinear[float32](2, 2, false)
 	l3, _ := NewLinear[float32](2, 2, false)
-	inner, _ := NewSequential[float32](l1, l2)
-	outer, _ := NewSequential[float32](inner, l3)
+	inner, _ := NewSequential(l1, l2)
+	outer, _ := NewSequential(inner, l3)
 	var order []string
 	tag := func(name string) ForwardHook[float32] {
 		return func(m *Module[float32], _, _ *gotorch.Tensor[float32]) *gotorch.Tensor[float32] {
@@ -252,7 +252,7 @@ func TestSequentialHookDepthFirstOrder(t *testing.T) {
 func TestSequentialHookOutputReachesParent(t *testing.T) {
 	l1, _ := NewLinear[float32](2, 2, false)
 	relu := NewReLU[float32]()
-	seq, _ := NewSequential[float32](l1, relu)
+	seq, _ := NewSequential(l1, relu)
 	base, _ := l1.Forward(newX2x[float32](t))
 	l1.RegisterForwardHook(scaleHook[float32](3, nil))
 	got, err := seq.Forward(newX2x[float32](t))

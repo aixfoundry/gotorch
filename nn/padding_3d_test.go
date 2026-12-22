@@ -56,7 +56,7 @@ func TestReflectionPad3dModule(t *testing.T) {
 		}
 	}
 	// Sequential wiring + pad-too-large error
-	if _, err := NewSequential[float32](m); err != nil {
+	if _, err := NewSequential(m); err != nil {
 		t.Fatal(err)
 	}
 	big, _ := NewReflectionPad3d[float32]([6]int{2, 2, 2, 2, 2, 2})

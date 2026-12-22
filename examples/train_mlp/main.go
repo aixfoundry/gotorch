@@ -82,7 +82,7 @@ func runTraining(epochs int) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	model, err := nn.NewSequential[float32](l1, nn.NewGELU[float32](), l2)
+	model, err := nn.NewSequential(l1, nn.NewGELU[float32](), l2)
 	if err != nil {
 		return 0, err
 	}

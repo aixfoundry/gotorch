@@ -45,7 +45,7 @@ func TestFractionalMaxPool3dModule(t *testing.T) {
 	if !closeVec(a.Data(), b.Data(), 1e-12) {
 		t.Fatal("same seed must reproduce")
 	}
-	if _, err := NewSequential[float64](f2); err != nil {
+	if _, err := NewSequential(f2); err != nil {
 		t.Fatal(err)
 	}
 	// error paths

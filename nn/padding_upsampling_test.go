@@ -157,7 +157,7 @@ func TestConstantPadNdModule(t *testing.T) {
 			t.Fatalf("round trip %v want %v", back.Data(), x.Data())
 		}
 		// nested traversal prefix through Sequential
-		seq, err := NewSequential[float32](pad)
+		seq, err := NewSequential(pad)
 		if err != nil {
 			t.Fatal(err)
 		}

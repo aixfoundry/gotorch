@@ -48,7 +48,7 @@ func newXorModel(t *testing.T) *nn.Sequential[float32] {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, err := nn.NewSequential[float32](l1, nn.NewTanh[float32](), l2, nn.NewSigmoid[float32]())
+	seq, err := nn.NewSequential(l1, nn.NewTanh[float32](), l2, nn.NewSigmoid[float32]())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestFitAccuracyMetricFloat64(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := nn.NewSequential[float64](l1, nn.NewTanh[float64](), l2, nn.NewSigmoid[float64]())
+	model, err := nn.NewSequential(l1, nn.NewTanh[float64](), l2, nn.NewSigmoid[float64]())
 	if err != nil {
 		t.Fatal(err)
 	}

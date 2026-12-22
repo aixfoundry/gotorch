@@ -46,7 +46,7 @@ func TestF64LinearTrainLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, err := NewSequential[float64](l1, NewReLU[float64](), l2)
+	seq, err := NewSequential(l1, NewReLU[float64](), l2)
 	if err != nil {
 		t.Fatal(err)
 	}

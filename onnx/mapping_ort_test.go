@@ -152,7 +152,7 @@ func buildCNN() (*nn.Sequential[float32], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.NewSequential[float32](conv, nn.NewReLU[float32](), pool, flat, fc)
+	return nn.NewSequential(conv, nn.NewReLU[float32](), pool, flat, fc)
 }
 
 func TestAcceptanceCNNORT(t *testing.T) {

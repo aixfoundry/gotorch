@@ -113,7 +113,7 @@ func newModel() (*nn.Sequential[float32], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.NewSequential[float32](conv, nn.NewReLU[float32](), pool, flat, fc)
+	return nn.NewSequential(conv, nn.NewReLU[float32](), pool, flat, fc)
 }
 
 // runTraining trains the CNN full-batch with the standard loop

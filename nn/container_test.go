@@ -253,7 +253,7 @@ func TestSequentialWithContainers(t *testing.T) {
 	fl, _ := NewFlatten[float32](1, -1)
 	// ParameterList is a container, not a stage: registered as a child under
 	// "params" (Python composes containers the same way)
-	seq, err := NewSequential[float32](inner, zp, fl)
+	seq, err := NewSequential(inner, zp, fl)
 	if err != nil {
 		t.Fatal(err)
 	}

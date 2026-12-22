@@ -30,7 +30,7 @@ func TestReflectReplicateModules(t *testing.T) {
 	})
 	t.Run("reflection2dInSequential", func(t *testing.T) {
 		pad, _ := NewReflectionPad2d[float32]([4]int{1, 1, 1, 1})
-		seq, err := NewSequential[float32](pad, NewReLU[float32]())
+		seq, err := NewSequential(pad, NewReLU[float32]())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +207,7 @@ func TestCircularPadModules(t *testing.T) {
 	})
 	t.Run("sequential", func(t *testing.T) {
 		pad, _ := NewCircularPad2d[float32]([4]int{1, 1, 1, 1})
-		seq, err := NewSequential[float32](pad, NewReLU[float32]())
+		seq, err := NewSequential(pad, NewReLU[float32]())
 		if err != nil {
 			t.Fatal(err)
 		}

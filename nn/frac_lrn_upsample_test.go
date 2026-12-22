@@ -191,7 +191,7 @@ func TestFracLrnUpsampleSequential(t *testing.T) {
 	pool.SetRandomSamples(rs)
 	lrn, _ := NewLocalResponseNorm[float32](3, 0.5, 0.75, 1.0)
 	up, _ := NewUpsample[float32]("bilinear", 6, 0, true)
-	seq, err := NewSequential[float32](pool, lrn, up)
+	seq, err := NewSequential(pool, lrn, up)
 	if err != nil {
 		t.Fatal(err)
 	}

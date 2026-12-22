@@ -40,7 +40,7 @@ func TestMaxUnpool1dModule(t *testing.T) {
 	o2, idx2, _ := gotorch.MaxPool1dWithIndices(x, []int{2}, nil, 0, 0)
 	m2, _ := NewMaxUnpool1d[float32](6)
 	m2.SetIndices(idx2)
-	if _, err := NewSequential[float32](m2); err != nil {
+	if _, err := NewSequential(m2); err != nil {
 		t.Fatal(err)
 	}
 	u2, err := m2.Forward(o2)
@@ -79,7 +79,7 @@ func TestAdaptiveMaxPool2dModule(t *testing.T) {
 	if !slices.Equal(y.Data(), want) {
 		t.Fatalf("adaptive max2d %v want %v", y.Data(), want)
 	}
-	if _, err := NewSequential[float32](m); err != nil {
+	if _, err := NewSequential(m); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewAdaptiveMaxPool2d[float32]([2]int{0, 2}); err == nil {

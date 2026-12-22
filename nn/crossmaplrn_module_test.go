@@ -98,7 +98,7 @@ func TestCrossMapLRN2dModule(t *testing.T) {
 	if _, err := bad.Forward(rank3); err == nil {
 		t.Fatal("rank 3 must reject")
 	}
-	if _, err := NewSequential[float64](m); err != nil {
+	if _, err := NewSequential(m); err != nil {
 		t.Fatal(err)
 	}
 	// defaults fill the torch values

@@ -333,7 +333,7 @@ func TestActivationMoreGrad(t *testing.T) {
 func TestActivationMoreSequential(t *testing.T) {
 	// torch pin: Identity→LeakyReLU(0.2)→Softplus→Softsign on
 	// [-2,-0.5,0,0.7,1.5,3] = [0.339068,0.391874,0.409384,0.524531,0.629823,0.753].
-	seq, err := NewSequential[float32](NewIdentity[float32](), func() Forwarder[float32] {
+	seq, err := NewSequential(NewIdentity[float32](), func() Forwarder[float32] {
 		l := NewLeakyReLU[float32]()
 		l.NegativeSlope = 0.2
 		return l

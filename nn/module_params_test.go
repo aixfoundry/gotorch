@@ -20,7 +20,7 @@ func TestParametersCollect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, err := NewSequential[float32](l1, NewGELU[float32](), l2)
+	seq, err := NewSequential(l1, NewGELU[float32](), l2)
 	if err != nil {
 		t.Fatal(err)
 	}

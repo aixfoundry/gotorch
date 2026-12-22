@@ -161,7 +161,7 @@ func TestPool3dSequential(t *testing.T) {
 	pool, _ := NewMaxPool3d[float32]([3]int{2, 2, 2}, [3]int{2, 2, 2}, 0)
 	unpool, _ := NewMaxUnpool3d[float32]([3]int{2, 3, 4})
 	unpool.SetIndices(idx)
-	seq, err := NewSequential[float32](pool, unpool)
+	seq, err := NewSequential(pool, unpool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestPool3dSequential(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if _, err := NewSequential[float32](fw); err != nil {
+		if _, err := NewSequential(fw); err != nil {
 			t.Fatalf("module %T in Sequential: %v", m, err)
 		}
 	}

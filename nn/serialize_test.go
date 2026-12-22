@@ -37,7 +37,7 @@ func TestStateDictKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, err := NewSequential[float32](fc, bn)
+	seq, err := NewSequential(fc, bn)
 	if err != nil {
 		t.Fatal(err)
 	}

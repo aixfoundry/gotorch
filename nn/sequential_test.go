@@ -21,7 +21,7 @@ func TestSequentialEndToEnd(t *testing.T) {
 	c1, _ := NewConv1d[float32](8, 4, 3, 1, 1, 1, true, 1)          // [N,8,5] → [N,4,5]
 	pool, _ := NewMaxPool2d[float32]([2]int{2, 1}, [2]int{2, 1}, 0) // [N,4,5,1] → [N,4,3,1]
 	fc2, _ := NewLinear[float32](8, 3, true)                        // [N,8] → [N,3]
-	seq, err := NewSequential[float32](fc1, gelu,
+	seq, err := NewSequential(fc1, gelu,
 		newViewStage(8, 5), c1, newViewStage(4, 5, 1), pool,
 		newViewStage(8), fc2)
 	if err != nil {

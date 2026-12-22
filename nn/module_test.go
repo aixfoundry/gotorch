@@ -16,7 +16,7 @@ func TestModuleRegistry(t *testing.T) {
 	fc1, _ := NewLinear[float32](4, 3, true)
 	fc2, _ := NewLinear[float32](3, 2, false)
 	relu := NewReLU[float32]()
-	seq, err := NewSequential[float32](fc1, relu, fc2)
+	seq, err := NewSequential(fc1, relu, fc2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestModuleRegistry(t *testing.T) {
 func TestModuleNesting(t *testing.T) {
 	fc, _ := NewLinear[float32](4, 3, true)
 	bn, _ := NewBatchNorm2d[float32](3, 0.1, 1e-5)
-	seq, err := NewSequential[float32](fc, bn)
+	seq, err := NewSequential(fc, bn)
 	if err != nil {
 		t.Fatal(err)
 	}

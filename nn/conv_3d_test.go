@@ -348,7 +348,7 @@ func TestConvTranspose3dFD(t *testing.T) {
 func TestConv3dSequential(t *testing.T) {
 	c3, _ := NewConv3d[float32](1, 2, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, false, 1)
 	ct3, _ := NewConvTranspose3d[float32](2, 1, [3]int{2, 2, 2}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, [3]int{1, 1, 1}, [3]int{0, 0, 0}, false, 1)
-	seq, err := NewSequential[float32](c3, ct3)
+	seq, err := NewSequential(c3, ct3)
 	if err != nil {
 		t.Fatal(err)
 	}

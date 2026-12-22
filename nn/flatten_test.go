@@ -94,7 +94,7 @@ func TestFlattenUnflatten(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		seq, err := NewSequential[float32](f, l)
+		seq, err := NewSequential(f, l)
 		if err != nil {
 			t.Fatal(err)
 		}

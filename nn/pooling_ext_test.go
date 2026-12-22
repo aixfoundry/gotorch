@@ -88,7 +88,7 @@ func TestLPPoolModules(t *testing.T) {
 // TestLPPoolSequential: LPPool2d composes inside Sequential (Forwarder[float32]).
 func TestLPPoolSequential(t *testing.T) {
 	pool, _ := NewLPPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 2)
-	seq, err := NewSequential[float32](pool)
+	seq, err := NewSequential(pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,11 +101,11 @@ func TestLPPoolSequential(t *testing.T) {
 		t.Fatalf("seq lp2d %v", out.Data())
 	}
 	lp1, _ := NewLPPool1d[float32](2, 0, 1)
-	if _, err := NewSequential[float32](lp1); err != nil {
+	if _, err := NewSequential(lp1); err != nil {
 		t.Fatalf("LPPool1d in Sequential: %v", err)
 	}
 	mu, _ := NewMaxUnpool2d[float32]([2]int{2, 2})
-	if _, err := NewSequential[float32](mu); err != nil {
+	if _, err := NewSequential(mu); err != nil {
 		t.Fatalf("MaxUnpool2d in Sequential: %v", err)
 	}
 }
@@ -126,7 +126,7 @@ func TestMaxUnpoolRoundtripModule(t *testing.T) {
 	pool, _ := NewMaxPool2d[float32]([2]int{2, 2}, [2]int{0, 0}, 0)
 	unpool, _ := NewMaxUnpool2d[float32]([2]int{4, 4})
 	unpool.SetIndices(idx)
-	seq, err := NewSequential[float32](pool, unpool)
+	seq, err := NewSequential(pool, unpool)
 	if err != nil {
 		t.Fatal(err)
 	}

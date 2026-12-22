@@ -284,7 +284,7 @@ func TestSequential(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := NewChannelShuffle[float32](2) // after the reshape bridge: [N,8,1,1] interleaved
-	seq, err := NewSequential[float32](fc, prelu, newViewStage(8, 1, 1), cs)
+	seq, err := NewSequential(fc, prelu, newViewStage(8, 1, 1), cs)
 	if err != nil {
 		t.Fatal(err)
 	}
