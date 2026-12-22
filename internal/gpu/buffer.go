@@ -1,6 +1,9 @@
 package gpu
 
-import "fmt"
+import (
+	"fmt"
+	"runtime"
+)
 
 // Buffer 是一段常驻显存的设备缓冲区。
 type Buffer struct {
@@ -8,7 +11,8 @@ type Buffer struct {
 	bytes uint64
 }
 
-// NewBuffer 分配 bytes 字节显存。
+// NewBuffer 分配 bytes 字节显存。挂 finalizer 兜底：Go 侧引用消失后
+// 由 GC 回收显存（正常路径仍应显式 Free）。
 func NewBuffer(bytes uint64) (*Buffer, error) {
 	if bytes == 0 {
 		return &Buffer{}, nil
@@ -17,7 +21,9 @@ func NewBuffer(bytes uint64) (*Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Buffer{ptr: p, bytes: bytes}, nil
+	b := &Buffer{ptr: p, bytes: bytes}
+	runtime.SetFinalizer(b, (*Buffer).Free)
+	return b, nil
 }
 
 // Ptr 返回设备指针；空 buffer 返回 0。

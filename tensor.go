@@ -6,6 +6,8 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
 // ErrShapeMismatch is returned when shapes are incompatible for an operation.
@@ -67,6 +69,11 @@ type TensorImpl[T DType] struct {
 	// same node and the engine's InputBuffer sums multi-branch gradients
 	// before it runs once.
 	accumFn *Node[T]
+
+	// Dev 是设备驻留存储（仅 gotorch/gpu 包写入；nil = 纯宿主张量）。
+	// 非 nil 时数据真身在显存，Data 为空，CPU 内核不可直接触碰——读取
+	// 须经 gpu.Fetch 拷回。形状/stride 元数据照常描述逻辑视图。
+	Dev *igpu.Buffer
 }
 
 // gradHookEntry is one registered hook plus its removal flag. Entries are

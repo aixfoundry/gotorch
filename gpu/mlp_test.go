@@ -206,3 +206,42 @@ func TestTrainMLP32OneStepReference(t *testing.T) {
 		t.Fatalf("1-step loss mismatch: GPU %v vs host %v", res.FinalLoss, hostLoss1)
 	}
 }
+
+// TestTrainMLPAutoConverges 验证 autograd 引擎驱动的设备驻留训练：
+// 与 TrainMLP32 同 fixture/初始化/超参，收敛水平一致。
+func TestTrainMLPAutoConverges(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(100))
+	const m, inDim, hidden, outDim, steps = 64, 4, 8, 2, 300
+	x := randnF32(rng, m*inDim)
+	y := make([]float32, m*outDim)
+	for i := range m {
+		y[i*outDim] = 2*x[i*inDim] - 0.5*x[i*inDim+1] + 0.1
+		y[i*outDim+1] = x[i*inDim+2] + 3*x[i*inDim+3]
+	}
+	got, err := TrainMLPAuto(x, y, m, inDim, hidden, outDim, steps, 0.1, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := TrainMLP32(x, y, m, inDim, hidden, outDim, steps, 0.1, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("autograd loss: initial=%v final=%v | kernel trainer final=%v",
+		got.InitialLoss, got.FinalLoss, ref.FinalLoss)
+	if got.FinalLoss > 1.0 {
+		t.Fatalf("autograd training did not converge: %v", got.FinalLoss)
+	}
+	// 两路径算子顺序一致但融合程序不同，允许小容差
+	if math.Abs(float64(got.FinalLoss)-float64(ref.FinalLoss)) > 1e-3*math.Max(1, float64(ref.FinalLoss)) {
+		t.Fatalf("autograd final %v vs kernel trainer %v", got.FinalLoss, ref.FinalLoss)
+	}
+}
+
+func randnF32(rng *rand.Rand, n int) []float32 {
+	s := make([]float32, n)
+	for i := range s {
+		s[i] = float32(rng.NormFloat64())
+	}
+	return s
+}

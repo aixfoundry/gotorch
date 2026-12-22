@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand"
 
+	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
@@ -20,10 +21,138 @@ type MLPResult struct {
 
 // TrainMLP32 在 GPU 上训练 steps 步，返回训练后参数与损失。
 // x: m×in, y: m×out，均 row-major。
-func TrainMLP32(x, y []float32, m, inDim, hidden, outDim, steps int, lr float32, seed int64) (*MLPResult, error) {
+
+// TrainMLPAuto 是 TrainMLP32 的 autograd 版：同一 MLP/初始化/超参，
+// 前向经 gotorch.Record 建图（GPU autograd 算子），Backward 由引擎
+// 调度反向闭包（GPU 内核），参数更新走 SGDStep（fused 单 launch）。
+// 这是 Tensor 设备驻留 + autograd 接入的端到端验证。
+func TrainMLPAuto(x, y []float32, m, inDim, hidden, outDim, steps int, lr float32, seed int64) (*MLPResult, error) {
 	if m <= 0 || inDim <= 0 || hidden <= 0 || outDim <= 0 {
-		return nil, fmt.Errorf("gpu: TrainMLP32 invalid dims m=%d in=%d h=%d out=%d", m, inDim, hidden, outDim)
+		return nil, fmt.Errorf("gpu: TrainMLPAuto invalid dims m=%d in=%d h=%d out=%d", m, inDim, hidden, outDim)
 	}
+	if len(x) != m*inDim || len(y) != m*outDim {
+		return nil, fmt.Errorf("gpu: TrainMLPAuto data size mismatch: x %d want %d, y %d want %d",
+			len(x), m*inDim, len(y), m*outDim)
+	}
+	if err := igpu.Init(); err != nil {
+		return nil, err
+	}
+	// 与 TrainMLP32 相同的初始化（同 seed 同分布），结果可对拍
+	rng := rand.New(rand.NewSource(seed))
+	heStd := func(fanIn int) float32 { return float32(math.Sqrt(2 / float64(fanIn))) }
+	randSlice := func(n int, std float32) []float32 {
+		s := make([]float32, n)
+		for i := range s {
+			s[i] = float32(rng.NormFloat64()) * std
+		}
+		return s
+	}
+	w1, err := NewLeafParam(randSlice(inDim*hidden, heStd(inDim)), inDim, hidden)
+	if err != nil {
+		return nil, err
+	}
+	w2, err := NewLeafParam(randSlice(hidden*outDim, heStd(hidden)), hidden, outDim)
+	if err != nil {
+		return nil, err
+	}
+	b1, err := NewLeafParam(make([]float32, hidden), hidden)
+	if err != nil {
+		return nil, err
+	}
+	b2, err := NewLeafParam(make([]float32, outDim), outDim)
+	if err != nil {
+		return nil, err
+	}
+	xt, err := gotorch.New(x, m, inDim)
+	if err != nil {
+		return nil, err
+	}
+	yt, err := gotorch.New(y, m, outDim)
+	if err != nil {
+		return nil, err
+	}
+	xr, err := Resident(xt)
+	if err != nil {
+		return nil, err
+	}
+	yr, err := Resident(yt)
+	if err != nil {
+		return nil, err
+	}
+
+	var initial, final float32
+	for step := 0; step <= steps; step++ {
+		z1, err := MM(xr, w1)
+		if err != nil {
+			return nil, err
+		}
+		z1b, err := BiasAdd(z1, b1)
+		if err != nil {
+			return nil, err
+		}
+		h, err := Relu(z1b)
+		if err != nil {
+			return nil, err
+		}
+		yhat, err := MM(h, w2)
+		if err != nil {
+			return nil, err
+		}
+		yhatb, err := BiasAdd(yhat, b2)
+		if err != nil {
+			return nil, err
+		}
+		loss, err := MSELoss(yhatb, yr)
+		if err != nil {
+			return nil, err
+		}
+		lv, err := Fetch(loss)
+		if err != nil {
+			return nil, err
+		}
+		l := lv.Impl.Data[0] / float32(m*outDim)
+		if step == 0 {
+			initial = l
+		}
+		if step == steps {
+			final = l
+			break
+		}
+		if err := loss.Backward(nil); err != nil {
+			return nil, err
+		}
+		if err := SGDStep(lr, w1, b1, w2, b2); err != nil {
+			return nil, err
+		}
+	}
+	// 参数拷回宿主
+	res := &MLPResult{FinalLoss: final, InitialLoss: initial}
+	fw1, err := Fetch(w1)
+	if err != nil {
+		return nil, err
+	}
+	res.W1 = fw1.Impl.Data
+	fw2, err := Fetch(w2)
+	if err != nil {
+		return nil, err
+	}
+	res.W2 = fw2.Impl.Data
+	fb1, err := Fetch(b1)
+	if err != nil {
+		return nil, err
+	}
+	res.B1 = fb1.Impl.Data
+	fb2, err := Fetch(b2)
+	if err != nil {
+		return nil, err
+	}
+	res.B2 = fb2.Impl.Data
+	return res, nil
+}
+
+// TrainMLP32 在 GPU 上训练 steps 步，返回训练后参数与损失。
+// x: m×in, y: m×out，均 row-major。
+func TrainMLP32(x, y []float32, m, inDim, hidden, outDim, steps int, lr float32, seed int64) (*MLPResult, error) {
 	if len(x) != m*inDim || len(y) != m*outDim {
 		return nil, fmt.Errorf("gpu: TrainMLP32 data size mismatch: x %d want %d, y %d want %d",
 			len(x), m*inDim, len(y), m*outDim)
@@ -299,6 +428,35 @@ func mseGradProgram(scale float32) *igpu.Program {
 	return p
 }
 
+// mseLossProgram 单输出（diffSq）：MSELoss 前向用，不写 dY 槽。
+func mseLossProgram() *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	r0, _ := b.LoadInput(0)
+	r1, _ := b.LoadInput(1)
+	rd, _ := b.Emit(igpu.OpSub, r0, r1)
+	rsq, _ := b.Emit(igpu.OpMul, rd, rd)
+	b.Store(0, rsq)
+	p, _ := b.Program()
+	return p
+}
+
+// mseDyProgram 单输出（seed 缩放的 dY）：MSELoss 反向用。
+func mseDyProgram(scale float32) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	r0, _ := b.LoadInput(0)
+	r1, _ := b.LoadInput(1)
+	rd, _ := b.Emit(igpu.OpSub, r0, r1)
+	rc, _ := b.LoadConstF32(scale)
+	rdy, _ := b.Emit(igpu.OpMul, rd, rc)
+	b.Store(0, rdy)
+	p, _ := b.Program()
+	return p
+}
+
 func sgdProgram(lr float32) *igpu.Program {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
@@ -324,6 +482,8 @@ func launchBinary(prog *igpu.Program, a, b, out *igpu.Buffer, n int) error {
 }
 
 func launchUnary(prog *igpu.Program, a, out *igpu.Buffer, n int) error {
+	// 仅限单输入程序：槽 1 指针不填（Program 读槽 1 即空指针 700）。
+	// 双输入单输出程序走 launchBinary。
 	var ptrs igpu.Ptrs
 	ptrs.InPtrs[0] = uint64(a.Ptr())
 	ptrs.OutPtrs[0] = uint64(out.Ptr())
@@ -372,6 +532,8 @@ func launchMSE(prog *igpu.Program, yhat, y, dy, diffsq *igpu.Buffer, n int) erro
 	ptrs.InPtrs[0] = uint64(yhat.Ptr())
 	ptrs.InPtrs[1] = uint64(y.Ptr())
 	ptrs.OutPtrs[0] = uint64(diffsq.Ptr())
-	ptrs.OutPtrs[1] = uint64(dy.Ptr())
+	if dy != nil {
+		ptrs.OutPtrs[1] = uint64(dy.Ptr())
+	}
 	return igpu.LaunchElemVM(prog, &ptrs, uint64(n))
 }

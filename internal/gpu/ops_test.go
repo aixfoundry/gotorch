@@ -5,8 +5,6 @@ import (
 	"math"
 	"math/rand"
 	"testing"
-
-	"github.com/aixfoundry/gotorch"
 )
 
 // ---------- 通用执行辅助 ----------
@@ -604,11 +602,40 @@ func readBuf(t *testing.T, b *Buffer, n int) []byte {
 	return out
 }
 
-// f16/bf16 位型与 f32 互转（复用 gotorch 根包实现，测试内只做编码）。
+// f32↔f16/bf16 位型互转（本地实现：root 包反向依赖 internal/gpu，测试
+// 不能经 gotorch 根包转换；测试输入为小整数，截断舍入即可精确表示）。
+func f32ToF16Bits(f float32) uint16 {
+	x := math.Float32bits(f)
+	sign := uint16((x >> 16) & 0x8000)
+	exp := int32((x>>23)&0xFF) - 127 + 15
+	man := x & 0x7FFFFF
+	if exp <= 0 {
+		return sign // 测试值不落在 f16 denormal 区
+	}
+	if exp >= 31 {
+		return sign | 0x7C00
+	}
+	return sign | uint16(exp)<<10 | uint16(man>>13)
+}
+
+func f16BitsToF32(b uint16) float32 {
+	sign := uint32(b&0x8000) << 16
+	exp := uint32(b>>10) & 0x1F
+	man := uint32(b & 0x3FF)
+	switch {
+	case exp == 0:
+		return math.Float32frombits(sign | man<<13)
+	case exp == 31:
+		return math.Float32frombits(sign | 0x7F800000 | man<<13)
+	default:
+		return math.Float32frombits(sign | (exp-15+127)<<23 | man<<13)
+	}
+}
+
 func f16Bits(v []float32) []uint16 {
 	out := make([]uint16, len(v))
 	for i, x := range v {
-		out[i] = gotorch.F16(x).Bits()
+		out[i] = f32ToF16Bits(x)
 	}
 	return out
 }
@@ -616,7 +643,7 @@ func f16Bits(v []float32) []uint16 {
 func bf16Bits(v []float32) []uint16 {
 	out := make([]uint16, len(v))
 	for i, x := range v {
-		out[i] = gotorch.BF16(x).Bits()
+		out[i] = uint16(math.Float32bits(x) >> 16)
 	}
 	return out
 }
@@ -687,22 +714,22 @@ func TestGemmHalf(t *testing.T) {
 					raw := readBuf(t, cbB, m*n*2)
 					dec := func(x uint16) float64 {
 						if dn == "f16" {
-							return float64(gotorch.HalfFromBits(x).Float32())
+							return float64(f16BitsToF32(x))
 						}
-						return float64(gotorch.BFloat16FromBits(x).Float32())
+						return float64(math.Float32frombits(uint32(x) << 16))
 					}
 					// CPU 参考：输入取 f16 舍入后的值，f32 累加
 					xAt := func(i, j int) float64 {
 						if tc.transA {
-							return float64(gotorch.F16(a[j*ca+i]).Float32())
+							return float64(f16BitsToF32(f32ToF16Bits(a[j*ca+i])))
 						}
-						return float64(gotorch.F16(a[i*ca+j]).Float32())
+						return float64(f16BitsToF32(f32ToF16Bits(a[i*ca+j])))
 					}
 					yAt := func(p, j int) float64 {
 						if tc.transB {
-							return float64(gotorch.F16(b[j*cb+p]).Float32())
+							return float64(f16BitsToF32(f32ToF16Bits(b[j*cb+p])))
 						}
-						return float64(gotorch.F16(b[p*cb+j]).Float32())
+						return float64(f16BitsToF32(f32ToF16Bits(b[p*cb+j])))
 					}
 					for i := range m {
 						for j := range n {
