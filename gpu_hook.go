@@ -19,6 +19,8 @@ type GPUDispatch struct {
 	MseLoss func(input, target *Tensor[float32]) (*Tensor[float32], bool, error)
 	// CrossEntropy [N,C] logits + []int64 target，Mean 归约；Sum/None 回落 CPU。
 	CrossEntropy func(input *Tensor[float32], target []int64) (*Tensor[float32], bool, error)
+	// Pool2D 2D 池化（max / avg），NCHW f32、dilation=1；avg 需常量 count。
+	Pool2D func(x *Tensor[float32], kh, kw, sh, sw, ph, pw int, ismax, countIncludePad bool) (*Tensor[float32], bool, error)
 	// SGDStep 单参数原地更新：buf=nil 为 vanilla（p -= lr·g）；buf 非 nil
 	// 为 momentum 路径（buf' = μ·buf + g，p -= lr·buf'，dampening=0）。
 	SGDStep func(p, buf *Tensor[float32], lr, momentum float64) (bool, error)
