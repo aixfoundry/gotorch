@@ -228,6 +228,11 @@ func Full[T DType](value T, sizes ...int) (*Tensor[T], error) {
 // return the shorter storage slice, never a panic; use Contiguous().Data()
 // for logical-order elements.
 func (t *Tensor[T]) Data() []T {
+	// 设备驻留张量无宿主数据（Data 已置空）：静默返回 nil 会把优化器等
+	// CPU 侧消费方变成无声 no-op，红线拒绝——必须先 Fetch。
+	if t.Impl.Dev != nil {
+		panic("gotorch: device-resident tensor has no host data; call gpu.Fetch first (host-side optimizers/metrics do not transparently run on GPU)")
+	}
 	if t.Impl.Contig && t.Impl.Offset == 0 {
 		return t.Impl.Data
 	}

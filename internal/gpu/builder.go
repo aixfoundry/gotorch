@@ -109,6 +109,31 @@ func (b *Builder) Emit(op uint8, srcs ...uint8) (uint8, error) {
 	return dst, nil
 }
 
+// EmitInto 发射 op 到调用方指定的寄存器（寄存器紧张的多输入程序用，
+// 如 Adam 融合；调用方自行保证 dst 不与活跃值冲突）。
+func (b *Builder) EmitInto(dst, op uint8, srcs ...uint8) error {
+	if len(srcs) == 0 || len(srcs) > 2 {
+		return fmt.Errorf("gpu: EmitInto op %d needs 1-2 srcs, got %d", op, len(srcs))
+	}
+	var s0, s1 uint8
+	s0 = srcs[0]
+	if len(srcs) == 2 {
+		s1 = srcs[1]
+	}
+	return b.emit(EncodeInst(op, dst, s0, s1))
+}
+
+// LoadConstInto 发射 LOAD_CONST 到调用方指定寄存器（Adam 等寄存器紧张
+// 程序的手工分配路径）。
+func (b *Builder) LoadConstInto(dst uint8, v float32) error {
+	if b.nConsts >= ElemVMMaxConsts {
+		return fmt.Errorf("gpu: ElemVM constant pool exhausted (%d)", ElemVMMaxConsts)
+	}
+	b.prog.Consts[b.nConsts] = uint64(math.Float32bits(v))
+	b.nConsts++
+	return b.emit(EncodeInst(OpLoadConst, dst, uint8(b.nConsts-1), 0))
+}
+
 // EmitTernary 发射三元 op（Where/Clamp）：src1 编码 (regB&0xF)|((regC&0xF)<<4)。
 func (b *Builder) EmitTernary(op uint8, a, bb, cc uint8) (uint8, error) {
 	dst, err := b.alloc()

@@ -20,6 +20,11 @@ type GPUDispatch struct {
 	// SGDStep vanilla SGD（lr-only）单参数原地更新；momentum 等
 	// 非朴素超参返回 error（设备张量无 CPU 回落路径）。
 	SGDStep func(p *Tensor[float32], lr float32) (bool, error)
+	// AdamStep vanilla Adam 单参数原地更新（无 weight_decay/amsgrad/
+	// maximize，调用方负责超参校验与状态创建）。m/v 为驻留动量状态。
+	AdamStep func(p, m, v *Tensor[float32], lr, beta1, beta2, eps float64, step int64) (bool, error)
+	// ZerosResident 创建全零驻留张量（优化器设备状态初始化）。
+	ZerosResident func(shape []int) (*Tensor[float32], error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。

@@ -115,6 +115,35 @@ func (o *Adam[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	case *gotorch.Tensor[gotorch.BFloat16]:
 		adamStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]adamState[gotorch.BFloat16]), tp, g, o.decoupled)
 	case *gotorch.Tensor[float32]:
+		stm := any(o.State).(map[*gotorch.Tensor[float32]]adamState[float32])
+		if tp.Impl.Dev != nil {
+			// 设备驻留参数走 GPU 融合 Adam（vanilla；wd/amsgrad/maximize
+			// 无设备路径，显式拒绝——驻留张量无 CPU 回落）。
+			if g.WeightDecay != 0 || g.Amsgrad || g.Maximize {
+				panic("optim: gpu adam supports vanilla adam only (no weight_decay/amsgrad/maximize)")
+			}
+			if gotorch.GPUHook == nil || gotorch.GPUHook.AdamStep == nil || gotorch.GPUHook.ZerosResident == nil {
+				panic("optim: device-resident param requires the gotorch/gpu package (GPUHook unregistered)")
+			}
+			st := stm[tp]
+			st.Step++
+			if st.ExpAvg == nil {
+				m, err := gotorch.GPUHook.ZerosResident(tp.Shape())
+				if err != nil {
+					panic("optim: gpu adam state: " + err.Error())
+				}
+				v, err := gotorch.GPUHook.ZerosResident(tp.Shape())
+				if err != nil {
+					panic("optim: gpu adam state: " + err.Error())
+				}
+				st.ExpAvg, st.ExpAvgSq = m, v
+			}
+			stm[tp] = st
+			if _, err := gotorch.GPUHook.AdamStep(tp, st.ExpAvg, st.ExpAvgSq, g.LR, g.Betas[0], g.Betas[1], g.Eps, int64(st.Step)); err != nil {
+				panic("optim: gpu adam step: " + err.Error())
+			}
+			return
+		}
 		adamStepReal(any(o.State).(map[*gotorch.Tensor[float32]]adamState[float32]), tp, g, o.decoupled)
 	case *gotorch.Tensor[float64]:
 		adamStepReal(any(o.State).(map[*gotorch.Tensor[float64]]adamState[float64]), tp, g, o.decoupled)
