@@ -179,3 +179,30 @@ func BenchmarkParallelSumScaling(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkMMBlockScaling measures the 2D-tile parallel split across generic
+// GEMM shape families (skinny-M/huge-N row-major b engages the block path;
+// square and tall shapes stay on the row-chunk path). Pure shape coverage —
+// no workload-specific sizing.
+func BenchmarkMMBlockScaling(b *testing.B) {
+	for _, s := range [][3]int{
+		{32, 409600, 27},  // skinny-M, huge-N, tiny-K
+		{64, 102400, 576}, // skinny-M, huge-N
+		{1024, 400, 4608}, // tall-M, small-N, large-K
+		{512, 512, 512},   // square
+	} {
+		for _, workers := range []int{1, 0} {
+			m, n, k := s[0], s[1], s[2]
+			b.Run(fmt.Sprintf("f32/%dx%dx%d/w%d", m, n, k, workers), func(b *testing.B) {
+				old := parallelWorkers
+				parallelWorkers = workers
+				defer func() { parallelWorkers = old }()
+				a := benchTensor[float32](b, m, k)
+				bm := benchTensor[float32](b, k, n)
+				for b.Loop() {
+					_, _ = MatMul(a, bm)
+				}
+			})
+		}
+	}
+}

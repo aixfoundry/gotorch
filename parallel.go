@@ -95,11 +95,12 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 		return false
 	}
 	units := product(d.batch) * d.m
-	// 标量核按 4 行分组共享 b 读取；行分块至少 4 行避免退化为逐行重流。
-	// m/8 不足以铺满机器时（conv 布局 m=out_channels 只有 32~64、n=batch·H·W
-	// 达十万级），按 oneDNN/MKL 的输出 2D 切分再分列——列块互相不交，逐元素
-	// 仍由单一 worker 按 kk 升序折叠，结果逐位一致。simd 构建优先走
-	// panel-8 分块内核（8 行组），拒绝时回标量块核。
+	// 标量核按 4 行分组共享 b 读取；行分块至少 4 行（微内核行组宽）避免
+	// 退化为逐行重流。行主 b 的小 m 大 n GEMM（conv 的 im2col 布局是典型：
+	// m=out_channels、n=batch·H·W，b 达数十 MB）行数不足以铺满机器时，
+	// 按 oneDNN/MKL 的输出 2D 切分再分列——列块互相不交，逐元素仍由单一
+	// worker 按 kk 升序折叠，结果逐位一致。simd 构建优先走 panel-8 分块
+	// 内核（8 行组），拒绝时回标量块核。
 	if d.bN == 1 && d.bK == d.n && d.n >= 4096 && units/8 < parallelWorkerCount() {
 		rowGroups := (units + 7) / 8
 		colGroups := max(parallelWorkerCount()/rowGroups, 1)
@@ -203,7 +204,7 @@ func mmBlockRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi
 				// b 行内连续（j 步长 1）：4 行分组 × 4 列微块，每组 kk
 				// 循环读一次 b[kk][j0..j0+4] 共享给 4 行——逐元素仍按
 				// kk 升序严格左折，与原逐行核逐位一致。原核每输出行
-				// 独立重流整个 b（conv 布局 b = im2col 达数十 MB，内存
+				// 独立重流整个 b（小 m 大 n 时 b 达数十 MB，内存
 				// 带宽即墙）；行分组把 b 流量除以 4。
 				r0 := ad[ao+i*d.aM:]
 				r1 := ad[ao+(i+1)*d.aM:]

@@ -347,7 +347,8 @@ func mmRowVL1F64(out, ad, bd []float64, n, k, i0, i1 int) {
 
 // mmFastBlockRange is the 2D-tile simd kernel over rows [lo,hi) × cols
 // [clo,chi) of the flattened (batch,row) unit space — the parallel wrapper's
-// split for skinny-M/huge-N conv GEMMs. Same row-major-b gates as
+// split for skinny-M/huge-N GEMMs (row-major b; the conv im2col layout is
+// the dominant instance). Same row-major-b gates as
 // mmFastF32Range (bN==1, bK==n); any col range works (partial vl tails fall
 // to the scalar sub-loop, same Mul/Add rounding ⇒ bitwise vs the scalar
 // mmBlockRange). Per-element accumulation stays the ascending-kk left fold.
