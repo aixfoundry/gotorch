@@ -28,6 +28,12 @@ func (b *Builder) SetInput(slot, dt, mode uint8, p1, p2 uint32) *Builder {
 	return b
 }
 
+// SetOutputDType 设置输出槽 dtype（多输出程序用）。
+func (b *Builder) SetOutputDType(slot, dt uint8) *Builder {
+	b.prog.OutDTypes[slot] = dt
+	return b
+}
+
 func (b *Builder) alloc() (uint8, error) {
 	if b.nextReg >= ElemVMMaxRegs {
 		return 0, fmt.Errorf("gpu: ElemVM register file exhausted (%d)", ElemVMMaxRegs)

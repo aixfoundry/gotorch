@@ -478,6 +478,9 @@ func TestGemmF32(t *testing.T) {
 		})
 	}
 	t.Run("transA", func(t *testing.T) { gemmCase(t, 1, 0, 64, 48, 32, true, false) })
+	t.Run("transA_mLTk", func(t *testing.T) { gemmCase(t, 1, 0, 8, 48, 32, true, false) }) // 物理转置兜底路径
+	t.Run("dW2shape", func(t *testing.T) { gemmCase(t, 1, 0, 2, 64, 8, true, false) })
+	t.Run("dW1shape", func(t *testing.T) { gemmCase(t, 1, 0, 4, 64, 8, true, false) })
 	t.Run("transB", func(t *testing.T) { gemmCase(t, 1, 0, 64, 48, 32, false, true) })
 	t.Run("transAB", func(t *testing.T) { gemmCase(t, 1, 0, 64, 48, 32, true, true) })
 }

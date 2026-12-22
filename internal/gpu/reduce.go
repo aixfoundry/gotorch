@@ -124,8 +124,18 @@ func FullReduceF32(in DevicePtr, out DevicePtr, n uint64, op uint32) error {
 
 // RowReduceF32 对 [rows, cols] f32 的最后一轴归约，输出 rows 个元素到 outPtr。
 func RowReduceF32(in DevicePtr, out DevicePtr, rows, cols uint64, op uint32) error {
-	if cols == 0 || rows == 0 {
-		return fmt.Errorf("gpu: RowReduceF32 empty shape %dx%d", rows, cols)
+	return reduce2DF32(in, out, rows, cols, op, true)
+}
+
+// ColReduceF32 对 [rows, cols] f32 跨行（axis 0）归约，输出 cols 个元素到 outPtr。
+// 用于 bias 梯度（m×n → n）等列聚合。
+func ColReduceF32(in DevicePtr, out DevicePtr, rows, cols uint64, op uint32) error {
+	return reduce2DF32(in, out, rows, cols, op, false)
+}
+
+func reduce2DF32(in, out DevicePtr, rows, cols uint64, op uint32, lastAxis bool) error {
+	if rows == 0 || cols == 0 {
+		return fmt.Errorf("gpu: reduce2D empty shape %dx%d", rows, cols)
 	}
 	var prog Program
 	prog.Domain = DomainF32
@@ -135,10 +145,18 @@ func RowReduceF32(in DevicePtr, out DevicePtr, rows, cols uint64, op uint32) err
 	prog.NumInsts = 1
 	var ptrs Ptrs
 	ptrs.InPtrs[0] = uint64(in)
-	spec := ReduceSpec{RedSize: cols, OutRank: 1, RedRank: 1}
-	spec.OutDims[0] = rows
-	spec.OutInStrides[0] = cols
-	spec.RedDims[0] = cols
-	spec.RedInStrides[0] = 1
-	return LaunchElemVMReduce(&prog, &ptrs, out, rows, op, 0, &spec)
+	spec := ReduceSpec{RedSize: rows, OutRank: 1, RedRank: 1}
+	if lastAxis {
+		spec.RedSize = cols
+		spec.OutDims[0] = rows
+		spec.OutInStrides[0] = cols
+		spec.RedDims[0] = cols
+		spec.RedInStrides[0] = 1
+		return LaunchElemVMReduce(&prog, &ptrs, out, rows, op, 0, &spec)
+	}
+	spec.OutDims[0] = cols
+	spec.OutInStrides[0] = 1
+	spec.RedDims[0] = rows
+	spec.RedInStrides[0] = cols
+	return LaunchElemVMReduce(&prog, &ptrs, out, cols, op, 0, &spec)
 }
