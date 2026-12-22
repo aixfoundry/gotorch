@@ -580,7 +580,7 @@ func MseLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T]
 // BceWithLogitsLoss computes −[y·log σ(x) + (1−y)·log σ(1−x)] on logits, the
 // numerically stable fused form (aten::binary_cross_entropy_with_logits,
 // F.binary_cross_entropy_with_logits / nn.BCEWithLogitsLoss). One record
-// node: forward saves x, backward = (σ(x) − y)/numel（mean 种子）。
+// node: forward saves x, backward = g·(σ(x) − y)（None 逐元素 / Sum·Mean 标量种子）。
 func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
 	if !shapeEq(input.Shape(), target.Shape()) {
 		return nil, fmt.Errorf("%w: bce shapes %v vs %v", ErrShapeMismatch, input.Shape(), target.Shape())
@@ -598,21 +598,24 @@ func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (
 			return reduceLossT(out, input.Shape(), reduction)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			// d elem/dx = σ(x) − y; chain with the reduction seed.
+			// d elem/dx = σ(x) − y。ReduceNone 链入向逐元素梯度
+			// （gx[i] = g[i]·(σ−y)，torch 语义）；Sum/Mean 用标量种子。
 			gd := g.Data()
 			xd, yd := input.Data(), target.Data()
-			seed := 1.0
-			switch reduction {
-			case ReduceSum:
-				seed = asFloat64(gd[0])
-			case ReduceMean:
-				seed = asFloat64(gd[0]) / float64(n)
-			}
 			gx := make([]T, n)
 			gy := make([]T, n)
 			for i := range gx {
 				s := 1 / (1 + math.Exp(-asFloat64(xd[i])))
-				gx[i] = fromFloat64[T](seed * (s - asFloat64(yd[i])))
+				gv := 1.0
+				switch reduction {
+				case ReduceNone:
+					gv = asFloat64(gd[i])
+				case ReduceSum:
+					gv = asFloat64(gd[0])
+				case ReduceMean:
+					gv = asFloat64(gd[0]) / float64(n)
+				}
+				gx[i] = fromFloat64[T](gv * (s - asFloat64(yd[i])))
 				gy[i] = zeroTyped[T]() // target gradients are not needed (labels)
 			}
 			gxt, err := New(gx, input.Shape()...)
