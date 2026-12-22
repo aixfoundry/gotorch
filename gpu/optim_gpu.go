@@ -19,6 +19,60 @@ func init() {
 	}
 	gotorch.GPUHook.AdamStep = dispatchAdam
 	gotorch.GPUHook.ZerosResident = zerosResident
+	gotorch.GPUHook.Conv2DForward = dispatchConv2DForward
+	gotorch.GPUHook.Conv2DBackward = dispatchConv2DBackward
+}
+
+// dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。
+func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW int) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil && w.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	if w.Impl.Dev == nil {
+		return nil, true, fmt.Errorf("%w: conv weight must be device-resident with resident input", ErrUnsupported)
+	}
+	if x.Impl.Dev == nil {
+		// 数据侧宿主输入：H2D 暂存（不建图，参数驻留由 ToDevice 保证）
+		xt, err := Resident(x)
+		if err != nil {
+			return nil, true, err
+		}
+		x = xt
+	}
+	if !x.Impl.Contig || !w.Impl.Contig {
+		return nil, true, fmt.Errorf("%w: conv x/w must be contiguous", ErrUnsupported)
+	}
+	if b != nil && b.Impl.Dev == nil {
+		return nil, true, fmt.Errorf("%w: conv bias must be device-resident with resident input", ErrUnsupported)
+	}
+	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW}
+	geo.OH = (h+2*pH-kH)/sH + 1
+	geo.OW = (wDim+2*pW-kW)/sW + 1
+	out, err := Conv2DForward(x, w, b, geo)
+	return out, true, err
+}
+
+// dispatchConv2DBackward nn.Conv2d Custom 反向闭包的 GPU 分发入口。
+func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW int, withBias bool) (dx, dw, db *gotorch.Tensor[float32], handled bool, err error) {
+	if g.Impl.Dev == nil {
+		return nil, nil, nil, false, nil
+	}
+	if w.Impl.Dev == nil {
+		return nil, nil, nil, true, fmt.Errorf("%w: conv backward: weight must be resident", ErrUnsupported)
+	}
+	if x.Impl.Dev == nil {
+		xt, err := Resident(x)
+		if err != nil {
+			return nil, nil, nil, true, err
+		}
+		x = xt
+	}
+	if !g.Impl.Contig {
+		return nil, nil, nil, true, fmt.Errorf("%w: conv backward g must be contiguous", ErrUnsupported)
+	}
+	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW}
+	dx, dw, db, err2 := Conv2DBackward(x, w, g, geo, withBias)
+	return dx, dw, db, true, err2
 }
 
 // zerosResident 创建全零驻留张量（优化器设备状态）。显存分配不清零，

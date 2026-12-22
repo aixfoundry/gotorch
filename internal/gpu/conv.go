@@ -1,0 +1,159 @@
+package gpu
+
+import (
+	"fmt"
+	"sync"
+	"unsafe"
+
+	"github.com/aixfoundry/gotorch/internal/gpu/ptx"
+)
+
+// conv 路径（gen_conv_pool_bn.ptx，快照自 compute-cuda v0.1.10）：
+// im2col → GEMM → col2im。v1 覆盖 NCHW f32、groups=1、dilation=1，
+// stride/pad 任意。内核 ABI 以 conv_specs.go 镜像 + 布局哨兵固化。
+
+// Im2Col2DNCHWSpec 镜像 struct Im2Col2DNHWCSpec（64B，4 字节对齐）。
+type Im2Col2DNCHWSpec struct {
+	Batch   uint32
+	InH     uint32
+	InW     uint32
+	CIn     uint32
+	OutH    uint32
+	OutW    uint32
+	KH      uint32
+	KW      uint32
+	StrideH uint32
+	StrideW uint32
+	PadH    int32
+	PadW    int32
+	InDilH  uint32
+	InDilW  uint32
+	KDilH   uint32
+	KDilW   uint32
+}
+
+// Col2Im2DNCHWSpec 镜像 struct Col2Im2DNCHWSpec（48B，4 字节对齐）。
+type Col2Im2DNCHWSpec struct {
+	Batch  uint32
+	InH    uint32
+	InW    uint32
+	OutH   uint32
+	OutW   uint32
+	COut   uint32
+	KH     uint32
+	KW     uint32
+	InDilH uint32
+	InDilW uint32
+	PadH   int32
+	PadW   int32
+}
+
+// 布局哨兵：错位 = 静默数据损坏。
+func init() {
+	if unsafe.Sizeof(Im2Col2DNCHWSpec{}) != 64 {
+		panic(fmt.Sprintf("gpu: Im2Col2DNCHWSpec layout mismatch: got %d, want 64", unsafe.Sizeof(Im2Col2DNCHWSpec{})))
+	}
+	if unsafe.Sizeof(Col2Im2DNCHWSpec{}) != 48 {
+		panic(fmt.Sprintf("gpu: Col2Im2DNCHWSpec layout mismatch: got %d, want 48", unsafe.Sizeof(Col2Im2DNCHWSpec{})))
+	}
+}
+
+var (
+	convMod     uintptr
+	convGradMod uintptr
+	convErr     error
+	convOnce    sync.Once
+)
+
+func ensureConvModule() error {
+	convOnce.Do(func() {
+		image, err := ptx.Get(ptx.ModuleConvPoolBN)
+		if err != nil {
+			convErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			convErr = err
+			return
+		}
+		convMod = mod
+		gi, err := ptx.Get(ptx.ModuleConvGrad)
+		if err != nil {
+			convErr = err
+			return
+		}
+		gm, err := LoadModule(gi)
+		if err != nil {
+			convErr = err
+			return
+		}
+		convGradMod = gm
+	})
+	return convErr
+}
+
+// ConvInputGradF32 标准 conv 输入梯度（scatter atomicAdd）：dx 须预清零。
+func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw int) error {
+	if err := ensureConvModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convGradMod, "conv_input_grad_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&g), unsafe.Pointer(&w), unsafe.Pointer(&dx),
+		unsafe.Pointer(&b), unsafe.Pointer(&co), unsafe.Pointer(&c),
+		unsafe.Pointer(&oh), unsafe.Pointer(&ow),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw),
+		unsafe.Pointer(&kh), unsafe.Pointer(&kw),
+		unsafe.Pointer(&sh), unsafe.Pointer(&sw),
+		unsafe.Pointer(&ph), unsafe.Pointer(&pw),
+	}
+	total := uint64(b * co * oh * ow)
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// Im2Col2DNCHWF32 NCHW 输入 → col(K=C·kh·kw, oH·oW) 每 batch 段。
+// col 总长 B·K·outHW；total 为元素数。
+func Im2Col2DNCHWF32(in, col DevicePtr, b, cIn, inH, inW, oH, oW, kh, kw, sh, sw, ph, pw int) error {
+	if err := ensureConvModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convMod, "im2col_2d_nchw_b4")
+	if err != nil {
+		return err
+	}
+	spec := Im2Col2DNCHWSpec{
+		Batch: uint32(b), InH: uint32(inH), InW: uint32(inW), CIn: uint32(cIn),
+		OutH: uint32(oH), OutW: uint32(oW), KH: uint32(kh), KW: uint32(kw),
+		StrideH: uint32(sh), StrideW: uint32(sw), PadH: int32(ph), PadW: int32(pw),
+		KDilH: 1, KDilW: 1, InDilH: 1, InDilW: 1,
+	}
+	total := uint64(b * cIn * kh * kw * oH * oW) // col 元素数（B·K·outHW）
+	args := []unsafe.Pointer{unsafe.Pointer(&in), unsafe.Pointer(&col), unsafe.Pointer(&total), unsafe.Pointer(&spec)}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// Col2Im2DNCHWF32 transposed-conv 专用（cols [B,cOut,kh,kw,ih,iw]，
+// stride 语义为 input dilation）——标准 conv 的输入梯度用
+// ConvInputGradF32（scatter），两者不可混用。
+func Col2Im2DNCHWF32(col, dx DevicePtr, b, cOut, inH, inW, oH, oW, kh, kw, sh, sw, ph, pw int) error {
+	if err := ensureConvModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convMod, "col2im_2d_nchw_f32")
+	if err != nil {
+		return err
+	}
+	spec := Col2Im2DNCHWSpec{
+		Batch: uint32(b), InH: uint32(inH), InW: uint32(inW),
+		OutH: uint32(oH), OutW: uint32(oW), COut: uint32(cOut),
+		KH: uint32(kh), KW: uint32(kw), InDilH: 1, InDilW: 1,
+		PadH: int32(ph), PadW: int32(pw),
+	}
+	total := uint64(b * cOut * oH * oW)
+	args := []unsafe.Pointer{unsafe.Pointer(&col), unsafe.Pointer(&dx), unsafe.Pointer(&total), unsafe.Pointer(&spec)}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}

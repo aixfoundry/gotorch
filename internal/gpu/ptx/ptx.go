@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -22,10 +22,15 @@ const (
 	ModuleElemVM       = "elem_vm"
 	ModuleElemVMReduce = "elem_vm_reduce"
 	ModuleReduce       = "reduce"
-	ModuleShape        = "shape"
-	ModuleUnary        = "unary"
-	ModuleBinary       = "binary"
-	ModuleConvert      = "convert"
+	ModuleConvPoolBN   = "conv_pool_bn"
+	// ModuleConvGrad 自有内核（ptx/src/conv_input_grad.cu，MIT）：标准 conv
+	// 输入梯度 scatter（atomicAdd）——compute-cuda col2im_2d_nchw 是
+	// transposed-conv 专用（stride 语义不符），见 gpu/conv.go。
+	ModuleConvGrad = "conv_grad"
+	ModuleShape    = "shape"
+	ModuleUnary    = "unary"
+	ModuleBinary   = "binary"
+	ModuleConvert  = "convert"
 )
 
 var moduleFiles = map[string]string{
@@ -33,6 +38,8 @@ var moduleFiles = map[string]string{
 	ModuleElemVM:       "gen_elem_vm.ptx",
 	ModuleElemVMReduce: "gen_elem_vm_reduce.ptx",
 	ModuleReduce:       "gen_reduce.ptx",
+	ModuleConvPoolBN:   "gen_conv_pool_bn.ptx",
+	ModuleConvGrad:     "gen_conv_grad.ptx",
 	ModuleShape:        "gen_shape.ptx",
 	ModuleUnary:        "gen_unary.ptx",
 	ModuleBinary:       "gen_binary.ptx",
