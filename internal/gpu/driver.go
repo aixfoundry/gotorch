@@ -1,0 +1,333 @@
+// Package gpu 提供纯 Go（purego 动态加载）的 CUDA Driver API 绑定与
+// ElemVM PTX 字节码执行层。零 CGO；无 GPU 环境下 Init 返回
+// ErrGPUNotAvailable，调用方回落 CPU 内核。
+//
+// 运行时要求：驱动提供 libcuda.so.1；GPU 为 compute_75+（Turing 起，
+// PTX 经驱动 JIT 前向兼容新架构）。
+package gpu
+
+import (
+	"errors"
+	"fmt"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+)
+
+// ErrGPUNotAvailable 表示本机无法使用 CUDA（驱动缺失或 GPU 能力不足）。
+var ErrGPUNotAvailable = errors.New("gpu: CUDA not available")
+
+// Info 描述初始化后的 GPU 设备。
+type Info struct {
+	Count    int
+	Name     string
+	TotalMem uint64
+}
+
+// DevicePtr 是显存设备指针。
+type DevicePtr uint64
+
+// drvAPI 保存动态绑定的 CUDA Driver API 函数指针。
+// 绑定清单参照 compute-cuda internal/driver（Apache-2.0），仅取首批所需。
+type drvAPI struct {
+	cuInit                   func(flags uint32) int32
+	cuDeviceGetCount         func(count *int32) int32
+	cuDeviceGet              func(dev *int32, ordinal int32) int32
+	cuDeviceGetAttribute     func(pi *int32, attrib int32, dev int32) int32
+	cuDeviceGetName          func(name *byte, length int32, dev int32) int32
+	cuDeviceTotalMemV2       func(bytes *uint64, dev int32) int32
+	cuDevicePrimaryCtxRetain func(pctx *uintptr, dev int32) int32
+	cuCtxSetCurrent          func(ctx uintptr) int32
+	cuCtxSynchronize         func() int32
+	cuMemAlloc               func(dptr *uint64, byteSize uint64) int32
+	cuMemFree                func(dptr uint64) int32
+	cuMemsetD8Async          func(dst uint64, uc byte, count uint64, stream uintptr) int32
+	cuMemcpyHtoDAsync        func(dst uint64, src unsafe.Pointer, byteSize uint64, stream uintptr) int32
+	cuMemcpyDtoHAsync        func(dst unsafe.Pointer, src uint64, byteSize uint64, stream uintptr) int32
+	cuModuleLoadData         func(mod *uintptr, image unsafe.Pointer) int32
+	cuModuleGetFunction      func(fn *uintptr, mod uintptr, name *byte) int32
+	cuLaunchKernel           func(
+		fn uintptr,
+		gridX, gridY, gridZ uint32,
+		blockX, blockY, blockZ uint32,
+		sharedMemBytes uint32,
+		stream uintptr,
+		kernelParams unsafe.Pointer,
+		extra unsafe.Pointer,
+	) int32
+	cuGetErrorName func(code int32, name **byte) int32
+}
+
+var (
+	drvOnce sync.Once
+	drv     *drvAPI
+	drvErr  error
+	devInfo Info
+	ctx     uintptr
+)
+
+func loadDriver() (*drvAPI, error) {
+	lib, err := purego.Dlopen("libcuda.so.1", purego.RTLD_NOW)
+	if err != nil {
+		return nil, ErrGPUNotAvailable
+	}
+	a := &drvAPI{}
+	for _, b := range []struct {
+		dst  any
+		name string
+	}{
+		{&a.cuInit, "cuInit"},
+		{&a.cuDeviceGetCount, "cuDeviceGetCount"},
+		{&a.cuDeviceGet, "cuDeviceGet"},
+		{&a.cuDeviceGetAttribute, "cuDeviceGetAttribute"},
+		{&a.cuDeviceGetName, "cuDeviceGetName"},
+		{&a.cuDeviceTotalMemV2, "cuDeviceTotalMem_v2"},
+		{&a.cuDevicePrimaryCtxRetain, "cuDevicePrimaryCtxRetain"},
+		{&a.cuCtxSetCurrent, "cuCtxSetCurrent"},
+		{&a.cuCtxSynchronize, "cuCtxSynchronize"},
+		// 内存 API 必须绑 _v2 符号：未带后缀的 legacy 导出是 32 位 size 签名，
+		// Go 传 uint64 会损坏参数（表现为 CUDA_ERROR_INVALID_CONTEXT）。
+		{&a.cuMemAlloc, "cuMemAlloc_v2"},
+		{&a.cuMemFree, "cuMemFree_v2"},
+		{&a.cuMemsetD8Async, "cuMemsetD8Async"}, // 现代符号，无 legacy 分叉
+		{&a.cuMemcpyHtoDAsync, "cuMemcpyHtoDAsync_v2"},
+		{&a.cuMemcpyDtoHAsync, "cuMemcpyDtoHAsync_v2"},
+		{&a.cuModuleLoadData, "cuModuleLoadData"},
+		{&a.cuModuleGetFunction, "cuModuleGetFunction"},
+		{&a.cuLaunchKernel, "cuLaunchKernel"},
+		{&a.cuGetErrorName, "cuGetErrorName"},
+	} {
+		purego.RegisterLibFunc(b.dst, lib, b.name)
+	}
+	return a, nil
+}
+
+// cudaErr 把 CUDA 错误码转成带错误名的 error。
+func cudaErr(what string, code int32) error {
+	msg := fmt.Sprintf("code %d", code)
+	var name *byte
+	if drv != nil && drv.cuGetErrorName(code, &name) == 0 && name != nil {
+		msg = fmt.Sprintf("code %d (%s)", code, bytePtrString(name))
+	}
+	return fmt.Errorf("gpu: %s failed: %s", what, msg)
+}
+
+// bytePtrString 读 C 侧 NUL 结尾字符串（仅错误名/设备名，长度受限）。
+func bytePtrString(p *byte) string {
+	b := make([]byte, 0, 64)
+	for i := 0; i < 256; i++ {
+		c := *(*byte)(unsafe.Add(unsafe.Pointer(p), i))
+		if c == 0 {
+			break
+		}
+		b = append(b, c)
+	}
+	return string(b)
+}
+
+// Init 初始化 CUDA（幂等）：加载驱动、探测 0 号设备、保留主上下文。
+// 不绑定线程：CUDA context 是 OS 线程局部的，绑定随每次 withCtx 完成。
+// 无 GPU 或算力 <7.5 时返回 ErrGPUNotAvailable，调用方应回落 CPU。
+func Init() error {
+	drvOnce.Do(func() {
+		a, err := loadDriver()
+		if err != nil {
+			drvErr = err
+			return
+		}
+		if code := a.cuInit(0); code != 0 {
+			drvErr = cudaErr("cuInit", code)
+			return
+		}
+		var n int32
+		if code := a.cuDeviceGetCount(&n); code != 0 || n < 1 {
+			drvErr = ErrGPUNotAvailable
+			return
+		}
+		var dev int32
+		if code := a.cuDeviceGet(&dev, 0); code != 0 {
+			drvErr = cudaErr("cuDeviceGet", code)
+			return
+		}
+		// PTX 冻结在 compute_75，低于 Turing 的设备驱动无法 JIT。
+		var major, minor int32
+		const (
+			attrCCMajor = 75 // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR
+			attrCCMinor = 76 // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR
+		)
+		if code := a.cuDeviceGetAttribute(&major, attrCCMajor, dev); code != 0 {
+			drvErr = cudaErr("cuDeviceGetAttribute(MAJOR)", code)
+			return
+		}
+		if code := a.cuDeviceGetAttribute(&minor, attrCCMinor, dev); code != 0 {
+			drvErr = cudaErr("cuDeviceGetAttribute(MINOR)", code)
+			return
+		}
+		if major < 7 || (major == 7 && minor < 5) {
+			drvErr = fmt.Errorf("%w: compute capability %d.%d < 7.5", ErrGPUNotAvailable, major, minor)
+			return
+		}
+		name := make([]byte, 256)
+		a.cuDeviceGetName(&name[0], int32(len(name)), dev)
+		var total uint64
+		a.cuDeviceTotalMemV2(&total, dev)
+		var c uintptr
+		if code := a.cuDevicePrimaryCtxRetain(&c, dev); code != 0 {
+			drvErr = cudaErr("cuDevicePrimaryCtxRetain", code)
+			return
+		}
+		drv, ctx = a, c
+		devInfo = Info{Count: int(n), Name: bytePtrString(&name[0]), TotalMem: total}
+	})
+	return drvErr
+}
+
+// withCtx 在锁定 OS 线程并绑定主上下文后执行 fn。
+// CUDA context 是 OS 线程局部的，而 Go goroutine 会自由迁移线程，
+// 因此每次上下文相关操作都必须经由此包装（模式同 compute-cuda WithContext）。
+func withCtx(fn func(a *drvAPI) error) error {
+	if err := Init(); err != nil {
+		return err
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if code := drv.cuCtxSetCurrent(ctx); code != 0 {
+		return cudaErr("cuCtxSetCurrent", code)
+	}
+	return fn(drv)
+}
+
+// GetInfo 返回已初始化设备的信息。
+func GetInfo() Info { return devInfo }
+
+// Available 报告 GPU 是否可用（已成功 Init）。
+func Available() bool { return drv != nil }
+
+// Sync 阻塞等待上下文所有工作完成。
+// 首版每操作后同步以保证正确性；异步流水线后优化。
+func Sync() error {
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
+// Alloc 分配显存并返回设备指针。
+func Alloc(bytes uint64) (DevicePtr, error) {
+	var p uint64
+	err := withCtx(func(a *drvAPI) error {
+		if code := a.cuMemAlloc(&p, bytes); code != 0 {
+			return cudaErr("cuMemAlloc", code)
+		}
+		return nil
+	})
+	return DevicePtr(p), err
+}
+
+// Free 释放显存。
+func Free(p DevicePtr) error {
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemFree(uint64(p)); code != 0 {
+			return cudaErr("cuMemFree", code)
+		}
+		return nil
+	})
+}
+
+// Memset8 将 dst 起始 count 字节置为 v 并阻塞至完成。
+func Memset8(dst DevicePtr, v byte, count uint64) error {
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemsetD8Async(uint64(dst), v, count, 0); code != 0 {
+			return cudaErr("cuMemsetD8Async", code)
+		}
+		if code := a.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
+// H2D 阻塞拷贝主机数据到显存。data 长度不得超过分配大小。
+func H2D(dst DevicePtr, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemcpyHtoDAsync(uint64(dst), unsafe.Pointer(unsafe.SliceData(data)), uint64(len(data)), 0); code != 0 {
+			return cudaErr("cuMemcpyHtoDAsync", code)
+		}
+		if code := a.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
+// D2H 阻塞拷贝显存数据到主机。
+func D2H(dst []byte, src DevicePtr) error {
+	if len(dst) == 0 {
+		return nil
+	}
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemcpyDtoHAsync(unsafe.Pointer(unsafe.SliceData(dst)), uint64(src), uint64(len(dst)), 0); code != 0 {
+			return cudaErr("cuMemcpyDtoHAsync", code)
+		}
+		if code := a.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
+// LoadModule 从 PTX 镜像加载 module（cuModuleLoadData 经驱动 JIT）。
+// module 常驻进程生命周期，不做 unload（规避 INVALID_CONTEXT 回收问题）。
+func LoadModule(image []byte) (uintptr, error) {
+	var mod uintptr
+	err := withCtx(func(a *drvAPI) error {
+		if code := a.cuModuleLoadData(&mod, unsafe.Pointer(unsafe.SliceData(image))); code != 0 {
+			return cudaErr("cuModuleLoadData", code)
+		}
+		return nil
+	})
+	return mod, err
+}
+
+// GetFunction 从 module 取内核入口。
+func GetFunction(mod uintptr, name string) (uintptr, error) {
+	var fn uintptr
+	err := withCtx(func(a *drvAPI) error {
+		if code := a.cuModuleGetFunction(&fn, mod, cStringPtr(name)); code != 0 {
+			return cudaErr("cuModuleGetFunction("+name+")", code)
+		}
+		return nil
+	})
+	return fn, err
+}
+
+// Launch 以 kernelParams（void* 数组，每项指向实参存储）启动内核并阻塞至完成。
+// 大结构体（如 ElemVMProgram）经参数数组按值传递，绕开 Go 侧 ABI 编组。
+func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {
+	return withCtx(func(a *drvAPI) error {
+		var params unsafe.Pointer
+		if len(args) > 0 {
+			params = unsafe.Pointer(unsafe.SliceData(args))
+		}
+		if code := a.cuLaunchKernel(fn, gridDim[0], gridDim[1], gridDim[2],
+			blockDim[0], blockDim[1], blockDim[2], sharedMem, 0, params, nil); code != 0 {
+			return cudaErr("cuLaunchKernel", code)
+		}
+		if code := a.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
+func cStringPtr(s string) *byte {
+	b := append([]byte(s), 0)
+	return unsafe.SliceData(b)
+}
