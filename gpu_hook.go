@@ -21,6 +21,10 @@ type GPUDispatch struct {
 	CrossEntropy func(input *Tensor[float32], target []int64) (*Tensor[float32], bool, error)
 	// Pool2D 2D 池化（max / avg），NCHW f32、dilation=1；avg 需常量 count。
 	Pool2D func(x *Tensor[float32], kh, kw, sh, sw, ph, pw int, ismax, countIncludePad bool) (*Tensor[float32], bool, error)
+	// BatchNorm 前向/反向：x [N,C,*] 驻留 f32；saved 为 2C 驻留 [mean|var]；
+	// meanStat/varStat 为宿主批量统计（training 时供 nn 更新 running）。
+	BNForward  func(x, w, b, rm, rv *Tensor[float32], training bool, eps float64, n, c, inner int) (out, saved *Tensor[float32], meanStat, varStat []float32, handled bool, err error)
+	BNBackward func(x, w, b, g, saved *Tensor[float32], eps float64, n, c, inner int, training, hasAffine bool) (dx, dgamma, dbeta *Tensor[float32], handled bool, err error)
 	// SGDStep 单参数原地更新：buf=nil 为 vanilla（p -= lr·g）；buf 非 nil
 	// 为 momentum 路径（buf' = μ·buf + g，p -= lr·buf'，dampening=0）。
 	SGDStep func(p, buf *Tensor[float32], lr, momentum float64) (bool, error)

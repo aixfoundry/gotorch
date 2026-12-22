@@ -23,6 +23,8 @@ func init() {
 	gotorch.GPUHook.Conv2DBackward = dispatchConv2DBackward
 	gotorch.GPUHook.CrossEntropy = dispatchCE
 	gotorch.GPUHook.Pool2D = dispatchPool2D
+	gotorch.GPUHook.BNForward = dispatchBNForward
+	gotorch.GPUHook.BNBackward = dispatchBNBackward
 }
 
 // dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。
