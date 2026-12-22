@@ -101,9 +101,7 @@ func Relu(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	if err := resident(x, "Relu x"); err != nil {
 		return nil, err
 	}
-	if len(x.Impl.Sizes) != 1 && len(x.Impl.Sizes) != 2 {
-		return nil, fmt.Errorf("%w: Relu needs 1D/2D, got %v", ErrUnsupported, x.Impl.Sizes)
-	}
+	// 逐元素 op 与秩无关；连续性已由 resident 守卫。
 	n := x.Impl.Numel
 	prog := unaryProgram(igpu.OpRelu)
 	bwd := reluBwdProgram()
