@@ -136,7 +136,7 @@ gpu/cpu 相对差 8.8e-7。
 ## PTX 供给政策（.cu 为生成源，embed 只嵌 .ptx）
 
 全部内嵌 .ptx 均可溯源到仓库内 .cu：
-- `ptx/src/`：全部生成源同层——自有内核 .cu（MIT：conv/pool 输入梯度 scatter）与 compute-cuda v0.1.10 逐字 vendor 的快照 .cu（Apache-2.0，444K）并列，区分见 src/README.txt；committed 快照 .ptx 为上游构建（nvvm CL-34097967，.version 8.4，已全量对拍验证），本地重编得 .version 8.0（nvcc 12.0），替换前须跑全部 GPU 对拍
+- `ptx/src/`：全部生成源同层——自有内核 .cu（MIT：conv/pool 输入梯度 scatter）与 compute-cuda v0.1.10 逐字 vendor 的快照 .cu（Apache-2.0，逐字含许可证头，内容零修改）与依赖头文件（common/conv_epilogue/elem_vm_core.cuh）并列，区分与编译验证记录见 src/README.txt；committed 快照 .ptx 为上游构建（nvvm CL-34097967，.version 8.4，已全量对拍验证），本地重编得 .version 8.0（nvcc 12.0），替换前须跑全部 GPU 对拍
 - embed 只嵌 .ptx；.cu 不进二进制
 - 重编：`go generate ./internal/gpu/ptx`（需 nvcc 12.x 机器）
 - 需要改快照内核语义：按需 fork 单个 .cu（标注来源与差异），不要全量盲目重编——快照是已验证状态
