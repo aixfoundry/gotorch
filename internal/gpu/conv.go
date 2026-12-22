@@ -94,7 +94,7 @@ func ensureConvModule() error {
 }
 
 // ConvInputGradF32 标准 conv 输入梯度（scatter atomicAdd）：dx 须预清零。
-func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, kdh, kdw int) error {
+func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, kdh, kdw, coff int) error {
 	if err := ensureConvModule(); err != nil {
 		return err
 	}
@@ -111,6 +111,7 @@ func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, 
 		unsafe.Pointer(&sh), unsafe.Pointer(&sw),
 		unsafe.Pointer(&ph), unsafe.Pointer(&pw),
 		unsafe.Pointer(&kdh), unsafe.Pointer(&kdw),
+		unsafe.Pointer(&coff),
 	}
 	total := uint64(b * co * oh * ow)
 	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
@@ -118,7 +119,7 @@ func ConvInputGradF32(g, w, dx DevicePtr, b, co, c, oh, ow, ih, iw, kh, kw, sh, 
 
 // Im2Col2DNCHWF32 NCHW 输入 → col(K=C·kh·kw, oH·oW) 每 batch 段。
 // col 总长 B·K·outHW；total 为元素数。
-func Im2Col2DNCHWF32(in, col DevicePtr, b, cIn, inH, inW, oH, oW, kh, kw, sh, sw, ph, pw, kdh, kdw int) error {
+func Im2Col2DNCHWF32(in, col DevicePtr, b, cIn, inH, inW, oH, oW, kh, kw, sh, sw, ph, pw, kdh, kdw int) error { // cIn=组内通道
 	if err := ensureConvModule(); err != nil {
 		return err
 	}
@@ -157,4 +158,88 @@ func Col2Im2DNCHWF32(col, dx DevicePtr, b, cOut, inH, inW, oH, oW, kh, kw, sh, s
 	total := uint64(b * cOut * oH * oW)
 	args := []unsafe.Pointer{unsafe.Pointer(&col), unsafe.Pointer(&dx), unsafe.Pointer(&total), unsafe.Pointer(&spec)}
 	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// ConvColScatterF32 dcol(B,K,ohw)→dx 通道段散布（标准 conv 输入梯度；
+// groups 时 K=icg·kh·kw、COFF=g·icg）。dx 须预清零。
+func ConvColScatterF32(dcol, dx DevicePtr, b, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, coff int) error {
+	if err := ensureConvModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convGradMod, "conv_col_scatter_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&dcol), unsafe.Pointer(&dx),
+		unsafe.Pointer(&b), unsafe.Pointer(&c),
+		unsafe.Pointer(&oh), unsafe.Pointer(&ow),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw),
+		unsafe.Pointer(&kh), unsafe.Pointer(&kw),
+		unsafe.Pointer(&sh), unsafe.Pointer(&sw),
+		unsafe.Pointer(&ph), unsafe.Pointer(&pw),
+		unsafe.Pointer(&coff),
+	}
+	total := uint64(b * c * kh * kw * oh * ow)
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// ConvGroupGatherF32 通道段连续化（分组 conv 输入重排）。
+func ConvGroupGatherF32(x, out DevicePtr, b, cFull, ic, ih, iw, coff int) error {
+	if err := ensureConvGradModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convGradMod, "conv_group_gather_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&x), unsafe.Pointer(&out),
+		unsafe.Pointer(&b), unsafe.Pointer(&cFull), unsafe.Pointer(&ic),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw), unsafe.Pointer(&coff),
+	}
+	total := uint64(b * ic * ih * iw)
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// ConvGroupScatterF32 分组 dx 梯度写回通道段（atomicAdd）。
+func ConvGroupScatterF32(src, dx DevicePtr, b, cFull, ic, ih, iw, coff int) error {
+	if err := ensureConvGradModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convGradMod, "conv_group_scatter_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&src), unsafe.Pointer(&dx),
+		unsafe.Pointer(&b), unsafe.Pointer(&cFull), unsafe.Pointer(&ic),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw), unsafe.Pointer(&coff),
+	}
+	total := uint64(b * ic * ih * iw)
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// ConvColScatterF32 dcol(B,K,ohw)→dx 通道段散布（标准 conv 输入梯度；
+// groups 时 K=icg·kh·kw、COFF=g·icg）。dx 须预清零。
+
+func ensureConvGradModule() error {
+	convOnce.Do(func() {
+		if err := ensureConvModule(); err != nil {
+			convErr = err
+			return
+		}
+		image, err := ptx.Get(ptx.ModuleConvGrad)
+		if err != nil {
+			convErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			convErr = err
+			return
+		}
+		convGradMod = mod
+	})
+	return convErr
 }

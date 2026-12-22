@@ -20,11 +20,13 @@ func TestConv2DGPUVsCPU(t *testing.T) {
 		b, cIn, h, w                 int
 		cOut, kh, kw, sH, sW, pH, pW int
 		dh, dw                       int
+		groups                       int
 	}{
-		{"basic", 2, 3, 6, 6, 4, 3, 3, 1, 1, 0, 0, 1, 1},
-		{"pad1", 2, 2, 5, 5, 3, 3, 3, 1, 1, 1, 1, 1, 1},
-		{"stride2", 2, 3, 7, 7, 4, 3, 3, 2, 2, 1, 1, 1, 1},
-		{"pointwise", 2, 3, 5, 5, 4, 1, 1, 1, 1, 0, 0, 1, 1},
+		{"basic", 2, 3, 6, 6, 4, 3, 3, 1, 1, 0, 0, 1, 1, 1},
+		{"pad1", 2, 2, 5, 5, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1},
+		{"stride2", 2, 3, 7, 7, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1},
+		{"pointwise", 2, 3, 5, 5, 4, 1, 1, 1, 1, 0, 0, 1, 1, 1},
+		{"grouped", 2, 4, 6, 6, 6, 3, 3, 1, 1, 1, 1, 1, 1, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(13))
@@ -39,7 +41,7 @@ func TestConv2DGPUVsCPU(t *testing.T) {
 			build := func(device bool) (*nn.Sequential[float32], *nn.Conv2d[float32]) {
 				gotorch.ManualSeed(1)
 				initx.SetSeed(1)
-				l, err := nn.NewConv2d[float32](tc.cIn, tc.cOut, k, s, p, d, true, 1)
+				l, err := nn.NewConv2d[float32](tc.cIn, tc.cOut, k, s, p, d, true, tc.groups)
 				if err != nil {
 					t.Fatal(err)
 				}
