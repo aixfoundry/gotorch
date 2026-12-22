@@ -15,14 +15,16 @@ import (
 
 // 容量限制（与 ElemVMProgram/ElemVMPtrs/MultiBatch 布局强耦合，不可改）。
 const (
-	ElemVMMaxInputs      = 12
-	ElemVMMaxOutputs     = 6
-	ElemVMMaxRegs        = 16
-	ElemVMMaxInsts       = 48
-	ElemVMMaxConsts      = 12
-	ElemVMMultiMaxItems  = 24
-	ElemVMMultiMaxIn     = 6
-	ElemVMMultiMaxOut    = 4
+	ElemVMMaxInputs     = 12
+	ElemVMMaxOutputs    = 6
+	ElemVMMaxRegs       = 16
+	ElemVMMaxInsts      = 48
+	ElemVMMaxConsts     = 12
+	ElemVMMultiMaxItems = 24
+	ElemVMMultiMaxIn    = 6
+	ElemVMMultiMaxOut   = 4
+	// ElemVMSharedSlotMark 标记 MultiBatch.VarSlotMap 槽位为跨 item 共享
+	// （指针取 SharedInPtrs[slot]）；其余值是 per-item InPtrs 的变量槽索引。
 	ElemVMSharedSlotMark = 0xFF
 	elemVMBlockDim       = 256 // 非向量化内核每 block 线程数
 )
@@ -185,6 +187,12 @@ func init() {
 	if unsafe.Sizeof(Ptrs{}) != 144 {
 		panic(fmt.Sprintf("gpu: ElemVMPtrs layout mismatch: got %d, want 144", unsafe.Sizeof(Ptrs{})))
 	}
+	if unsafe.Sizeof(MultiItem{}) != 88 {
+		panic(fmt.Sprintf("gpu: ElemVMMultiItem layout mismatch: got %d, want 88", unsafe.Sizeof(MultiItem{})))
+	}
+	if unsafe.Sizeof(MultiBatch{}) != 2224 {
+		panic(fmt.Sprintf("gpu: ElemVMMultiBatch layout mismatch: got %d, want 2224", unsafe.Sizeof(MultiBatch{})))
+	}
 }
 
 // EncodeInst 打包一条 32 位字节码指令。
@@ -289,4 +297,35 @@ func LaunchElemVM(prog *Program, ptrs *Ptrs, n uint64) error {
 	args := []unsafe.Pointer{unsafe.Pointer(prog), unsafe.Pointer(ptrs), unsafe.Pointer(&n)}
 	grid := uint32((n + elemVMBlockDim - 1) / elemVMBlockDim)
 	return Launch(fn, [3]uint32{grid, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// LaunchElemVMMulti 水平批量执行：一个字节码程序在 ≤24 张独立张量上单次
+// launch 完成（fused_multi_tensor_vm_<domain>）。batch.Items 的 BlockEnd
+// 按 elemVMBlockDim 的块数累加填充；共享槽指针须已填入 SharedInPtrs 且
+// VarSlotMap 标 ElemVMSharedSlotMark，变量槽索引指向 item.InPtrs。
+func LaunchElemVMMulti(prog *Program, batch *MultiBatch) error {
+	if err := Init(); err != nil {
+		return err
+	}
+	if err := ensureElemVMModule(); err != nil {
+		return err
+	}
+	var totalBlocks uint32
+	for i := range int(batch.NumItems) {
+		blocks := (batch.Items[i].N + elemVMBlockDim - 1) / elemVMBlockDim
+		if blocks == 0 {
+			blocks = 1
+		}
+		totalBlocks += blocks
+		batch.Items[i].BlockEnd = totalBlocks
+	}
+	if totalBlocks == 0 {
+		return nil
+	}
+	fn, err := GetFunction(elemVMMod, "fused_multi_tensor_vm_"+domainSuffix(prog.Domain))
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{unsafe.Pointer(prog), unsafe.Pointer(batch)}
+	return Launch(fn, [3]uint32{totalBlocks, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
 }

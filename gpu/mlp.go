@@ -212,13 +212,11 @@ func TrainMLP32(x, y []float32, m, inDim, hidden, outDim, steps int, lr float32,
 		if err := igpu.ColReduceF32(dz1b.Ptr(), grads["b1"].Ptr(), uint64(m), uint64(hidden), igpu.ReduceSum); err != nil {
 			return nil, err
 		}
-		// SGD
-		for _, kv := range []struct {
-			p, g *igpu.Buffer
-		}{{w1b, grads["w1"]}, {b1b, grads["b1"]}, {w2b, grads["w2"]}, {b2b, grads["b2"]}} {
-			if err := launchSGD(progSGD, kv.p, kv.g); err != nil {
-				return nil, err
-			}
+		// SGD：全部参数一次 fused launch
+		if err := launchSGDMulti(progSGD,
+			[2]*igpu.Buffer{w1b, grads["w1"]}, [2]*igpu.Buffer{b1b, grads["b1"]},
+			[2]*igpu.Buffer{w2b, grads["w2"]}, [2]*igpu.Buffer{b2b, grads["b2"]}); err != nil {
+			return nil, err
 		}
 	}
 
@@ -338,6 +336,27 @@ func launchSGD(prog *igpu.Program, w, g *igpu.Buffer) error {
 	ptrs.InPtrs[1] = uint64(g.Ptr())
 	ptrs.OutPtrs[0] = uint64(w.Ptr())
 	return igpu.LaunchElemVM(prog, &ptrs, uint64(w.Bytes()/4))
+}
+
+// launchSGDMulti 用 fused_multi_tensor_vm 一次 launch 更新 ≤24 组 (参数, 梯度)。
+// 槽 0=参数、槽 1=梯度均为变量槽（随 item 变化）；输出原地写参数。
+func launchSGDMulti(prog *igpu.Program, pairs ...[2]*igpu.Buffer) error {
+	if len(pairs) > igpu.ElemVMMultiMaxItems {
+		return fmt.Errorf("sgd multi: %d pairs > max %d", len(pairs), igpu.ElemVMMultiMaxItems)
+	}
+	var batch igpu.MultiBatch
+	batch.NumItems = uint32(len(pairs))
+	batch.VarSlotMap[0], batch.VarSlotMap[1] = 0, 1
+	for slot := 2; slot < igpu.ElemVMMaxInputs; slot++ {
+		batch.VarSlotMap[slot] = igpu.ElemVMSharedSlotMark
+	}
+	for i, p := range pairs {
+		batch.Items[i].InPtrs[0] = uint64(p[0].Ptr())
+		batch.Items[i].InPtrs[1] = uint64(p[1].Ptr())
+		batch.Items[i].OutPtrs[0] = uint64(p[0].Ptr())
+		batch.Items[i].N = uint32(p[0].Bytes() / 4)
+	}
+	return igpu.LaunchElemVMMulti(prog, &batch)
 }
 
 func launchReluBwd(prog *igpu.Program, dh, z1, out *igpu.Buffer, n int) error {
