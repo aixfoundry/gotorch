@@ -202,8 +202,9 @@ func withCtx(fn func(a *drvAPI) error) error {
 // GetInfo 返回已初始化设备的信息。
 func GetInfo() Info { return devInfo }
 
-// Available 报告 GPU 是否可用（已成功 Init）。
-func Available() bool { return drv != nil }
+// Available 报告 GPU 是否可用。首次调用触发幂等 Init（失败后缓存结果，
+// 不重试硬件探测）。
+func Available() bool { return Init() == nil }
 
 // Sync 阻塞等待上下文所有工作完成。
 // 首版每操作后同步以保证正确性；异步流水线后优化。
