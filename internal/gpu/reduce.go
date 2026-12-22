@@ -107,7 +107,56 @@ func ensureElemVMReduceModule() error {
 }
 
 // FullReduceF32 对 n 个 f32 元素做全量归约（sum/max/min/prod），结果单元素写 outPtr。
+//
+// n >= 2048 时走 gen_reduce 快路径（多块饱和所有 SM）：
+//   - sum：reduce_sum_all_f32 单内核 atomicAdd（out 须先清零）；
+//   - max/min/prod：reduce_all_stage1/stage2 两阶段（partials 暂存）。
+//     旧路径（ElemVMReduce "block" 变体）单 block 串扫，16M 元素 ~38ms；
+//     快路径实测 ~200µs（RTX 3090，见 gpu/kernel_bench_test.go）。
 func FullReduceF32(in DevicePtr, out DevicePtr, n uint64, op uint32) error {
+	if err := Init(); err != nil {
+		return err
+	}
+	if n >= 2048 {
+		if err := ensureReduceModule(); err != nil {
+			return err
+		}
+		blocks := n/1024 + 1
+		if blocks > 256 {
+			blocks = 256
+		}
+		if op == ReduceSum {
+			fn, err := GetFunction(reduceMod, "reduce_sum_all_f32")
+			if err != nil {
+				return err
+			}
+			if err := Memset8(out, 0, 4); err != nil {
+				return err
+			}
+			args := []unsafe.Pointer{unsafe.Pointer(&in), unsafe.Pointer(&out), unsafe.Pointer(&n)}
+			return Launch(fn, [3]uint32{uint32(blocks), 1, 1}, [3]uint32{reduceBlockDim, 1, 1}, 0, args)
+		}
+		part, err := Alloc(blocks * 4)
+		if err != nil {
+			return err
+		}
+		defer Free(part)
+		fn1, err := GetFunction(reduceMod, "reduce_all_stage1_f32")
+		if err != nil {
+			return err
+		}
+		fn2, err := GetFunction(reduceMod, "reduce_all_stage2_f32")
+		if err != nil {
+			return err
+		}
+		args1 := []unsafe.Pointer{unsafe.Pointer(&in), unsafe.Pointer(&part), unsafe.Pointer(&n), unsafe.Pointer(&op)}
+		if err := Launch(fn1, [3]uint32{uint32(blocks), 1, 1}, [3]uint32{reduceBlockDim, 1, 1}, 0, args1); err != nil {
+			return err
+		}
+		nb := uint32(blocks)
+		args2 := []unsafe.Pointer{unsafe.Pointer(&part), unsafe.Pointer(&out), unsafe.Pointer(&nb), unsafe.Pointer(&op)}
+		return Launch(fn2, [3]uint32{1, 1, 1}, [3]uint32{reduceBlockDim, 1, 1}, 0, args2)
+	}
 	var prog Program
 	prog.Domain = DomainF32
 	prog.SetInputSlot(0, DTF32, ModeFull, 0, 0)
@@ -120,6 +169,29 @@ func FullReduceF32(in DevicePtr, out DevicePtr, n uint64, op uint32) error {
 	spec.RedDims[0] = n
 	spec.RedInStrides[0] = 1
 	return LaunchElemVMReduce(&prog, &ptrs, out, 1, op, 0, &spec)
+}
+
+var (
+	reduceMod  uintptr
+	reduceErr  error
+	reduceOnce sync.Once
+)
+
+func ensureReduceModule() error {
+	reduceOnce.Do(func() {
+		image, err := ptx.Get(ptx.ModuleReduce)
+		if err != nil {
+			reduceErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			reduceErr = err
+			return
+		}
+		reduceMod = mod
+	})
+	return reduceErr
 }
 
 // RowReduceF32 对 [rows, cols] f32 的最后一轴归约，输出 rows 个元素到 outPtr。

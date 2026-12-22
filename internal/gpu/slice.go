@@ -19,3 +19,5 @@ func F64Bytes(v []float64) []byte { return unsafeSlice[float64, byte](v) }
 func BytesF64(b []byte) []float64 { return unsafeSlice[byte, float64](b) }
 func I32Bytes(v []int32) []byte   { return unsafeSlice[int32, byte](v) }
 func BytesI32(b []byte) []int32   { return unsafeSlice[byte, int32](b) }
+func U16Bytes(v []uint16) []byte  { return unsafeSlice[uint16, byte](v) }
+func BytesU16(b []byte) []uint16  { return unsafeSlice[byte, uint16](b) }
