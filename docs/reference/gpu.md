@@ -133,11 +133,12 @@ gpu/cpu 相对差 8.8e-7。
   internal/gpu/ 后远端构建）
 
 
-## PTX 供给政策（不全量自生成）
+## PTX 供给政策（.cu 为生成源，embed 只嵌 .ptx）
 
-快照 PTX 与自有 PTX 双轨并存，**不要把快照 .cu 全量 fork 重编**：
-- 快照 PTX 是已验证状态（28+ 对拍），nvcc 版本差异（上游 CL-34097967 vs 本地 12.0）会引入未验证产物
-- 快照原样保留差异为零，追上游（v0.1.11+）= 重新拷 PTX 即可
-- 自有内核（conv_input_grad / pool_input_grad）一律 `.cu` 放 `ptx/src/` 自编译，`go generate ./internal/gpu/ptx` 复现（需 nvcc 12.x 机器）
-- 需要改快照内核语义时：按需 fork 单个 .cu 进 `src/`（文件头标注 fork 来源与差异），编译替换对应 gen_*.ptx
+全部内嵌 .ptx 均可溯源到仓库内 .cu：
+- `ptx/src/upstream/`：compute-cuda v0.1.10 快照原始 .cu（Apache-2.0，逐字 vendor，444K）。committed 快照 .ptx 为上游构建（nvvm CL-34097967，.version 8.4，已全量对拍验证）；本地重编得 .version 8.0（nvcc 12.0），替换前须跑全部 GPU 对拍
+- `ptx/src/`：自有内核 .cu（MIT）——compute-cuda 缺位或语义不符时自写（conv/pool 输入梯度 scatter）
+- embed 只嵌 .ptx；.cu 不进二进制
+- 重编：`go generate ./internal/gpu/ptx`（需 nvcc 12.x 机器）
+- 需要改快照内核语义：按需 fork 单个 .cu（标注来源与差异），不要全量盲目重编——快照是已验证状态
 - 触发全量重编的条件：环境驱动过旧不认快照 `.version 8.4`（目前驱动 JIT 无此问题）
