@@ -110,7 +110,8 @@ func TrainMLPAuto(x, y []float32, m, inDim, hidden, outDim, steps int, lr float3
 		if err != nil {
 			return nil, err
 		}
-		l := lv.Impl.Data[0] / float32(m*outDim)
+		// MSELoss 已返回均值
+		l := lv.Impl.Data[0]
 		if step == 0 {
 			initial = l
 		}
@@ -428,8 +429,9 @@ func mseGradProgram(scale float32) *igpu.Program {
 	return p
 }
 
-// mseLossProgram 单输出（diffSq）：MSELoss 前向用，不写 dY 槽。
-func mseLossProgram() *igpu.Program {
+// mseLossProgram 单输出（mean((x-y)²)）：MSELoss 前向用，逐元素乘 invN
+// 后全量和即均值；不写 dY 槽。
+func mseLossProgram(invN float32) *igpu.Program {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
 	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
@@ -437,7 +439,9 @@ func mseLossProgram() *igpu.Program {
 	r1, _ := b.LoadInput(1)
 	rd, _ := b.Emit(igpu.OpSub, r0, r1)
 	rsq, _ := b.Emit(igpu.OpMul, rd, rd)
-	b.Store(0, rsq)
+	rc, _ := b.LoadConstF32(invN)
+	rm, _ := b.Emit(igpu.OpMul, rsq, rc)
+	b.Store(0, rm)
 	p, _ := b.Program()
 	return p
 }

@@ -145,7 +145,7 @@ func MSELoss(yhat, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 		return nil, fmt.Errorf("%w: MSELoss numel %v vs %v", ErrUnsupported, yhat.Impl.Numel, y.Impl.Numel)
 	}
 	n := yhat.Impl.Numel
-	progLoss := mseLossProgram()
+	progLoss := mseLossProgram(1 / float32(n))
 	return gotorch.Record("gpu.MSELoss", []*gotorch.Tensor[float32]{yhat, y},
 		func() (*gotorch.Tensor[float32], error) {
 			dsq, err := newResident(n, n)
