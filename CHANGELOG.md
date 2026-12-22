@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — 2026-12-22
 
 ### 性能（AMD 7950X，默认构建）
 
