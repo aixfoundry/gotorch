@@ -15,6 +15,21 @@
 注意区分三层：CUDA C（.cu 源码）→ NVVM IR（nvcc 内部）→ PTX（汇编，我们内嵌的资产）。
 本项目只接触 PTX 与 Driver API 层。
 
+### PTX 语法校验与修正
+
+内嵌资产为 `.version 8.4` / `.target sm_75`（CUDA 13 工具链产出）。校验策略：
+
+- **权威校验 = 驱动 JIT**：`cuModuleLoadData` 失败即语法/版本错误，测试已覆盖
+  （TestPTXAssetsPresent + 各内核加载）
+- **离线校验**：`ptxas --gpu-name=sm_75 -c file.ptx -o /dev/null` 可定位行号，
+  但必须用与产出工具链匹配的版本——CUDA 12.9 的 ptxas 只认 `.version 8.0`，
+  会误报（2026-12 实证：远端 /usr/bin/ptxas 对 8.4 资产全报
+  "Unsupported .version"，而驱动 JIT 正常）。离线校验需装 CUDA 13 ptxas
+- **修正路径**：手改 PTX 不是常规操作；资产问题应回溯到 compute-cuda 上游
+  `kernels/gomlx/*.cu` 源码重新编译，或按 ABI 契约重产对应 module
+- PTX ISA 文档（docs.nvidia.com/cuda/parallel-thread-execution/）仅在核对
+  指令语义/入口签名时查阅，本仓库不手写 PTX、不抄录其语法
+
 ## 内嵌内核 ABI 契约（冻结于 compute-cuda v0.1.10 快照）
 
 - `ElemVMProgram`（536B）/`ElemVMPtrs`（144B）/`ElemVMMultiBatch`（2224B）/
