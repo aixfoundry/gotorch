@@ -125,7 +125,7 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 		opB = cublasOpT
 		ldb = int32(k)
 	}
-	return withCtx(func(d *drvAPI) error {
+	return withCtx(func(_ *drvAPI) error {
 		af, bf := float32(alpha), float32(beta)
 		var ap, bp unsafe.Pointer
 		if elemSize == 4 {
@@ -133,13 +133,11 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 		} else {
 			ap, bp = unsafe.Pointer(&alpha), unsafe.Pointer(&beta)
 		}
+		// handle 绑 stream 0：与内核/H2D/D2H 同流按序，同步点在数据搬运。
 		if st := gemmFn(cublasHdl, opB, opA, n, m, k,
 			ap, uint64(b), ldb, uint64(a), lda,
 			bp, uint64(c), int32(n)); st != cublasStat {
 			return cbStatus("cublasGemm", st)
-		}
-		if code := d.cuCtxSynchronize(); code != 0 {
-			return cudaErr("cuCtxSynchronize", code)
 		}
 		return nil
 	})
@@ -187,7 +185,7 @@ func halfGemm(a, b, c DevicePtr, m, n, k int32, transA, transB bool, dtype int32
 		opB = cublasOpT
 		ldb = int32(k)
 	}
-	return withCtx(func(d *drvAPI) error {
+	return withCtx(func(_ *drvAPI) error {
 		alpha, beta := float32(1), float32(0)
 		if st := cbGemmEx(cublasHdl, opB, opA, n, m, k,
 			unsafe.Pointer(&alpha), uint64(b), dtype, ldb,
@@ -195,9 +193,6 @@ func halfGemm(a, b, c DevicePtr, m, n, k int32, transA, transB bool, dtype int32
 			unsafe.Pointer(&beta), uint64(c), dtype, int32(n),
 			compute32F, gemmDefAlgo); st != cublasStat {
 			return cbStatus("cublasGemmEx", st)
-		}
-		if code := d.cuCtxSynchronize(); code != 0 {
-			return cudaErr("cuCtxSynchronize", code)
 		}
 		return nil
 	})

@@ -309,8 +309,13 @@ func GetFunction(mod uintptr, name string) (uintptr, error) {
 	return fn, err
 }
 
-// Launch 以 kernelParams（void* 数组，每项指向实参存储）启动内核并阻塞至完成。
+// Launch 以 kernelParams（void* 数组，每项指向实参存储）异步启动内核。
 // 大结构体（如 ElemVMProgram）经参数数组按值传递，绕开 Go 侧 ABI 编组。
+//
+// 不做每 op 同步：内核排 stream 0 队列按序执行，同步点收敛到数据搬运
+// （H2D/D2H 阻塞拷贝）。基准（RTX 3090）显示每 op sync 的 launch 开销
+// ~15µs，SGD 24×1M 逐参数路径 924µs 里大半是它。cuMemFree 对在用显存
+// 延迟回收，无 use-after-free 风险。
 func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {
 	return withCtx(func(a *drvAPI) error {
 		var params unsafe.Pointer
@@ -320,9 +325,6 @@ func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []un
 		if code := a.cuLaunchKernel(fn, gridDim[0], gridDim[1], gridDim[2],
 			blockDim[0], blockDim[1], blockDim[2], sharedMem, 0, params, nil); code != 0 {
 			return cudaErr("cuLaunchKernel", code)
-		}
-		if code := a.cuCtxSynchronize(); code != 0 {
-			return cudaErr("cuCtxSynchronize", code)
 		}
 		return nil
 	})

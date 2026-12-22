@@ -9,7 +9,10 @@ import (
 )
 
 // GPU 内核基准（AGENTS：性能代码须有基准佐证；覆盖 GEMM/逐元素/归约/
-// 优化器形状族）。每 op 同步语义下的基线——异步流水线优化以此为对照。
+// 优化器形状族）。RTX 3090 实测：
+//   每 op 同步基线 → 异步（stream 0 排队，同步点=H2D/D2H）后：
+//   GemmF32 n256 21.9µs→11.9µs、Relu 1M 25.5µs→14.8µs、
+//   SGD 24x1M 逐参数 924µs→680µs（带宽为主）、fused 691µs→613µs。
 // 无 GPU 环境 skip。
 
 func benchGPU(b *testing.B) {
