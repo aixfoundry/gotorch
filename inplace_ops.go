@@ -20,9 +20,11 @@ import (
 var ErrInplaceGrad = errors.New("gotorch: in-place on a grad-tracked tensor")
 
 // inplaceGuard rejects tensors referenced by the graph (requiresGradOf is the
-// torch criterion requires_grad = flag || grad_fn, autograd.go).
+// torch criterion requires_grad = flag || grad_fn, autograd.go) — except
+// under NoGrad, where torch permits in-place edits of requires-grad leaves
+// (torch/nn EMA 的 copy_、优化器 load_state_dict 都走这条路；无数值影响).
 func inplaceGuard[T DType](name string, t *Tensor[T]) error {
-	if requiresGradOf(t) {
+	if gradMode && requiresGradOf(t) {
 		return fmt.Errorf("%w: %s: a leaf Variable that requires grad is being used in an in-place operation", ErrInplaceGrad, name)
 	}
 	return nil

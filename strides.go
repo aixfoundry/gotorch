@@ -100,7 +100,7 @@ func asStridedCheck[T DType](t *Tensor[T], sizes, strides []int, offset int) err
 
 // asStridedView builds the zero-copy view impl (no graph node).
 func asStridedView[T DType](t *Tensor[T], sizes, strides []int, offset int) *Tensor[T] {
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset + offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset + offset}
 	_ = res.SetSizesAndStrides(sizes, strides)
 	return &Tensor[T]{Impl: res}
 }

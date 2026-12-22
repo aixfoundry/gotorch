@@ -9,6 +9,11 @@ import (
 // Add returns a+b elementwise with broadcasting.
 // derivatives.yaml add.Tensor: self: grad; other: grad (sum_to_shape each).
 func (t *Tensor[T]) Add(b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Add != nil {
+		if out, handled, err := gpuDispatch2(t, b, GPUHook.Add); handled {
+			return out, err
+		}
+	}
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Add", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return AddTo(nil, t, b) },
@@ -444,6 +449,11 @@ func Neg[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Neg() }
 // Relu returns max(t,0) elementwise.
 // derivatives.yaml relu: self: grad*(result>0).
 func (t *Tensor[T]) Relu() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Relu != nil {
+		if out, handled, err := gpuDispatch1(t, GPUHook.Relu); handled {
+			return out, err
+		}
+	}
 	return record("Relu", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			if out, ok := unaryFast(t, unRelu, zeroTyped[T](), zeroTyped[T]()); ok {

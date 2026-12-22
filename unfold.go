@@ -29,7 +29,7 @@ func (t *Tensor[T]) Unfold(dim, size, step int) (*Tensor[T], error) {
 	outStrides = append(outStrides, t.Impl.Strides[d])
 	return record("Unfold", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
-			res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+			res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 			if err := res.SetSizesAndStrides(outSizes, outStrides); err != nil {
 				return nil, err
 			}

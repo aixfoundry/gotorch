@@ -13,6 +13,11 @@ import (
 // mm(mat1.T, grad), with 1D operands unsqueezed/squeezed to match the virtual
 // batch-dim convention and batch-broadcast gradients run through sumToShape.
 func MatMul[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.MatMul != nil {
+		if out, handled, err := gpuDispatch2(a, b, GPUHook.MatMul); handled {
+			return out, err
+		}
+	}
 	return record("MatMul", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) { return matmulInto(a, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })

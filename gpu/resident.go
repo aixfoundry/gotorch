@@ -5,6 +5,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+	"github.com/aixfoundry/gotorch/nn"
 )
 
 // 设备驻留边界：TensorImpl.Dev 持有显存 buffer，Data 为空。本文件是
@@ -75,6 +76,35 @@ func NewLeafParam(data []float32, shape ...int) (*gotorch.Tensor[float32], error
 func resident(x *gotorch.Tensor[float32], what string) error {
 	if x == nil || x.Impl.Dev == nil {
 		return fmt.Errorf("%w: %s must be device-resident", ErrUnsupported, what)
+	}
+	return nil
+}
+
+// ToDevice 把模块全部参数就地转为设备驻留（H2D，含子模块）。须在训练
+// 循环前调用；此后经 root 算子钩子透明走 GPU。参数一旦驻留其宿主数据
+// 即失效（Data 置空），权重读取走 Fetch。
+func ToDevice(m *nn.Module[float32]) error {
+	if err := igpu.Init(); err != nil {
+		return err
+	}
+	for name, p := range m.Parameters() {
+		if p.Impl.Dev != nil {
+			continue
+		}
+		if !p.Impl.Contig {
+			return fmt.Errorf("%w: ToDevice %s: not contiguous", ErrUnsupported, name)
+		}
+		src := p.Impl.Data[p.Impl.Offset : p.Impl.Offset+p.Impl.Numel]
+		b, err := igpu.NewBuffer(uint64(p.Impl.Numel) * 4)
+		if err != nil {
+			return err
+		}
+		if err := b.Write(igpu.F32Bytes(src)); err != nil {
+			b.Free()
+			return err
+		}
+		p.Impl.Dev = b
+		p.Impl.Data = nil
 	}
 	return nil
 }

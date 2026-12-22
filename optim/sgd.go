@@ -87,6 +87,14 @@ func (o *SGD[T]) stepParam(p *gotorch.Tensor[T], g Hyper) {
 	case *gotorch.Tensor[gotorch.BFloat16]:
 		sgdStepHalf(any(o.State).(map[*gotorch.Tensor[gotorch.BFloat16]]sgdState[gotorch.BFloat16]), tp, g)
 	case *gotorch.Tensor[float32]:
+		// 设备驻留参数走 GPU 分发（vanilla lr-only 为 fused 单参数更新；
+		// momentum 等非朴素超参返回 error——驻留张量无 CPU 回落路径）。
+		if gotorch.GPUHook != nil && gotorch.GPUHook.SGDStep != nil && tp.Impl.Dev != nil {
+			if _, err := gotorch.GPUHook.SGDStep(tp, float32(g.LR)); err != nil {
+				panic("optim: gpu sgd step: " + err.Error())
+			}
+			return
+		}
 		sgdStepReal(any(o.State).(map[*gotorch.Tensor[float32]]sgdState[float32]), tp, g)
 	case *gotorch.Tensor[float64]:
 		sgdStepReal(any(o.State).(map[*gotorch.Tensor[float64]]sgdState[float64]), tp, g)

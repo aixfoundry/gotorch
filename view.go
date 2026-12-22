@@ -37,7 +37,7 @@ func (t *Tensor[T]) viewInto(sizes ...int) (*Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	if err := res.SetSizesAndStrides(out, nil); err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func Transpose[T DType](t *Tensor[T], dim0, dim1 int) (*Tensor[T], error) {
 
 // withDimsSwapped builds the swapped-dims view impl.
 func (t *Tensor[T]) withDimsSwapped(i, j int) *Tensor[T] {
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	sizes := append([]int(nil), t.Impl.Sizes...)
 	strides := append([]int(nil), t.Impl.Strides...)
 	sizes[i], sizes[j] = sizes[j], sizes[i]
@@ -210,7 +210,7 @@ func (t *Tensor[T]) squeezeInto(dim ...int) (*Tensor[T], error) {
 		}
 		drop = map[int]bool{d: true}
 	}
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	sizes := make([]int, 0, n)
 	strides := make([]int, 0, n)
 	for i := range t.Impl.Sizes {
@@ -295,7 +295,7 @@ func (t *Tensor[T]) unsqueezeInto(dim int) (*Tensor[T], error) {
 	if d < 0 || d > n {
 		return nil, fmt.Errorf("%w: unsqueeze dim %d of %d-dim tensor", ErrDimInvalid, dim, n)
 	}
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	sizes := append(append([]int(nil), t.Impl.Sizes[:d]...), 1)
 	sizes = append(sizes, t.Impl.Sizes[d:]...)
 	strides := append(append([]int(nil), t.Impl.Strides[:d]...), 1)
@@ -351,7 +351,7 @@ func (t *Tensor[T]) expandInto(sizes []int) (*Tensor[T], error) {
 			return nil, fmt.Errorf("%w: expand size %d at dim %d from %d", ErrShapeMismatch, sizes[i], i-(len(sizes)-n), t.Impl.Sizes[src])
 		}
 	}
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	if err := res.SetSizesAndStrides(out, strides); err != nil {
 		return nil, err
 	}

@@ -566,6 +566,11 @@ func L1Loss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T],
 // MseLoss computes mean/sum/none of (input − target)² (aten::mse_loss,
 // F.mse_loss / nn.MSELoss).
 func MseLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
+	if reduction == ReduceMean && GPUHook != nil && GPUHook.MseLoss != nil {
+		if out, handled, err := gpuDispatch2(input, target, GPUHook.MseLoss); handled {
+			return out, err
+		}
+	}
 	diff, err := input.Sub(target)
 	if err != nil {
 		return nil, err

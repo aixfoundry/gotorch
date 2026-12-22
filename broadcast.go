@@ -31,7 +31,7 @@ func broadcastShapes(a, b []int) ([]int, error) {
 // broadcastImpls builds a broadcast-expanded impl (stride=0 view) of t
 // over the output shape, sharing t's data.
 func broadcastImpls[T DType](shape []int, t *Tensor[T]) *TensorImpl[T] {
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	// setSizesAndStrides 不会失败：shape 来自 broadcastShapes。
 	_ = res.SetSizesAndStrides(shape, mapStrides(shape, t.Impl.Sizes, t.Impl.Strides))
 	return res

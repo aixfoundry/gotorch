@@ -6,6 +6,7 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+	"unsafe"
 
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
@@ -258,6 +259,16 @@ func (t *Tensor[T]) Item() (T, error) {
 	if t.Impl.Numel != 1 {
 		var zero T
 		return zero, fmt.Errorf("%w: Item on tensor with numel %d", ErrShapeMismatch, t.Impl.Numel)
+	}
+	// 设备驻留标量：D2H 单元素（train.Fit 的每 step loss 读取）。
+	if t.Impl.Dev != nil {
+		var v [1]T
+		b := unsafe.Slice((*byte)(unsafe.Pointer(&v[0])), unsafe.Sizeof(v[0]))
+		if err := t.Impl.Dev.Read(b); err != nil {
+			var zero T
+			return zero, err
+		}
+		return v[0], nil
 	}
 	return t.Impl.Data[t.Impl.Offset], nil
 }

@@ -534,3 +534,32 @@ func TestInplaceCompareScalarFamily(t *testing.T) {
 		t.Fatal("gt_ on grad-tracked tensor must error")
 	}
 }
+
+// TestInplaceUnderNoGrad: in-place edits of a requires-grad leaf are torch-
+// legal under no_grad (EMA copy_, optimizer state loads) and must stay
+// rejected under grad mode — the guard previously ignored the grad switch.
+func TestInplaceUnderNoGrad(t *testing.T) {
+	src, _ := Full(3.0, 4)
+	dst, _ := Full(1.0, 4)
+	if err := dst.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	var cerr error
+	NoGrad(func() any { _, cerr = dst.CopyInplace(src); return nil })
+	if cerr != nil {
+		t.Fatalf("NoGrad in-place rejected: %v", cerr)
+	}
+	if gd := dst.Data(); gd[0] != 3.0 {
+		t.Fatalf("NoGrad copy_ wrote %v, want 3", gd[0])
+	}
+	if _, err := dst.CopyInplace(src); err == nil {
+		t.Fatal("grad-mode in-place on a requires-grad leaf should error")
+	}
+	// values unchanged by the rejected op; grad stays requestable
+	if gd := dst.Data(); gd[0] != 3.0 {
+		t.Fatalf("rejected copy_ mutated %v", gd[0])
+	}
+	if err := dst.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+}

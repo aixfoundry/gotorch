@@ -136,11 +136,13 @@ func MSELoss(yhat, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 	if err := resident(yhat, "MSELoss yhat"); err != nil {
 		return nil, err
 	}
-	if err := resident(y, "MSELoss y"); err != nil {
+	// target 侧允许宿主数据（train.Fit 每 step 的 y batch 自动 H2D）
+	yR, err := stage(y, "MSELoss y")
+	if err != nil {
 		return nil, err
 	}
-	if yhat.Impl.Sizes[1] != y.Impl.Sizes[1] || yhat.Impl.Numel != y.Impl.Numel {
-		return nil, fmt.Errorf("%w: MSELoss shape %v vs %v", ErrUnsupported, yhat.Impl.Sizes, y.Impl.Sizes)
+	if yhat.Impl.Numel != y.Impl.Numel {
+		return nil, fmt.Errorf("%w: MSELoss numel %v vs %v", ErrUnsupported, yhat.Impl.Numel, y.Impl.Numel)
 	}
 	n := yhat.Impl.Numel
 	progLoss := mseLossProgram()
@@ -157,7 +159,7 @@ func MSELoss(yhat, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 			}
 			// 双输入单输出程序：launchBinary 填满两个输入槽
 			// （launchUnary 只填槽 0，槽 1 空指针 → 700）
-			if err := launchBinary(progLoss, yhat.Impl.Dev, y.Impl.Dev, dsq.Impl.Dev, n); err != nil {
+			if err := launchBinary(progLoss, yhat.Impl.Dev, yR.Impl.Dev, dsq.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			if err := igpu.FullReduceF32(dsq.Impl.Dev.Ptr(), loss.Impl.Dev.Ptr(), uint64(n), igpu.ReduceSum); err != nil {
@@ -174,7 +176,7 @@ func MSELoss(yhat, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 			if err != nil {
 				return nil, err
 			}
-			if err := launchBinary(p, yhat.Impl.Dev, y.Impl.Dev, dy.Impl.Dev, n); err != nil {
+			if err := launchBinary(p, yhat.Impl.Dev, yR.Impl.Dev, dy.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			return []*gotorch.Tensor[float32]{dy, nil}, nil

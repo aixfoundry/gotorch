@@ -162,7 +162,7 @@ func permuteView[T DType](t *Tensor[T], perm []int) *Tensor[T] {
 		sizes[i] = t.Impl.Sizes[p]
 		strides[i] = t.Impl.Strides[p]
 	}
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	_ = res.SetSizesAndStrides(sizes, strides)
 	return &Tensor[T]{Impl: res}
 }
@@ -208,7 +208,7 @@ func Narrow[T DType](t *Tensor[T], dim, start, length int) (*Tensor[T], error) {
 
 // narrowView builds a strided view of a dim range sharing storage.
 func narrowView[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset + start*t.Impl.Strides[dim]}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset + start*t.Impl.Strides[dim]}
 	sizes := append([]int(nil), t.Impl.Sizes...)
 	sizes[dim] = length
 	_ = res.SetSizesAndStrides(sizes, append([]int(nil), t.Impl.Strides...))
