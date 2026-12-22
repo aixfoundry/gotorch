@@ -72,6 +72,23 @@ func (b *Builder) LoadConstF32(v float32) (uint8, error) {
 	return r, nil
 }
 
+// LoadConstF64 发射 LOAD_CONST：内联 f64 常量（f64 域，常量槽取完整 64 位）。
+func (b *Builder) LoadConstF64(v float64) (uint8, error) {
+	r, err := b.alloc()
+	if err != nil {
+		return 0, err
+	}
+	if b.nConsts >= ElemVMMaxConsts {
+		return 0, fmt.Errorf("gpu: ElemVM constant pool exhausted (%d)", ElemVMMaxConsts)
+	}
+	b.prog.Consts[b.nConsts] = math.Float64bits(v)
+	b.nConsts++
+	if err := b.emit(EncodeInst(OpLoadConst, r, uint8(b.nConsts-1), 0)); err != nil {
+		return 0, err
+	}
+	return r, nil
+}
+
 // Emit 发射一元/二元 op：dst=新寄存器，srcs 为已有寄存器（1-2 个）。
 func (b *Builder) Emit(op uint8, srcs ...uint8) (uint8, error) {
 	if len(srcs) == 0 || len(srcs) > 2 {

@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"testing"
 
@@ -213,4 +214,91 @@ func fmtShape(s []int) string {
 		out += fmt.Sprintf("%d", d)
 	}
 	return out + ")"
+}
+
+func randF64(t *testing.T, shape []int) *gotorch.Tensor[float64] {
+	t.Helper()
+	numel := 1
+	for _, d := range shape {
+		numel *= d
+	}
+	data := make([]float64, numel)
+	rng := rand.New(rand.NewSource(9))
+	for i := range data {
+		data[i] = rng.Float64()*8 - 4
+	}
+	x, err := gotorch.New(data, shape...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func flatF64(t *testing.T, x *gotorch.Tensor[float64]) []float64 {
+	t.Helper()
+	return x.Impl.Data[x.Impl.Offset : x.Impl.Offset+x.Impl.Numel]
+}
+
+// TestF64Bridge 对拍 f64 域逐元素桥（BinaryF64/UnaryF64）vs gotorch CPU。
+func TestF64Bridge(t *testing.T) {
+	requireGPU(t)
+	shape := []int{8, 32}
+	x := randF64(t, shape)
+	y := randF64(t, shape)
+	bin := []struct {
+		name string
+		op   uint8
+		cpu  func(*gotorch.Tensor[float64], *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error)
+	}{
+		{"add", OpAdd, (*gotorch.Tensor[float64]).Add},
+		{"sub", OpSub, (*gotorch.Tensor[float64]).Sub},
+		{"mul", OpMul, (*gotorch.Tensor[float64]).Mul},
+		{"div", OpDiv, (*gotorch.Tensor[float64]).Div},
+	}
+	for _, c := range bin {
+		t.Run("bin_"+c.name, func(t *testing.T) {
+			got, err := BinaryF64(c.op, x, y)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := c.cpu(x, y)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, w := flatF64(t, got), flatF64(t, want)
+			for i := range g {
+				if g[i] != w[i] {
+					t.Fatalf("[%d]: got %v want %v", i, g[i], w[i])
+				}
+			}
+		})
+	}
+	un := []struct {
+		name string
+		op   uint8
+		cpu  func(*gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error)
+	}{
+		{"exp", OpExp, (*gotorch.Tensor[float64]).Exp},
+		{"relu", OpRelu, (*gotorch.Tensor[float64]).Relu},
+	}
+	for _, c := range un {
+		t.Run("un_"+c.name, func(t *testing.T) {
+			got, err := UnaryF64(c.op, x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := c.cpu(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, w := flatF64(t, got), flatF64(t, want)
+			for i := range g {
+				// 超越函数 GPU/Go libm 有 1-2 ULP 实现差，用相对容差
+				d := mathAbs(g[i] - w[i])
+				if d > 1e-15*math.Max(mathAbs(g[i]), mathAbs(w[i])) {
+					t.Fatalf("[%d]: got %v want %v", i, g[i], w[i])
+				}
+			}
+		})
+	}
 }

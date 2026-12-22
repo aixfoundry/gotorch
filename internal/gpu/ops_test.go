@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/aixfoundry/gotorch"
 )
 
 // ---------- 通用执行辅助 ----------
@@ -600,4 +602,122 @@ func readBuf(t *testing.T, b *Buffer, n int) []byte {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// f16/bf16 位型与 f32 互转（复用 gotorch 根包实现，测试内只做编码）。
+func f16Bits(v []float32) []uint16 {
+	out := make([]uint16, len(v))
+	for i, x := range v {
+		out[i] = gotorch.F16(x).Bits()
+	}
+	return out
+}
+
+func bf16Bits(v []float32) []uint16 {
+	out := make([]uint16, len(v))
+	for i, x := range v {
+		out[i] = gotorch.BF16(x).Bits()
+	}
+	return out
+}
+
+func u16Buffer(t *testing.T, v []uint16) *Buffer {
+	t.Helper()
+	b, err := NewBuffer(uint64(len(v)) * 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Write(unsafeSlice[uint16, byte](v)); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestGemmHalf 验证 cublasGemmEx：f16/bf16 存储、COMPUTE_32F 累加，
+// 覆盖非转置/转置（含 transA m<k 物理转置兜底）。
+func TestGemmHalf(t *testing.T) {
+	requireGPU(t)
+	enc := map[string]func([]float32) []uint16{"f16": f16Bits, "bf16": bf16Bits}
+	for dn, encode := range enc {
+		t.Run(dn, func(t *testing.T) {
+			gemmFn := GemmF16
+			if dn == "bf16" {
+				gemmFn = GemmBF16
+			}
+			for _, tc := range []struct {
+				name           string
+				m, k, n        int
+				transA, transB bool
+			}{
+				{"tiny", 1, 1, 1, false, false},
+				{"small", 8, 16, 4, false, false},
+				{"square", 64, 64, 64, false, false},
+				{"transA", 32, 48, 16, true, false},
+				{"transA_mLTk", 8, 48, 32, true, false},
+				{"transB", 32, 48, 16, false, true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					m, k, n := tc.m, tc.k, tc.n
+					rng := rand.New(rand.NewSource(7))
+					ra, ca := m, k
+					if tc.transA {
+						ra, ca = k, m
+					}
+					rb, cb := k, n
+					if tc.transB {
+						rb, cb = n, k
+					}
+					a := make([]float32, ra*ca)
+					b := make([]float32, rb*cb)
+					for i := range a {
+						a[i] = float32(rng.Intn(9)) - 4 // 小整数：f16 可精确表示
+					}
+					for i := range b {
+						b[i] = float32(rng.Intn(9)) - 4
+					}
+					ab := u16Buffer(t, encode(a))
+					defer ab.Free()
+					bb := u16Buffer(t, encode(b))
+					defer bb.Free()
+					cbB := u16Buffer(t, make([]uint16, m*n))
+					defer cbB.Free()
+					if err := gemmFn(ab.Ptr(), bb.Ptr(), cbB.Ptr(), int32(m), int32(n), int32(k), tc.transA, tc.transB); err != nil {
+						t.Fatal(err)
+					}
+					raw := readBuf(t, cbB, m*n*2)
+					dec := func(x uint16) float64 {
+						if dn == "f16" {
+							return float64(gotorch.HalfFromBits(x).Float32())
+						}
+						return float64(gotorch.BFloat16FromBits(x).Float32())
+					}
+					// CPU 参考：输入取 f16 舍入后的值，f32 累加
+					xAt := func(i, j int) float64 {
+						if tc.transA {
+							return float64(gotorch.F16(a[j*ca+i]).Float32())
+						}
+						return float64(gotorch.F16(a[i*ca+j]).Float32())
+					}
+					yAt := func(p, j int) float64 {
+						if tc.transB {
+							return float64(gotorch.F16(b[j*cb+p]).Float32())
+						}
+						return float64(gotorch.F16(b[p*cb+j]).Float32())
+					}
+					for i := range m {
+						for j := range n {
+							var sum float64
+							for p := range k {
+								sum += xAt(i, p) * yAt(p, j)
+							}
+							want := float32(sum)
+							if got := dec(unsafeSlice[byte, uint16](raw)[i*n+j]); math.Abs(float64(got)-float64(want)) > 1e-2*math.Max(math.Abs(float64(want)), 1) {
+								t.Fatalf("C[%d,%d]: got %v want %v", i, j, got, want)
+							}
+						}
+					}
+				})
+			}
+		})
+	}
 }

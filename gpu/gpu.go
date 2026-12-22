@@ -187,6 +187,76 @@ func UnaryF32(op uint8, x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], e
 	return launchElemF32(prog, [][]float32{xv}, x.Numel(), x.Shape())
 }
 
+// BinaryF64 对广播后的 x/y 逐元素执行 op（f64 域）。广播语义同 BinaryF32。
+func BinaryF64(op uint8, x, y *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+	return elemF64(op, x, y)
+}
+
+// UnaryF64 对 x 逐元素执行一元 op（f64 域）。
+func UnaryF64(op uint8, x *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+	return elemF64(op, x, nil)
+}
+
+func elemF64(op uint8, x, y *gotorch.Tensor[float64]) (*gotorch.Tensor[float64], error) {
+	if err := igpu.Init(); err != nil {
+		return nil, err
+	}
+	xv, err := contigView(x)
+	if err != nil {
+		return nil, err
+	}
+	b := igpu.NewBuilder(igpu.DomainF64, igpu.DTF64)
+	b.SetInput(0, igpu.DTF64, igpu.ModeFull, 0, 0)
+	rx, err := b.LoadInput(0)
+	if err != nil {
+		return nil, err
+	}
+	numel := x.Numel()
+	outShape := x.Shape()
+	ins := [][]float64{xv}
+	var ret uint8
+	if y != nil {
+		yv, err := contigView(y)
+		if err != nil {
+			return nil, err
+		}
+		outShape, err = gotorch.BroadcastShapesInt(x.Shape(), y.Shape())
+		if err != nil {
+			return nil, err
+		}
+		mA, p1A, okA := igpu.PickInputMode(outShape, x.Shape())
+		mB, p1B, okB := igpu.PickInputMode(outShape, y.Shape())
+		if !okA || !okB {
+			return nil, fmt.Errorf("%w: broadcast %v·%v→%v", ErrUnsupported, x.Shape(), y.Shape(), outShape)
+		}
+		b.SetInput(0, igpu.DTF64, mA, p1A, 0)
+		b.SetInput(1, igpu.DTF64, mB, p1B, 0)
+		ry, err := b.LoadInput(1)
+		if err != nil {
+			return nil, err
+		}
+		if ret, err = b.Emit(op, rx, ry); err != nil {
+			return nil, err
+		}
+		ins = append(ins, yv)
+		numel = 1
+		for _, d := range outShape {
+			numel *= d
+		}
+	} else {
+		if ret, err = b.Emit(op, rx); err != nil {
+			return nil, err
+		}
+	}
+	prog, err := finalize(b, ret)
+	if err != nil {
+		return nil, err
+	}
+	return launchElemF64(prog, ins, numel, outShape)
+}
+
+// launchElemF64 上传输入、执行程序、回读输出（8 字节元素）。
+
 // Sum32 全量归约，返回标量张量。op 取 igpu 语义等价常量：用 Op 前缀不可表达，
 // 见 Sum32/Max32/Min32 各自封装。
 func Sum32(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
@@ -266,6 +336,39 @@ func launchElemF32(prog *igpu.Program, inputs [][]float32, numel int, outShape [
 	}
 	out := make([]float32, numel)
 	if err := ob.Read(igpu.F32Bytes(out)); err != nil {
+		return nil, err
+	}
+	for _, b := range inBs {
+		b.Free()
+	}
+	ob.Free()
+	return gotorch.New(out, outShape...)
+}
+
+func launchElemF64(prog *igpu.Program, inputs [][]float64, numel int, outShape []int) (*gotorch.Tensor[float64], error) {
+	var ptrs igpu.Ptrs
+	inBs := make([]*igpu.Buffer, len(inputs))
+	for i, v := range inputs {
+		b, err := igpu.NewBuffer(uint64(len(v)) * 8)
+		if err != nil {
+			return nil, err
+		}
+		if err := b.Write(igpu.F64Bytes(v)); err != nil {
+			return nil, err
+		}
+		inBs[i] = b
+		ptrs.InPtrs[i] = uint64(b.Ptr())
+	}
+	ob, err := igpu.NewBuffer(uint64(numel) * 8)
+	if err != nil {
+		return nil, err
+	}
+	ptrs.OutPtrs[0] = uint64(ob.Ptr())
+	if err := igpu.LaunchElemVM(prog, &ptrs, uint64(numel)); err != nil {
+		return nil, err
+	}
+	out := make([]float64, numel)
+	if err := ob.Read(igpu.F64Bytes(out)); err != nil {
 		return nil, err
 	}
 	for _, b := range inBs {

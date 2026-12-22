@@ -48,6 +48,8 @@ func ensureCublas() error {
 		// gemm 有 legacy/_v2 双符号，绑 _v2（与 libcuda 的 _v2 陷阱同理）。
 		purego.RegisterLibFunc(&cbSgemm, lib, "cublasSgemm_v2")
 		purego.RegisterLibFunc(&cbDgemm, lib, "cublasDgemm_v2")
+		// GemmEx 单符号（无 _v2 分叉，nm 实证）。
+		purego.RegisterLibFunc(&cbGemmEx, lib, "cublasGemmEx")
 		if err := withCtx(func(a *drvAPI) error {
 			if st := cbCreate(&cublasHdl); st != cublasStat {
 				return fmt.Errorf("gpu: cublasCreate failed: status %d", st)
@@ -141,4 +143,72 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 		}
 		return nil
 	})
+}
+
+// cuBLAS GemmEx 相关枚举（cudaDataType / cublasComputeType_t / cublasGemmAlgo_t）。
+const (
+	cudaR16F    int32 = 2  // CUDA_R_16F
+	cudaR16BF   int32 = 14 // CUDA_R_16BF
+	compute32F  int32 = 68 // CUBLAS_COMPUTE_32F（f32 累加，alpha/beta 为 float）
+	gemmDefAlgo int32 = -1 // CUBLAS_GEMM_DEFAULT
+)
+
+var cbGemmEx func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer,
+	a uint64, atype, lda int32, b uint64, btype, ldb int32, beta unsafe.Pointer,
+	c uint64, ctype, ldc int32, computeType, algo int32) int32
+
+// halfGemm 计算 C = A(m,k)·B(k,n)（row-major，f16/bf16 存储、f32 累加）。
+// 行列映射与 gemm() 同一套实证公式；GemmEx 无 legacy/_v2 双符号（nm 实证），
+// alpha/beta 按 computeType=COMPUTE_32F 语义传 float*。
+func halfGemm(a, b, c DevicePtr, m, n, k int32, transA, transB bool, dtype int32) error {
+	if err := ensureCublas(); err != nil {
+		return err
+	}
+	opA := cublasOpN
+	lda := int32(k)
+	if transA {
+		opA = cublasOpT
+		lda = int32(m)
+		if m < k { // 与 gemm() 同一无解兜底：物理转置后按非转置走
+			tmp, err := Alloc(uint64(m) * uint64(k) * 2)
+			if err != nil {
+				return err
+			}
+			defer Free(tmp)
+			if err := Transpose2D(tmp, a, 1, uint64(k), uint64(m), 2); err != nil {
+				return err
+			}
+			a, opA, lda = tmp, cublasOpN, int32(k)
+		}
+	}
+	opB := cublasOpN
+	ldb := int32(n)
+	if transB {
+		opB = cublasOpT
+		ldb = int32(k)
+	}
+	return withCtx(func(d *drvAPI) error {
+		alpha, beta := float32(1), float32(0)
+		if st := cbGemmEx(cublasHdl, opB, opA, n, m, k,
+			unsafe.Pointer(&alpha), uint64(b), dtype, ldb,
+			uint64(a), dtype, lda,
+			unsafe.Pointer(&beta), uint64(c), dtype, int32(n),
+			compute32F, gemmDefAlgo); st != cublasStat {
+			return cbStatus("cublasGemmEx", st)
+		}
+		if code := d.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
+// GemmF16 计算 C(m,n) = A·B（row-major，半精度存储、f32 累加）。
+func GemmF16(a, b, c DevicePtr, m, n, k int32, transA, transB bool) error {
+	return halfGemm(a, b, c, m, n, k, transA, transB, cudaR16F)
+}
+
+// GemmBF16 同 GemmF16，bfloat16 存储。
+func GemmBF16(a, b, c DevicePtr, m, n, k int32, transA, transB bool) error {
+	return halfGemm(a, b, c, m, n, k, transA, transB, cudaR16BF)
 }
