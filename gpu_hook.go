@@ -31,6 +31,11 @@ type GPUDispatch struct {
 	// AdamStep 单参数原地更新（vanilla 或 AdamW decoupled weight decay，
 	// weightDecay>0 时先 p·(1-lr·wd)）；不支持 coupled L2/amsgrad/maximize。
 	AdamStep func(p, m, v *Tensor[float32], lr, beta1, beta2, eps, weightDecay float64, step int64) (bool, error)
+	// ResidentFromHost 上传宿主张量到设备（H2D；f32 连续）——驻留算子的
+	// CPU fallback 中转（upsample 等）。
+	ResidentFromHost func(*Tensor[float32]) (*Tensor[float32], error)
+	// FetchToHost 取回驻留张量的宿主副本（D2H）——同上中转的另一半。
+	FetchToHost func(*Tensor[float32]) (*Tensor[float32], error)
 	// ZerosResident 创建全零驻留张量（优化器设备状态初始化）。
 	ZerosResident func(shape []int) (*Tensor[float32], error)
 	// Conv2DForward/Conv2DBackward NCHW f32 conv（groups=1）。

@@ -15,6 +15,32 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	yMap, xMap := nearestMaps(h, oH), nearestMaps(w, oW)
 	return record("UpsampleNearest2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
+			if x.Impl.Dev != nil {
+				// no GPU kernel yet: round-trip through the host for this
+				// small-tensor op (neck upsample; PCIe cost is minor at these
+				// sizes). Output stays resident for the next layer. Device
+				// residency is f32-only, so the round trip is typed f32.
+				if xf, ok := any(x).(*Tensor[float32]); ok && GPUHook != nil &&
+					GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+					h, err := GPUHook.FetchToHost(xf)
+					if err != nil {
+						return nil, err
+					}
+					up, err := UpsampleNearest2d(h, oH, oW)
+					if err != nil {
+						return nil, err
+					}
+					rf, err := GPUHook.ResidentFromHost(up)
+					if err != nil {
+						return nil, err
+					}
+					ro, ok2 := any(rf).(*Tensor[T])
+					if !ok2 {
+						return nil, fmt.Errorf("upsample: resident round trip is f32-only")
+					}
+					return ro, nil
+				}
+			}
 			data := make([]T, n*c*oH*oW)
 			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
 			on := 0
