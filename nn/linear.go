@@ -34,6 +34,7 @@ func NewLinear[T gotorch.DType](inFeatures, outFeatures int, bias bool) (*Linear
 		return nil, err
 	}
 	l.weight = w
+	l.Module.syncSelf = any(l).(paramSyncer[T])
 	if err := l.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -61,6 +62,15 @@ func (l *Linear[T]) Weight() *gotorch.Tensor[T] { return l.weight }
 
 // setWeightTensor re-points the plain weight field (nn utils Remove* hook).
 func (l *Linear[T]) setWeightTensor(w *gotorch.Tensor[T]) { l.weight = w }
+
+func (l *Linear[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		l.weight = t
+	case "bias":
+		l.bias = t
+	}
+}
 
 // Bias exposes the bias tensor (nil when bias=false).
 func (l *Linear[T]) Bias() *gotorch.Tensor[T] { return l.bias }

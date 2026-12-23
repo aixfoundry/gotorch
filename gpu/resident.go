@@ -111,3 +111,21 @@ func ToDevice(m *nn.Module[float32]) error {
 	}
 	return nil
 }
+
+// SwapParamsResident replaces every parameter and buffer of m with a
+// device-resident copy (inference residency: parameters carry no gradient
+// on the device — gradients on host leaves are not supported by the
+// dispatch anyway). Call before running a resident-input forward.
+func SwapParamsResident(m *nn.Module[float32]) error {
+	return m.SwapParams(func(name string, t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+		if t == nil || t.Impl.Dev != nil {
+			return t, nil
+		}
+		if t.Impl.RequiresGrad {
+			if err := t.SetRequiresGrad(false); err != nil {
+				return nil, err
+			}
+		}
+		return Resident(t)
+	})
+}

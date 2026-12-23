@@ -270,6 +270,11 @@ func siluKernel(x float64) float64 { return x * sigmoidStable(x) }
 // SiLU returns x·σ(x) elementwise (aten::silu). Backward:
 // g·σ(x)·(1 + x·(1−σ(x))).
 func (t *Tensor[T]) SiLU() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "silu", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("SiLU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](siluKernel)) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
