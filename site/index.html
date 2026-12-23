@@ -144,7 +144,7 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3 5 13h5l-1 8 8-10h-5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
           <h3>Opt-in <code>GOEXPERIMENT=simd</code></h3>
           <p>Two build modes: a default pure-Go build with multi-threaded kernels, and an opt-in SIMD
-          build with panel-8 matmul at ~200 GFLOP/s. Bitwise contracts hold in both.</p>
+          build. Bitwise contracts hold in both.</p>
         </article>
       </div>
     </div>
@@ -160,39 +160,40 @@
         <li>Multi-threaded kernels are output-partitioned by contract: every output element keeps
             its serial accumulation order, so results are <strong>bitwise identical</strong> —
             verified against adversarial NaN/±0/±Inf matrices in both builds.</li>
-        <li>MatMul f64 1024³ runs 2.25 s serial → 111 ms multi-threaded (20×); the opt-in SIMD
-            build reaches 10.7 ms, ~200 GFLOP/s aggregate.</li>
-        <li>Reductions are direct-walk kernels, not closure folds: Sum/Mean 129×, Max 89×,
-            ArgMax 27.7× on 4M elements.</li>
-        <li>Elementwise got a below-threshold single-thread fast tier too: 512² Add 5.5×,
-            ReLU 5.7× (SIMD), Conv2d 7.3× (SIMD).</li>
+        <li>GPU path (pure-Go CUDA driver, zero CGO) <strong>matches PyTorch CUDA</strong> on
+            matmul (0.97 vs 0.77 ms, 2048³ f32 on RTX 3090) and trains a two-layer MLP
+            end-to-end at 1.4× of PyTorch.</li>
+        <li>MatMul 2048³ f32 runs 14.1 s serial → 193 ms multi-threaded (73×): gonum-style
+            64×64 blocks + a vendored vectorized axpy kernel — bitwise identical to the
+            serial fold.</li>
+        <li>Softmax row-parallelized: 253 → 94 ms; the SIMD-build regression (1750 ms from a
+            pathological <code>math.Exp</code> intrinsic) is fixed with a vendored fdlibm exp,
+            verified against a 220-bit big.Float oracle.</li>
       </ul>
 
       <div class="table-scroll">
         <table class="perf-table">
-          <caption class="sr-only">Selected gotorch speedups over its own serial kernel, AMD Ryzen 9 7950X</caption>
+          <caption class="sr-only">gotorch vs PyTorch on Xeon E5-2680 v4 ×2 + RTX 3090 (ms/iter)</caption>
           <thead>
-            <tr><th scope="col">Operation</th><th scope="col" class="r">Size</th><th scope="col" class="r">Serial</th><th scope="col" class="r">gotorch fast path</th><th scope="col" class="r">Speedup</th></tr>
+            <tr><th scope="col">Operation</th><th scope="col" class="r">gotorch CPU</th><th scope="col" class="r">gotorch SIMD</th><th scope="col" class="r">gotorch GPU</th><th scope="col" class="r">PyTorch CPU</th><th scope="col" class="r">PyTorch CUDA</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row"><code>MatMul</code> f64</th><td class="r mono">1024³</td><td class="r mono">2.25 s</td><td class="r mono">111 ms <span class="badge">SIMD: 10.7 ms</span></td><td class="r"><span class="badge badge-win">20× faster</span></td></tr>
-            <tr><th scope="row"><code>Sum</code>/<code>Mean</code> f64</th><td class="r mono">4M</td><td class="r mono">310 ms</td><td class="r mono">2.40 ms</td><td class="r"><span class="badge badge-win">129× faster</span></td></tr>
-            <tr><th scope="row"><code>Max</code> f64</th><td class="r mono">4M</td><td class="r mono">32.9 ms</td><td class="r mono">0.368 ms</td><td class="r"><span class="badge badge-win">89× faster</span></td></tr>
-            <tr><th scope="row"><code>ArgMax</code> f64</th><td class="r mono">4M</td><td class="r mono">13.9 ms</td><td class="r mono">0.503 ms</td><td class="r"><span class="badge badge-win">27.7× faster</span></td></tr>
-            <tr><th scope="row"><code>Conv2d</code> f64</th><td class="r mono">simd build</td><td class="r mono">2.25 ms</td><td class="r mono">0.31 ms</td><td class="r"><span class="badge badge-win">7.3× faster</span></td></tr>
-            <tr><th scope="row"><code>ReLU</code> f64</th><td class="r mono">1M · simd build</td><td class="r mono">4.53 ms</td><td class="r mono">0.79 ms</td><td class="r"><span class="badge badge-win">5.7× faster</span></td></tr>
-            <tr><th scope="row"><code>Add</code> f64</th><td class="r mono">512²</td><td class="r mono">1.45 ms</td><td class="r mono">0.26 ms</td><td class="r"><span class="badge badge-win">5.5× faster</span></td></tr>
+            <tr><th scope="row"><code>MatMul</code> 2048³ f32</th><td class="r mono">193 ms</td><td class="r mono">163 ms</td><td class="r mono"><strong>0.97 ms</strong></td><td class="r mono">22.1 ms</td><td class="r mono">0.77 ms</td></tr>
+            <tr><th scope="row"><code>ElementwiseAdd</code> 4096²</th><td class="r mono">24.8 ms</td><td class="r mono">26.5 ms</td><td class="r mono"><strong>0.84 ms</strong></td><td class="r mono">14.3 ms</td><td class="r mono">0.24 ms</td></tr>
+            <tr><th scope="row"><code>Softmax</code> 4096×1024</th><td class="r mono">95.3 ms</td><td class="r mono">99.2 ms</td><td class="r mono">3.41 ms</td><td class="r mono">2.41 ms</td><td class="r mono"><strong>0.045 ms</strong></td></tr>
+            <tr><th scope="row"><code>Conv2d</code> fwd B16·64ch·56²</th><td class="r mono">197.7 ms</td><td class="r mono">178.3 ms</td><td class="r mono">6.02 ms</td><td class="r mono">7.19 ms</td><td class="r mono"><strong>0.23 ms</strong></td></tr>
+            <tr><th scope="row"><code>MLP</code> fwd+bwd 32×4096→2048→1024</th><td class="r mono">1183.7 ms</td><td class="r mono">1181.8 ms</td><td class="r mono"><strong>1.53 ms</strong></td><td class="r mono">14.8 ms</td><td class="r mono">1.12 ms</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="footnote">AMD Ryzen 9 7950X single-machine snapshot · fast path = multi-threaded
-      parallel (default build) or SIMD where noted · higher is better ·
+      <p class="footnote">Single-machine snapshot: Xeon E5-2680 v4 ×2 (CPU/SIMD) + RTX 3090 (GPU) vs
+      PyTorch 2.11 · ms per iteration, lower is better · shared host, ±30% variance ·
       <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/benchmarks.md">full methodology and all benchmarks</a></p>
 
       <aside class="simd-callout" aria-labelledby="simd-title">
         <h3 id="simd-title">With <code>GOEXPERIMENT=simd</code></h3>
         <p class="simd-note">Go 1.27's experimental <code>simd</code> package is wired into matmul,
-        conv, unary and elementwise kernels; same machine, bitwise-identical results.</p>
+        conv, unary and elementwise kernels; bitwise-identical results in both builds.</p>
         <div class="table-scroll">
           <table class="simd-table">
             <caption class="sr-only">Benchmarks with the opt-in GOEXPERIMENT=simd build versus the default build</caption>
@@ -200,10 +201,10 @@
               <tr><th scope="col">Benchmark</th><th scope="col" class="r">Default build</th><th scope="col" class="r">GOEXPERIMENT=simd</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">MatMul 1024³ f64</th><td class="r mono">~111 ms</td><td class="r mono"><strong>~10.7 ms</strong> — ~200 GFLOP/s aggregate</td></tr>
-              <tr><th scope="row">Conv2d</th><td class="r mono">~2.25 ms</td><td class="r mono"><strong>~0.31 ms</strong> (7.3×)</td></tr>
-              <tr><th scope="row">ReLU, 1M f64</th><td class="r mono">~4.53 ms</td><td class="r mono"><strong>~0.79 ms</strong> (5.7×)</td></tr>
-              <tr><th scope="row">Elementwise Add/Sub/Mul/Div, ≥1M</th><td class="r mono">—</td><td class="r mono">2.2–2.7× (memory-bandwidth bound)</td></tr>
+              <tr><th scope="row">MatMul 2048³ f32</th><td class="r mono">193 ms</td><td class="r mono">163 ms (packed panels)</td></tr>
+              <tr><th scope="row">Conv2d fwd B16·64ch·56²</th><td class="r mono">198 ms</td><td class="r mono">178 ms (axpy SIMD)</td></tr>
+              <tr><th scope="row">Softmax 4096×1024</th><td class="r mono">95.3 ms</td><td class="r mono">99.2 ms (row-parallel, exp fixed)</td></tr>
+              <tr><th scope="row">Elementwise Add 4096²</th><td class="r mono">24.8 ms</td><td class="r mono">26.5 ms (memory-bandwidth bound)</td></tr>
             </tbody>
           </table>
         </div>

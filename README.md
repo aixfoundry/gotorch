@@ -37,16 +37,23 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 清单 [docs/reference/features.md](docs/reference/features.md)（306/307，唯一
 未做 `torch.compile`——纯 Go 定位不做）。
 
-性能（AMD 7950X，详见 [docs/benchmarks.md](docs/benchmarks.md)）：
+性能（Xeon E5-2680 v4 ×2 + RTX 3090，五方对比详见
+[docs/benchmarks.md](docs/benchmarks.md)）：
 
-- matmul f64 1024³ 多线程 **20-24×**（输出分区，simd 组合 7.3×）
-- 全归约 Sum/Mean 直访内核 **129×**（310ms→2.4ms/4M）
-- 归约极值直访内核 max **89×**、argmax **27.7×**（NaN/tie 语义对齐 torch）
-- Bmm 13×、GEMV 3.5×、elementwise 并行 2.2-2.7×
-- conv2d 反向（gweight/gradInput/im2col）样本循环并行：端到端训练步 2.3-2.5×
-  （v8n 320² 5.92→2.54s、v6n 640² 12.83→5.23s，goyolo 训练步基准）
-- 可选 SIMD：`GOEXPERIMENT=simd`（matmul/conv/elementwise/unary 快路径，
-  relu 5.7×）
+**GPU（纯 Go CUDA driver，无 CGO）与 PyTorch CUDA 对比**：
+
+- matmul 2048³ f32 **持平**（0.97 vs 0.77ms，cuBLAS 同核）
+- MLP 端到端 fwd+bwd 1.4×（1.53 vs 1.12ms）——训练主路径可用
+- 红线：驻留但不支持的算子显式报错，绝不静默回落 CPU 错算
+
+**CPU/SIMD**（vs 串行基线，位级等价）：
+
+- matmul 2048³ 串行 14.1s → 多线程 **193ms（73×）**：64×64 块 +
+  向量化 axpy 内核（内嵌 gonum 汇编，BSD-3）
+- softmax 253→94ms（按行并行）；SIMD 构建 softmax 退化已修复
+  （1750→99ms，内嵌 fdlibm exp）
+- elementwise 并行 2.2-2.7×、conv2d 反向样本循环并行 2.3-2.5×
+- 可选 SIMD：`GOEXPERIMENT=simd`（matmul/conv/elementwise/unary 快路径）
 
 ## 包布局（对齐 torch）
 
