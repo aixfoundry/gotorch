@@ -20,6 +20,7 @@ const (
 	lossNameL1       = "l1"
 	lossNameSmoothL1 = "smooth_l1"
 	lossNameHuber    = "huber"
+	lossNameKLDiv    = "kl_div"
 )
 
 // mustReg 程序构造期错误直接 panic（构造期即发现，不留静默错值内核）。
@@ -54,6 +55,16 @@ func elemLossFwdProgram(name string, param float64, invN float32) (*igpu.Program
 	case lossNameL1:
 		d := mustReg(b.Emit(igpu.OpSub, x, y))
 		loss = mustReg(b.Emit(igpu.OpAbs, d))
+	case lossNameKLDiv:
+		// t·log(t) − t·x，t=0 时项取 0（0·log0 → NaN 守卫）；param 为
+		// 归约尺度（尾段统一 ×rc）
+		zero := mustReg(b.LoadConstF32(0))
+		cond := mustReg(b.Emit(igpu.OpNe, y, zero))
+		tl := mustReg(b.Emit(igpu.OpLog, y))
+		tyl := mustReg(b.Emit(igpu.OpMul, y, tl))
+		sel := mustReg(b.EmitTernary(igpu.OpWhere, cond, tyl, zero))
+		tx := mustReg(b.Emit(igpu.OpMul, y, x))
+		loss = mustReg(b.Emit(igpu.OpSub, sel, tx))
 	case lossNameSmoothL1, lossNameHuber:
 		// |d|<β（或 δ）二次段，其余线性段（torch smooth_l1/huber 语义）
 		d := mustReg(b.Emit(igpu.OpSub, x, y))
@@ -106,6 +117,10 @@ func elemLossBwdProgram(name string, param float64, scale float32) (*igpu.Progra
 		s := mustReg(b.Emit(igpu.OpSigmoid, x))
 		dxy := mustReg(b.Emit(igpu.OpSub, s, y))
 		dx = mustReg(b.Emit(igpu.OpMul, dxy, sc))
+	case lossNameKLDiv:
+		// dx = −scale·y（scale 已含归约尺度）
+		ne := mustReg(b.Emit(igpu.OpNeg, y))
+		dx = mustReg(b.Emit(igpu.OpMul, ne, sc))
 	case lossNameL1:
 		d := mustReg(b.Emit(igpu.OpSub, x, y))
 		sg := mustReg(b.Emit(igpu.OpSign, d))
@@ -165,7 +180,11 @@ func elemLossF32(name string, input, target *gotorch.Tensor[float32], param floa
 		return nil, fmt.Errorf("%w: elem loss %q numel %d vs %d", ErrUnsupported, name, input.Impl.Numel, target.Impl.Numel)
 	}
 	n := input.Impl.Numel
+	// invN：逐元素尺度（kl_div 的 param 即归约尺度，其余为 1/n）
 	invN := 1 / float32(n)
+	if name == lossNameKLDiv {
+		invN = float32(param)
+	}
 	fwd, err := elemLossFwdProgram(name, param, invN)
 	if err != nil {
 		return nil, err
@@ -191,9 +210,14 @@ func elemLossF32(name string, input, target *gotorch.Tensor[float32], param floa
 			return loss, nil
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-			// Mean 归约：seed 标量在宿主（引擎 Backward(nil) 产 Ones）
+			// Mean 归约：seed 标量在宿主（引擎 Backward(nil) 产 Ones）；
+			// kl_div 的标度含归约尺度（param）
 			seed := g.Impl.Data[g.Impl.Offset]
-			bwd, err := elemLossBwdProgram(name, param, seed/float32(n))
+			scale := seed / float32(n)
+			if name == lossNameKLDiv {
+				scale = seed * float32(param)
+			}
+			bwd, err := elemLossBwdProgram(name, param, scale)
 			if err != nil {
 				return nil, err
 			}

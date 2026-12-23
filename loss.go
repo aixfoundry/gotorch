@@ -1043,6 +1043,20 @@ func KLDiv[T DType](input, target *Tensor[T], reduction string) (*Tensor[T], err
 	if len(input.Shape()) > 0 {
 		batch = input.Shape()[0]
 	}
+	// GPU 路径（none 回落 CPU）：param 携带归约尺度（mean→1/n、
+	// batchmean→1/batch、sum→1），融合进逐元素内核
+	if reduction != "none" {
+		scale := 1.0
+		switch reduction {
+		case "mean":
+			scale = 1 / float64(n)
+		case "batchmean":
+			scale = 1 / float64(batch)
+		}
+		if out, handled, err := gpuElemLoss(input, target, "kl_div", scale); handled {
+			return out, err
+		}
+	}
 	return record("KLDiv", []*Tensor[T]{input, target},
 		func() (*Tensor[T], error) {
 			xd, yd := input.Data(), target.Data()

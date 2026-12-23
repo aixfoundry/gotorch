@@ -129,6 +129,33 @@ func nearestBackwardHost[T DType](g *Tensor[T], src, yMap, xMap []int, oH, oW in
 	return out, nil
 }
 
+// bilinearBackwardHost 在宿主域四点权重 scatter-add（转置复用前向权重表）；
+// 宿主路径与驻留 round-trip 反向共用。
+func bilinearBackwardHost[T DType](g *Tensor[T], src []int, h0, h1 []int, hw0, hw1 []float64, w0, w1 []int, ww0, ww1 []float64, oH, oW int) (*Tensor[T], error) {
+	gg := g.ContiguousInto().Impl.Data
+	add := arith[T]().add
+	data := make([]T, product(src))
+	sN, sC, sH, sW := src[0], src[1], src[2], src[3]
+	for ni := range sN {
+		for ci := range sC {
+			for oh := range oH {
+				for ow := range oW {
+					// four taps with the forward weights (the transpose
+					// of a weighted sum reuses the same weight table)
+					r0 := gg[((ni*sC+ci)*oH+oh)*oW+ow]
+					addTap(data, (ni*sC+ci)*sH*sW+h0[oh]*sW+w0[ow], scaleFloat(r0, hw0[oh]*ww0[ow]), add)
+					addTap(data, (ni*sC+ci)*sH*sW+h0[oh]*sW+w1[ow], scaleFloat(r0, hw0[oh]*ww1[ow]), add)
+					addTap(data, (ni*sC+ci)*sH*sW+h1[oh]*sW+w0[ow], scaleFloat(r0, hw1[oh]*ww0[ow]), add)
+					addTap(data, (ni*sC+ci)*sH*sW+h1[oh]*sW+w1[ow], scaleFloat(r0, hw1[oh]*ww1[ow]), add)
+				}
+			}
+		}
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
+	return out, nil
+}
+
 // nearestMaps returns src = floor(dst·in/out) for each output position.
 func nearestMaps(in, out int) []int {
 	m := make([]int, out)
@@ -220,6 +247,30 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 	w0, w1, ww0, ww1 := table(w, oW)
 	return record("UpsampleBilinear2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
+			if x.Impl.Dev != nil && !isHalfT[T]() {
+				// no GPU kernel yet: host round trip（同 nearest2d；小张量，
+				// PCIe 代价可忽略）。输出保持驻留。
+				if xf, ok := any(x).(*Tensor[float32]); ok && GPUHook != nil &&
+					GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+					hf, err := GPUHook.FetchToHost(xf)
+					if err != nil {
+						return nil, err
+					}
+					up, err := UpsampleBilinear2d(hf, oH, oW, alignCorners)
+					if err != nil {
+						return nil, err
+					}
+					rf, err := GPUHook.ResidentFromHost(up)
+					if err != nil {
+						return nil, err
+					}
+					ro, ok2 := any(rf).(*Tensor[T])
+					if !ok2 {
+						return nil, fmt.Errorf("gotorch: upsample round trip is f32-only")
+					}
+					return ro, nil
+				}
+			}
 			data := make([]T, n*c*oH*oW)
 			sh, sw := x.Impl.Strides[2], x.Impl.Strides[3]
 			on := 0
@@ -241,28 +292,42 @@ func UpsampleBilinear2d[T DType](x *Tensor[T], oH, oW int, alignCorners bool) (*
 			return tensorFrom(data, []int{n, c, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.ContiguousInto().Impl.Data
-			add := arith[T]().add
-			data := make([]T, product(src))
-			sN, sC, sH, sW := src[0], src[1], src[2], src[3]
-			for ni := range sN {
-				for ci := range sC {
-					for oh := range oH {
-						for ow := range oW {
-							// four taps with the forward weights (the transpose
-							// of a weighted sum reuses the same weight table)
-							r0 := gg[((ni*sC+ci)*oH+oh)*oW+ow]
-							addTap(data, (ni*sC+ci)*sH*sW+h0[oh]*sW+w0[ow], scaleFloat(r0, hw0[oh]*ww0[ow]), add)
-							addTap(data, (ni*sC+ci)*sH*sW+h0[oh]*sW+w1[ow], scaleFloat(r0, hw0[oh]*ww1[ow]), add)
-							addTap(data, (ni*sC+ci)*sH*sW+h1[oh]*sW+w0[ow], scaleFloat(r0, hw1[oh]*ww0[ow]), add)
-							addTap(data, (ni*sC+ci)*sH*sW+h1[oh]*sW+w1[ow], scaleFloat(r0, hw1[oh]*ww1[ow]), add)
-						}
-					}
+			// 驻留 g：Fetch 回宿主计算（round-trip 反向对称），x 驻留时
+			// gx 回传设备（同 nearest2d 约定，见 gpu/dispatch.go 头注释）
+			if g.Impl.Dev != nil && !isHalfT[T]() {
+				gf, ok := any(g).(*Tensor[float32])
+				if !ok || GPUHook == nil || GPUHook.FetchToHost == nil {
+					return nil, fmt.Errorf("gotorch: bilinear backward on resident grad needs f32 + FetchToHost hook")
 				}
+				hg, err := GPUHook.FetchToHost(gf)
+				if err != nil {
+					return nil, err
+				}
+				dx32, err := bilinearBackwardHost(hg, src, h0, h1, hw0, hw1, w0, w1, ww0, ww1, oH, oW)
+				if err != nil {
+					return nil, err
+				}
+				if x.Impl.Dev == nil {
+					return []*Tensor[T]{any(dx32).(*Tensor[T])}, nil
+				}
+				if GPUHook.ResidentFromHost == nil {
+					return nil, fmt.Errorf("gotorch: bilinear backward on resident input needs ResidentFromHost hook")
+				}
+				rf, err := GPUHook.ResidentFromHost(dx32)
+				if err != nil {
+					return nil, err
+				}
+				ro, ok2 := any(rf).(*Tensor[T])
+				if !ok2 {
+					return nil, fmt.Errorf("gotorch: bilinear round trip is f32-only")
+				}
+				return []*Tensor[T]{ro}, nil
 			}
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
-			_ = out.Impl.SetSizesAndStrides(src, nil)
-			return []*Tensor[T]{out}, nil
+			dx, err := bilinearBackwardHost(g, src, h0, h1, hw0, hw1, w0, w1, ww0, ww1, oH, oW)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{dx}, nil
 		},
 		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {

@@ -66,8 +66,9 @@ type GPUDispatch struct {
 	// RMSNorm 最后一维均方根归一化（无 β）；模式同 LayerNorm。
 	RMSNorm func(x, w *Tensor[float32], eps float64, m, n int) (*Tensor[float32], bool, error)
 	// ElemLoss 逐元素损失族（Mean 归约融合单内核）：name ∈
-	// {"bce_with_logits","l1","smooth_l1","huber"}；param 为 beta/delta
-	//（bce/l1 忽略）；Sum/None 由调用方回落 CPU（驻留守卫显式报错）。
+	// {"bce_with_logits","l1","smooth_l1","huber","kl_div"}；param 为
+	// beta/delta（bce/l1 忽略）或 kl_div 的归约尺度；Sum/None 由调用方
+	// 回落 CPU（驻留守卫显式报错）。
 	ElemLoss func(name string, input, target *Tensor[float32], param float64) (*Tensor[float32], bool, error)
 }
 
