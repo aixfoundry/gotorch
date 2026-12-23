@@ -58,24 +58,42 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 			return tensorFrom(data, []int{n, c, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.ContiguousInto().Impl.Data
-			sc := newHalfScatter[T](product(src)) // half: f32 累计单次编码（torch accscalar 域）
-			sN, sC, sH, sW := src[0], src[1], src[2], src[3]
-			for ni := range sN {
-				for ci := range sC {
-					for oh := range oH {
-						for ow := range oW {
-							flat := ((ni*sC+ci)*oH+oh)*oW + ow
-							dst := ((ni*sC+ci)*sH+yMap[oh])*sW + xMap[ow]
-							sc.add(dst, gg[flat])
-						}
-					}
+			// 驻留 g：Fetch 回宿主计算（round-trip 反向对称），x 驻留时
+			// gx 回传设备——训练链上游 loss 产驻留梯度，不能读宿主数据
+			if g.Impl.Dev != nil {
+				gf, ok := any(g).(*Tensor[float32])
+				if !ok || GPUHook == nil || GPUHook.FetchToHost == nil {
+					return nil, fmt.Errorf("gotorch: upsample backward on resident grad needs f32 + FetchToHost hook")
 				}
+				hg, err := GPUHook.FetchToHost(gf)
+				if err != nil {
+					return nil, err
+				}
+				dx32, err := nearestBackwardHost(hg, src, yMap, xMap, oH, oW)
+				if err != nil {
+					return nil, err
+				}
+				if x.Impl.Dev == nil {
+					return []*Tensor[T]{any(dx32).(*Tensor[T])}, nil
+				}
+				if GPUHook.ResidentFromHost == nil {
+					return nil, fmt.Errorf("gotorch: upsample backward on resident input needs ResidentFromHost hook")
+				}
+				rf, err := GPUHook.ResidentFromHost(dx32)
+				if err != nil {
+					return nil, err
+				}
+				ro, ok2 := any(rf).(*Tensor[T])
+				if !ok2 {
+					return nil, fmt.Errorf("gotorch: upsample backward round trip is f32-only")
+				}
+				return []*Tensor[T]{ro}, nil
 			}
-			sc.flush()
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
-			_ = out.Impl.SetSizesAndStrides(src, nil)
-			return []*Tensor[T]{out}, nil
+			dx, err := nearestBackwardHost(g, src, yMap, xMap, oH, oW)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{dx}, nil
 		},
 		// jvp：线性算子——切线 = 同算子作用于切线（探针钉）。
 		func(ins, tans []*Tensor[T], o *Tensor[T]) (*Tensor[T], error) {
@@ -86,6 +104,29 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 // UpsampleNearest2d is the method form of UpsampleNearest2d.
 func (x *Tensor[T]) UpsampleNearest2d(oH, oW int) (*Tensor[T], error) {
 	return UpsampleNearest2d(x, oH, oW)
+}
+
+// nearestBackwardHost 在宿主域 scatter-add 输出梯度到源位置（nearest 映射）；
+// 宿主路径与驻留 round-trip 反向共用。
+func nearestBackwardHost[T DType](g *Tensor[T], src, yMap, xMap []int, oH, oW int) (*Tensor[T], error) {
+	gg := g.ContiguousInto().Impl.Data
+	sc := newHalfScatter[T](product(src)) // half: f32 累计单次编码（torch accscalar 域）
+	sN, sC, sH, sW := src[0], src[1], src[2], src[3]
+	for ni := range sN {
+		for ci := range sC {
+			for oh := range oH {
+				for ow := range oW {
+					flat := ((ni*sC+ci)*oH+oh)*oW + ow
+					dst := ((ni*sC+ci)*sH+yMap[oh])*sW + xMap[ow]
+					sc.add(dst, gg[flat])
+				}
+			}
+		}
+	}
+	sc.flush()
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: sc.data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
+	return out, nil
 }
 
 // nearestMaps returns src = floor(dst·in/out) for each output position.
