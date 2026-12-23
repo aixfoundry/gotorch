@@ -321,6 +321,11 @@ func BinaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error)
 // Exp returns exp(t) elementwise.
 // derivatives.yaml exp: self: grad*result.
 func (t *Tensor[T]) Exp() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "exp", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Exp", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnExp[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
@@ -339,6 +344,11 @@ func Exp[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Exp() }
 // Log returns ln(t) elementwise.
 // derivatives.yaml log: self: grad/self.
 func (t *Tensor[T]) Log() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "log", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Log", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnLog[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -357,6 +367,11 @@ func Log[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Log() }
 // Sqrt returns sqrt(t) elementwise.
 // derivatives.yaml sqrt: self: grad/(2*sqrt(self)) = grad/(2*out).
 func (t *Tensor[T]) Sqrt() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "sqrt", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Sqrt", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnSqrt[T]) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
@@ -404,6 +419,11 @@ func mulHalf[T DType](t *Tensor[T]) (*Tensor[T], error) {
 // Abs returns |t| elementwise.
 // derivatives.yaml abs: self: grad*sign(self).
 func (t *Tensor[T]) Abs() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "abs", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Abs", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			if out, ok := unaryFast(t, unAbs, zeroTyped[T](), zeroTyped[T]()); ok {
@@ -448,6 +468,11 @@ func signGrad[T DType](g, x *Tensor[T]) ([]*Tensor[T], error) {
 // Neg returns -t elementwise.
 // derivatives.yaml neg: self: -grad.
 func (t *Tensor[T]) Neg() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "neg", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Neg", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, fnNeg[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -973,6 +998,11 @@ func maskedGrad2[T DType](g, a, b *Tensor[T], keep func(any, any) bool) *Tensor[
 // (aten::maximum). Backward: 胜侧全量、平局两侧各 0.5（torch backward 探针
 // 2026-12：tie (g/2, g/2)，语义修正——旧全量双份钉值已更新）。
 func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Binary != nil && fmt.Sprint(t.Impl.Sizes) == fmt.Sprint(b.Impl.Sizes) {
+		if out, handled, err := gpuDispatchNamed2(t, b, "max", GPUHook.Binary); handled {
+			return out, err
+		}
+	}
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Maximum", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) {
@@ -1035,6 +1065,11 @@ func Maximum[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Maximum(b)
 // Minimum returns the elementwise minimum of t and b with broadcasting
 // (aten::minimum). Backward 平局两侧各 0.5（同 Maximum，探针钉）。
 func (t *Tensor[T]) Minimum(b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Binary != nil && fmt.Sprint(t.Impl.Sizes) == fmt.Sprint(b.Impl.Sizes) {
+		if out, handled, err := gpuDispatchNamed2(t, b, "min", GPUHook.Binary); handled {
+			return out, err
+		}
+	}
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Minimum", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) {

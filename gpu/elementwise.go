@@ -83,6 +83,54 @@ func elemPrograms() map[string]struct {
 				b.Store(0, r)
 			}),
 		},
+		"abs": {
+			fwd: unaryProgram(igpu.OpAbs),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				s, _ := b.Emit(igpu.OpSign, x)
+				r, _ := b.Emit(igpu.OpMul, g, s)
+				b.Store(0, r)
+			}),
+		},
+		"neg": {
+			fwd: unaryProgram(igpu.OpNeg),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				r, _ := b.Emit(igpu.OpNeg, g)
+				b.Store(0, r)
+			}),
+		},
+		"exp": {
+			fwd: unaryProgram(igpu.OpExp),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				e, _ := b.Emit(igpu.OpExp, x)
+				r, _ := b.Emit(igpu.OpMul, g, e)
+				b.Store(0, r)
+			}),
+		},
+		"log": {
+			fwd: unaryProgram(igpu.OpLog),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				r, _ := b.Emit(igpu.OpDiv, g, x)
+				b.Store(0, r)
+			}),
+		},
+		"sqrt": {
+			fwd: unaryProgram(igpu.OpSqrt),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				s, _ := b.Emit(igpu.OpSqrt, x)
+				d, _ := b.Emit(igpu.OpMul, must(b, 2), s)
+				r, _ := b.Emit(igpu.OpDiv, g, d)
+				b.Store(0, r)
+			}),
+		},
 		// gelu/silu 程序待接线对拍后再启用
 	}
 }
@@ -263,6 +311,10 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpSub, a, c); return r }
 	case "div":
 		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpDiv, a, c); return r }
+	case "max":
+		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpMax, a, c); return r }
+	case "min":
+		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpMin, a, c); return r }
 	default:
 		return nil, true, fmt.Errorf("%w: gpu binary %q", ErrUnsupported, name)
 	}
@@ -296,6 +348,34 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			r, _ := b.Emit(igpu.OpNeg, g)
 			b.Store(0, g)
 			b.Store(1, r)
+		})
+	case "max", "min":
+		// torch maximum/minimum backward（宿主探针钉）：胜侧全量、tie
+		// 两侧各 g/2
+		isMax := name == "max"
+		bwd = bwdProg(func(b *igpu.Builder) {
+			g, _ := b.LoadInput(0)
+			x, _ := b.LoadInput(1)
+			y, _ := b.LoadInput(2)
+			zero := must(b, 0)
+			half := must(b, 0.5)
+			gh, _ := b.Emit(igpu.OpMul, g, half)
+			b.SetOutputDType(1, igpu.DTF32)
+			var winA, winB uint8
+			if isMax {
+				winA, _ = b.Emit(igpu.OpGt, x, y)
+				winB, _ = b.Emit(igpu.OpGt, y, x)
+			} else {
+				winA, _ = b.Emit(igpu.OpLt, x, y)
+				winB, _ = b.Emit(igpu.OpLt, y, x)
+			}
+			eq, _ := b.Emit(igpu.OpEq, x, y)
+			tieA, _ := b.EmitTernary(igpu.OpWhere, eq, gh, zero)
+			tieB, _ := b.EmitTernary(igpu.OpWhere, eq, gh, zero)
+			dx, _ := b.EmitTernary(igpu.OpWhere, winA, g, tieA)
+			dy, _ := b.EmitTernary(igpu.OpWhere, winB, g, tieB)
+			b.Store(0, dx)
+			b.Store(1, dy)
 		})
 	default: // div
 		bwd = bwdProg(func(b *igpu.Builder) {

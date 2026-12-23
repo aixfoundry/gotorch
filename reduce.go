@@ -17,6 +17,12 @@ import (
 // sumToShape over the pre-reduction shape.
 func (t *Tensor[T]) Sum(dims ...int) (*Tensor[T], error) {
 	src := t.Impl.Sizes
+	// GPU：全量或末维（驻留 f32 连续）；其余维组合走 CPU（驻留报错）
+	if t.Impl.Dev != nil && (len(dims) == 0 || (len(dims) == 1 && normDim(dims[0], len(src)) == len(src)-1)) {
+		if out, handled, err := gpuReduce(t, "sum", len(dims) == 1); handled {
+			return out, err
+		}
+	}
 	return record("Sum", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return reduceKeepAdd(t, dims, false) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -45,6 +51,13 @@ func Sum[T DType](t *Tensor[T], dims ...int) (*Tensor[T], error) { return t.Sum(
 func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 	// nil dims 全量归约：count = numel。
 	count := t.Impl.Numel
+	src := t.Impl.Sizes
+	// GPU：全量或末维（同 Sum 条件）
+	if t.Impl.Dev != nil && (len(dims) == 0 || (len(dims) == 1 && normDim(dims[0], len(src)) == len(src)-1)) {
+		if out, handled, err := gpuReduce(t, "mean", len(dims) == 1); handled {
+			return out, err
+		}
+	}
 	if len(dims) > 0 {
 		var err error
 		if count, err = t.reduceCount(dims); err != nil {
@@ -54,7 +67,6 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 	if count == 0 {
 		return nil, fmt.Errorf("%w: mean of empty reduction", ErrShapeMismatch)
 	}
-	src := t.Impl.Sizes
 	return record("Mean", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return meanInto(t, dims, count) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -104,6 +116,13 @@ func meanInto[T DType](t *Tensor[T], dims []int, count int) (*Tensor[T], error) 
 // （±0 取后者）。Backward scatters the gradient onto the extremum position
 // (first occurrence of the winning value — the NaN position when NaN wins).
 func (t *Tensor[T]) Max() (*Tensor[T], error) {
+	if t.Impl.Dev != nil {
+		// 宿主 round-trip（无 argmax 内核）：保 torch NaN 恒胜/平局取后
+		// 语义（extremeMask 宿主折叠逐位一致），gx 回传设备
+		if out, err := minMaxRoundTrip(t, true); out != nil || err != nil {
+			return out, err
+		}
+	}
 	src := t
 	return record("Max", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return reduceKeepMinMax(t, true) },
@@ -130,6 +149,11 @@ func Max[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Max() }
 // 探针钉值同 Max（NaN 恒胜、平局取后值）。Backward scatters the gradient
 // onto the extremum position.
 func (t *Tensor[T]) Min() (*Tensor[T], error) {
+	if t.Impl.Dev != nil {
+		if out, err := minMaxRoundTrip(t, false); out != nil || err != nil {
+			return out, err
+		}
+	}
 	src := t
 	return record("Min", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return reduceKeepMinMax(t, false) },
@@ -173,6 +197,75 @@ func extremeMask[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
 
 // Min is the function form of (*Tensor[T]).Min.
 func Min[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Min() }
+
+// minMaxRoundTrip Max/Min 驻留宿主回环（fwd+bwd 对称，同 upsample 约定）：
+// 返回 (nil, nil) 表示 hook 不可用走原 CPU 路径（驻留报错）。
+func minMaxRoundTrip[T DType](t *Tensor[T], wantMax bool) (*Tensor[T], error) {
+	xf, ok := any(t).(*Tensor[float32])
+	if !ok || GPUHook == nil || GPUHook.FetchToHost == nil || GPUHook.ResidentFromHost == nil {
+		return nil, nil
+	}
+	hf, err := GPUHook.FetchToHost(xf)
+	if err != nil {
+		return nil, err
+	}
+	return record("MinMaxRT", []*Tensor[T]{t},
+		func() (*Tensor[T], error) {
+			var hm *Tensor[float32]
+			if wantMax {
+				hm, err = hf.Max()
+			} else {
+				hm, err = hf.Min()
+			}
+			if err != nil {
+				return nil, err
+			}
+			rf, err := GPUHook.ResidentFromHost(hm)
+			if err != nil {
+				return nil, err
+			}
+			ro, ok2 := any(rf).(*Tensor[T])
+			if !ok2 {
+				return nil, fmt.Errorf("gotorch: min/max round trip is f32-only")
+			}
+			return ro, nil
+		},
+		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			gh, err := gradToHost(g)
+			if err != nil {
+				return nil, err
+			}
+			mask, err := extremeMask(hf, wantMax)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := gh.Mul(mask)
+			if err != nil {
+				return nil, err
+			}
+			rf, err := GPUHook.ResidentFromHost(ga)
+			if err != nil {
+				return nil, err
+			}
+			ro, ok2 := any(rf).(*Tensor[T])
+			if !ok2 {
+				return nil, fmt.Errorf("gotorch: min/max round trip is f32-only")
+			}
+			return []*Tensor[T]{ro}, nil
+		})
+}
+
+// gradToHost 梯度的宿主副本（驻留 D2H；宿主原样）。
+func gradToHost[T DType](g *Tensor[T]) (*Tensor[float32], error) {
+	gf, ok := any(g).(*Tensor[float32])
+	if !ok {
+		return nil, fmt.Errorf("gotorch: min/max round trip is f32-only")
+	}
+	if g.Impl.Dev == nil {
+		return gf, nil
+	}
+	return GPUHook.FetchToHost(gf)
+}
 
 // ArgMax returns the first-index-of-maximum as a 0-dim int64 tensor.
 // torch 探针钉值（2026-12）：值大者胜，tie 与 NaN 取更小索引（NaN 算最大：

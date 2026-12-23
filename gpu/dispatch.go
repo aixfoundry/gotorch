@@ -71,6 +71,7 @@ func init() {
 		Embedding:        dispatchEmbedding,
 		RMSNorm:          dispatchRMSNorm,
 		ElemLoss:         dispatchElemLoss,
+		Reduce:           dispatchReduce,
 	})
 }
 
