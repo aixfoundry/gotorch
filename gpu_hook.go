@@ -60,6 +60,10 @@ type GPUDispatch struct {
 	Embedding func(w *Tensor[float32], idx *Tensor[int64]) (*Tensor[float32], bool, error)
 	// RMSNorm 最后一维均方根归一化（无 β）；模式同 LayerNorm。
 	RMSNorm func(x, w *Tensor[float32], eps float64, m, n int) (*Tensor[float32], bool, error)
+	// ElemLoss 逐元素损失族（Mean 归约融合单内核）：name ∈
+	// {"bce_with_logits","l1","smooth_l1","huber"}；param 为 beta/delta
+	//（bce/l1 忽略）；Sum/None 由调用方回落 CPU（驻留守卫显式报错）。
+	ElemLoss func(name string, input, target *Tensor[float32], param float64) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。
@@ -67,6 +71,27 @@ var GPUHook *GPUDispatch
 
 // RegisterGPUHook 注册 GPU 分发实现（gotorch/gpu 包 init 调用）。
 func RegisterGPUHook(h *GPUDispatch) { GPUHook = h }
+
+// gpuElemLoss 逐元素损失族 hook 分发（f32 双操作数 + 标量参数）。仅 f32
+// 张量参与；handled=false 时调用方走 CPU 路径。
+func gpuElemLoss[T DType](input, target *Tensor[T], name string, param float64) (*Tensor[T], bool, error) {
+	if GPUHook == nil || GPUHook.ElemLoss == nil {
+		return nil, false, nil
+	}
+	af, okA := any(input).(*Tensor[float32])
+	bf, okB := any(target).(*Tensor[float32])
+	if !okA || !okB {
+		return nil, false, nil
+	}
+	out, handled, err := GPUHook.ElemLoss(name, af, bf, param)
+	if !handled {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	return any(out).(*Tensor[T]), true, nil
+}
 
 // gpuDispatch 以 f32 钩子分发双操作数泛型算子。仅 f32 张量参与；
 // 返回 handled=false 时调用方走 CPU 路径。

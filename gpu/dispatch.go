@@ -61,6 +61,7 @@ func init() {
 		GroupNorm:      dispatchGroupNorm,
 		Embedding:      dispatchEmbedding,
 		RMSNorm:        dispatchRMSNorm,
+		ElemLoss:       dispatchElemLoss,
 	})
 }
 

@@ -2,7 +2,6 @@ package gpu
 
 import (
 	"fmt"
-	"math"
 	"math/rand"
 
 	"github.com/aixfoundry/gotorch"
@@ -462,51 +461,42 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 				}
 				return []*gotorch.Tensor[float32]{dx}, nil
 			}
-			// log_softmax 反向走宿主：dx = g − p·Σg（p 需 exp(y)）
-			gf, ferr := gradHostValues(g)
-			if ferr != nil {
-				return nil, ferr
-			}
-			xf, err := Fetch(x)
+			// log_softmax 反向内核链：dx = g − p·Σg，p=exp(out)（torch
+			// _log_softmax_backward_data 语义；Σg 是 g 的裸行和，非加权），
+			// 全驻留
+			subProg := sameShapeOpProgram(igpu.OpSub)
+			p, err := newResident(m*n, xShape...)
 			if err != nil {
 				return nil, err
 			}
-			xh := xf.Impl.Data[xf.Impl.Offset : xf.Impl.Offset+xf.Impl.Numel]
-			dx := make([]float32, m*n)
-			for r := 0; r < m; r++ {
-				mx := xh[r*n]
-				for j := 1; j < n; j++ {
-					if xh[r*n+j] > mx {
-						mx = xh[r*n+j]
-					}
-				}
-				sum := float64(0)
-				probs := make([]float64, n)
-				for j := 0; j < n; j++ {
-					probs[j] = math.Exp(float64(xh[r*n+j] - mx))
-					sum += probs[j]
-				}
-				// softmax: p·(g−Σg·p)；log_softmax: g−p·Σg（未加权，torch）
-				gw, gu := float64(0), float64(0)
-				for j := 0; j < n; j++ {
-					pj := probs[j] / sum
-					gw += float64(gf[r*n+j]) * pj
-					gu += float64(gf[r*n+j])
-				}
-				for j := 0; j < n; j++ {
-					p := probs[j] / sum
-					if logMode {
-						dx[r*n+j] = gf[r*n+j] - float32(p*gu)
-					} else {
-						dx[r*n+j] = float32(p * (float64(gf[r*n+j]) - gw))
-					}
-				}
+			defer p.Impl.Dev.Free()
+			if err := launchUnary(unaryProgram(igpu.OpExp), o.Impl.Dev, p.Impl.Dev, m*n); err != nil {
+				return nil, err
 			}
-			dxt, err := gotorch.New(dx, xShape...)
+			s, err := newResident(m, m)
 			if err != nil {
 				return nil, err
 			}
-			return []*gotorch.Tensor[float32]{dxt}, nil
+			defer s.Impl.Dev.Free()
+			if err := igpu.RowReduceF32(gR.Impl.Dev.Ptr(), s.Impl.Dev.Ptr(), uint64(m), uint64(n), igpu.ReduceSum); err != nil {
+				return nil, err
+			}
+			ps, err := newResident(m*n, xShape...)
+			if err != nil {
+				return nil, err
+			}
+			// p·Σg：行广播 Mul
+			if err := broadcastRowOp(p.Impl.Dev, s.Impl.Dev, ps.Impl.Dev, m, n, igpu.OpMul); err != nil {
+				return nil, err
+			}
+			dx, err := newResident(m*n, xShape...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(subProg, gR.Impl.Dev, ps.Impl.Dev, dx.Impl.Dev, m*n); err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dx}, nil
 		})
 	if err != nil {
 		return nil, true, err

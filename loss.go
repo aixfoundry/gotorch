@@ -40,6 +40,11 @@ func SmoothL1Loss[T DType](input, target *Tensor[T], beta float64, reduction Red
 	if beta < 0 {
 		return nil, fmt.Errorf("%w: smooth_l1_loss does not support negative values for beta (got %v)", ErrDimInvalid, beta)
 	}
+	if reduction == ReduceMean {
+		if out, handled, err := gpuElemLoss(input, target, "smooth_l1", beta); handled {
+			return out, err
+		}
+	}
 	n := input.Impl.Numel
 	// 根包无 nn.Reduction，用闭包返回的元素张量做 mean/sum（reduction 语义
 	// 与 torch "mean"/"sum"/"none" 对齐，默认 mean）。
@@ -572,6 +577,11 @@ func logsigmoid(x float64) float64 { return -math.Log1p(math.Exp(-x)) }
 // L1Loss computes mean/sum/none of |input − target| (aten::l1_loss,
 // F.l1_loss / nn.L1Loss).
 func L1Loss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
+	if reduction == ReduceMean {
+		if out, handled, err := gpuElemLoss(input, target, "l1", 0); handled {
+			return out, err
+		}
+	}
 	diff, err := input.Sub(target)
 	if err != nil {
 		return nil, err
@@ -609,6 +619,11 @@ func MseLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T]
 func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Tensor[T], error) {
 	if !shapeEq(input.Shape(), target.Shape()) {
 		return nil, fmt.Errorf("%w: bce shapes %v vs %v", ErrShapeMismatch, input.Shape(), target.Shape())
+	}
+	if reduction == ReduceMean {
+		if out, handled, err := gpuElemLoss(input, target, "bce_with_logits", 0); handled {
+			return out, err
+		}
 	}
 	n := input.Numel()
 	return record("BceWithLogitsLoss", []*Tensor[T]{input, target},
@@ -815,6 +830,11 @@ func HuberLoss[T DType](input, target *Tensor[T], delta float64, reduction Reduc
 	}
 	if delta <= 0 {
 		return nil, fmt.Errorf("%w: huber delta %v must be > 0", ErrDimInvalid, delta)
+	}
+	if reduction == ReduceMean && !isHalfT[T]() {
+		if out, handled, err := gpuElemLoss(input, target, "huber", delta); handled {
+			return out, err
+		}
 	}
 	n := input.Numel()
 	half := isHalfT[T]()
