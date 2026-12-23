@@ -525,6 +525,26 @@ func reduceLossT[T DType](elements []T, shape []int, r Reduction) (*Tensor[T], e
 	return reduceLoss(t, r)
 }
 
+// seedAt is the per-element upstream factor for an elementwise loss
+// backward: the upstream gradient itself under ReduceNone, the scalar
+// reduction seed otherwise (a scalar seed under ReduceNone broadcasts g[0]
+// and drops the real upstream gradient whenever the loss feeds a further
+// differentiable op).
+func seedAt[T DType](g *Tensor[T], n int, r Reduction) func(int) float64 {
+	switch r {
+	case ReduceNone:
+		gd := g.Data()
+		if len(gd) == 1 {
+			v := asFloat64(gd[0])
+			return func(int) float64 { return v }
+		}
+		return func(i int) float64 { return asFloat64(gd[i]) }
+	default:
+		s := reductionSeed(g, n, r)
+		return func(int) float64 { return s }
+	}
+}
+
 // reductionSeed is the scalar seed shared by the Custom-based losses: mean
 // divides the upstream grad by numel, sum takes it verbatim, none keeps 1.
 func reductionSeed[T DType](g *Tensor[T], n int, r Reduction) float64 {
@@ -839,7 +859,7 @@ func HuberLoss[T DType](input, target *Tensor[T], delta float64, reduction Reduc
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			xd, yd := input.Data(), target.Data()
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			gd := g.Data()
 			gx := make([]T, n)
 			if isHalfT[T]() {
@@ -879,7 +899,7 @@ func HuberLoss[T DType](input, target *Tensor[T], delta float64, reduction Reduc
 				} else {
 					v = delta * signOfF(d, d)
 				}
-				gx[i] = fromFloat64[T](seed * v)
+				gx[i] = fromFloat64[T](seedFn(i) * v)
 			}
 			gxt, err := New(gx, input.Shape()...)
 			gyt, err2 := New(make([]T, n), input.Shape()...)
@@ -960,11 +980,11 @@ func BceLoss[T DType](input, target, weight *Tensor[T], reduction Reduction) (*T
 			if weight != nil {
 				wd = weight.Data()
 			}
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			gx := make([]T, n)
 			for i := range gx {
 				x, y := asFloat64(xd[i]), asFloat64(yd[i])
-				v := seed * (x - y) / math.Max(x*(1-x), 1e-12)
+				v := seedFn(i) * (x - y) / math.Max(x*(1-x), 1e-12)
 				if wd != nil {
 					v *= asFloat64(wd[i])
 				}
@@ -1121,7 +1141,7 @@ func PoissonNllLoss[T DType](input, target *Tensor[T], logInput, full bool, redu
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			xd, yd := input.Data(), target.Data()
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			gx := make([]T, n)
 			for i := range gx {
 				var v float64
@@ -1130,7 +1150,7 @@ func PoissonNllLoss[T DType](input, target *Tensor[T], logInput, full bool, redu
 				} else {
 					v = 1 - asFloat64(yd[i])/(asFloat64(xd[i])+1e-8)
 				}
-				gx[i] = fromFloat64[T](seed * v)
+				gx[i] = fromFloat64[T](seedFn(i) * v)
 			}
 			gxt, err := New(gx, input.Shape()...)
 			gyt, err2 := New(make([]T, n), input.Shape()...)
@@ -1170,17 +1190,17 @@ func GaussianNllLoss[T DType](input, target, varT *Tensor[T], full bool, reducti
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			xd, yd, vd := input.Data(), target.Data(), varT.Data()
 			vn := varT.Numel()
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			gx := make([]T, n)
 			gy := make([]T, n)
 			gv := make([]T, vn)
 			for i := range gx {
 				v := math.Max(asFloat64(vd[i%vn]), 1e-6)
 				d := asFloat64(xd[i]) - asFloat64(yd[i])
-				gx[i] = fromFloat64[T](seed * d / v)
-				gy[i] = fromFloat64[T](-seed * d / v)
+				gx[i] = fromFloat64[T](seedFn(i) * d / v)
+				gy[i] = fromFloat64[T](-seedFn(i) * d / v)
 				if asFloat64(vd[i%vn]) >= 1e-6 { // below eps the clamp kills the gradient
-					gv[i%vn] = arith[T]().add(gv[i%vn], fromFloat64[T](seed*0.5*(1-d*d/v)/v))
+					gv[i%vn] = arith[T]().add(gv[i%vn], fromFloat64[T](seedFn(i)*0.5*(1-d*d/v)/v))
 				}
 			}
 			gxt, err := New(gx, shape...)
@@ -1209,7 +1229,7 @@ func MarginRankingLoss[T DType](input1, input2, target *Tensor[T], margin float6
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			x1, x2, td := input1.Data(), input2.Data(), target.Data()
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			g1 := make([]T, n)
 			g2 := make([]T, n)
 			for i := range g1 {
@@ -1217,8 +1237,8 @@ func MarginRankingLoss[T DType](input1, input2, target *Tensor[T], margin float6
 				if u <= 0 { // torch clamp_min keeps strict-zero grads
 					continue
 				}
-				g1[i] = fromFloat64[T](-seed * asFloat64(td[i]))
-				g2[i] = fromFloat64[T](seed * asFloat64(td[i]))
+				g1[i] = fromFloat64[T](-seedFn(i) * asFloat64(td[i]))
+				g2[i] = fromFloat64[T](seedFn(i) * asFloat64(td[i]))
 			}
 			g1t, err := New(g1, input1.Shape()...)
 			g2t, err2 := New(g2, input2.Shape()...)
@@ -1292,15 +1312,15 @@ func HingeEmbeddingLoss[T DType](input, target *Tensor[T], margin float64, reduc
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			xd, td := input.Data(), target.Data()
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			gx := make([]T, n)
 			for i := range gx {
 				switch {
 				case asFloat64(td[i]) == 1:
-					gx[i] = fromFloat64[T](seed)
+					gx[i] = fromFloat64[T](seedFn(i))
 				case asFloat64(td[i]) == -1:
 					if asFloat64(xd[i]) < margin {
-						gx[i] = fromFloat64[T](-seed)
+						gx[i] = fromFloat64[T](-seedFn(i))
 					}
 				}
 			}
@@ -1331,7 +1351,7 @@ func SoftMarginLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Te
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			xd, td := input.Data(), target.Data()
-			seed := reductionSeed(g, n, reduction)
+			seedFn := seedAt(g, n, reduction)
 			gx := make([]T, n)
 			for i := range gx {
 				z := -asFloat64(td[i]) * asFloat64(xd[i])
@@ -1343,7 +1363,7 @@ func SoftMarginLoss[T DType](input, target *Tensor[T], reduction Reduction) (*Te
 					e := math.Exp(z)
 					s = e / (1 + e)
 				}
-				gx[i] = fromFloat64[T](-seed * asFloat64(td[i]) * s)
+				gx[i] = fromFloat64[T](-seedFn(i) * asFloat64(td[i]) * s)
 			}
 			gxt, err := New(gx, input.Shape()...)
 			gyt, err2 := New(make([]T, n), input.Shape()...)

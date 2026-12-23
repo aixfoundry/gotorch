@@ -1005,3 +1005,59 @@ func dbgF32(data []float32, size ...int) *Tensor[float32] {
 	}
 	return tt
 }
+
+// TestLossNoneUpstreamGradient pins the per-element seed under ReduceNone:
+// when an elementwise loss feeds a further differentiable op (Mul), the
+// backward must carry the upstream gradient per element, not broadcast g[0]
+// (or drop it). Reference: torch.bce_loss backward through a Mul.
+func TestLossNoneUpstreamGradient(t *testing.T) {
+	pt, _ := tensorFrom([]float32{0.3, 0.6, 0.9, 0.15}, []int{4})
+	pt.SetRequiresGrad(true)
+	tgT, _ := tensorFrom([]float32{0, 1, 0, 1}, []int{4})
+	wT, _ := tensorFrom([]float32{0.0675, 1, 0.6075, 1}, []int{4})
+	bce, err := BceLoss(pt, tgT, nil, ReduceNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := bce.Mul(wT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := l.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	// torch: d/dp BCE = (p−t)/max(p(1−p), 1e-12), times the Mul weight
+	want := []float64{0.09642857142857143, -1.6666666666666667, 6.074999999999999, -6.666666666666667}
+	gd := pt.Grad().Data()
+	for i := range gd {
+		if math.Abs(float64(gd[i])-want[i]) > 1e-5 {
+			t.Fatalf("grad[%d] = %v, want %v", i, gd[i], want[i])
+		}
+	}
+	// the weight-parameter path already multiplied correctly before the fix
+	pt2, _ := tensorFrom([]float32{0.3, 0.6}, []int{2})
+	pt2.SetRequiresGrad(true)
+	tg2, _ := tensorFrom([]float32{0, 1}, []int{2})
+	bce2, err := BceLoss(pt2, tg2, wT, ReduceNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := bce2.Sum()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	want2 := []float64{0.09642857142857143, -1.6666666666666667}
+	gd2 := pt2.Grad().Data()
+	for i := range gd2 {
+		if math.Abs(float64(gd2[i])-want2[i]) > 1e-6 {
+			t.Fatalf("weight-path grad[%d] = %v, want %v", i, gd2[i], want2[i])
+		}
+	}
+}
