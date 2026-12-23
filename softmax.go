@@ -25,8 +25,27 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 			if out, handled, err := gpuDispatchSoftmax(t, false, GPUHook.SoftmaxLastDim); handled {
 				return out, err
 			}
-		} else if t.Impl.Dev != nil {
-			return nil, fmt.Errorf("gpu: softmax supports last dim only, got dim %d of rank %d", dim, n)
+		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil &&
+			GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+			// GPU kernel is last-dim only: round-trip through the host
+			// (DFL heads softmax over a middle dim; tensors are small).
+			h, err := GPUHook.FetchToHost(tf)
+			if err != nil {
+				return nil, err
+			}
+			sm, err := h.Softmax(dim)
+			if err != nil {
+				return nil, err
+			}
+			rf, err := GPUHook.ResidentFromHost(sm)
+			if err != nil {
+				return nil, err
+			}
+			ro, ok2 := any(rf).(*Tensor[T])
+			if !ok2 {
+				return nil, fmt.Errorf("gpu: softmax round trip is f32-only")
+			}
+			return ro, nil
 		}
 	}
 	if t.Impl.Numel == 0 {
@@ -192,8 +211,27 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			if out, handled, err := gpuDispatchSoftmax(t, true, GPUHook.SoftmaxLastDim); handled {
 				return out, err
 			}
-		} else if t.Impl.Dev != nil {
-			return nil, fmt.Errorf("gpu: log_softmax supports last dim only, got dim %d of rank %d", dim, n)
+		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil &&
+			GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+			// GPU kernel is last-dim only: round-trip through the host
+			// (log_softmax over a middle dim; tensors are small).
+			h, err := GPUHook.FetchToHost(tf)
+			if err != nil {
+				return nil, err
+			}
+			sm, err := h.LogSoftmax(dim)
+			if err != nil {
+				return nil, err
+			}
+			rf, err := GPUHook.ResidentFromHost(sm)
+			if err != nil {
+				return nil, err
+			}
+			ro, ok2 := any(rf).(*Tensor[T])
+			if !ok2 {
+				return nil, fmt.Errorf("gpu: log_softmax round trip is f32-only")
+			}
+			return ro, nil
 		}
 	}
 	if t.Impl.Numel == 0 {
