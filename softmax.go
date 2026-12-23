@@ -54,16 +54,16 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 						// 编码模型 73/200 行差，单次编码 200/200——探针）。
 						var sum float64
 						for j := range dn {
-							sum += math.Exp(xf[base+j*inner] - mx)
+							sum += expF64(xf[base+j*inner] - mx)
 						}
 						for j := range dn {
-							outData[base+j*inner] = fromFloat64[T](math.Exp(xf[base+j*inner]-mx) / sum)
+							outData[base+j*inner] = fromFloat64[T](expF64(xf[base+j*inner]-mx) / sum)
 						}
 						continue
 					}
 					var sum float64
 					for j := range dn {
-						v := math.Exp(xf[base+j*inner] - mx)
+						v := expF64(xf[base+j*inner] - mx)
 						outData[base+j*inner] = fromFloat64[T](v)
 						sum += v
 					}
@@ -214,12 +214,12 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 					}
 					var sum float64
 					for j := range dn {
-						sum += math.Exp(xf[base+j*inner] - mx)
+						sum += expF64(xf[base+j*inner] - mx)
 					}
 					logZ := mx + math.Log(sum)
 					for j := range dn {
 						p := base + j*inner
-						probs[p] = math.Exp(xf[p] - logZ)
+						probs[p] = expF64(xf[p] - logZ)
 						out[p] = fromFloat64[T](xf[p] - logZ)
 					}
 				}
@@ -264,7 +264,7 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 						}
 						for j := range dn {
 							p := base + j*inner
-							pr := float32(math.Exp(asFloat64(outData[p])))
+							pr := float32(expF64(asFloat64(outData[p])))
 							gx[p] = fromFloat64[T](float64(float32(gf[p]) - pr*ss))
 						}
 					}
