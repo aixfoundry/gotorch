@@ -21,6 +21,13 @@ var parallelWorkers = 0
 // against BenchmarkParallelMatmulScaling; keep conservative margin.
 var parallelThreshold = 1 << 20
 
+// axpy 块内核参数：64×64 输出块（c 块 16KB L1 驻留；64 列×4B=256B=
+// 4 条整 cache line，b 行内窗口满线读取）与资格门（k×n 元素数）。
+const (
+	axpyBlockSize      = 64
+	axpyBlockThreshold = 1 << 20
+)
+
 // elementwiseParallelThreshold is the elementwise binary-op gate (minimum
 // output elements for Add/Sub/Mul/Div to run on multiple workers). It is a
 // separate variable from parallelThreshold: elementwise per-element cost is
@@ -144,21 +151,16 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 		return true
 	}
 	workers := min(parallelWorkerCount(), max(units/4, 1))
-	// b 转置 packing：行主连续 b + 单批 + 规模过门（float）时，worker
-	// 内核改读 bT[j*k+kk] 连续列流（每元素 kk 升序左折不变，位级一致）
-	var bTf32 []float32
-	var bTf64 []float64
-	packOK := false
-	if d.bN == 1 && d.bK == d.n && product(d.batch) == 1 && d.k*d.n >= bPackThreshold {
-		switch ao := any(bd).(type) {
-		case []float32:
-			bTf32 = make([]float32, d.k*d.n)
-			packBTransposed(bTf32, ao, d.k, d.n)
-			packOK = true
-		case []float64:
-			bTf64 = make([]float64, d.k*d.n)
-			packBTransposed(bTf64, ao, d.k, d.n)
-			packOK = true
+	// axpy 块内核：行主连续单批 b、f32、规模过门时，按 64×64 输出块
+	// 并行（gonum sgemm 结构），块内 AxpyUnitary 向量列流
+	var af32, bf32, of32 []float32
+	axpyOK := false
+	if af, okA := any(ad).([]float32); okA {
+		if bf, okB := any(bd).([]float32); okB {
+			if of, okO := any(out).([]float32); okO {
+				af32, bf32, of32 = af, bf, of
+				axpyOK = d.bN == 1 && d.bK == d.n && product(d.batch) == 1 && d.k*d.n >= axpyBlockThreshold
+			}
 		}
 	}
 	chunk := (units + workers - 1) / workers
@@ -167,6 +169,35 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 		once   sync.Once
 		raised any
 	)
+	if axpyOK {
+		// 块间 (i,j) 互斥可全并行；块内 per 元素 kk 升序左折，out 由
+		// make 零初始化，0+p 语义与标量核的 s:=0; s+=p 完全一致
+		// （含 -0/NaN 传播）——位级等价（fastpath 条文 4）
+		ablocks := (d.m + axpyBlockSize - 1) / axpyBlockSize
+		bblocks := (d.n + axpyBlockSize - 1) / axpyBlockSize
+		total := ablocks * bblocks
+		parallelFor(total, func(tlo, thi int) {
+			for t := tlo; t < thi; t++ {
+				i0 := (t / bblocks) * axpyBlockSize
+				j0 := (t % bblocks) * axpyBlockSize
+				ri, rj := min(axpyBlockSize, d.m-i0), min(axpyBlockSize, d.n-j0)
+				for r := range ri {
+					crow := of32[(i0+r)*d.n+j0 : (i0+r)*d.n+j0+rj]
+					arow := af32[d.ao+(i0+r)*d.aM:]
+					for kk := range d.k {
+						v := arow[kk*d.aK]
+						brow := bf32[d.bo+kk*d.bK+j0 : d.bo+kk*d.bK+j0+rj]
+						AxpyUnitary(v, brow, crow)
+					}
+				}
+			}
+		})
+		wg.Wait()
+		if raised != nil {
+			panic(raised)
+		}
+		return true
+	}
 	for lo := 0; lo < units; lo += chunk {
 		hi := min(lo+chunk, units)
 		wg.Go(func() {
@@ -175,15 +206,6 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 					once.Do(func() { raised = p })
 				}
 			}()
-			if packOK {
-				switch ao := any(ad).(type) {
-				case []float32:
-					mmBlockRangePacked(any(out).([]float32), ao, bTf32, d, lo, hi)
-				case []float64:
-					mmBlockRangePacked(any(out).([]float64), ao, bTf64, d, lo, hi)
-				}
-				return
-			}
 			switch ao := any(ad).(type) {
 			case []float32:
 				if mmFastRange(any(out).([]float32), ao, any(bd).([]float32), d, lo, hi) {
@@ -207,143 +229,6 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 // mmLoopRange is mmLoop restricted to output rows [lo,hi) of the flattened
 // (batch slot, row) unit space; per-row arithmetic and visitation order are
 // identical to the serial mmLoop.
-// bPackThreshold：b 转置 packing 的资格门（k×n 元素数）。低于此 packing
-// 拷贝开销不回本。
-const bPackThreshold = 1 << 20
-
-// packBTransposed 把行主连续 b(k,n) 转置为 bT[j*k+kk]（j 主序列流），
-// tile 并行（256×512 tile：读侧行连续满 cache line，写侧 tile 跨度 L2
-// 驻留）——4 列微块的 kk 循环从「每 kk 踩新 cache line（16B/64B）」
-// 变为 4 条连续列流。
-func packBTransposed[F float32 | float64](bT, b []F, k, n int) {
-	const (
-		kTile = 256
-		nTile = 512
-	)
-	tilesPerRow := (n + nTile - 1) / nTile
-	total := ((k + kTile - 1) / kTile) * tilesPerRow
-	parallelFor(total, func(lo, hi int) {
-		for t := lo; t < hi; t++ {
-			kl := (t / tilesPerRow) * kTile
-			jl := (t % tilesPerRow) * nTile
-			khi, jhi := min(kl+kTile, k), min(jl+nTile, n)
-			for kk := kl; kk < khi; kk++ {
-				brow := b[kk*n:]
-				for j := jl; j < jhi; j++ {
-					bT[j*k+kk] = brow[j]
-				}
-			}
-		}
-	})
-}
-
-// mmBlockRangePacked 是 mmBlockRange 的 b 转置版：b 读自 bT[j*k+kk]，
-// 微块 kk 循环读 4 条连续列流（cache line 满用）。每输出元素仍按 kk
-// 升序严格左折——与 mmBlockRange 逐位一致（fastpath 条文 4）。
-// 前置：d.bN==1 && d.bK==n（行主连续 b）、product(d.batch)==1、F 为
-// float32/float64。
-func mmBlockRangePacked[F float32 | float64](out, ad, bT []F, d mmDims, lo, hi int) {
-	m, n, k := d.m, d.n, d.k
-	u := lo
-	for flat := lo / m; u < hi; flat++ {
-		ao := d.ao + revMapOffset(d.batch, d.aBatch, flat)
-		for i := u - flat*m; i < m && u < hi; {
-			if hi-i >= 4 && m-i >= 4 {
-				r0 := ad[ao+i*d.aM:]
-				r1 := ad[ao+(i+1)*d.aM:]
-				r2 := ad[ao+(i+2)*d.aM:]
-				r3 := ad[ao+(i+3)*d.aM:]
-				obase := flat*m*n + i*n
-				for j0 := 0; j0+4 <= n; j0 += 4 {
-					c0 := bT[j0*k:]
-					c1 := bT[(j0+1)*k:]
-					c2 := bT[(j0+2)*k:]
-					c3 := bT[(j0+3)*k:]
-					var s00, s01, s02, s03, s10, s11, s12, s13,
-						s20, s21, s22, s23, s30, s31, s32, s33 F
-					for kk := range k {
-						a0 := r0[kk*d.aK]
-						a1 := r1[kk*d.aK]
-						a2 := r2[kk*d.aK]
-						a3 := r3[kk*d.aK]
-						s00 += a0 * c0[kk]
-						s01 += a0 * c1[kk]
-						s02 += a0 * c2[kk]
-						s03 += a0 * c3[kk]
-						s10 += a1 * c0[kk]
-						s11 += a1 * c1[kk]
-						s12 += a1 * c2[kk]
-						s13 += a1 * c3[kk]
-						s20 += a2 * c0[kk]
-						s21 += a2 * c1[kk]
-						s22 += a2 * c2[kk]
-						s23 += a2 * c3[kk]
-						s30 += a3 * c0[kk]
-						s31 += a3 * c1[kk]
-						s32 += a3 * c2[kk]
-						s33 += a3 * c3[kk]
-					}
-					out[obase+j0], out[obase+j0+1], out[obase+j0+2], out[obase+j0+3] = s00, s01, s02, s03
-					out[obase+n+j0], out[obase+n+j0+1], out[obase+n+j0+2], out[obase+n+j0+3] = s10, s11, s12, s13
-					out[obase+2*n+j0], out[obase+2*n+j0+1], out[obase+2*n+j0+2], out[obase+2*n+j0+3] = s20, s21, s22, s23
-					out[obase+3*n+j0], out[obase+3*n+j0+1], out[obase+3*n+j0+2], out[obase+3*n+j0+3] = s30, s31, s32, s33
-				}
-				// 尾列（n 非 4 对齐）：每行独立点积
-				for j := n - n%4; j < n; j++ {
-					col := bT[j*k:]
-					for r := range 4 {
-						arow := ad[ao+(i+r)*d.aM:]
-						var s F
-						for kk := range k {
-							s += arow[kk*d.aK] * col[kk]
-						}
-						out[obase+r*n+j] = s
-					}
-				}
-				i, u = i+4, u+4
-				continue
-			}
-			// 行尾（<4 行）：逐行 8 列微块
-			outRow := out[flat*m*n+i*n : flat*m*n+(i+1)*n]
-			arow := ad[ao+i*d.aM:]
-			j0 := 0
-			for ; j0+8 <= n; j0 += 8 {
-				var s0, s1, s2, s3, s4, s5, s6, s7 F
-				c0 := bT[j0*k:]
-				c1 := bT[(j0+1)*k:]
-				c2 := bT[(j0+2)*k:]
-				c3 := bT[(j0+3)*k:]
-				c4 := bT[(j0+4)*k:]
-				c5 := bT[(j0+5)*k:]
-				c6 := bT[(j0+6)*k:]
-				c7 := bT[(j0+7)*k:]
-				for kk := range k {
-					av := arow[kk*d.aK]
-					s0 += av * c0[kk]
-					s1 += av * c1[kk]
-					s2 += av * c2[kk]
-					s3 += av * c3[kk]
-					s4 += av * c4[kk]
-					s5 += av * c5[kk]
-					s6 += av * c6[kk]
-					s7 += av * c7[kk]
-				}
-				outRow[j0], outRow[j0+1], outRow[j0+2], outRow[j0+3] = s0, s1, s2, s3
-				outRow[j0+4], outRow[j0+5], outRow[j0+6], outRow[j0+7] = s4, s5, s6, s7
-			}
-			for j := j0; j < n; j++ {
-				col := bT[j*k:]
-				var s F
-				for kk := range k {
-					s += arow[kk*d.aK] * col[kk]
-				}
-				outRow[j] = s
-			}
-			i, u = i+1, u+1
-		}
-	}
-}
-
 func mmLoopRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi int) {
 	mmBlockRange(out, ad, bd, d, lo, hi, 0, d.n)
 }

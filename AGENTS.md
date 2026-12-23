@@ -71,3 +71,10 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 ## 目录
 
 - `docs/`：设计与使用文档。
+
+## Cloned Dependency Source
+
+Read-only dependency source repositories are available under
+`.slim/clonedeps/repos/` for inspection. Do not edit these clones.
+
+- `.slim/clonedeps/repos/gonum__gonum/` - `github.com/gonum/gonum` at `v0.18.0`；纯 Go + Go 汇编 sgemm（64×64 块 + 向量化 axpy 内核）参考——gotorch mmParallel 的 axpy 块内核（axpy_amd64.s）内嵌自其 `internal/asm/f32/axpyunitary_amd64.s`。

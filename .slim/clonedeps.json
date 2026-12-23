@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-23T19:55:00.000Z",
+  "dependencies": [
+    {
+      "name": "gonum/blas",
+      "resolvedVersion": "v0.18.0",
+      "repoUrl": "https://github.com/gonum/gonum.git",
+      "ref": "v0.18.0",
+      "path": ".slim/clonedeps/repos/gonum__gonum",
+      "packagePath": "blas/gonum",
+      "reason": "纯 Go + Go 汇编的 sgemm 内核与 packing 结构参考（GEMM 微内核专项）"
+    }
+  ]
+}
