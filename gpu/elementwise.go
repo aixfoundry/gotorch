@@ -1,0 +1,590 @@
+package gpu
+
+import (
+	"fmt"
+	"math"
+	"math/rand"
+
+	"github.com/aixfoundry/gotorch"
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+)
+
+// 逐元素算子族 + Softmax/log_softmax + Dropout 的 GPU 路径。
+// 前向/反向全部为 ElemVM 字节码（融合程序，x 与 g 直接算 dx，不存
+// 激活输出）；Softmax 用 RowReduce + ModeDiv 行广播组合。
+
+// ---- 融合反向程序（in0=g, in1=x → out0=dx）----
+
+func bwdProg(f func(b *igpu.Builder)) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	f(b)
+	p, _ := b.Program()
+	return p
+}
+
+func elemPrograms() map[string]struct {
+	fwd *igpu.Program
+	bwd *igpu.Program
+} {
+	one := func(b *igpu.Builder) uint8 { r, _ := b.LoadConstF32(1); return r }
+	sig := func(b *igpu.Builder, x uint8) uint8 { r, _ := b.Emit(igpu.OpSigmoid, x); return r }
+	return map[string]struct {
+		fwd *igpu.Program
+		bwd *igpu.Program
+	}{
+		"sigmoid": {
+			fwd: unaryProgram(igpu.OpSigmoid),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				s := sig(b, x)
+				o, _ := b.Emit(igpu.OpSub, one(b), s)
+				m, _ := b.Emit(igpu.OpMul, s, o)
+				r, _ := b.Emit(igpu.OpMul, g, m)
+				b.Store(0, r)
+			}),
+		},
+		"tanh": {
+			fwd: unaryProgram(igpu.OpTanh),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				t, _ := b.Emit(igpu.OpTanh, x)
+				q, _ := b.Emit(igpu.OpMul, t, t)
+				o, _ := b.Emit(igpu.OpSub, one(b), q)
+				r, _ := b.Emit(igpu.OpMul, g, o)
+				b.Store(0, r)
+			}),
+		},
+		"silu": {
+			fwd: unaryProgram(igpu.OpSilu),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				s := sig(b, x)
+				u, _ := b.Emit(igpu.OpSub, one(b), s)
+				v, _ := b.Emit(igpu.OpMul, x, u)
+				w, _ := b.Emit(igpu.OpAdd, s, v)
+				r, _ := b.Emit(igpu.OpMul, g, w)
+				b.Store(0, r)
+			}),
+		},
+		"softplus": {
+			fwd: unaryProgram(igpu.OpSoftplus),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				n, _ := b.Emit(igpu.OpNeg, x)
+				e, _ := b.Emit(igpu.OpExp, n)
+				d, _ := b.Emit(igpu.OpAdd, one(b), e)
+				rr, _ := b.Emit(igpu.OpDiv, one(b), d)
+				r, _ := b.Emit(igpu.OpMul, g, rr)
+				b.Store(0, r)
+			}),
+		},
+		// gelu/silu 程序待接线对拍后再启用
+	}
+}
+
+// oneC 发射常量 1（bwd 程序共用）。
+func oneC(b *igpu.Builder) uint8 {
+	r, err := b.LoadConstF32(1)
+	if err != nil {
+		panic(err)
+	}
+	return r
+}
+
+// must 辅助：builder 常量发射（程序构造期错误直接 panic——构造期即发现）。
+func must(b *igpu.Builder, v float32) uint8 {
+	r, err := b.LoadConstF32(v)
+	if err != nil {
+		panic(err)
+	}
+	return r
+}
+
+var elemTable = elemPrograms()
+
+// ---- 逐元素激活 dispatch ----
+
+func dispatchUnary(name string, x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	e, ok := elemTable[name]
+	if !ok {
+		return nil, true, fmt.Errorf("%w: gpu unary %q", ErrUnsupported, name)
+	}
+	n := x.Impl.Numel
+	out, err := gotorch.Record("gpu.Unary:"+name, []*gotorch.Tensor[float32]{x},
+		func() (*gotorch.Tensor[float32], error) {
+			out, err := newResident(n, x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchUnary(e.fwd, x.Impl.Dev, out.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "grad")
+			if err != nil {
+				return nil, err
+			}
+			dx, err := newResident(n, x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(e.bwd, gR.Impl.Dev, x.Impl.Dev, dx.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dx}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+func dispatchLeakyRelu(x *gotorch.Tensor[float32], slope float64) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	s := float32(slope)
+	fwd := func() *igpu.Program {
+		b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+		b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+		x, _ := b.LoadInput(0)
+		z, _ := b.LoadConstF32(0)
+		hi, _ := b.Emit(igpu.OpMax, x, z)
+		lo, _ := b.Emit(igpu.OpMin, x, z)
+		ls, _ := b.Emit(igpu.OpMul, lo, must(b, s))
+		r, _ := b.Emit(igpu.OpAdd, hi, ls)
+		b.Store(0, r)
+		p, _ := b.Program()
+		return p
+	}()
+	bwd := bwdProg(func(b *igpu.Builder) {
+		g, _ := b.LoadInput(0)
+		x, _ := b.LoadInput(1)
+		z, _ := b.LoadConstF32(0)
+		mask, _ := b.Emit(igpu.OpGt, x, z)
+		keep, _ := b.Emit(igpu.OpMul, g, mask)
+		nm, _ := b.Emit(igpu.OpSub, oneC(b), mask)
+		neg, _ := b.Emit(igpu.OpMul, nm, must(b, s))
+		ng, _ := b.Emit(igpu.OpMul, g, neg)
+		r, _ := b.Emit(igpu.OpAdd, keep, ng)
+		b.Store(0, r)
+	})
+	n := x.Impl.Numel
+	out, err := gotorch.Record("gpu.LeakyRelu", []*gotorch.Tensor[float32]{x},
+		func() (*gotorch.Tensor[float32], error) {
+			out, err := newResident(n, x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchUnary(fwd, x.Impl.Dev, out.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "grad")
+			if err != nil {
+				return nil, err
+			}
+			dx, err := newResident(n, x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(bwd, gR.Impl.Dev, x.Impl.Dev, dx.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dx}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// ---- 同形二元 dispatch（mul/sub/div）----
+
+func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil && y.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	if fmt.Sprint(x.Impl.Sizes) != fmt.Sprint(y.Impl.Sizes) {
+		return nil, true, fmt.Errorf("%w: gpu Binary %q needs same shape, got %v vs %v", ErrUnsupported, name, x.Impl.Sizes, y.Impl.Sizes)
+	}
+	xR, err := stage(x, "Binary x")
+	if err != nil {
+		return nil, true, err
+	}
+	yR, err := stage(y, "Binary y")
+	if err != nil {
+		return nil, true, err
+	}
+	n := xR.Impl.Numel
+	var fwdProg func(b *igpu.Builder, a, c uint8) uint8
+	switch name {
+	case "mul":
+		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpMul, a, c); return r }
+	case "sub":
+		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpSub, a, c); return r }
+	case "div":
+		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpDiv, a, c); return r }
+	default:
+		return nil, true, fmt.Errorf("%w: gpu binary %q", ErrUnsupported, name)
+	}
+	fwd := func() *igpu.Program {
+		b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+		b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+		b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+		a, _ := b.LoadInput(0)
+		c, _ := b.LoadInput(1)
+		b.Store(0, fwdProg(b, a, c))
+		p, _ := b.Program()
+		return p
+	}()
+	var bwd *igpu.Program
+	switch name {
+	case "mul":
+		bwd = bwdProg(func(b *igpu.Builder) {
+			g, _ := b.LoadInput(0)
+			x, _ := b.LoadInput(1)
+			y, _ := b.LoadInput(2)
+			dx, _ := b.Emit(igpu.OpMul, g, y)
+			dy, _ := b.Emit(igpu.OpMul, g, x)
+			b.SetOutputDType(1, igpu.DTF32)
+			b.Store(0, dx)
+			b.Store(1, dy)
+		})
+	case "sub":
+		bwd = bwdProg(func(b *igpu.Builder) {
+			g, _ := b.LoadInput(0)
+			b.SetOutputDType(1, igpu.DTF32)
+			r, _ := b.Emit(igpu.OpNeg, g)
+			b.Store(0, g)
+			b.Store(1, r)
+		})
+	default: // div
+		bwd = bwdProg(func(b *igpu.Builder) {
+			g, _ := b.LoadInput(0)
+			x, _ := b.LoadInput(1)
+			y, _ := b.LoadInput(2)
+			dx, _ := b.Emit(igpu.OpDiv, g, y)
+			yy, _ := b.Emit(igpu.OpMul, y, y)
+			gx, _ := b.Emit(igpu.OpMul, g, x)
+			ng, _ := b.Emit(igpu.OpNeg, gx)
+			dy, _ := b.Emit(igpu.OpDiv, ng, yy)
+			b.SetOutputDType(1, igpu.DTF32)
+			b.Store(0, dx)
+			b.Store(1, dy)
+		})
+	}
+	// mul/sub 反向需要双输入（sub 只用 g），统一三输入槽填法。
+	out, err := gotorch.Record("gpu.Binary:"+name, []*gotorch.Tensor[float32]{x, y},
+		func() (*gotorch.Tensor[float32], error) {
+			out, err := newResident(n, xR.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(fwd, xR.Impl.Dev, yR.Impl.Dev, out.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "grad")
+			if err != nil {
+				return nil, err
+			}
+			dx, err := newResident(n, xR.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			dy, err := newResident(n, yR.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary2Out(bwd, gR.Impl.Dev, xR.Impl.Dev, yR.Impl.Dev, dx.Impl.Dev, dy.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dx, dy}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// launchBinary2Out 双输入双输出程序（dy 侧对宿主常量也会算出但被丢弃）。
+func launchBinary2Out(prog *igpu.Program, g, x, y, dx, dy *igpu.Buffer, n int) error {
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(g.Ptr())
+	ptrs.InPtrs[1] = uint64(x.Ptr())
+	ptrs.InPtrs[2] = uint64(y.Ptr())
+	ptrs.OutPtrs[0] = uint64(dx.Ptr())
+	ptrs.OutPtrs[1] = uint64(dy.Ptr())
+	return igpu.LaunchElemVM(prog, &ptrs, uint64(n))
+}
+
+// ---- Softmax / log_softmax（最后一维，2D 驻留）----
+
+func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	xs := x.Impl.Sizes
+	if len(xs) != 2 || !x.Impl.Contig {
+		return nil, true, fmt.Errorf("%w: gpu Softmax needs 2D contiguous (last-dim), got %v", ErrUnsupported, xs)
+	}
+	m, n := xs[0], xs[1]
+	name := "gpu.Softmax"
+	if logMode {
+		name = "gpu.LogSoftmax"
+	}
+	out, err := gotorch.Record(name, []*gotorch.Tensor[float32]{x},
+		func() (*gotorch.Tensor[float32], error) {
+			out, err := newResident(m*n, m, n)
+			if err != nil {
+				return nil, err
+			}
+			t1, s, err := softmaxPrep(x.Impl.Dev, m, n)
+			if err != nil {
+				return nil, err
+			}
+			defer t1.Impl.Dev.Free()
+			defer s.Impl.Dev.Free()
+			if logMode {
+				// lsm = t1 − log(rowsum)：行广播 Sub
+				lg, err := newResident(m, m)
+				if err != nil {
+					return nil, err
+				}
+				defer lg.Impl.Dev.Free()
+				if err := launchUnary(unaryProgram(igpu.OpLog), s.Impl.Dev, lg.Impl.Dev, m); err != nil {
+					return nil, err
+				}
+				if err := broadcastRowOp(t1.Impl.Dev, lg.Impl.Dev, out.Impl.Dev, m, n, igpu.OpSub); err != nil {
+					return nil, err
+				}
+			} else {
+				// softmax = exp(t1)/rowsum：行广播 Div
+				e, err := newResident(m*n, m, n)
+				if err != nil {
+					return nil, err
+				}
+				defer e.Impl.Dev.Free()
+				if err := launchUnary(unaryProgram(igpu.OpExp), t1.Impl.Dev, e.Impl.Dev, m*n); err != nil {
+					return nil, err
+				}
+				if err := broadcastRowOp(e.Impl.Dev, s.Impl.Dev, out.Impl.Dev, m, n, igpu.OpDiv); err != nil {
+					return nil, err
+				}
+			}
+			return out, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			// 反向暂走宿主：p 与行归约组合的 f32 数值稳妥优先（前向驻留）
+			gf := g.Impl.Data
+			if g.Impl.Dev != nil {
+				f, err := Fetch(g)
+				if err != nil {
+					return nil, err
+				}
+				gf = f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
+			}
+			xf, err := Fetch(x)
+			if err != nil {
+				return nil, err
+			}
+			xh := xf.Impl.Data[xf.Impl.Offset : xf.Impl.Offset+xf.Impl.Numel]
+			dx := make([]float32, m*n)
+			for r := 0; r < m; r++ {
+				mx := xh[r*n]
+				for j := 1; j < n; j++ {
+					if xh[r*n+j] > mx {
+						mx = xh[r*n+j]
+					}
+				}
+				sum := float64(0)
+				probs := make([]float64, n)
+				for j := 0; j < n; j++ {
+					probs[j] = math.Exp(float64(xh[r*n+j] - mx))
+					sum += probs[j]
+				}
+				// softmax: p·(g−Σg·p)；log_softmax: g−p·Σg（未加权，torch）
+				gw, gu := float64(0), float64(0)
+				for j := 0; j < n; j++ {
+					pj := probs[j] / sum
+					gw += float64(gf[r*n+j]) * pj
+					gu += float64(gf[r*n+j])
+				}
+				for j := 0; j < n; j++ {
+					p := probs[j] / sum
+					if logMode {
+						dx[r*n+j] = gf[r*n+j] - float32(p*gu)
+					} else {
+						dx[r*n+j] = float32(p * (float64(gf[r*n+j]) - gw))
+					}
+				}
+			}
+			dxt, err := gotorch.New(dx, m, n)
+			if err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dxt}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// softmaxPrep 计算 t1=x−rowmax（(m,n)）与 s=rowsum(exp(t1))（(m)）。
+func softmaxPrep(x *igpu.Buffer, m, n int) (t1, s *gotorch.Tensor[float32], err error) {
+	rm, err := newResident(m, m)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := igpu.RowReduceF32(x.Ptr(), rm.Impl.Dev.Ptr(), uint64(m), uint64(n), igpu.ReduceMax); err != nil {
+		return nil, nil, err
+	}
+	t1, err = newResident(m*n, m, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := broadcastRowOp(x, rm.Impl.Dev, t1.Impl.Dev, m, n, igpu.OpSub); err != nil {
+		return nil, nil, err
+	}
+	e, err := newResident(m*n, m, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer e.Impl.Dev.Free()
+	if err := launchUnary(unaryProgram(igpu.OpExp), t1.Impl.Dev, e.Impl.Dev, m*n); err != nil {
+		return nil, nil, err
+	}
+	s, err = newResident(m, m)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := igpu.RowReduceF32(e.Impl.Dev.Ptr(), s.Impl.Dev.Ptr(), uint64(m), uint64(n), igpu.ReduceSum); err != nil {
+		return nil, nil, err
+	}
+	return t1, s, nil
+}
+
+// broadcastRowOp (m,n) op (m) 行广播（in1 ModeDiv param1=n 每行取同值）。
+func broadcastRowOp(a, b, out *igpu.Buffer, m, n int, op uint8) error {
+	bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	bd.SetInput(1, igpu.DTF32, igpu.ModeDiv, uint32(n), 0)
+	ra, _ := bd.LoadInput(0)
+	rb, _ := bd.LoadInput(1)
+	rr, err := bd.Emit(op, ra, rb)
+	if err != nil {
+		return err
+	}
+	bd.Store(0, rr)
+	prog, _ := bd.Program()
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(a.Ptr())
+	ptrs.InPtrs[1] = uint64(b.Ptr())
+	ptrs.OutPtrs[0] = uint64(out.Ptr())
+	return igpu.LaunchElemVM(prog, &ptrs, uint64(m*n))
+}
+
+// broadcastRow1D (m) op (m) 同形一维。
+func broadcastRow1D(a, b, out *igpu.Buffer, m int, op uint8) error {
+	prog := func() *igpu.Program {
+		bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+		bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+		bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+		ra, _ := bd.LoadInput(0)
+		rb, _ := bd.LoadInput(1)
+		rr, _ := bd.Emit(op, ra, rb)
+		bd.Store(0, rr)
+		p, _ := bd.Program()
+		return p
+	}()
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(a.Ptr())
+	ptrs.InPtrs[1] = uint64(b.Ptr())
+	ptrs.OutPtrs[0] = uint64(out.Ptr())
+	return igpu.LaunchElemVM(prog, &ptrs, uint64(m))
+}
+
+// ---- Dropout（训练态 inverted dropout：宿主采样掩码 → H2D → 驻留乘）----
+
+func dispatchDropout(x *gotorch.Tensor[float32], p float64, seed int64) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil || p <= 0 {
+		return nil, false, nil
+	}
+	n := x.Impl.Numel
+	scale := float32(1 / (1 - p))
+	rng := rand.New(rand.NewSource(seed))
+	mask := make([]float32, n)
+	for i := range mask {
+		if rng.Float64() < p {
+			mask[i] = 0
+		} else {
+			mask[i] = scale
+		}
+	}
+	mb, err := igpu.NewBuffer(uint64(n) * 4)
+	if err != nil {
+		return nil, true, err
+	}
+	if err := mb.Write(igpu.F32Bytes(mask)); err != nil {
+		mb.Free()
+		return nil, true, err
+	}
+	prog := func() *igpu.Program {
+		bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+		bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+		bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+		ra, _ := bd.LoadInput(0)
+		rb, _ := bd.LoadInput(1)
+		rr, _ := bd.Emit(igpu.OpMul, ra, rb)
+		bd.Store(0, rr)
+		p2, _ := bd.Program()
+		return p2
+	}()
+	// mask 缓冲被前向/反向闭包持有，finalizer 兜底回收。
+	out, err := gotorch.Record("gpu.Dropout", []*gotorch.Tensor[float32]{x},
+		func() (*gotorch.Tensor[float32], error) {
+			out, err := newResident(n, x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(prog, x.Impl.Dev, mb, out.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "grad")
+			if err != nil {
+				return nil, err
+			}
+			dx, err := newResident(n, x.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(prog, gR.Impl.Dev, mb, dx.Impl.Dev, n); err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dx}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}

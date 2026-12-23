@@ -39,6 +39,16 @@ type GPUDispatch struct {
 	// (dx, dw, db)；db 为 nil 当 withBias=false。
 	Conv2DForward  func(x, w, b *Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int) (*Tensor[float32], bool, error)
 	Conv2DBackward func(x, w, g *Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int, withBias bool) (dx, dw, db *Tensor[float32], handled bool, err error)
+	// Unary 逐元素激活族（sigmoid/tanh/silu/softplus/gelu），反向融合内核。
+	Unary func(name string, x *Tensor[float32]) (*Tensor[float32], bool, error)
+	// LeakyRelu 负斜率激活（slope 融入程序常量）。
+	LeakyRelu func(x *Tensor[float32], slope float64) (*Tensor[float32], bool, error)
+	// Binary 同形逐元素 mul/sub/div（广播回落 CPU 报错语义）。
+	Binary func(name string, x, y *Tensor[float32]) (*Tensor[float32], bool, error)
+	// SoftmaxLastDim 2D 最后一维 softmax（logMode=true 为 log_softmax）。
+	SoftmaxLastDim func(x *Tensor[float32], logMode bool) (*Tensor[float32], bool, error)
+	// DropoutTrain 训练态 inverted dropout（宿主采样掩码 H2D 后驻留乘）。
+	DropoutTrain func(x *Tensor[float32], p float64, seed int64) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。
@@ -77,6 +87,64 @@ func gpuDispatch1[T DType](a *Tensor[T], h func(*Tensor[float32]) (*Tensor[float
 		return nil, false, nil
 	}
 	out, handled, err := h(af)
+	if !handled {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	return any(out).(*Tensor[T]), true, nil
+}
+
+// gpuDispatchNamed1 带名一元钩子（激活族）：仅 f32 张量分发。
+func gpuDispatchNamed1[T DType](a *Tensor[T], name string, h func(string, *Tensor[float32]) (*Tensor[float32], bool, error)) (*Tensor[T], bool, error) {
+	if h == nil {
+		return nil, false, nil
+	}
+	af, ok := any(a).(*Tensor[float32])
+	if !ok {
+		return nil, false, nil
+	}
+	out, handled, err := h(name, af)
+	if !handled {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	return any(out).(*Tensor[T]), true, nil
+}
+
+// gpuDispatchNamed2 带名二元钩子（mul/sub/div 同形）。
+func gpuDispatchNamed2[T DType](a, b *Tensor[T], name string, h func(string, *Tensor[float32], *Tensor[float32]) (*Tensor[float32], bool, error)) (*Tensor[T], bool, error) {
+	if h == nil {
+		return nil, false, nil
+	}
+	af, okA := any(a).(*Tensor[float32])
+	bf, okB := any(b).(*Tensor[float32])
+	if !okA || !okB {
+		return nil, false, nil
+	}
+	out, handled, err := h(name, af, bf)
+	if !handled {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	return any(out).(*Tensor[T]), true, nil
+}
+
+// gpuDispatchSoftmax softmax 钩子（仅 f32）。
+func gpuDispatchSoftmax[T DType](a *Tensor[T], logMode bool, h func(*Tensor[float32], bool) (*Tensor[float32], bool, error)) (*Tensor[T], bool, error) {
+	if h == nil {
+		return nil, false, nil
+	}
+	af, ok := any(a).(*Tensor[float32])
+	if !ok {
+		return nil, false, nil
+	}
+	out, handled, err := h(af, logMode)
 	if !handled {
 		return nil, false, nil
 	}

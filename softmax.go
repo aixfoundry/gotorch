@@ -20,6 +20,15 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 	if d < 0 {
 		return nil, fmt.Errorf("%w: softmax dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
+	if GPUHook != nil && GPUHook.SoftmaxLastDim != nil {
+		if d == n-1 {
+			if out, handled, err := gpuDispatchSoftmax(t, false, GPUHook.SoftmaxLastDim); handled {
+				return out, err
+			}
+		} else if t.Impl.Dev != nil {
+			return nil, fmt.Errorf("gpu: softmax supports last dim only, got dim %d of rank %d", dim, n)
+		}
+	}
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: softmax of empty tensor", ErrShapeMismatch)
 	}
@@ -170,6 +179,15 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 	d := normDim(dim, n)
 	if d < 0 {
 		return nil, fmt.Errorf("%w: log_softmax dim %d of rank %d", ErrDimInvalid, dim, n)
+	}
+	if GPUHook != nil && GPUHook.SoftmaxLastDim != nil {
+		if d == n-1 {
+			if out, handled, err := gpuDispatchSoftmax(t, true, GPUHook.SoftmaxLastDim); handled {
+				return out, err
+			}
+		} else if t.Impl.Dev != nil {
+			return nil, fmt.Errorf("gpu: log_softmax supports last dim only, got dim %d of rank %d", dim, n)
+		}
 	}
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: log_softmax of empty tensor", ErrShapeMismatch)

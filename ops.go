@@ -42,6 +42,11 @@ func Add[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Add(b) }
 // Sub returns a-b elementwise with broadcasting.
 // derivatives.yaml sub.Tensor: self: grad; other: -grad (sum_to_shape each).
 func (t *Tensor[T]) Sub(b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Binary != nil {
+		if out, handled, err := gpuDispatchNamed2(t, b, "sub", GPUHook.Binary); handled {
+			return out, err
+		}
+	}
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Sub", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return SubTo(nil, t, b) },
@@ -77,6 +82,11 @@ func Sub[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Sub(b) }
 // Mul returns a*b elementwise with broadcasting.
 // derivatives.yaml mul.Tensor: self: grad*other; other: grad*self.
 func (t *Tensor[T]) Mul(b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Binary != nil {
+		if out, handled, err := gpuDispatchNamed2(t, b, "mul", GPUHook.Binary); handled {
+			return out, err
+		}
+	}
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Mul", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return MulTo(nil, t, b) },
@@ -121,6 +131,11 @@ func Mul[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return t.Mul(b) }
 // (±Inf/NaN), int64 is Go truncating division (panics on zero divisor).
 // derivatives.yaml div.Tensor: self: grad/other; other: -grad*self/other².
 func (t *Tensor[T]) Div(b *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Binary != nil {
+		if out, handled, err := gpuDispatchNamed2(t, b, "div", GPUHook.Binary); handled {
+			return out, err
+		}
+	}
 	as, bs := t.Impl.Sizes, b.Impl.Sizes
 	return record("Div", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return DivTo(nil, t, b) },
@@ -1588,6 +1603,11 @@ func sigmoidF(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 // exact and the value finite (aten softplus convention). Backward: g*σ(x),
 // 1 above the threshold.
 func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "softplus", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Softplus", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, func(v T) T {

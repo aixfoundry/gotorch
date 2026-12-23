@@ -13,11 +13,16 @@ import (
 
 func init() {
 	gotorch.RegisterGPUHook(&gotorch.GPUDispatch{
-		MatMul:  dispatchMM,
-		Add:     dispatchAdd,
-		Relu:    dispatchRelu,
-		MseLoss: dispatchMSE,
-		SGDStep: dispatchSGD,
+		MatMul:         dispatchMM,
+		Add:            dispatchAdd,
+		Relu:           dispatchRelu,
+		MseLoss:        dispatchMSE,
+		SGDStep:        dispatchSGD,
+		Unary:          dispatchUnary,
+		LeakyRelu:      dispatchLeakyRelu,
+		Binary:         dispatchBinary,
+		SoftmaxLastDim: dispatchSoftmax,
+		DropoutTrain:   dispatchDropout,
 	})
 }
 

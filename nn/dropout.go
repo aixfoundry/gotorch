@@ -30,6 +30,17 @@ func (d *Dropout[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if !d.Training || d.p == 0 {
 		return x, nil
 	}
+	// 驻留路径：GPUHook 采样掩码 H2D 后驻留乘（反向同一掩码）。
+	if xf, ok := any(x).(*gotorch.Tensor[float32]); ok && xf.Impl.Dev != nil && gotorch.GPUHook != nil && gotorch.GPUHook.DropoutTrain != nil {
+		out, handled, err := gotorch.GPUHook.DropoutTrain(xf, d.p, int64(initx.DefaultRNG().Uint64()))
+		if !handled {
+			return nil, fmt.Errorf("nn: dropout: gpu hook declined resident input")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return any(out).(*gotorch.Tensor[T]), nil
+	}
 	scale := 1 / (1 - d.p)
 	var mask []bool
 	return gotorch.Custom("nn.Dropout", []*gotorch.Tensor[T]{x},

@@ -171,6 +171,9 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 					if !ok || !okW {
 						return fmt.Errorf("nn: conv2d: device residency only supported for float32")
 					}
+					if c.Groups > 1 {
+						return fmt.Errorf("nn: conv2d: resident groups>1 not yet supported on GPU (use host input)")
+					}
 					if gotorch.GPUHook == nil || gotorch.GPUHook.Conv2DForward == nil {
 						return fmt.Errorf("nn: conv2d: resident input requires the gotorch/gpu package")
 					}
@@ -305,6 +308,9 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 				xf, okX := any(x).(*gotorch.Tensor[float32])
 				if !ok || !okW || !okX {
 					return nil, fmt.Errorf("nn: conv2d: device residency only supported for float32")
+				}
+				if c.Groups > 1 {
+					return nil, fmt.Errorf("nn: conv2d: resident groups>1 not yet supported on GPU (use host input)")
 				}
 				if gotorch.GPUHook == nil || gotorch.GPUHook.Conv2DBackward == nil {
 					return nil, fmt.Errorf("nn: conv2d: resident grad requires the gotorch/gpu package")

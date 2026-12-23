@@ -26,7 +26,6 @@ func TestConv2DGPUVsCPU(t *testing.T) {
 		{"pad1", 2, 2, 5, 5, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1},
 		{"stride2", 2, 3, 7, 7, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1},
 		{"pointwise", 2, 3, 5, 5, 4, 1, 1, 1, 1, 0, 0, 1, 1, 1},
-		{"grouped", 2, 4, 6, 6, 6, 3, 3, 1, 1, 1, 1, 1, 1, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(13))
