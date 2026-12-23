@@ -129,3 +129,16 @@ func SwapParamsResident(m *nn.Module[float32]) error {
 		return Resident(t)
 	})
 }
+
+// ToHost moves every resident parameter and buffer of m back to host
+// (torch model.to('cpu') 的对称物：SwapParamsResident/ToDevice 之后恢复
+// 宿主前向；返回的宿主张量不带 requires_grad——驻留装换时已摘除，原始
+// grad 状态不保留，训练续跑请重新 SetRequiresGrad)。
+func ToHost(m *nn.Module[float32]) error {
+	return m.SwapParams(func(name string, t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+		if t == nil || t.Impl.Dev == nil {
+			return t, nil
+		}
+		return Fetch(t)
+	})
+}

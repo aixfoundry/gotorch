@@ -80,3 +80,64 @@ func TestSwapParamsResidentAssembled(t *testing.T) {
 		}
 	}
 }
+
+// TestToHostRoundTrip ToHost 是 SwapParamsResident 的逆操作（torch
+// model.to('cpu') 语义）：驻留推理后搬回宿主，宿主前向可用且与原始
+// 宿主路径输出一致。
+func TestToHostRoundTrip(t *testing.T) {
+	requireGPU(t)
+	const b, cIn, hw, cOut = 2, 1, 6, 2
+	rng := rand.New(rand.NewSource(9))
+	xs := randnF32(rng, b*cIn*hw*hw)
+	build := func() *nn.Sequential[float32] {
+		initx.SetSeed(7)
+		conv, err := nn.NewConv2d[float32](cIn, 2, [2]int{3, 3}, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fc, err := nn.NewLinear[float32](2*hw*hw, cOut, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fl, err := nn.NewFlatten[float32](1, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, err := nn.NewSequential(conv, fl, fc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return model
+	}
+	host := func(model *nn.Sequential[float32]) []float32 {
+		xt, err := gotorch.New(append([]float32(nil), xs...), b, cIn, hw, hw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := model.Forward(xt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Data()
+	}
+	// 基线：纯宿主
+	base := host(build())
+	// 驻留 → ToHost → 宿主前向应恢复
+	model := build()
+	if err := SwapParamsResident(&model.Module); err != nil {
+		t.Fatal(err)
+	}
+	if err := ToHost(&model.Module); err != nil {
+		t.Fatal(err)
+	}
+	back := host(model)
+	for i := range back {
+		d := float64(back[i]) - float64(base[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > 1e-5*math.Max(1, math.Abs(float64(base[i]))) {
+			t.Fatalf("out[%d]: after roundtrip %v vs base %v", i, back[i], base[i])
+		}
+	}
+}
