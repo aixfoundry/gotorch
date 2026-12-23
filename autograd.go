@@ -235,6 +235,15 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 				leaf.Impl.Grad = sum
 				return nil, nil
 			}
+			if leaf.Impl.Grad.Impl.Dev != nil || g.Impl.Dev != nil {
+				// 驻留梯度：走 Add 分发（保持驻留，SGDStep 依赖 Grad.Dev）
+				sum, err := leaf.Impl.Grad.Add(g)
+				if err != nil {
+					return nil, err
+				}
+				leaf.Impl.Grad = sum
+				return nil, nil
+			}
 			sum, err := binaryOp(nil, leaf.Impl.Grad, g, arith[T]().add)
 			if err != nil {
 				return nil, err
@@ -346,6 +355,10 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				// create_graph：缓冲和经 recorded Add（梯度图连通）；
 				// 普通路径维持原内核逐字节不变。
 				if graphingBackward() {
+					sum, err = buf.Add(ig)
+				} else if buf.Impl.Dev != nil || ig.Impl.Dev != nil {
+					// 驻留梯度：走 Add 分发（GPU 钩子或 CPU 内核），
+					// 宿主 binaryOp 遍历假定 Data 可寻址
 					sum, err = buf.Add(ig)
 				} else {
 					sum, err = binaryOp(nil, buf, ig, arith[T]().add)

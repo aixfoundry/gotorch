@@ -237,7 +237,7 @@ func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
 		if dst.Impl.Dev != nil {
 			dh = &Tensor[T]{Impl: fetchHostImpl[T](dst.Impl)}
 		}
-		copyRegion(sh, dh, dim, start)
+		copyRegion(dh, sh, dim, start) // 签名 (dst, src)：宿主镜像按原序传递
 		if dst.Impl.Dev != nil {
 			if err := dst.Impl.Dev.Write(igpu.F32Bytes(any(dh.Impl.Data).([]float32))); err != nil {
 				panic(err)
