@@ -37,12 +37,16 @@ func MM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 			return out, nil
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "MM grad")
+			if err != nil {
+				return nil, err
+			}
 			ga, err := newResident(m*k, m, k)
 			if err != nil {
 				return nil, err
 			}
 			// dA = g·B^T：(m,n)·(n,k)，B 取 transB
-			if err := igemm(g.Impl.Dev.Ptr(), b.Impl.Dev.Ptr(), ga.Impl.Dev.Ptr(), m, k, n, false, true); err != nil {
+			if err := igemm(gR.Impl.Dev.Ptr(), b.Impl.Dev.Ptr(), ga.Impl.Dev.Ptr(), m, k, n, false, true); err != nil {
 				return nil, err
 			}
 			gb, err := newResident(k*n, k, n)
@@ -50,7 +54,7 @@ func MM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 				return nil, err
 			}
 			// dB = A^T·g：(k,m)·(m,n)，A 取 transA
-			if err := igemm(a.Impl.Dev.Ptr(), g.Impl.Dev.Ptr(), gb.Impl.Dev.Ptr(), k, n, m, true, false); err != nil {
+			if err := igemm(a.Impl.Dev.Ptr(), gR.Impl.Dev.Ptr(), gb.Impl.Dev.Ptr(), k, n, m, true, false); err != nil {
 				return nil, err
 			}
 			return []*gotorch.Tensor[float32]{ga, gb}, nil
@@ -85,11 +89,15 @@ func BiasAdd(x, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
 			// dx = g（广播加对 x 的梯度逐元素原样）；db 列归约
+			gR, err := stage(g, "BiasAdd grad")
+			if err != nil {
+				return nil, err
+			}
 			db, err := newResident(n, n)
 			if err != nil {
 				return nil, err
 			}
-			if err := igpu.ColReduceF32(g.Impl.Dev.Ptr(), db.Impl.Dev.Ptr(), uint64(m), uint64(n), igpu.ReduceSum); err != nil {
+			if err := igpu.ColReduceF32(gR.Impl.Dev.Ptr(), db.Impl.Dev.Ptr(), uint64(m), uint64(n), igpu.ReduceSum); err != nil {
 				return nil, err
 			}
 			return []*gotorch.Tensor[float32]{g, db}, nil
@@ -117,11 +125,15 @@ func Relu(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 			return out, nil
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "Relu grad")
+			if err != nil {
+				return nil, err
+			}
 			dx, err := newResident(n, x.Impl.Sizes...)
 			if err != nil {
 				return nil, err
 			}
-			if err := launchReluBwd(bwd, g.Impl.Dev, x.Impl.Dev, dx.Impl.Dev, n); err != nil {
+			if err := launchReluBwd(bwd, gR.Impl.Dev, x.Impl.Dev, dx.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			return []*gotorch.Tensor[float32]{dx}, nil
