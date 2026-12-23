@@ -439,13 +439,36 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 	src := append([]int(nil), x.Impl.Sizes...)
 	outSizes := append([]int(nil), x.Impl.Sizes...)
 	outSizes[d] = src[d] * repeats
+	seg := product(src[d+1:]) // elements after dim d
+	inOuter := product(src[:d])
 	return record("RepeatInterleave", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
+			if x.Impl.Dev != nil {
+				// host round trip（同 upsample/pad 约定）；输出保持驻留
+				if xf, ok := any(x).(*Tensor[float32]); ok && GPUHook != nil &&
+					GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+					hf, err := GPUHook.FetchToHost(xf)
+					if err != nil {
+						return nil, err
+					}
+					up, err := RepeatInterleave[float32](hf, repeats, d)
+					if err != nil {
+						return nil, err
+					}
+					rf, err := GPUHook.ResidentFromHost(up)
+					if err != nil {
+						return nil, err
+					}
+					ro, ok2 := any(rf).(*Tensor[T])
+					if !ok2 {
+						return nil, fmt.Errorf("gotorch: repeat_interleave round trip is f32-only")
+					}
+					return ro, nil
+				}
+			}
 			// walk every source position in row-major order and copy its
 			// value repeats times consecutively along dim d
 			data := make([]T, product(outSizes))
-			seg := product(src[d+1:]) // elements after dim d
-			inOuter := product(src[:d])
 			for o := range inOuter {
 				inBase := o * src[d] * seg
 				outBase := o * outSizes[d] * seg
@@ -461,32 +484,64 @@ func RepeatInterleave[T DType](x *Tensor[T], repeats, dim int) (*Tensor[T], erro
 			return tensorFrom(data, outSizes)
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			gg := g.ContiguousInto().Impl.Data
-			add := arith[T]().add
-			data := make([]T, product(src))
-			seg := product(src[d+1:])
-			inOuter := product(src[:d])
-			for o := range inOuter {
-				outBase := o * outSizes[d] * seg
-				for i := range src[d] {
-					acc := gg[outBase+i*repeats*seg]
-					for r := 1; r < repeats; r++ {
-						acc = add(acc, gg[outBase+(i*repeats+r)*seg])
-					}
-					for j := range seg {
-						data[(o*src[d]+i)*seg+j] = acc
-					}
+			// 驻留 g：Fetch 回宿主计算，x 驻留时 gx 回传设备（round-trip
+			// 反向对称，见 gpu/dispatch.go 头注释约定）
+			if g.Impl.Dev != nil {
+				gf, ok := any(g).(*Tensor[float32])
+				if !ok || GPUHook == nil || GPUHook.FetchToHost == nil {
+					return nil, fmt.Errorf("gotorch: repeat_interleave backward on resident grad needs f32 + FetchToHost hook")
 				}
+				hg, err := GPUHook.FetchToHost(gf)
+				if err != nil {
+					return nil, err
+				}
+				dx32 := repeatInterleaveBackward(hg, src, outSizes, d, seg, inOuter, repeats)
+				if x.Impl.Dev == nil {
+					return []*Tensor[T]{any(dx32).(*Tensor[T])}, nil
+				}
+				if GPUHook.ResidentFromHost == nil {
+					return nil, fmt.Errorf("gotorch: repeat_interleave backward needs ResidentFromHost hook")
+				}
+				rf, err := GPUHook.ResidentFromHost(dx32)
+				if err != nil {
+					return nil, err
+				}
+				ro, ok2 := any(rf).(*Tensor[T])
+				if !ok2 {
+					return nil, fmt.Errorf("gotorch: repeat_interleave round trip is f32-only")
+				}
+				return []*Tensor[T]{ro}, nil
 			}
-			out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
-			_ = out.Impl.SetSizesAndStrides(src, nil)
-			return []*Tensor[T]{out}, nil
+			return []*Tensor[T]{repeatInterleaveBackward(g, src, outSizes, d, seg, inOuter, repeats)}, nil
 		})
 }
 
 // RepeatInterleave is the method form of RepeatInterleave.
 func (x *Tensor[T]) RepeatInterleave(repeats, dim int) (*Tensor[T], error) {
 	return RepeatInterleave(x, repeats, dim)
+}
+
+// repeatInterleaveBackward 宿主域段和归约（dim d 上 repeats 相邻段求和）；
+// 宿主路径与驻留 round-trip 反向共用。
+func repeatInterleaveBackward[T DType](g *Tensor[T], src, outSizes []int, d, seg, inOuter, repeats int) *Tensor[T] {
+	gg := g.ContiguousInto().Impl.Data
+	add := arith[T]().add
+	data := make([]T, product(src))
+	for o := range inOuter {
+		outBase := o * outSizes[d] * seg
+		for i := range src[d] {
+			acc := gg[outBase+i*repeats*seg]
+			for r := 1; r < repeats; r++ {
+				acc = add(acc, gg[outBase+(i*repeats+r)*seg])
+			}
+			for j := range seg {
+				data[(o*src[d]+i)*seg+j] = acc
+			}
+		}
+	}
+	out := &Tensor[T]{Impl: &TensorImpl[T]{Data: data}}
+	_ = out.Impl.SetSizesAndStrides(src, nil)
+	return out
 }
 
 // upsampleBilinear2dHalf is the half-flavor UpsampleBilinear2d: f32 域权重表

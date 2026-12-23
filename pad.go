@@ -29,8 +29,61 @@ func ConstantPadNd[T DType](x *Tensor[T], pad []int, value T) (*Tensor[T], error
 	}
 	src := append([]int(nil), x.Impl.Sizes...)
 	return record("ConstantPadNd", []*Tensor[T]{x},
-		func() (*Tensor[T], error) { return padForward(x, before, outSizes, value) },
+		func() (*Tensor[T], error) {
+			if x.Impl.Dev != nil {
+				// no GPU kernel yet: host round trip（同 upsample 约定，见
+				// gpu/dispatch.go 头注释）；输出保持驻留
+				if xf, ok := any(x).(*Tensor[float32]); ok && GPUHook != nil &&
+					GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+					hf, err := GPUHook.FetchToHost(xf)
+					if err != nil {
+						return nil, err
+					}
+					up, err := ConstantPadNd[float32](hf, pad, fromFloat64[float32](asFloat64(value)))
+					if err != nil {
+						return nil, err
+					}
+					rf, err := GPUHook.ResidentFromHost(up)
+					if err != nil {
+						return nil, err
+					}
+					ro, ok2 := any(rf).(*Tensor[T])
+					if !ok2 {
+						return nil, fmt.Errorf("gotorch: pad round trip is f32-only")
+					}
+					return ro, nil
+				}
+			}
+			return padForward(x, before, outSizes, value)
+		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// 驻留 g：Fetch 回宿主计算，x 驻留时 gx 回传设备
+			if g.Impl.Dev != nil {
+				gf, ok := any(g).(*Tensor[float32])
+				if !ok || GPUHook == nil || GPUHook.FetchToHost == nil {
+					return nil, fmt.Errorf("gotorch: pad backward on resident grad needs f32 + FetchToHost hook")
+				}
+				hg, err := GPUHook.FetchToHost(gf)
+				if err != nil {
+					return nil, err
+				}
+				dx32 := padBackward(hg, src, before, outSizes)
+				if x.Impl.Dev == nil {
+					return []*Tensor[T]{any(dx32).(*Tensor[T])}, nil
+				}
+				if GPUHook.ResidentFromHost == nil {
+					return nil, fmt.Errorf("gotorch: pad backward on resident input needs ResidentFromHost hook")
+				}
+				rf, err := GPUHook.ResidentFromHost(dx32)
+				if err != nil {
+					return nil, err
+				}
+				ro, ok2 := any(rf).(*Tensor[T])
+				if !ok2 {
+					return nil, fmt.Errorf("gotorch: pad round trip is f32-only")
+				}
+				return []*Tensor[T]{ro}, nil
+			}
 			return []*Tensor[T]{padBackward(g, src, before, outSizes)}, nil
 		},
 		// jvp：线性 gather——切线 = 同 pad（填充带切线为零，值参数无切线）。
