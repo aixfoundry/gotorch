@@ -118,6 +118,13 @@ func dispatchUnary(name string, x *gotorch.Tensor[float32]) (*gotorch.Tensor[flo
 	if !ok {
 		return nil, true, fmt.Errorf("%w: gpu unary %q", ErrUnsupported, name)
 	}
+	// 视图（Split/Narrow 等）物化：内核从 Dev.Ptr() 读全量物理区，
+	// 裸读无视 Offset/Strides 会静默错值（红线）
+	xR, err := stage(x, "unary x")
+	if err != nil {
+		return nil, true, err
+	}
+	// 图输入用原 x（保 GradFn 边，与 dispatchBinary 同模式），仅计算走 xR
 	n := x.Impl.Numel
 	out, err := gotorch.Record("gpu.Unary:"+name, []*gotorch.Tensor[float32]{x},
 		func() (*gotorch.Tensor[float32], error) {
@@ -125,7 +132,7 @@ func dispatchUnary(name string, x *gotorch.Tensor[float32]) (*gotorch.Tensor[flo
 			if err != nil {
 				return nil, err
 			}
-			if err := launchUnary(e.fwd, x.Impl.Dev, out.Impl.Dev, n); err != nil {
+			if err := launchUnary(e.fwd, xR.Impl.Dev, out.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			return out, nil
@@ -139,7 +146,7 @@ func dispatchUnary(name string, x *gotorch.Tensor[float32]) (*gotorch.Tensor[flo
 			if err != nil {
 				return nil, err
 			}
-			if err := launchBinary(e.bwd, gR.Impl.Dev, x.Impl.Dev, dx.Impl.Dev, n); err != nil {
+			if err := launchBinary(e.bwd, gR.Impl.Dev, xR.Impl.Dev, dx.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			return []*gotorch.Tensor[float32]{dx}, nil
