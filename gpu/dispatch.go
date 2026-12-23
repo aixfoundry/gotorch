@@ -14,11 +14,11 @@ var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
 // gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
 // H2D 暂存）；驻留但不支持 → error（不漏进读 Data 的 CPU 内核）。
 
-var mhaDbg = os.Getenv("GOTORCH_MHADBG") != ""
+var dumpTraceOn = os.Getenv("GOTORCH_MHADBG") != ""
 
 func init() {
 	gotorch.DebugSink = func(name string, t *gotorch.Tensor[float32]) {
-		if !mhaDbg || t == nil {
+		if !dumpTraceOn || t == nil {
 			return
 		}
 		if t.Impl.Dev == nil {

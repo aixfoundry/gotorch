@@ -821,8 +821,7 @@ func TestOutEquivErrors(t *testing.T) {
 }
 
 // TestOutEquivOffsetSrc：OutInto 对「连续但带 Offset」的 src 拷逻辑序
-// （torch 探针钉：narrow 视图 src 的 out= 得逻辑值）。历史行为曾写存储
-// 前缀（与非连续 bug 同族），已于同批修复。
+// （torch 探针钉：narrow 视图 src 的 out= 得逻辑值，不得写存储前缀）。
 func TestOutEquivOffsetSrc(t *testing.T) {
 	full, _ := Arange[float64](0, 6, 1)
 	v, err := full.View(6)

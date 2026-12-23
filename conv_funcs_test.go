@@ -342,7 +342,7 @@ func TestConv1dGradPins(t *testing.T) {
 }
 
 // TestConvNDBatchGradOc2: B>1 && oc>1 时 convND 前向图 backward 与 torch 逐位一致
-// （内核曾出现串批缺陷并已修复——本回归测试防线）。
+// （串批回归防线）。
 func TestConvNDBatchGradOc2(t *testing.T) {
 	x, _ := tensorFrom(fromFloat64s[float64](func() []float64 {
 		v := make([]float64, 16)

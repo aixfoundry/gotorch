@@ -140,8 +140,8 @@ func fwdLossOf(f *mlpFixture, w1, b1, w2, b2 []float32) float64 {
 }
 
 // TestMLPOneStepInternals 对一步训练的全部中间量做白盒回归：H/dY/dW2/db2/
-// dH/dZ1/dW1/db1 逐一与宿主独立参考对拍（≤5e-7）。该覆盖曾定位 dW2 转置
-// 布局与 bias 广播越界两个真 bug，训练路径内核改动必须经过此测试。
+// dH/dZ1/dW1/db1 逐一与宿主独立参考对拍（≤5e-7）。训练路径内核改动的
+// 必过防线。
 func TestMLPOneStepInternals(t *testing.T) {
 	requireGPU(t)
 	f := newMLPFixture(t, 64, 4, 8, 2)

@@ -316,7 +316,7 @@ func TestL1MseHuberPins(t *testing.T) {
 }
 
 // TestBceWithLogitsRootPins: torch F.binary_cross_entropy_with_logits 探针
-// （含 weight 变体；weight 均值不除 Σw——历史教训，逐位钉值）。
+// （含 weight 变体；weight 均值不除 Σw，逐位钉值）。
 func TestBceWithLogitsRootPins(t *testing.T) {
 	x, y := tF64(p1x, 4, 3), tF64(p1y, 4, 3)
 	xg := tF64(p1x, 4, 3)
@@ -338,7 +338,7 @@ func TestBceWithLogitsRootPins(t *testing.T) {
 		-2.2624939737605567, 0.52408539372241048, 1.4025345000052498, -1.0080583093635191,
 		0.51878748890640558, -1.3735851681092492, 1.0099877259265919, 0.85796885486631069}, 1e-12)
 	// None backward 链入向逐元素梯度（torch (l·w).sum() 探针，非平凡 w——
-	// 曾漏乘 g[i] 的教训，回归钉值）。
+	// 回归钉值）。
 	xn := tF64(p1x, 4, 3)
 	_ = xn.SetRequiresGrad(true)
 	wn := tF64([]float64{1.0, 2.0, 0.5, 1.5, 0.25, 3.0, 0.75, 1.25, 2.5, 0.1, 4.0, 0.2}, 4, 3)

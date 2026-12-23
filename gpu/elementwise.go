@@ -472,7 +472,7 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 				}
 				return []*gotorch.Tensor[float32]{dx}, nil
 			}
-			// log_softmax 反向暂走宿主：dx = g − p·Σg（p 需 exp(y)）
+			// log_softmax 反向走宿主：dx = g − p·Σg（p 需 exp(y)）
 			gf := g.Impl.Data
 			if g.Impl.Dev != nil {
 				f, err := Fetch(g)

@@ -8,8 +8,9 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-// TestConv2DGroupsBackwardGPUVsCPU groups>1 反向专项（dx 曾精确 2× 双计）：
-// 直接驱动 Conv2DForward/Conv2DBackward 与 CPU 参考公式逐元素对拍。
+// TestConv2DGroupsBackwardGPUVsCPU groups>1 反向对拍：直接驱动
+// Conv2DForward/Conv2DBackward 与 CPU 参考公式逐元素对拍
+// （out/dx/dw/db）。
 func TestConv2DGroupsBackwardGPUVsCPU(t *testing.T) {
 	requireGPU(t)
 	makeOnes := func(n int) []float32 {
