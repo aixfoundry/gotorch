@@ -308,6 +308,21 @@ func GroupNorm[T DType](x *Tensor[T], groups int, weight, bias *Tensor[T], eps f
 	if err := groupNormCheck(x, groups, weight, bias); err != nil {
 		return nil, err
 	}
+	inner := x.Impl.Numel / (x.Impl.Sizes[0] * x.Impl.Sizes[1])
+	if GPUHook != nil && GPUHook.GroupNorm != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Dev != nil {
+			var wf, bf *Tensor[float32]
+			if weight != nil {
+				wf = any(weight).(*Tensor[float32])
+			}
+			if bias != nil {
+				bf = any(bias).(*Tensor[float32])
+			}
+			if out, handled, err := GPUHook.GroupNorm(xf, wf, bf, groups, eps, inner); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
 	inputs := []*Tensor[T]{x}
 	if weight != nil {
 		inputs = append(inputs, weight)

@@ -52,6 +52,9 @@ type GPUDispatch struct {
 	// LayerNorm 最后一维归一化（m×n 驻留）：前向驻留内核链；反向宿主
 	// f64 计算后 dx/dγ/dβ 均驻留返回。w/b 可为 nil（无仿射）。
 	LayerNorm func(x, w, b *Tensor[float32], eps float64, m, n int) (*Tensor[float32], bool, error)
+	// GroupNorm (N,C,·…) 驻留按 G 组归一化（InstanceNorm=G=C 特例）。
+	// inner=空间元素数；前向驻留，反向宿主 f64 后驻留返回。
+	GroupNorm func(x, w, b *Tensor[float32], groups int, eps float64, inner int) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。

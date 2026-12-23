@@ -24,6 +24,7 @@ func init() {
 		SoftmaxLastDim: dispatchSoftmax,
 		DropoutTrain:   dispatchDropout,
 		LayerNorm:      dispatchLayerNorm,
+		GroupNorm:      dispatchGroupNorm,
 	})
 }
 
