@@ -1,0 +1,291 @@
+package gpu
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+
+	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn"
+)
+
+// gradHost 返回叶子的宿主梯度（驻留梯度 D2H）。
+func gradHost(t *testing.T, x *gotorch.Tensor[float32]) []float32 {
+	t.Helper()
+	g := x.Impl.Grad
+	if g == nil {
+		t.Fatal("leaf grad is nil")
+	}
+	if g.Impl.Dev == nil {
+		return g.Impl.Data[g.Impl.Offset : g.Impl.Offset+g.Impl.Numel]
+	}
+	gf, err := Fetch(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gf.Impl.Data[gf.Impl.Offset : gf.Impl.Offset+gf.Impl.Numel]
+}
+
+// TestElementwiseGPUVsCPU 逐元素激活族（root 方法接线）GPU vs CPU：
+// 前向+反向（seed 锚点反向）逐元素对拍。gelu/silu 无 root 方法，
+// 由 TestUnaryProgReference 直接对解析公式验证融合程序。
+func TestElementwiseGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(7))
+	xs := randnF32(rng, 64)
+	rs := randnF32(rng, 64)
+	tol := 2e-5
+	cases := []struct {
+		name string
+		op   func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+	}{
+		{"sigmoid", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Sigmoid() }},
+		{"tanh", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Tanh() }},
+		{"softplus", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Softplus() }},
+		{"leakyrelu", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.LeakyRelu(0.1) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(device bool) (out, gx []float32) {
+				x, err := gotorch.New(xs, 8, 8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if device {
+					r, err := Resident(x)
+					if err != nil {
+						t.Fatal(err)
+					}
+					x = r
+				}
+				if err := x.SetRequiresGrad(true); err != nil {
+					t.Fatal(err)
+				}
+				o, err := tc.op(x)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, err := gotorch.New(rs, 8, 8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := o.Backward(r); err != nil {
+					t.Fatal(err)
+				}
+				gx = gradHost(t, x)
+				if device {
+					of, err := Fetch(o)
+					if err != nil {
+						t.Fatal(err)
+					}
+					out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+				} else {
+					out = o.Impl.Data[o.Impl.Offset : o.Impl.Offset+o.Impl.Numel]
+				}
+				return
+			}
+			co, cg := run(false)
+			gof, gg := run(true)
+			for i := range co {
+				if math.Abs(float64(co[i]-gof[i])) > tol {
+					t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gof[i], co[i])
+				}
+				if math.Abs(float64(cg[i]-gg[i])) > tol {
+					t.Fatalf("gx[%d]: gpu %v vs cpu %v", i, gg[i], cg[i])
+				}
+			}
+		})
+	}
+}
+
+// TestBinaryGPUVsCPU 同形 mul/sub/div GPU vs CPU。
+func TestBinaryGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(11))
+	xs := randnF32(rng, 48)
+	ys := randnF32(rng, 48)
+	rs := randnF32(rng, 48)
+	binaries := map[string]func(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error){
+		"mul": (*gotorch.Tensor[float32]).Mul,
+		"sub": (*gotorch.Tensor[float32]).Sub,
+		"div": (*gotorch.Tensor[float32]).Div,
+	}
+	for name, fn := range binaries {
+		t.Run(name, func(t *testing.T) {
+			run := func(device bool) (out, gx, gy []float32) {
+				x, _ := gotorch.New(xs, 6, 8)
+				y, _ := gotorch.New(ys, 6, 8)
+				if device {
+					xr, err := Resident(x)
+					if err != nil {
+						t.Fatal(err)
+					}
+					yr, err := Resident(y)
+					if err != nil {
+						t.Fatal(err)
+					}
+					x, y = xr, yr
+				}
+				_ = x.SetRequiresGrad(true)
+				_ = y.SetRequiresGrad(true)
+				o, err := fn(x, y)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, _ := gotorch.New(rs, 6, 8)
+				if err := o.Backward(r); err != nil {
+					t.Fatal(err)
+				}
+				gx = gradHost(t, x)
+				gy = gradHost(t, y)
+				if device {
+					of, _ := Fetch(o)
+					out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+				} else {
+					out = o.Impl.Data[o.Impl.Offset : o.Impl.Offset+o.Impl.Numel]
+				}
+				return
+			}
+			co, cgx, cgy := run(false)
+			gof, ggx, ggy := run(true)
+			for i := range co {
+				if math.Abs(float64(co[i]-gof[i])) > 2e-5 {
+					t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gof[i], co[i])
+				}
+				for _, pair := range [][2]float64{{float64(cgx[i]), float64(ggx[i])}, {float64(cgy[i]), float64(ggy[i])}} {
+					d := math.Abs(pair[0] - pair[1])
+					if d > 2e-5*math.Max(1, math.Abs(pair[0])) {
+						t.Fatalf("grad[%d]: gpu %v vs cpu %v", i, pair[1], pair[0])
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestSoftmaxGPUVsCPU softmax/log_softmax 最后一维 GPU vs CPU。
+func TestSoftmaxGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(3))
+	xs := randnF32(rng, 40)
+	rs := randnF32(rng, 40)
+	for _, logMode := range []bool{false, true} {
+		name := "softmax"
+		if logMode {
+			name = "log_softmax"
+		}
+		t.Run(name, func(t *testing.T) {
+			run := func(device bool) (out, gx []float32) {
+				x, _ := gotorch.New(xs, 8, 5)
+				if device {
+					r, err := Resident(x)
+					if err != nil {
+						t.Fatal(err)
+					}
+					x = r
+				}
+				_ = x.SetRequiresGrad(true)
+				var o *gotorch.Tensor[float32]
+				var err error
+				if logMode {
+					o, err = x.LogSoftmax(1)
+				} else {
+					o, err = x.Softmax(1)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, _ := gotorch.New(rs, 8, 5)
+				if err := o.Backward(r); err != nil {
+					t.Fatal(err)
+				}
+				gx = gradHost(t, x)
+				if device {
+					of, _ := Fetch(o)
+					out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+				} else {
+					out = o.Impl.Data[o.Impl.Offset : o.Impl.Offset+o.Impl.Numel]
+				}
+				return
+			}
+			co, cg := run(false)
+			gof, gg := run(true)
+			tol := 2e-5
+			for i := range co {
+				if math.Abs(float64(co[i]-gof[i])) > tol {
+					t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gof[i], co[i])
+				}
+				if math.Abs(float64(cg[i]-gg[i])) > tol {
+					t.Fatalf("gx[%d]: gpu %v vs cpu %v", i, gg[i], cg[i])
+				}
+			}
+		})
+	}
+}
+
+// TestDropoutGPU 训练态 dropout GPU：零比例 ≈ p、存活 = x·scale、
+// 反向存活位 scale passthrough。统计性校验（掩码随机）。
+func TestDropoutGPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(5))
+	xs := randnF32(rng, 1000)
+	p := 0.3
+	scale := float32(1 / (1 - p))
+	x, _ := gotorch.New(xs, 1000)
+	xr, err := Resident(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := xr.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	d, err := nn.NewDropout[float32](p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Training = true
+	o, err := d.Forward(xr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	od, err := Fetch(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := od.Impl.Data[od.Impl.Offset : od.Impl.Offset+od.Impl.Numel]
+	zeros, bad := 0, 0
+	for i := range out {
+		if out[i] == 0 {
+			zeros++
+		} else if math.Abs(float64(out[i]-xs[i]*scale)) > 1e-6 {
+			bad++
+		}
+	}
+	if zr := float64(zeros) / 1000; math.Abs(zr-p) > 0.05 {
+		t.Fatalf("zero ratio %v, want ≈ %v", zr, p)
+	}
+	if bad > 0 {
+		t.Fatalf("%d survivors not scaled correctly", bad)
+	}
+	ones := make([]float32, 1000)
+	for i := range ones {
+		ones[i] = 1
+	}
+	seed, err := gotorch.New(ones, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Backward(seed); err != nil {
+		t.Fatal(err)
+	}
+	gx := gradHost(t, xr)
+	for i := range gx {
+		want := float32(0)
+		if out[i] != 0 {
+			want = scale
+		}
+		if math.Abs(float64(gx[i]-want)) > 1e-6 {
+			t.Fatalf("gx[%d]=%v want %v", i, gx[i], want)
+		}
+	}
+}

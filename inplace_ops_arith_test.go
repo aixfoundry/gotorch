@@ -555,6 +555,7 @@ func TestInplaceUnderNoGrad(t *testing.T) {
 	if _, err := dst.CopyInplace(src); err == nil {
 		t.Fatal("grad-mode in-place on a requires-grad leaf should error")
 	}
+	// values unchanged by the rejected op; grad stays requestable
 	if gd := dst.Data(); gd[0] != 3.0 {
 		t.Fatalf("rejected copy_ mutated %v", gd[0])
 	}

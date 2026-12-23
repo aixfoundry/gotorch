@@ -213,3 +213,16 @@ func MustErr(err error) {
 		panic(err)
 	}
 }
+
+// DebugSink 调试用驻留张量 dump 钩子（gpu 包 init 注入实现，nil = 无操作）。
+var DebugSink func(name string, t *Tensor[float32])
+
+// DebugDump name 非空时经 DebugSink dump（仅 float32）。
+func DebugDump[T DType](name string, t *Tensor[T]) {
+	if DebugSink == nil || name == "" {
+		return
+	}
+	if f, ok := any(t).(*Tensor[float32]); ok {
+		DebugSink(name, f)
+	}
+}

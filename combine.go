@@ -3,6 +3,9 @@ package gotorch
 import (
 	"fmt"
 	"math"
+	"slices"
+
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
 // Cat concatenates tensors along dim (aten::cat). All inputs must share rank
@@ -31,9 +34,28 @@ func Cat[T DType](tensors []*Tensor[T], dim int) (*Tensor[T], error) {
 	}
 	return record("Cat", tensors,
 		func() (*Tensor[T], error) {
-			out, err := Zeros[T](outSizes...)
-			if err != nil {
-				return nil, err
+			var out *Tensor[T]
+			if slices.ContainsFunc(tensors, func(t *Tensor[T]) bool { return t.Impl.Dev != nil }) {
+				// 驻留输入保持输出驻留（层间序列拼接等）；分段经
+				// copyRegion 宿主中转回写。驻留仅 f32（gpu 包提供）
+				if GPUHook == nil || GPUHook.ZerosResident == nil {
+					return nil, fmt.Errorf("gotorch: resident Cat requires the gotorch/gpu package")
+				}
+				outF, err := GPUHook.ZerosResident(outSizes)
+				if err != nil {
+					return nil, err
+				}
+				o, ok := any(outF).(*Tensor[T])
+				if !ok {
+					return nil, fmt.Errorf("gotorch: resident Cat only supported for float32")
+				}
+				out = o
+			} else {
+				o, err := Zeros[T](outSizes...)
+				if err != nil {
+					return nil, err
+				}
+				out = o
 			}
 			off := 0
 			for _, t := range tensors {
@@ -162,7 +184,7 @@ func permuteView[T DType](t *Tensor[T], perm []int) *Tensor[T] {
 		sizes[i] = t.Impl.Sizes[p]
 		strides[i] = t.Impl.Strides[p]
 	}
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	_ = res.SetSizesAndStrides(sizes, strides)
 	return &Tensor[T]{Impl: res}
 }
@@ -208,7 +230,7 @@ func Narrow[T DType](t *Tensor[T], dim, start, length int) (*Tensor[T], error) {
 
 // narrowView builds a strided view of a dim range sharing storage.
 func narrowView[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset + start*t.Impl.Strides[dim]}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset + start*t.Impl.Strides[dim]}
 	sizes := append([]int(nil), t.Impl.Sizes...)
 	sizes[dim] = length
 	_ = res.SetSizesAndStrides(sizes, append([]int(nil), t.Impl.Strides...))
@@ -224,6 +246,26 @@ func sliceCopy[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
 // copyRegion writes src into the given dim range of contiguous dst; every
 // other dim must already align.
 func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
+	if src.Impl.Dev != nil || dst.Impl.Dev != nil {
+		// 驻留参与：宿主中转后整缓冲写回（Cat/narrow 反向组合的驻留路径）
+		if !dst.Impl.Contig || dst.Impl.Offset != 0 {
+			panic("copyRegion: resident dst must be full contiguous")
+		}
+		sh, dh := src, dst
+		if src.Impl.Dev != nil {
+			sh = &Tensor[T]{Impl: fetchHostImpl[T](src.Impl)}
+		}
+		if dst.Impl.Dev != nil {
+			dh = &Tensor[T]{Impl: fetchHostImpl[T](dst.Impl)}
+		}
+		copyRegion(dh, sh, dim, start) // 签名 (dst, src)：宿主镜像按原序传递
+		if dst.Impl.Dev != nil {
+			if err := dst.Impl.Dev.Write(igpu.F32Bytes(any(dh.Impl.Data).([]float32))); err != nil {
+				panic(err)
+			}
+		}
+		return
+	}
 	n := len(src.Impl.Sizes)
 	idx := make([]int, n)
 	for v := range src.IterSeq() {

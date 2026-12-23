@@ -1,0 +1,339 @@
+package gpu
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/aixfoundry/gotorch"
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+)
+
+var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
+
+// GPU 分发实现：root 算子（MatMul/Add/Relu/MseLoss/optim.SGD）经
+// gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
+// H2D 暂存）；驻留但不支持 → error（不漏进读 Data 的 CPU 内核）。
+
+var dumpTraceOn = os.Getenv("GOTORCH_DUMPTRACE") != ""
+
+func init() {
+	gotorch.DebugSink = func(name string, t *gotorch.Tensor[float32]) {
+		if !dumpTraceOn || t == nil {
+			return
+		}
+		if t.Impl.Dev == nil {
+			c := t.CloneImpl()
+			if len(c.Data) >= 29 {
+				fmt.Println("DUMPTRACE", name, c.Data[4:8], "|", c.Data[12:16], "|", c.Data[20:24], "|", c.Data[76:80])
+			} else {
+				fmt.Println("DUMPTRACE", name, c.Data[:4])
+			}
+			return
+		}
+		f, err := Fetch(t.Contiguous())
+		if err != nil {
+			fmt.Println("DUMPTRACE", name, "err:", err)
+			return
+		}
+		n := 4
+		if n > f.Impl.Numel {
+			n = f.Impl.Numel
+		}
+		d := f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
+		if len(d) >= 29 {
+			fmt.Println("DUMPTRACE", name, d[4:8], "|", d[12:16], "|", d[20:24], "|", d[76:80])
+		} else {
+			fmt.Println("DUMPTRACE", name, d[:n])
+		}
+	}
+	gotorch.RegisterGPUHook(&gotorch.GPUDispatch{
+		MatMul:         dispatchMM,
+		Add:            dispatchAdd,
+		Relu:           dispatchRelu,
+		MseLoss:        dispatchMSE,
+		SGDStep:        dispatchSGD,
+		Unary:          dispatchUnary,
+		LeakyRelu:      dispatchLeakyRelu,
+		Binary:         dispatchBinary,
+		SoftmaxLastDim: dispatchSoftmax,
+		DropoutTrain:   dispatchDropout,
+		LayerNorm:      dispatchLayerNorm,
+		GroupNorm:      dispatchGroupNorm,
+		Embedding:      dispatchEmbedding,
+		RMSNorm:        dispatchRMSNorm,
+	})
+}
+
+// layout 分类驻留张量的存储布局。
+const (
+	layContig    = 0 // 行主连续
+	layTranspose = 1 // 2D 转置视图（strides 交换、offset 0）
+)
+
+func devLayout(t *gotorch.Tensor[float32]) (int, error) {
+	if t.Impl.Contig {
+		if t.Impl.Offset != 0 {
+			// 连续 offset 视图（Narrow）：igemm 基址须加 offset——统一
+			// 报错走 contiguize 物化路径，避免静默读错存储段
+			return -1, nil
+		}
+		return layContig, nil
+	}
+	s, st := t.Impl.Sizes, t.Impl.Strides
+	if len(s) == 2 && t.Impl.Offset == 0 && st[0] == 1 && st[1] == s[0] {
+		return layTranspose, nil
+	}
+	return -1, fmt.Errorf("%w: unsupported device layout %v/%v", ErrUnsupported, s, st)
+}
+
+// stage 返回驻留副本：已驻留原样返回；宿主张量 H2D（数据侧，不建图；
+// 参与梯度的宿主张量不支持——参数须先行驻留）。
+func stage(t *gotorch.Tensor[float32], what string) (*gotorch.Tensor[float32], error) {
+	if t.Impl.Dev != nil {
+		// 2D 转置视图留给 devLayout（nn.Linear w.T()）；strided 与
+		// Offset≠0 视图（Narrow 段）显式物化——内核 Ptr()/归约假设
+		// 连续且从段基址读
+		if t.Impl.Offset != 0 || (!t.Impl.Contig && !(len(t.Impl.Sizes) == 2 && t.Impl.Strides[0] == 1 && t.Impl.Strides[1] == t.Impl.Sizes[0])) {
+			c := t.CloneImpl()
+			return &gotorch.Tensor[float32]{Impl: c}, nil
+		}
+		return t, nil
+	}
+	if t.Impl.RequiresGrad || t.Impl.GradFn != nil {
+		return nil, fmt.Errorf("%w: %s: host tensor requiring grad (make params resident first)", ErrUnsupported, what)
+	}
+	return Resident(t)
+}
+
+// dispatchMM 2D·2D：B 允许转置视图（nn.Linear 的 w.T()）。
+// 反向按布局映射 GEMM trans 组合：dA = g·opB(B)、dB = opA(A)·g，
+// 转置视图的梯度以转置视图回传（叶子拿到正确物理布局）。
+func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if traceHook {
+		fmt.Println("HOOK MM", a.Impl.Dev != nil, b.Impl.Dev != nil, a.Impl.Sizes, b.Impl.Sizes)
+	}
+	if a.Impl.Dev == nil && b.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	if len(a.Impl.Sizes) >= 3 || len(b.Impl.Sizes) >= 3 {
+		if out, handled, err := dispatchMMBatched(a, b); handled {
+			return out, handled, err
+		}
+	}
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
+	if len(as) != 2 || len(bs) != 2 || as[1] != bs[0] {
+		return nil, true, fmt.Errorf("%w: gpu MM needs 2D (m,k)·(k,n), got %v·%v", ErrUnsupported, as, bs)
+	}
+	aR, err := stage(a, "MM a")
+	if err != nil {
+		return nil, true, err
+	}
+	bR, err := stage(b, "MM b")
+	if err != nil {
+		return nil, true, err
+	}
+	la, err := devLayout(aR)
+	if err != nil {
+		return nil, true, err
+	}
+	lb, err := devLayout(bR)
+	if err != nil {
+		return nil, true, err
+	}
+	m, k, n := as[0], as[1], bs[1]
+	tA, tB := la == layTranspose, lb == layTranspose
+	ig := func(a2, b2, c *gotorch.Tensor[float32], mm, nn, kk int, ta, tb bool) error {
+		return igemm(a2.Impl.Dev.Ptr(), b2.Impl.Dev.Ptr(), c.Impl.Dev.Ptr(), mm, nn, kk, ta, tb)
+	}
+	out, err := gotorch.Record("gpu.MatMul", []*gotorch.Tensor[float32]{a, b},
+		func() (*gotorch.Tensor[float32], error) {
+			o, err := newResident(m*n, m, n)
+			if err != nil {
+				return nil, err
+			}
+			if err := ig(aR, bR, o, m, n, k, tA, tB); err != nil {
+				return nil, err
+			}
+			return o, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			ga, err := newResident(m*k, m, k)
+			if err != nil {
+				return nil, err
+			}
+			// dA = g·opB(B)：B 转置视图时物理 W(n,k) 直接乘；连续时取 transB
+			if err := ig(g, bR, ga, m, k, n, false, !tB); err != nil {
+				return nil, err
+			}
+			gb, err := newResident(k*n, k, n)
+			if err != nil {
+				return nil, err
+			}
+			if tB {
+				// B 为 W(n,k)^T 视图：dW(n,k) = g^T·A，以转置视图回传 (k,n)
+				dw, err := newResident(n*k, n, k)
+				if err != nil {
+					return nil, err
+				}
+				if err := ig(g, aR, dw, n, k, m, true, false); err != nil {
+					return nil, err
+				}
+				if err := dw.Impl.SetSizesAndStrides([]int{k, n}, []int{1, k}); err != nil {
+					return nil, err
+				}
+				gb = dw
+			} else {
+				// dB(k,n) = A^T·g
+				if err := ig(aR, g, gb, k, n, m, true, false); err != nil {
+					return nil, err
+				}
+			}
+			return []*gotorch.Tensor[float32]{ga, gb}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// dispatchAdd 全同形或 (m,n)+(n) 行广播；反向 passthrough / 列归约。
+func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if traceHook {
+		fmt.Println("HOOK Add", x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes)
+	}
+	if x.Impl.Dev == nil && y.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	xR, err := stage(x, "Add x")
+	if err != nil {
+		return nil, true, err
+	}
+	yR, err := stage(y, "Add y")
+	if err != nil {
+		return nil, true, err
+	}
+	xs, ys := xR.Impl.Sizes, y.Impl.Sizes
+	var prog *igpu.Program
+	numel := xR.Impl.Numel
+	switch {
+	case len(ys) == 1 && len(xs) >= 2 && xs[len(xs)-1] == ys[0]:
+		// 任意秩 + 末维广播（bias）
+		prog = biasAddProgram(ys[0])
+	case fmt.Sprint(xs) == fmt.Sprint(ys):
+		prog = sameShapeOpProgram(igpu.OpAdd)
+	default:
+		return nil, true, fmt.Errorf("%w: gpu Add supports (m,n)+(n) or same-shape, got %v+%v", ErrUnsupported, xs, ys)
+	}
+	if !xR.Impl.Contig {
+		return nil, true, fmt.Errorf("%w: gpu Add x must be contiguous", ErrUnsupported)
+	}
+	out, err := gotorch.Record("gpu.Add", []*gotorch.Tensor[float32]{x, y},
+		func() (*gotorch.Tensor[float32], error) {
+			o, err := newResident(numel, xR.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := launchBinary(prog, xR.Impl.Dev, yR.Impl.Dev, o.Impl.Dev, numel); err != nil {
+				return nil, err
+			}
+			return o, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			// dx = g（广播/同形加对 x 均为 passthrough）；g 可为宿主 seed
+			gR, err := stage(g, "Add grad")
+			if err != nil {
+				return nil, err
+			}
+			var gy *gotorch.Tensor[float32]
+			if len(ys) == 1 && len(xs) >= 2 {
+				gy, err = newResident(ys[0], ys[0])
+				if err != nil {
+					return nil, err
+				}
+				if err := igpu.ColReduceF32(gR.Impl.Dev.Ptr(), gy.Impl.Dev.Ptr(), uint64(numel/xs[len(xs)-1]), uint64(xs[len(xs)-1]), igpu.ReduceSum); err != nil {
+					return nil, err
+				}
+			} else {
+				gy = gR
+			}
+			return []*gotorch.Tensor[float32]{gR, gy}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// dispatchRelu 逐元素（1D/2D 连续）。
+func dispatchRelu(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	out, err := Relu(x)
+	return out, true, err
+}
+
+// dispatchMSE mean((x-y)²) 融合内核；Sum/None 回落 CPU（handled=false）。
+func dispatchMSE(input, target *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if input.Impl.Dev == nil && target.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	out, err := MSELoss(input, target)
+	return out, true, err
+}
+
+// dispatchSGD 单参数原地更新：buf=nil 为 vanilla；buf 非 nil 为 momentum
+// 路径（dampening=0 语义，torch sgd.py:366）。
+func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum float64) (bool, error) {
+	if p.Impl.Dev == nil {
+		return false, nil
+	}
+	g := p.Impl.Grad
+	if g == nil {
+		return true, nil // 同 CPU 路径：无梯度跳过
+	}
+	if g.Impl.Dev == nil {
+		return true, fmt.Errorf("%w: sgd grad must be device-resident", ErrUnsupported)
+	}
+	if buf == nil {
+		prog := sgdProgram(float32(lr))
+		if err := launchSGDMulti(prog, [2]*igpu.Buffer{p.Impl.Dev, g.Impl.Dev}); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
+	if buf.Impl.Dev == nil {
+		return true, fmt.Errorf("%w: sgd momentum buffer must be device-resident", ErrUnsupported)
+	}
+	prog := momentumSGDProgram(float32(lr), float32(momentum))
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(p.Impl.Dev.Ptr())
+	ptrs.InPtrs[1] = uint64(g.Impl.Dev.Ptr())
+	ptrs.InPtrs[2] = uint64(buf.Impl.Dev.Ptr())
+	ptrs.OutPtrs[0] = uint64(p.Impl.Dev.Ptr())
+	ptrs.OutPtrs[1] = uint64(buf.Impl.Dev.Ptr())
+	return true, igpu.LaunchElemVM(prog, &ptrs, uint64(p.Impl.Numel))
+}
+
+// momentumSGDProgram buf' = μ·buf + g；p' = p - lr·buf'（原地）。
+// 首步 buf=g 的语义由调用方在 step==1 时以 vanilla 代跑并写 buf。
+func momentumSGDProgram(lr, mu float32) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0) // p
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0) // g
+	b.SetInput(2, igpu.DTF32, igpu.ModeFull, 0, 0) // buf
+	b.SetOutputDType(1, igpu.DTF32)
+	rp, _ := b.LoadInput(0)
+	rg, _ := b.LoadInput(1)
+	rb, _ := b.LoadInput(2)
+	cmu, _ := b.LoadConstF32(mu)
+	clr, _ := b.LoadConstF32(lr)
+	nb, _ := b.Emit(igpu.OpMul, rb, cmu)      // μ·buf
+	bg, _ := b.Emit(igpu.OpAdd, nb, rg)       // μ·buf + g（damp=0）
+	stepped, _ := b.Emit(igpu.OpMul, bg, clr) // lr·buf'
+	pd, _ := b.Emit(igpu.OpSub, rp, stepped)
+	b.Store(0, pd)
+	b.Store(1, bg)
+	p, _ := b.Program()
+	return p
+}

@@ -742,7 +742,7 @@ func atLeastView[T DType](t *Tensor[T], sizes []int) (*Tensor[T], error) {
 		return nil, fmt.Errorf("%w: atleast shape %v vs numel %d", ErrShapeMismatch, sizes, t.Impl.Numel)
 	}
 	if t.Impl.Contig {
-		res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+		res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 		_ = res.SetSizesAndStrides(sizes, nil)
 		return &Tensor[T]{Impl: res}, nil
 	}

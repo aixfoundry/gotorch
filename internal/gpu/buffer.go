@@ -1,0 +1,64 @@
+package gpu
+
+import (
+	"fmt"
+	"runtime"
+)
+
+// Buffer 是一段常驻显存的设备缓冲区。
+type Buffer struct {
+	ptr   DevicePtr
+	bytes uint64
+}
+
+// NewBuffer 分配 bytes 字节显存。挂 finalizer 兜底：Go 侧引用消失后
+// 由 GC 回收显存（正常路径仍应显式 Free）。
+func NewBuffer(bytes uint64) (*Buffer, error) {
+	if bytes == 0 {
+		return &Buffer{}, nil
+	}
+	p, err := Alloc(bytes)
+	if err != nil {
+		return nil, err
+	}
+	if scribbleOn {
+		if err := Memset8(p, 0xAA, bytes); err != nil {
+			return nil, err
+		}
+	}
+	b := &Buffer{ptr: p, bytes: bytes}
+	runtime.SetFinalizer(b, (*Buffer).Free)
+	return b, nil
+}
+
+// Ptr 返回设备指针；空 buffer 返回 0。
+func (b *Buffer) Ptr() DevicePtr { return b.ptr }
+
+// Bytes 返回容量。
+func (b *Buffer) Bytes() uint64 { return b.bytes }
+
+// Write 阻塞拷贝主机数据入缓冲区（长度必须 ≤ 容量）。
+func (b *Buffer) Write(data []byte) error {
+	if uint64(len(data)) > b.bytes {
+		return fmt.Errorf("gpu: write %d bytes overflows buffer of %d", len(data), b.bytes)
+	}
+	return H2D(b.ptr, data)
+}
+
+// Read 阻塞拷贝缓冲区数据到主机（长度必须 ≤ 容量）。
+func (b *Buffer) Read(data []byte) error {
+	if uint64(len(data)) > b.bytes {
+		return fmt.Errorf("gpu: read %d bytes overflows buffer of %d", len(data), b.bytes)
+	}
+	return D2H(data, b.ptr)
+}
+
+// Free 释放显存；幂等。
+func (b *Buffer) Free() error {
+	if b.ptr == 0 {
+		return nil
+	}
+	err := Free(b.ptr)
+	b.ptr, b.bytes = 0, 0
+	return err
+}

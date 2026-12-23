@@ -120,7 +120,7 @@ func (t *Tensor[T]) GetDevice() int { return -1 }
 // (aten::detach; probes: same storage, requires_grad false, grad_fn nil;
 // 写穿会影响原张量).
 func (t *Tensor[T]) Detach() *Tensor[T] {
-	res := &TensorImpl[T]{Data: t.Impl.Data, Offset: t.Impl.Offset}
+	res := &TensorImpl[T]{Dev: t.Impl.Dev, Data: t.Impl.Data, Offset: t.Impl.Offset}
 	// setSizesAndStrides 不会失败：复制自合法张量。
 	_ = res.SetSizesAndStrides(t.Impl.Sizes, t.Impl.Strides)
 	return &Tensor[T]{Impl: res}

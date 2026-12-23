@@ -160,9 +160,53 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 	saved := struct {
 		mean, invstd []float64
 	}{}
+	var gSaved *gotorch.Tensor[float32] // GPU 路径驻留 [mean|var]
 	return gotorch.Custom(name, []*gotorch.Tensor[T]{x, s.weight, s.bias},
 		func() (*gotorch.Tensor[T], error) {
 			n := shape[0]
+			// 设备驻留输入或参数走 GPU 分发（float32；running 留宿主，
+			// batch stats D2H 供 running 更新；宿主输入自动 H2D）。
+			if x.Impl.Dev != nil || s.weight.Impl.Dev != nil {
+				xf, ok := any(x).(*gotorch.Tensor[float32])
+				if !ok {
+					return nil, fmt.Errorf("nn: batchnorm: device residency only supported for float32")
+				}
+				if gotorch.GPUHook == nil || gotorch.GPUHook.BNForward == nil {
+					return nil, fmt.Errorf("nn: batchnorm: resident input requires the gotorch/gpu package")
+				}
+				af := func(t *gotorch.Tensor[T]) *gotorch.Tensor[float32] {
+					if t == nil {
+						return nil
+					}
+					f, _ := any(t).(*gotorch.Tensor[float32])
+					return f
+				}
+				wf, bf := af(s.weight), af(s.bias)
+				rmf, rvf := af(s.runningMean), af(s.runningVar)
+				if s.training && (rmf == nil || rvf == nil) {
+					return nil, fmt.Errorf("nn: batchnorm: training bn with resident input requires the gpu package (running stats uploaded automatically)")
+				}
+				outD, gSavedD, meanStat, varStat, handled, err := gotorch.GPUHook.BNForward(xf, wf, bf, rmf, rvf, s.training, s.eps, n, c, per)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					return nil, fmt.Errorf("nn: batchnorm: gpu hook did not handle resident input")
+				}
+				gSaved = gSavedD
+				if s.training && s.runningMean != nil {
+					// 宿主 running 更新（与 CPU 路径同式：biased var）
+					rm, rv := s.runningMean.Data(), s.runningVar.Data()
+					tr := s.tracked.Data()
+					bn := float64(1 - s.momentum)
+					for ch := range c {
+						rm[ch] = fromF64[T](bn*toF64(rm[ch]) + s.momentum*toF64(meanStat[ch]))
+						rv[ch] = fromF64[T](bn*toF64(rv[ch]) + s.momentum*toF64(varStat[ch]))
+					}
+					tr[0] = tAdd(tr[0], fromF64[T](1))
+				}
+				return any(outD).(*gotorch.Tensor[T]), nil
+			}
 			in := x.Data()
 			var mean, invstd []float64
 			if s.training {
@@ -237,6 +281,39 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 			return gotorch.New(out, shape...)
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
+			// 设备驻留梯度走 GPU 分发
+			if g.Impl.Dev != nil {
+				gf, ok := any(g).(*gotorch.Tensor[float32])
+				xf, okX := any(x).(*gotorch.Tensor[float32])
+				if !ok || !okX {
+					return nil, fmt.Errorf("nn: batchnorm: device residency only supported for float32")
+				}
+				if gotorch.GPUHook == nil || gotorch.GPUHook.BNBackward == nil {
+					return nil, fmt.Errorf("nn: batchnorm: resident grad requires the gotorch/gpu package")
+				}
+				af := func(t *gotorch.Tensor[T]) *gotorch.Tensor[float32] {
+					if t == nil {
+						return nil
+					}
+					f, _ := any(t).(*gotorch.Tensor[float32])
+					return f
+				}
+				dx, dgamma, dbeta, handled, err := gotorch.GPUHook.BNBackward(xf, af(s.weight), af(s.bias), gf, gSaved, s.eps, shape[0], c, per, s.training, s.weight != nil)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					return nil, fmt.Errorf("nn: batchnorm: gpu hook did not handle resident grad")
+				}
+				res := []*gotorch.Tensor[T]{any(dx).(*gotorch.Tensor[T])}
+				if s.weight != nil {
+					res = append(res, any(dgamma).(*gotorch.Tensor[T]))
+				}
+				if s.bias != nil {
+					res = append(res, any(dbeta).(*gotorch.Tensor[T]))
+				}
+				return res, nil
+			}
 			gshape := g.Shape()
 			n := gshape[0]
 			gd, xd := g.Data(), x.Data()

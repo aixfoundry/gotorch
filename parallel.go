@@ -21,6 +21,13 @@ var parallelWorkers = 0
 // against BenchmarkParallelMatmulScaling; keep conservative margin.
 var parallelThreshold = 1 << 20
 
+// axpy 块内核参数：64×64 输出块（c 块 16KB L1 驻留；64 列×4B=256B=
+// 4 条整 cache line，b 行内窗口满线读取）与资格门（k×n 元素数）。
+const (
+	axpyBlockSize      = 64
+	axpyBlockThreshold = 1 << 20
+)
+
 // elementwiseParallelThreshold is the elementwise binary-op gate (minimum
 // output elements for Add/Sub/Mul/Div to run on multiple workers). It is a
 // separate variable from parallelThreshold: elementwise per-element cost is
@@ -149,12 +156,53 @@ func mmParallel[F float32 | float64 | int64](out, ad, bd []F, d mmDims) bool {
 		return true
 	}
 	workers := min(parallelWorkerCount(), max(units/4, 1))
+	// axpy 块内核：行主连续单批 b、f32、规模过门时，按 64×64 输出块
+	// 并行（gonum sgemm 结构），块内 AxpyUnitary 向量列流
+	var af32, bf32, of32 []float32
+	axpyOK := false
+	if af, okA := any(ad).([]float32); okA {
+		if bf, okB := any(bd).([]float32); okB {
+			if of, okO := any(out).([]float32); okO {
+				af32, bf32, of32 = af, bf, of
+				axpyOK = d.bN == 1 && d.bK == d.n && product(d.batch) == 1 && d.k*d.n >= axpyBlockThreshold
+			}
+		}
+	}
 	chunk := (units + workers - 1) / workers
 	var (
 		wg     sync.WaitGroup
 		once   sync.Once
 		raised any
 	)
+	if axpyOK {
+		// 块间 (i,j) 互斥可全并行；块内 per 元素 kk 升序左折，out 由
+		// make 零初始化，0+p 语义与标量核的 s:=0; s+=p 完全一致
+		// （含 -0/NaN 传播）——位级等价（fastpath 条文 4）
+		ablocks := (d.m + axpyBlockSize - 1) / axpyBlockSize
+		bblocks := (d.n + axpyBlockSize - 1) / axpyBlockSize
+		total := ablocks * bblocks
+		parallelFor(total, func(tlo, thi int) {
+			for t := tlo; t < thi; t++ {
+				i0 := (t / bblocks) * axpyBlockSize
+				j0 := (t % bblocks) * axpyBlockSize
+				ri, rj := min(axpyBlockSize, d.m-i0), min(axpyBlockSize, d.n-j0)
+				for r := range ri {
+					crow := of32[(i0+r)*d.n+j0 : (i0+r)*d.n+j0+rj]
+					arow := af32[d.ao+(i0+r)*d.aM:]
+					for kk := range d.k {
+						v := arow[kk*d.aK]
+						brow := bf32[d.bo+kk*d.bK+j0 : d.bo+kk*d.bK+j0+rj]
+						AxpyUnitary(v, brow, crow)
+					}
+				}
+			}
+		})
+		wg.Wait()
+		if raised != nil {
+			panic(raised)
+		}
+		return true
+	}
 	for lo := 0; lo < units; lo += chunk {
 		hi := min(lo+chunk, units)
 		wg.Go(func() {

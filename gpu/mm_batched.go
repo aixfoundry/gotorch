@@ -1,0 +1,443 @@
+package gpu
+
+import (
+	"fmt"
+
+	"github.com/aixfoundry/gotorch"
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+)
+
+// 批量/高维 MM：rank≥3（含转置视图）× 2D 广播或同秩批量。
+// 约束：末维 stride=1、批量步长均匀（strides[0]，连续或简单 permute）；
+// 每矩阵末两维构成行主或转置布局。反向 per-batch GEMM（b 广播时 dB 跨
+// 批累加），转置视图梯度以转置视图回传（同 2D 路径）。
+
+// mmMat 布局描述：每批一个 (rows, cols) 矩阵，物理 stride。
+type mmMat struct {
+	t             *gotorch.Tensor[float32]
+	rows, cols    int
+	batchStride   int // 批间元素步长
+	rowStride     int // 矩阵行步长（物理）
+	transposed    bool
+	physicalCount int // 物理 (batch 部分) 元素数（梯度分配用）
+}
+
+// classifyMat 校验张量可作为 (batch, rows, cols) 矩阵序列。
+func classifyMat(t *gotorch.Tensor[float32], batch, rows, cols int, what string) (*mmMat, error) {
+	st := t.Impl.Strides
+	if t.Impl.Offset != 0 {
+		return nil, fmt.Errorf("%w: %s: non-zero offset", ErrUnsupported, what)
+	}
+	r := len(st)
+	if st[r-1] != 1 {
+		return nil, fmt.Errorf("%w: %s: last dim not contiguous", ErrUnsupported, what)
+	}
+	physRows, physCols := rows, cols
+	rowStride := st[r-2]
+	transposed := rowStride == 1 && st[r-1] == rows
+	if transposed {
+		physRows, physCols = cols, rows
+		rowStride = st[r-1]
+	} else if rowStride != cols {
+		return nil, fmt.Errorf("%w: %s: unsupported matrix strides %v for %dx%d", ErrUnsupported, what, st, rows, cols)
+	}
+	if r >= 3 && st[0]%(rows*cols) != 0 && st[0] < rows*cols {
+		return nil, fmt.Errorf("%w: %s: non-uniform batch stride %v", ErrUnsupported, what, st)
+	}
+	phys := rows * cols
+	if transposed {
+		phys = physRows * physCols
+	}
+	return &mmMat{
+		t: t, rows: rows, cols: cols,
+		batchStride:   st[0],
+		rowStride:     rowStride,
+		transposed:    transposed,
+		physicalCount: batch * phys,
+	}, nil
+}
+
+// dispatchMMBatched 处理 dispatchMM 的 rank≥3 情形（b 2D 广播或同秩批量）。
+func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
+	// a 2D 连续 × b 批量（a 广播）：C_b = A·B_b
+	if len(as) == 2 && len(bs) >= 3 && a.Impl.Contig && a.Impl.Strides[1] == 1 && len(bs) == 3 {
+		if out, handled, err := dispatchMMaBroadcast(a, b); handled {
+			return out, handled, err
+		}
+	}
+	if len(as) < 3 || a.Impl.Strides[len(as)-1] != 1 {
+		return nil, false, nil
+	}
+	if !(len(bs) == 2 || (len(bs) == len(as) && sameShape(as[:len(as)-2], bs[:len(bs)-2]))) {
+		return nil, false, nil
+	}
+	k, n := as[len(as)-1], bs[len(bs)-1]
+	am := as[len(as)-2]
+	if len(bs) == 2 && bs[0] != k {
+		return nil, true, fmt.Errorf("%w: gpu MM k mismatch %v·%v", ErrUnsupported, as, bs)
+	}
+	if len(bs) >= 3 && bs[len(bs)-2] != k {
+		return nil, true, fmt.Errorf("%w: gpu MM k mismatch %v·%v", ErrUnsupported, as, bs)
+	}
+	batch := a.Impl.Numel / (am * k)
+	aR, err := stage(a, "MM a")
+	if err != nil {
+		return nil, true, err
+	}
+	bR, err := stage(b, "MM b")
+	if err != nil {
+		return nil, true, err
+	}
+	ma, err := classifyMat(aR, batch, am, k, "MM a")
+	if err != nil {
+		// 行收集连续化（strided 视图 → 连续驻留副本）
+		aC, cerr := contiguizeMat(aR, batch, am, k)
+		if cerr != nil {
+			return nil, true, cerr
+		}
+		ma, err = classifyMat(aC, batch, am, k, "MM a'")
+		if err != nil {
+			return nil, true, err
+		}
+	}
+	var mb *mmMat
+	if len(bs) >= 3 {
+		if mb, err = classifyMat(bR, batch, k, n, "MM b"); err != nil {
+			bC, cerr := contiguizeMat(bR, batch, k, n)
+			if cerr != nil {
+				return nil, true, cerr
+			}
+			if mb, err = classifyMat(bC, batch, k, n, "MM b'"); err != nil {
+				return nil, true, err
+			}
+		}
+	}
+	// 输出形状：a 前导 + (am, n)
+	outShape := append(append([]int(nil), as[:len(as)-2]...), am, n)
+	outShapeFlat := batch * am * n
+
+	// b 2D 布局分类：行主 / (k,n) T 视图（物理 (n,k)，transB）/ 物化
+	tB := false
+	if len(bs) == 2 {
+		if bR.Impl.Offset != 0 || bR.Impl.Strides[1] != 1 {
+			bC, cerr := contiguizeMat2D(bR, k, n)
+			if cerr != nil {
+				return nil, true, cerr
+			}
+			bR = bC
+		} else if bR.Impl.Strides[0] == 1 && bs[0] == k && bR.Impl.Strides[1] == n && n != 1 && bR.Impl.Strides[0] != n {
+			// (k,n) T 视图 of (n,k) 物理（对称维时以 stride 语义判定）
+			tB = true
+		}
+	}
+	fwd := func() (*gotorch.Tensor[float32], error) {
+		out, err := newResident(outShapeFlat, outShape...)
+		if err != nil {
+			return nil, err
+		}
+		op := ma
+		for ib := 0; ib < batch; ib++ {
+			ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+			var bp igpu.DevicePtr
+			if mb != nil {
+				bp = mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
+			} else {
+				bp = bR.Impl.Dev.Ptr()
+			}
+			if err := igemm(ap, bp, out.Impl.Dev.Ptr()+igpu.DevicePtr(ib*am*n*4), am, n, k, ma.transposed, mb != nil && mb.transposed || (mb == nil && tB)); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	bwd := func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+		gR, err := stage(g, "MM grad")
+		if err != nil {
+			return nil, err
+		}
+		// ga = g·opB(B)（b 广播 → 同 B 全批）
+		ga, err := newResident(a.Impl.Numel, a.Impl.Sizes...)
+		if err != nil {
+			return nil, err
+		}
+		op := ma
+		for ib := 0; ib < batch; ib++ {
+			gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
+			var bp igpu.DevicePtr
+			if mb != nil {
+				bp = mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
+			} else {
+				bp = bR.Impl.Dev.Ptr()
+			}
+			// dA_b = g_b·opB：B 转置视图时物理直接乘，否则 transB
+			if err := igemm(gp, bp, ga.Impl.Dev.Ptr()+igpu.DevicePtr(ib*op.batchStride*4), am, k, n, false, !(mb != nil && mb.transposed) && !(mb == nil && tB)); err != nil {
+				return nil, err
+			}
+		}
+		// gb：b 广播 → Σ A_bᵀ·g_b；(k,n)；b 批量 → per-batch
+		var gb *gotorch.Tensor[float32]
+		if mb == nil {
+			gb, err = newResident(k*n, k, n)
+			if err != nil {
+				return nil, err
+			}
+			for ib := 0; ib < batch; ib++ {
+				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
+				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+				beta := float32(0)
+				if ib > 0 {
+					beta = 1
+				}
+				if err := igemmAcc(gp, ap, gb.Impl.Dev.Ptr(), k, n, am, op.transposed, false, beta); err != nil {
+					return nil, err
+				}
+			}
+		} else if mb.transposed {
+			// b 转置视图：物理 (batch,n,k)，dB_phys = gᵀ·A，回传转置视图
+			dw, err := newResident(batch*n*k, batch, n, k)
+			if err != nil {
+				return nil, err
+			}
+			for ib := 0; ib < batch; ib++ {
+				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
+				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+				if err := igemm(gp, ap, dw.Impl.Dev.Ptr()+igpu.DevicePtr(ib*n*k*4), n, k, am, true, false); err != nil {
+					return nil, err
+				}
+			}
+			if err := dw.Impl.SetSizesAndStrides(bs, append(append([]int(nil), b.Impl.Strides[:len(bs)-2]...), 1, k)); err != nil {
+				return nil, err
+			}
+			gb = dw
+		} else {
+			gb, err = newResident(b.Impl.Numel, b.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			for ib := 0; ib < batch; ib++ {
+				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
+				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+				if err := igemm(ap, gp, gb.Impl.Dev.Ptr()+igpu.DevicePtr(ib*k*n*4), k, n, am, true, false); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return []*gotorch.Tensor[float32]{ga, gb}, nil
+	}
+	out, err := gotorch.Record("gpu.MatMul", []*gotorch.Tensor[float32]{a, b},
+		func() (*gotorch.Tensor[float32], error) { return fwd() },
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) { return bwd(g, nil) })
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// contiguizeMat strided (batch,rows,cols) 矩阵视图 → 连续驻留副本
+// （逐行 D2D 收集）。
+func contiguizeMat(t *gotorch.Tensor[float32], batch, rows, cols int) (*gotorch.Tensor[float32], error) {
+	st := t.Impl.Strides
+	r := len(st)
+	if st[r-1] != 1 {
+		// 全 strided 视图兜底：物理区 D2H → 逻辑重排 → H2D
+		return contiguizeViaHost(t, batch, rows, cols)
+	}
+	rowStride := st[r-2]
+	batchStride := st[0]
+	out, err := newResident(batch*rows*cols, batch, rows, cols)
+	if err != nil {
+		return nil, err
+	}
+	for ib := 0; ib < batch; ib++ {
+		for ir := 0; ir < rows; ir++ {
+			src := t.Impl.Dev.Ptr() + igpu.DevicePtr((ib*batchStride+ir*rowStride)*4)
+			dst := out.Impl.Dev.Ptr() + igpu.DevicePtr(((ib*rows+ir)*cols)*4)
+			if err := igpu.D2D(dst, src, uint64(cols)*4); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// contiguizeViaHost 全 strided 视图的宿主中转连续化（正确性优先，
+// 带宽开销为优化项）。
+func contiguizeViaHost(t *gotorch.Tensor[float32], batch, rows, cols int) (*gotorch.Tensor[float32], error) {
+	st, sz := t.Impl.Strides, t.Impl.Sizes
+	phys := 1
+	for d := range st {
+		phys += (sz[d] - 1) * st[d]
+	}
+	host, err := FetchHost(t.Impl.Dev, phys)
+	if err != nil {
+		return nil, err
+	}
+	total := t.Impl.Numel
+	logical := make([]float32, total)
+	idx := make([]int, len(sz))
+	for i := 0; i < total; i++ {
+		off := t.Impl.Offset
+		for d := range sz {
+			off += idx[d] * st[d]
+		}
+		logical[i] = host[off]
+		// odometer
+		for d := len(sz) - 1; d >= 0; d-- {
+			idx[d]++
+			if idx[d] < sz[d] {
+				break
+			}
+			idx[d] = 0
+		}
+	}
+	return hostToResident(logical, batch, rows, cols)
+}
+
+// igemmAcc β 累加 GEMM（C += A·B）。
+func igemmAcc(a, b, c igpu.DevicePtr, m, n, k int, transA, transB bool, beta float32) error {
+	return igpu.GemmF32(a, b, c, int32(m), int32(n), int32(k), transA, transB, 1, beta)
+}
+
+func sameShape(x, y []int) bool {
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// dispatchMMaBroadcast A(m,k) 连续 × B(b,k,n)：C_b=A·B_b。
+// 反向：dA = Σ_b g_b·B_bᵀ（跨批累加）；dB_b = Aᵀ·g_b。
+func dispatchMMaBroadcast(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	as, bs := a.Impl.Sizes, b.Impl.Sizes
+	m, k := as[0], as[1]
+	if bs[1] != k {
+		return nil, true, fmt.Errorf("%w: gpu MM k mismatch %v·%v", ErrUnsupported, as, bs)
+	}
+	n, batch := bs[2], bs[0]
+	bR, err := stage(b, "MM b")
+	if err != nil {
+		return nil, true, err
+	}
+	mb, err := classifyMat(bR, batch, k, n, "MM b")
+	if err != nil {
+		bC, cerr := contiguizeMat(bR, batch, k, n)
+		if cerr != nil {
+			return nil, true, cerr
+		}
+		if mb, err = classifyMat(bC, batch, k, n, "MM b'"); err != nil {
+			return nil, true, err
+		}
+	}
+	out, err := gotorch.Record("gpu.MatMul", []*gotorch.Tensor[float32]{a, b},
+		func() (*gotorch.Tensor[float32], error) {
+			o, err := newResident(batch*m*n, batch, m, n)
+			if err != nil {
+				return nil, err
+			}
+			for ib := 0; ib < batch; ib++ {
+				bp := mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
+				if err := igemm(a.Impl.Dev.Ptr(), bp, o.Impl.Dev.Ptr()+igpu.DevicePtr(ib*m*n*4), m, n, k, false, mb.transposed); err != nil {
+					return nil, err
+				}
+			}
+			return o, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "MM grad")
+			if err != nil {
+				return nil, err
+			}
+			// dA = Σ_b g_b·opB(B_b)
+			ga, err := newResident(m*k, m, k)
+			if err != nil {
+				return nil, err
+			}
+			for ib := 0; ib < batch; ib++ {
+				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*m*n*4)
+				bp := mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
+				beta := float32(0)
+				if ib > 0 {
+					beta = 1
+				}
+				if err := igemmAcc(gp, bp, ga.Impl.Dev.Ptr(), m, k, n, false, !mb.transposed, beta); err != nil {
+					return nil, err
+				}
+			}
+			// dB_b = Aᵀ·g_b
+			var gb *gotorch.Tensor[float32]
+			if mb.transposed {
+				dw, err := newResident(batch*n*k, batch, n, k)
+				if err != nil {
+					return nil, err
+				}
+				for ib := 0; ib < batch; ib++ {
+					gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*m*n*4)
+					if err := igemm(gp, a.Impl.Dev.Ptr(), dw.Impl.Dev.Ptr()+igpu.DevicePtr(ib*n*k*4), n, k, m, true, false); err != nil {
+						return nil, err
+					}
+				}
+				if err := dw.Impl.SetSizesAndStrides(bs, append(append([]int(nil), b.Impl.Strides[:1]...), 1, k)); err != nil {
+					return nil, err
+				}
+				gb = dw
+			} else {
+				gb, err = newResident(b.Impl.Numel, b.Impl.Sizes...)
+				if err != nil {
+					return nil, err
+				}
+				for ib := 0; ib < batch; ib++ {
+					gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*m*n*4)
+					if err := igemm(a.Impl.Dev.Ptr(), gp, gb.Impl.Dev.Ptr()+igpu.DevicePtr(ib*k*n*4), k, n, m, true, false); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return []*gotorch.Tensor[float32]{ga, gb}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// contiguizeMat2D 2D offset 视图 → 连续驻留副本（host 中转，含 Offset）。
+func contiguizeMat2D(t *gotorch.Tensor[float32], rows, cols int) (*gotorch.Tensor[float32], error) {
+	st := t.Impl.Strides
+	if st[len(st)-1] == 1 && st[len(st)-2] == cols && t.Impl.Offset == 0 {
+		return t, nil
+	}
+	phys := t.Impl.Offset + 1
+	for d := range st {
+		phys += (t.Impl.Sizes[d] - 1) * st[d]
+	}
+	host, err := FetchHost(t.Impl.Dev, phys)
+	if err != nil {
+		return nil, err
+	}
+	logical := make([]float32, t.Impl.Numel)
+	idx := make([]int, len(st))
+	for i := 0; i < t.Impl.Numel; i++ {
+		off := t.Impl.Offset
+		for d := range idx {
+			off += idx[d] * st[d]
+		}
+		if off >= len(host) {
+			return nil, fmt.Errorf("%w: contiguize2D offset %d out of range", ErrUnsupported, off)
+		}
+		logical[i] = host[off]
+		for d := len(idx) - 1; d >= 0; d-- {
+			idx[d]++
+			if idx[d] < t.Impl.Sizes[d] {
+				break
+			}
+			idx[d] = 0
+		}
+	}
+	return hostToResident(logical, rows, cols)
+}

@@ -6,6 +6,9 @@
 
 - **零第三方依赖**：只允许 Go 官方标准库（`std`）。
 - `golang.org/x/*` 视为官方库，允许使用。
+- **例外：`github.com/ebitengine/purego`**（仅限 `internal/gpu`）：CGO-free 动态
+  加载 libcuda/libcublas 所必需；替代方案是自写 ~300 行高风险 dlopen/dlsym
+  syscall 桥接。
 - 不使用 CGO、不调用 libtorch / BLAS 等外部库；默认纯 Go 构建。
 
 ## 命名与风格
@@ -68,3 +71,10 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 ## 目录
 
 - `docs/`：设计与使用文档。
+
+## Cloned Dependency Source
+
+Read-only dependency source repositories are available under
+`.slim/clonedeps/repos/` for inspection. Do not edit these clones.
+
+- `.slim/clonedeps/repos/gonum__gonum/` - `github.com/gonum/gonum` at `v0.18.0`；纯 Go + Go 汇编 sgemm（64×64 块 + 向量化 axpy 内核）参考——gotorch mmParallel 的 axpy 块内核（axpy_amd64.s）内嵌自其 `internal/asm/f32/axpyunitary_amd64.s`。

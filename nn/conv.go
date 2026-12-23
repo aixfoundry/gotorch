@@ -162,11 +162,41 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 			defer gotorch.TraceResume() // capture of THIS Custom node happens after the body returns
 			var out *gotorch.Tensor[T]
 			if err := gotorch.NoGrad(func() error {
+				xs := x.Shape()
+				n, inH, inW := xs[0], xs[2], xs[3]
+				// 设备驻留权重走 GPU 分发（数据侧宿主输入自动 H2D）。
+				if x.Impl.Dev != nil || w.Impl.Dev != nil {
+					xf, ok := any(x).(*gotorch.Tensor[float32])
+					wf, okW := any(w).(*gotorch.Tensor[float32])
+					if !ok || !okW {
+						return fmt.Errorf("nn: conv2d: device residency only supported for float32")
+					}
+					if gotorch.GPUHook == nil || gotorch.GPUHook.Conv2DForward == nil {
+						return fmt.Errorf("nn: conv2d: resident input requires the gotorch/gpu package")
+					}
+					var bf *gotorch.Tensor[float32]
+					if b != nil {
+						bf, ok = any(b).(*gotorch.Tensor[float32])
+						if !ok {
+							return fmt.Errorf("nn: conv2d: device residency only supported for float32")
+						}
+					}
+					o, handled, err := gotorch.GPUHook.Conv2DForward(xf, wf, bf,
+						xs[0], c.InChannels, inH, inW, c.OutChannels,
+						c.KernelSize[0], c.KernelSize[1], c.Stride[0], c.Stride[1],
+						c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1], 1)
+					if err != nil {
+						return err
+					}
+					if !handled {
+						return fmt.Errorf("nn: conv2d: gpu hook did not handle resident input")
+					}
+					out = any(o).(*gotorch.Tensor[T])
+					return nil
+				}
 				g := c.Groups
 				icg, ocg := c.InChannels/g, c.OutChannels/g
 				oc := c.OutChannels
-				xs := x.Shape()
-				n, inH, inW := xs[0], xs[2], xs[3]
 				oh, ow := outShape[2], outShape[3]
 				pp := oh * ow
 				kk := c.KernelSize[0] * c.KernelSize[1]
@@ -266,11 +296,39 @@ func conv2dForward[T gotorch.DType](x, w, b *gotorch.Tensor[T], outShape []int, 
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			gs := g.Shape()
 			n, oh, ow := gs[0], gs[2], gs[3]
+			xs := x.Shape()
+			// 设备驻留梯度走 GPU 分发（gTF 断言限定 float32）；
+			// 驻留而钩子缺失 → 显式报错（无 CPU 回落路径）。
+			if g.Impl.Dev != nil {
+				gf, ok := any(g).(*gotorch.Tensor[float32])
+				wf, okW := any(w).(*gotorch.Tensor[float32])
+				xf, okX := any(x).(*gotorch.Tensor[float32])
+				if !ok || !okW || !okX {
+					return nil, fmt.Errorf("nn: conv2d: device residency only supported for float32")
+				}
+				if gotorch.GPUHook == nil || gotorch.GPUHook.Conv2DBackward == nil {
+					return nil, fmt.Errorf("nn: conv2d: resident grad requires the gotorch/gpu package")
+				}
+				dx, dw, db, handled, err := gotorch.GPUHook.Conv2DBackward(xf, wf, gf,
+					n, c.InChannels, xs[2], xs[3], c.OutChannels, oh, ow,
+					c.KernelSize[0], c.KernelSize[1], c.Stride[0], c.Stride[1],
+					c.Padding[0], c.Padding[1], c.Dilation[0], c.Dilation[1], 1, b != nil)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					return nil, fmt.Errorf("nn: conv2d: gpu hook did not handle resident grad")
+				}
+				var gdb *gotorch.Tensor[T]
+				if db != nil {
+					gdb = any(db).(*gotorch.Tensor[T])
+				}
+				return []*gotorch.Tensor[T]{any(dx).(*gotorch.Tensor[T]), any(dw).(*gotorch.Tensor[T]), gdb}, nil
+			}
 			if !g.Impl.Contig {
 				g = g.Contiguous()
 			}
 			gd := g.Data()
-			xs := x.Shape()
 			inH, inW := xs[2], xs[3]
 			grps := c.Groups
 			icg, ocg := c.InChannels/grps, c.OutChannels/grps

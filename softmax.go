@@ -20,6 +20,15 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 	if d < 0 {
 		return nil, fmt.Errorf("%w: softmax dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
+	if GPUHook != nil && GPUHook.SoftmaxLastDim != nil {
+		if d == n-1 {
+			if out, handled, err := gpuDispatchSoftmax(t, false, GPUHook.SoftmaxLastDim); handled {
+				return out, err
+			}
+		} else if t.Impl.Dev != nil {
+			return nil, fmt.Errorf("gpu: softmax supports last dim only, got dim %d of rank %d", dim, n)
+		}
+	}
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: softmax of empty tensor", ErrShapeMismatch)
 	}
@@ -33,8 +42,10 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 		func() (*Tensor[T], error) {
 			xf := logicalFloats(t)
 			outData = make([]T, len(xf))
-			for o := range outer {
-				for i := range inner {
+			// 切片 (o,i) 间零依赖、写区域互斥——行并行逐位等价（契约条文 4）
+			runSlices := func(lo, hi int) {
+				for s := lo; s < hi; s++ {
+					o, i := s/inner, s%inner
 					base := (o*dn)*inner + i
 					mx := xf[base]
 					for j := 1; j < dn; j++ {
@@ -45,16 +56,16 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 						// 编码模型 73/200 行差，单次编码 200/200——探针）。
 						var sum float64
 						for j := range dn {
-							sum += math.Exp(xf[base+j*inner] - mx)
+							sum += expF64(xf[base+j*inner] - mx)
 						}
 						for j := range dn {
-							outData[base+j*inner] = fromFloat64[T](math.Exp(xf[base+j*inner]-mx) / sum)
+							outData[base+j*inner] = fromFloat64[T](expF64(xf[base+j*inner]-mx) / sum)
 						}
 						continue
 					}
 					var sum float64
 					for j := range dn {
-						v := math.Exp(xf[base+j*inner] - mx)
+						v := expF64(xf[base+j*inner] - mx)
 						outData[base+j*inner] = fromFloat64[T](v)
 						sum += v
 					}
@@ -63,6 +74,11 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 						outData[p] = fromFloat64[T](asFloat64(outData[p]) / sum)
 					}
 				}
+			}
+			if len(xf) >= elementwiseParallelThreshold {
+				parallelFor(outer*inner, runSlices)
+			} else {
+				runSlices(0, outer*inner)
 			}
 			return tensorFrom(outData, sizes)
 		},
@@ -171,6 +187,15 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 	if d < 0 {
 		return nil, fmt.Errorf("%w: log_softmax dim %d of rank %d", ErrDimInvalid, dim, n)
 	}
+	if GPUHook != nil && GPUHook.SoftmaxLastDim != nil {
+		if d == n-1 {
+			if out, handled, err := gpuDispatchSoftmax(t, true, GPUHook.SoftmaxLastDim); handled {
+				return out, err
+			}
+		} else if t.Impl.Dev != nil {
+			return nil, fmt.Errorf("gpu: log_softmax supports last dim only, got dim %d of rank %d", dim, n)
+		}
+	}
 	if t.Impl.Numel == 0 {
 		return nil, fmt.Errorf("%w: log_softmax of empty tensor", ErrShapeMismatch)
 	}
@@ -187,8 +212,10 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			out := make([]T, len(xf))
 			outData = out
 			probs = make([]float64, len(xf))
-			for o := range outer {
-				for i := range inner {
+			// 切片间零依赖（含 probs/out 写区域互斥）——行并行逐位等价
+			runSlices := func(lo, hi int) {
+				for s := lo; s < hi; s++ {
+					o, i := s/inner, s%inner
 					base := (o*dn)*inner + i
 					mx := xf[base]
 					for j := 1; j < dn; j++ {
@@ -196,15 +223,20 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 					}
 					var sum float64
 					for j := range dn {
-						sum += math.Exp(xf[base+j*inner] - mx)
+						sum += expF64(xf[base+j*inner] - mx)
 					}
 					logZ := mx + math.Log(sum)
 					for j := range dn {
 						p := base + j*inner
-						probs[p] = math.Exp(xf[p] - logZ)
+						probs[p] = expF64(xf[p] - logZ)
 						out[p] = fromFloat64[T](xf[p] - logZ)
 					}
 				}
+			}
+			if len(xf) >= elementwiseParallelThreshold {
+				parallelFor(outer*inner, runSlices)
+			} else {
+				runSlices(0, outer*inner)
 			}
 			return tensorFrom(out, sizes)
 		},
@@ -246,7 +278,7 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 						}
 						for j := range dn {
 							p := base + j*inner
-							pr := float32(math.Exp(asFloat64(outData[p])))
+							pr := float32(expF64(asFloat64(outData[p])))
 							gx[p] = fromFloat64[T](float64(float32(gf[p]) - pr*ss))
 						}
 					}

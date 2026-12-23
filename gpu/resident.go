@@ -1,0 +1,113 @@
+package gpu
+
+import (
+	"fmt"
+
+	"github.com/aixfoundry/gotorch"
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+	"github.com/aixfoundry/gotorch/nn"
+)
+
+// 设备驻留边界：TensorImpl.Dev 持有显存 buffer，Data 为空。本文件是
+// H2D/D2H 的唯一通道；GPU autograd 算子（autograd_ops.go）的输入输出
+// 均须驻留。v1 仅 f32 连续张量。
+
+// Resident 返回 x 的设备驻留副本（H2D）。x 须为连续 f32 且不参与梯度图
+// （数据/常量入模用；参数走 NewLeafParam）。
+func Resident(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	if x.Impl.Dev != nil {
+		return x, nil
+	}
+	if !x.Impl.Contig {
+		// strided 张量显式物化为连续驻留（数值等价重排；拒绝会漏进
+		// CPU 内核，物化不改变语义）
+		c := x.CloneImpl()
+		return Resident(&gotorch.Tensor[float32]{Impl: c})
+	}
+	if x.Impl.RequiresGrad || x.Impl.GradFn != nil {
+		return nil, fmt.Errorf("%w: Resident of grad-tracked tensor (use NewLeafParam)", ErrUnsupported)
+	}
+	src := x.Impl.Data[x.Impl.Offset : x.Impl.Offset+x.Impl.Numel]
+	out := &gotorch.TensorImpl[float32]{}
+	// 尺寸复制自合法张量，不会失败。
+	_ = out.SetSizesAndStrides(x.Impl.Sizes, nil)
+	b, err := igpu.NewBuffer(uint64(len(src)) * 4)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Write(igpu.F32Bytes(src)); err != nil {
+		b.Free()
+		return nil, err
+	}
+	out.Dev = b
+	return &gotorch.Tensor[float32]{Impl: out}, nil
+}
+
+// Fetch 把驻留张量拷回宿主（D2H），返回宿主张量；原张量不变。
+func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	if x.Impl.Dev == nil {
+		return x, nil
+	}
+	if !x.Impl.Contig {
+		return nil, fmt.Errorf("%w: Fetch needs contiguous", ErrUnsupported)
+	}
+	out := make([]float32, x.Impl.Numel)
+	if err := igpu.D2H(igpu.F32Bytes(out), igpu.DevicePtr(uint64(x.Impl.Dev.Ptr())+uint64(x.Impl.Offset*4))); err != nil {
+		return nil, err
+	}
+	return gotorch.New(out, x.Impl.Sizes...)
+}
+
+// NewLeafParam 创建驻留叶子参数（RequiresGrad）：设备训练循环的权重入口。
+// 调用方持有返回张量；SGDStep 按 (Dev, Grad.Dev) 原地更新。
+func NewLeafParam(data []float32, shape ...int) (*gotorch.Tensor[float32], error) {
+	t, err := gotorch.New(data, shape...)
+	if err != nil {
+		return nil, err
+	}
+	r, err := Resident(t)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.SetRequiresGrad(true); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// resident 检查张量已驻留（GPU autograd 算子的前置守卫）。
+func resident(x *gotorch.Tensor[float32], what string) error {
+	if x == nil || x.Impl.Dev == nil {
+		return fmt.Errorf("%w: %s must be device-resident", ErrUnsupported, what)
+	}
+	return nil
+}
+
+// ToDevice 把模块全部参数就地转为设备驻留（H2D，含子模块）。须在训练
+// 循环前调用；此后经 root 算子钩子透明走 GPU。参数一旦驻留其宿主数据
+// 即失效（Data 置空），权重读取走 Fetch。
+func ToDevice(m *nn.Module[float32]) error {
+	if err := igpu.Init(); err != nil {
+		return err
+	}
+	for name, p := range m.Parameters() {
+		if p.Impl.Dev != nil {
+			continue
+		}
+		if !p.Impl.Contig {
+			return fmt.Errorf("%w: ToDevice %s: not contiguous", ErrUnsupported, name)
+		}
+		src := p.Impl.Data[p.Impl.Offset : p.Impl.Offset+p.Impl.Numel]
+		b, err := igpu.NewBuffer(uint64(p.Impl.Numel) * 4)
+		if err != nil {
+			return err
+		}
+		if err := b.Write(igpu.F32Bytes(src)); err != nil {
+			b.Free()
+			return err
+		}
+		p.Impl.Dev = b
+		p.Impl.Data = nil
+	}
+	return nil
+}

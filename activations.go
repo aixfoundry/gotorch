@@ -9,6 +9,11 @@ import (
 // Tanh returns the hyperbolic tangent elementwise (aten::tanh).
 // Backward: grad*(1 - out²).
 func (t *Tensor[T]) Tanh() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "tanh", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Tanh", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, math.Tanh) }) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
@@ -178,6 +183,11 @@ func SigmoidStable(x float64) float64 {
 // Sigmoid returns 1/(1+e^-x) elementwise (aten::sigmoid). Backward:
 // grad·out·(1−out), evaluated on the saved output.
 func (t *Tensor[T]) Sigmoid() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "sigmoid", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Sigmoid", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, func(v T) T { return floatKernel(v, sigmoidStable) }) },
 		func(g, out *Tensor[T]) ([]*Tensor[T], error) {
@@ -1470,6 +1480,14 @@ func sigmoidStable(x float64) float64 {
 // otherwise (LeakyReluBackward 公式)；create_graph 分支经常数掩码 Mul——
 // 值逐位一致，掩码因子如 torch 不可导。
 func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
+	if out, handled, err := gpuDispatch1(t, func(x *Tensor[float32]) (*Tensor[float32], bool, error) {
+		if GPUHook == nil || GPUHook.LeakyRelu == nil {
+			return nil, false, nil
+		}
+		return GPUHook.LeakyRelu(x, negativeSlope)
+	}); handled {
+		return out, err
+	}
 	TraceAttrs("alpha", negativeSlope)
 	return record("LeakyRelu", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {

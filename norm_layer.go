@@ -42,6 +42,21 @@ func LayerNorm[T DType](x *Tensor[T], normalizedShape []int, weight, bias *Tenso
 	if bias != nil {
 		inputs = append(inputs, bias)
 	}
+
+	if GPUHook != nil && GPUHook.LayerNorm != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Dev != nil {
+			var wf, bf *Tensor[float32]
+			if weight != nil {
+				wf = any(weight).(*Tensor[float32])
+			}
+			if bias != nil {
+				bf = any(bias).(*Tensor[float32])
+			}
+			if out, handled, err := GPUHook.LayerNorm(xf, wf, bf, eps, M, N); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
 	TraceAttrs("axis", int64(r-k), "eps", eps)
 	var xhat, stdv []float64
 	return record("LayerNorm", inputs,
@@ -292,6 +307,21 @@ func groupNormBackward[T DType](g, x *Tensor[T], mean, rstd []float64, groups in
 func GroupNorm[T DType](x *Tensor[T], groups int, weight, bias *Tensor[T], eps float64) (*Tensor[T], error) {
 	if err := groupNormCheck(x, groups, weight, bias); err != nil {
 		return nil, err
+	}
+	inner := x.Impl.Numel / (x.Impl.Sizes[0] * x.Impl.Sizes[1])
+	if GPUHook != nil && GPUHook.GroupNorm != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Dev != nil {
+			var wf, bf *Tensor[float32]
+			if weight != nil {
+				wf = any(weight).(*Tensor[float32])
+			}
+			if bias != nil {
+				bf = any(bias).(*Tensor[float32])
+			}
+			if out, handled, err := GPUHook.GroupNorm(xf, wf, bf, groups, eps, inner); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
 	}
 	inputs := []*Tensor[T]{x}
 	if weight != nil {
@@ -832,6 +862,18 @@ func RMSNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], ep
 		inputs = append(inputs, weight)
 	}
 	TraceAttrs("axis", int64(r-k), "eps", eps)
+	if GPUHook != nil && GPUHook.RMSNorm != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Dev != nil {
+			var wf *Tensor[float32]
+			if weight != nil {
+				wf = any(weight).(*Tensor[float32])
+			}
+			if out, handled, err := GPUHook.RMSNorm(xf, wf, eps, M, N); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
+
 	var rr []float64
 	return record("RMSNorm", inputs,
 		func() (*Tensor[T], error) {

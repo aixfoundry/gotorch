@@ -3,6 +3,53 @@
 五个最小片段覆盖建张量/算子/autograd/训练循环/保存加载；完整可运行程序见文末
 [examples/](../examples/)。库为零第三方依赖、纯 Go，张量均为 float32。
 
+## 从 PyTorch 迁移：import 层次与用法对照
+
+### import 层次
+
+PyTorch 是单包大命名空间（`import torch` 后 `torch.nn`/`torch.optim`/`F` 挂在同一
+对象树）；gotorch 是平铺的多 Go 包，各自显式 import：
+
+```go
+import (
+    "github.com/aixfoundry/gotorch"          // Tensor + 全部算子（≈ torch 根 + F）
+    "github.com/aixfoundry/gotorch/nn"       // 模块层（≈ torch.nn + torch.nn.functional）
+    "github.com/aixfoundry/gotorch/nn/initx" // 初始化器（≈ torch.nn.init）
+    "github.com/aixfoundry/gotorch/optim"    // 优化器（≈ torch.optim）
+    "github.com/aixfoundry/gotorch/gpu"      // GPU 驻留/分发（PyTorch 无对应）
+    "github.com/aixfoundry/gotorch/onnx"     // ONNX 导出（≈ torch.onnx）
+    _   "github.com/aixfoundry/gotorch/data" // 数据集/loader（≈ torch.utils.data）
+)
+```
+
+层级：`nn`/`optim`/`gpu` 都 import 根包；根包不反向依赖它们——GPU 经
+`GPUHook` 反向注入，只 import 根包时 GPU 完全不启用。
+
+### 用法差异速查
+
+| 维度 | PyTorch | gotorch |
+|---|---|---|
+| 设备 | `tensor.to("cuda")` 隐式跟随 | 显式 opt-in：`gpu.Resident(x)` / `gpu.ToDevice(&model.Module)`；不驻留即纯 CPU |
+| 类型 | 动态，dtype 是属性 | Go 泛型 `Tensor[float32]`，dtype 编译期固定 |
+| 错误 | 异常 | 每个算子返回 `(*Tensor, error)` |
+| 算子形态 | 方法 + 函数 | 同样双形态：`x.Add(y)` / `gotorch.Add(x, y)` |
+| 模块 | 继承 `nn.Module` | 组合式：`nn.NewSequential(...)` 或 struct 嵌 `nn.Module[T]`，无继承 |
+| no_grad | 上下文管理器 `with torch.no_grad()` | 函数式 `gotorch.NoGrad(func() error)` |
+| seed | `torch.manual_seed` 一条流 | 两条独立 RNG：`gotorch.ManualSeed`（算子随机）+ `initx.SetSeed`（权重初始化） |
+
+训练循环刻意保持 torch 形状：`opt.ZeroGrad() → loss.Backward(nil) → opt.Step(nil)`。
+
+### 迁移最易踩的三个差异
+
+1. **GPU 显式 opt-in**：驻留后 GPU 算子经 hook 自动接管，训练循环代码零改动；
+   驻留但不支持的算子显式报错（绝不静默回落 CPU 错算）。
+2. **无关键字参数**：`Conv2d(in, out, kernel_size=3, padding=1)` 变成按位置传：
+   `nn.NewConv2d(in, out, [2]int{3,3}, [2]int{1,1}, [2]int{1,1}, [2]int{1,1}, true, 1)`
+   （stride/padding/dilation 各 `[2]int` + bias + groups）。
+3. **双 seed 流**：只设 `ManualSeed` 会出现「权重固定但数据变」的假象（或反之）。
+
+完整可跑对照：[examples/train_cnn](../examples/train_cnn/main.go)。
+
 ## 1. 建张量
 
 ```go

@@ -6,6 +6,10 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+	"os"
+	"unsafe"
+
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
 // ErrShapeMismatch is returned when shapes are incompatible for an operation.
@@ -67,6 +71,11 @@ type TensorImpl[T DType] struct {
 	// same node and the engine's InputBuffer sums multi-branch gradients
 	// before it runs once.
 	accumFn *Node[T]
+
+	// Dev 是设备驻留存储（仅 gotorch/gpu 包写入；nil = 纯宿主张量）。
+	// 非 nil 时数据真身在显存，Data 为空，CPU 内核不可直接触碰——读取
+	// 须经 gpu.Fetch 拷回。形状/stride 元数据照常描述逻辑视图。
+	Dev *igpu.Buffer
 }
 
 // gradHookEntry is one registered hook plus its removal flag. Entries are
@@ -220,6 +229,11 @@ func Full[T DType](value T, sizes ...int) (*Tensor[T], error) {
 // return the shorter storage slice, never a panic; use Contiguous().Data()
 // for logical-order elements.
 func (t *Tensor[T]) Data() []T {
+	// 设备驻留张量无宿主数据（Data 已置空）：静默返回 nil 会把优化器等
+	// CPU 侧消费方变成无声 no-op，红线拒绝——必须先 Fetch。
+	if t.Impl.Dev != nil {
+		panic("gotorch: device-resident tensor has no host data; call gpu.Fetch first (host-side optimizers/metrics do not transparently run on GPU)")
+	}
 	if t.Impl.Contig && t.Impl.Offset == 0 {
 		return t.Impl.Data
 	}
@@ -252,6 +266,16 @@ func (t *Tensor[T]) Item() (T, error) {
 		var zero T
 		return zero, fmt.Errorf("%w: Item on tensor with numel %d", ErrShapeMismatch, t.Impl.Numel)
 	}
+	// 设备驻留标量：D2H 单元素（train.Fit 的每 step loss 读取）。
+	if t.Impl.Dev != nil {
+		var v [1]T
+		b := unsafe.Slice((*byte)(unsafe.Pointer(&v[0])), unsafe.Sizeof(v[0]))
+		if err := t.Impl.Dev.Read(b); err != nil {
+			var zero T
+			return zero, err
+		}
+		return v[0], nil
+	}
 	return t.Impl.Data[t.Impl.Offset], nil
 }
 
@@ -278,6 +302,26 @@ func (t *Tensor[T]) IsContiguous() bool { return t.Impl.Contig }
 // cloneImpl allocates fresh contiguous storage holding the same logical
 // elements, whatever the source strides.
 func (t *Tensor[T]) CloneImpl() *TensorImpl[T] {
+	if t.Impl.Dev != nil {
+		// 驻留张量：驻留连续化（重排后写新设备缓冲——保持链路驻留，
+		// 打断到宿主会让下游 stage 拒绝 requires-grad 张量）
+		if t.Impl.Contig {
+			ni, err := gpuCloneResident[T](t.Impl, nil)
+			if err != nil {
+				panic(err)
+			}
+			return ni
+		}
+		host, err := gpuFetchStridedImpl[T](t.Impl)
+		if err != nil {
+			panic(err)
+		}
+		ni, err := gpuCloneResident[T](t.Impl, host.Data)
+		if err != nil {
+			panic(err)
+		}
+		return ni
+	}
 	data := make([]T, t.Impl.Numel)
 	out := &TensorImpl[T]{Data: data}
 	// setSizesAndStrides 不会失败：sizes 复制自合法张量。
@@ -288,6 +332,80 @@ func (t *Tensor[T]) CloneImpl() *TensorImpl[T] {
 		i++
 	}
 	return out
+}
+
+// gpuCloneResident 驻留连续拷贝：contig 时 D2D 整块，否则 host 数据 H2D。
+func gpuCloneResident[T DType](impl *TensorImpl[T], hostData []T) (*TensorImpl[T], error) {
+	b, err := igpu.NewBuffer(uint64(impl.Numel) * 4)
+	if err != nil {
+		return nil, err
+	}
+	if hostData == nil {
+		if err := igpu.D2D(b.Ptr(), impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), uint64(impl.Numel)*4); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := b.Write(igpu.F32Bytes(any(hostData).([]float32))); err != nil {
+			return nil, err
+		}
+	}
+	ni := &TensorImpl[T]{Dev: b}
+	if err := ni.SetSizesAndStrides(impl.Sizes, nil); err != nil {
+		return nil, err
+	}
+	return ni, nil
+}
+
+// gpuFetchStridedImpl 驻留 strided 张量 D2H 物理区后逻辑重排连续化。
+func gpuFetchStridedImpl[T DType](impl *TensorImpl[T]) (*TensorImpl[T], error) {
+	phys := impl.Offset + 1
+	for d := range impl.Strides {
+		phys += (impl.Sizes[d] - 1) * impl.Strides[d]
+	}
+	b := make([]byte, phys*4)
+	if err := impl.Dev.Read(b); err != nil {
+		return nil, err
+	}
+	host := igpu.BytesF32(b)
+	if gatherTraceOn {
+		fmt.Println("GATHERTRACE sizes", impl.Sizes, "strides", impl.Strides, "phys", phys, "devptr", uint64(impl.Dev.Ptr()), "host[0:12]", host[:12])
+	}
+	data := make([]T, impl.Numel)
+	idx := make([]int, len(impl.Sizes))
+	for i := 0; i < impl.Numel; i++ {
+		off := impl.Offset
+		for d := range idx {
+			off += idx[d] * impl.Strides[d]
+		}
+		data[i] = any(host[off]).(T)
+		for d := len(idx) - 1; d >= 0; d-- {
+			idx[d]++
+			if idx[d] < impl.Sizes[d] {
+				break
+			}
+			idx[d] = 0
+		}
+	}
+	ni := &TensorImpl[T]{Data: data}
+	if err := ni.SetSizesAndStrides(impl.Sizes, nil); err != nil {
+		return nil, err
+	}
+	return ni, nil
+}
+
+// fetchHostImpl 驻留 impl → 宿主连续 impl（Cat/narrow 反向组合等
+// 逐元素遍历的宿主中转）。
+func fetchHostImpl[T DType](impl *TensorImpl[T]) *TensorImpl[T] {
+	b := make([]byte, impl.Numel*4)
+	if err := impl.Dev.Read(b); err != nil {
+		panic(err)
+	}
+	data := any(igpu.BytesF32(b)).([]T)
+	ni := &TensorImpl[T]{Data: data}
+	if err := ni.SetSizesAndStrides(impl.Sizes, nil); err != nil {
+		panic(err)
+	}
+	return ni
 }
 
 // Clone returns a new tensor with copied storage.
@@ -549,3 +667,5 @@ func normDim(dim, n int) int { return NormDim(dim, n) }
 
 // product is the package-internal spelling of Product.
 func product(sizes []int) int { return Product(sizes) }
+
+var gatherTraceOn = os.Getenv("GOTORCH_GATHERTRACE") != ""

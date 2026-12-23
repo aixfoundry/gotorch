@@ -13,6 +13,13 @@ func Embedding[T DType](weight *Tensor[T], indices *Tensor[int64]) (*Tensor[T], 
 		return nil, fmt.Errorf("%w: embedding weight must be 2-D, got %v", ErrShapeMismatch, weight.Impl.Sizes)
 	}
 	ws := weight.Impl.Sizes
+	if GPUHook != nil && GPUHook.Embedding != nil {
+		if wf, ok := any(weight).(*Tensor[float32]); ok {
+			if out, handled, err := GPUHook.Embedding(wf, indices); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
 	TraceAttrs("idx", int64(0)) // marker: indices ride the trace via TraceID
 	return record("Embedding", []*Tensor[T]{weight},
 		func() (*Tensor[T], error) { return embeddingForward(weight, indices) },
