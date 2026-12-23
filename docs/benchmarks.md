@@ -8,7 +8,7 @@
 - CPU：Intel Xeon E5-2680 v4（2×14C/28T，AVX2，无 AVX-512）
 - GPU：NVIDIA GeForce RTX 3090（fp32；torch CUDA 用 CUDA_VISIBLE_DEVICES 固定单卡）
 - 软件：go1.27.5 linux/amd64（CGO_ENABLED=0 纯 Go 构建）；PyTorch 2.11.0+cu130
-- 日期：2026-12-23
+- 日期：2026-12-24（llama-server 退场后的空闲机复测，多轮取中位数；v0.5.0 标注数字为高负载快照）
 - 复现：`bench/perf`（gotorch 三模式）+ `bench/perf_torch.py`（PyTorch 两侧），
   形状/迭代数两侧严格一致，GPU 以末次 Fetch 兜底同步、预热对齐
 
@@ -16,21 +16,21 @@
 
 | 基准 | gotorch CPU | gotorch SIMD | gotorch GPU | torch CPU | torch CUDA |
 |---|---:|---:|---:|---:|---:|
-| matmul 2048³ f32（17.2 GFLOP） | 193 | 163 | **0.97** | 22.1 | 0.77 |
-| elementwise add 4096² | 24.8 | 26.5 | 0.84 | 14.3 | 0.24 |
-| softmax 行 (4096,1024) | 95.3 | 99.2 | 3.41 | 2.41 | 0.045 |
-| conv2d fwd B16·64ch·56² k3s1p1 | 197.7 | 178.3 | 6.02 | 7.19 | 0.23 |
-| MLP fwd+bwd 32×4096→2048→1024 | 1183.7 | 1181.8 | **1.53** | 14.8 | 1.12 |
+| matmul 2048³ f32（17.2 GFLOP） | 155.8 | 156.8 | **0.89** | 17.1 | 0.77 |
+| elementwise add 4096² | 25.6 | 23.8 | 0.89 | 14.1 | 0.24 |
+| softmax 行 (4096,1024) | 96.2 | 96.0 | 3.41 | 2.37 | 0.044 |
+| conv2d fwd B16·64ch·56² k3s1p1 | 193.8 | 144.3 | 4.93 | 6.35 | 0.23 |
+| MLP fwd+bwd 32×4096→2048→1024 | 1147.4 | 1160.8 | **1.53** | 13.8 | 1.01 |
 
 ### GPU 与 torch CUDA 相对量级
 
 | 基准 | 相对 torch CUDA | 结论 |
 |---|---:|---|
-| matmul | ~1.0× | **持平**（cuBLAS 同核 ~17 TFLOPS fp32） |
-| MLP fwd+bwd 端到端 | ~1.4× | 训练主路径可用 |
-| elementwise | ~3.5× | launch+同步语义开销（分配池化 A/B 实证非瓶颈：池化无收益，`cuMemFree` 隐式设备同步是管线串行化生命线——移除同步反而劣化；输出缓冲优化需 torch 式显式 Retain/Release 语义，暂不做） |
-| conv2d fwd | ~26× | im2col+GEMM vs cudnn implicit（已知差距） |
-| softmax | ~76× | 多内核链 + RowReduce 未融合（已知差距） |
+| matmul | ~1.15× | **持平**（cuBLAS 同核 ~19 TFLOPS fp32） |
+| MLP fwd+bwd 端到端 | ~1.5× | 训练主路径可用 |
+| elementwise | ~3.7× | launch+同步语义开销（分配池化 A/B 实证非瓶颈：池化无收益，`cuMemFree` 隐式设备同步是管线串行化生命线——移除同步反而劣化；输出缓冲优化需 torch 式显式 Retain/Release 语义，暂不做） |
+| conv2d fwd | ~21× | im2col+GEMM vs cudnn implicit（已知差距） |
+| softmax | ~77× | 多内核链 + RowReduce 未融合（已知差距） |
 
 ## CPU 路径优化战役（同轮落地，均位级等价）
 
@@ -56,7 +56,7 @@ matmul GOMAXPROCS 扫描（1→56 线程 25× 线性扩展——线程层无浪�
 transformer 钉值测试在 CPU/SIMD 双构建双机全绿。
 
 **CPU 路径已知瓶颈**（后续项）：每核标量 IPC ~1.2 GFLOPS（simd FMA 微
-内核可再抬，需位级豁免或全量重钉）；MLP 端到端 1183ms 非 GEMM 主导
+内核可再抬，需位级豁免或全量重钉）；MLP 端到端 1147ms 非 GEMM 主导
 （仅 ~2 GFLOP）= 分配/图构建开销；conv CPU 自有内核未走 mmParallel。
 
 ## 裁决留档（探针证伪/拍板不做的候选，机器无关）

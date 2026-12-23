@@ -161,9 +161,9 @@
             its serial accumulation order, so results are <strong>bitwise identical</strong> —
             verified against adversarial NaN/±0/±Inf matrices in both builds.</li>
         <li>GPU path (pure-Go CUDA driver, zero CGO) <strong>matches PyTorch CUDA</strong> on
-            matmul (0.97 vs 0.77 ms, 2048³ f32 on RTX 3090) and trains a two-layer MLP
-            end-to-end at 1.4× of PyTorch.</li>
-        <li>MatMul 2048³ f32 runs 14.1 s serial → 193 ms multi-threaded (73×): gonum-style
+            matmul (0.89 vs 0.77 ms, 2048³ f32 on RTX 3090) and trains a two-layer MLP
+            end-to-end at 1.5× of PyTorch.</li>
+        <li>MatMul 2048³ f32 runs 14.1 s serial → 156 ms multi-threaded (91×): gonum-style
             64×64 blocks + a vendored vectorized axpy kernel — bitwise identical to the
             serial fold.</li>
         <li>Softmax row-parallelized: 253 → 94 ms; the SIMD-build regression (1750 ms from a
@@ -178,16 +178,16 @@
             <tr><th scope="col">Operation</th><th scope="col" class="r">gotorch CPU</th><th scope="col" class="r">gotorch SIMD</th><th scope="col" class="r">gotorch GPU</th><th scope="col" class="r">PyTorch CPU</th><th scope="col" class="r">PyTorch CUDA</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row"><code>MatMul</code> 2048³ f32</th><td class="r mono">193 ms</td><td class="r mono">163 ms</td><td class="r mono"><strong>0.97 ms</strong></td><td class="r mono">22.1 ms</td><td class="r mono">0.77 ms</td></tr>
-            <tr><th scope="row"><code>ElementwiseAdd</code> 4096²</th><td class="r mono">24.8 ms</td><td class="r mono">26.5 ms</td><td class="r mono"><strong>0.84 ms</strong></td><td class="r mono">14.3 ms</td><td class="r mono">0.24 ms</td></tr>
-            <tr><th scope="row"><code>Softmax</code> 4096×1024</th><td class="r mono">95.3 ms</td><td class="r mono">99.2 ms</td><td class="r mono">3.41 ms</td><td class="r mono">2.41 ms</td><td class="r mono"><strong>0.045 ms</strong></td></tr>
-            <tr><th scope="row"><code>Conv2d</code> fwd B16·64ch·56²</th><td class="r mono">197.7 ms</td><td class="r mono">178.3 ms</td><td class="r mono">6.02 ms</td><td class="r mono">7.19 ms</td><td class="r mono"><strong>0.23 ms</strong></td></tr>
-            <tr><th scope="row"><code>MLP</code> fwd+bwd 32×4096→2048→1024</th><td class="r mono">1183.7 ms</td><td class="r mono">1181.8 ms</td><td class="r mono"><strong>1.53 ms</strong></td><td class="r mono">14.8 ms</td><td class="r mono">1.12 ms</td></tr>
+            <tr><th scope="row"><code>MatMul</code> 2048³ f32</th><td class="r mono">156 ms</td><td class="r mono">157 ms</td><td class="r mono"><strong>0.89 ms</strong></td><td class="r mono">17.1 ms</td><td class="r mono">0.77 ms</td></tr>
+            <tr><th scope="row"><code>ElementwiseAdd</code> 4096²</th><td class="r mono">25.6 ms</td><td class="r mono">23.8 ms</td><td class="r mono">0.89 ms</td><td class="r mono">14.1 ms</td><td class="r mono"><strong>0.24 ms</strong></td></tr>
+            <tr><th scope="row"><code>Softmax</code> 4096×1024</th><td class="r mono">96.2 ms</td><td class="r mono">96.0 ms</td><td class="r mono">3.41 ms</td><td class="r mono">2.37 ms</td><td class="r mono"><strong>0.044 ms</strong></td></tr>
+            <tr><th scope="row"><code>Conv2d</code> fwd B16·64ch·56²</th><td class="r mono">193.8 ms</td><td class="r mono">144.3 ms</td><td class="r mono">4.93 ms</td><td class="r mono">6.35 ms</td><td class="r mono"><strong>0.23 ms</strong></td></tr>
+            <tr><th scope="row"><code>MLP</code> fwd+bwd 32×4096→2048→1024</th><td class="r mono">1147.4 ms</td><td class="r mono">1160.8 ms</td><td class="r mono"><strong>1.53 ms</strong></td><td class="r mono">13.8 ms</td><td class="r mono">1.01 ms</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="footnote">Single-machine snapshot: Xeon E5-2680 v4 ×2 (CPU/SIMD) + RTX 3090 (GPU) vs
-      PyTorch 2.11 · ms per iteration, lower is better · shared host, ±30% variance ·
+      <p class="footnote">Single-machine snapshot (idle host): Xeon E5-2680 v4 ×2 (CPU/SIMD) + RTX 3090 (GPU) vs
+      PyTorch 2.11 · ms per iteration, lower is better · 3-round median ·
       <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/benchmarks.md">full methodology and all benchmarks</a></p>
 
       <aside class="simd-callout" aria-labelledby="simd-title">
@@ -201,7 +201,7 @@
               <tr><th scope="col">Benchmark</th><th scope="col" class="r">Default build</th><th scope="col" class="r">GOEXPERIMENT=simd</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">MatMul 2048³ f32</th><td class="r mono">193 ms</td><td class="r mono">163 ms (packed panels)</td></tr>
+              <tr><th scope="row">MatMul 2048³ f32</th><td class="r mono">156 ms</td><td class="r mono">157 ms (packed panels)</td></tr>
               <tr><th scope="row">Conv2d fwd B16·64ch·56²</th><td class="r mono">198 ms</td><td class="r mono">178 ms (axpy SIMD)</td></tr>
               <tr><th scope="row">Softmax 4096×1024</th><td class="r mono">95.3 ms</td><td class="r mono">99.2 ms (row-parallel, exp fixed)</td></tr>
               <tr><th scope="row">Elementwise Add 4096²</th><td class="r mono">24.8 ms</td><td class="r mono">26.5 ms (memory-bandwidth bound)</td></tr>

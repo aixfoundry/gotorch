@@ -37,18 +37,18 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 清单 [docs/reference/features.md](docs/reference/features.md)（306/307，唯一
 未做 `torch.compile`——纯 Go 定位不做）。
 
-性能（Xeon E5-2680 v4 ×2 + RTX 3090，五方对比详见
+性能（Xeon E5-2680 v4 ×2 + RTX 3090 空闲机实测，五方对比详见
 [docs/benchmarks.md](docs/benchmarks.md)）：
 
 **GPU（纯 Go CUDA driver，无 CGO）与 PyTorch CUDA 对比**：
 
-- matmul 2048³ f32 **持平**（0.97 vs 0.77ms，cuBLAS 同核）
-- MLP 端到端 fwd+bwd 1.4×（1.53 vs 1.12ms）——训练主路径可用
+- matmul 2048³ f32 **持平**（0.89 vs 0.77ms，cuBLAS 同核）
+- MLP 端到端 fwd+bwd 1.5×（1.53 vs 1.01ms）——训练主路径可用
 - 红线：驻留但不支持的算子显式报错，绝不静默回落 CPU 错算
 
 **CPU/SIMD**（vs 串行基线，位级等价）：
 
-- matmul 2048³ 串行 14.1s → 多线程 **193ms（73×）**：64×64 块 +
+- matmul 2048³ 串行 14.1s → 多线程 **156ms（91×）**：64×64 块 +
   向量化 axpy 内核（内嵌 gonum 汇编，BSD-3）
 - softmax 253→94ms（按行并行）；SIMD 构建 softmax 退化已修复
   （1750→99ms，内嵌 fdlibm exp）
