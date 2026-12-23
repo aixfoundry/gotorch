@@ -117,6 +117,14 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 	outShape := append(append([]int(nil), as[:len(as)-2]...), am, n)
 	outShapeFlat := batch * am * n
 
+	// b 2D：offset 视图（Narrow 段权重）须显式物化——Ptr() 直接用会读错存储段
+	if len(bs) == 2 && (bR.Impl.Offset != 0) {
+		bC, cerr := contiguizeMat2D(bR, k, n)
+		if cerr != nil {
+			return nil, true, cerr
+		}
+		bR = bC
+	}
 	fwd := func() (*gotorch.Tensor[float32], error) {
 		out, err := newResident(outShapeFlat, outShape...)
 		if err != nil {
@@ -390,4 +398,40 @@ func dispatchMMaBroadcast(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float3
 		return nil, true, err
 	}
 	return out, true, nil
+}
+
+// contiguizeMat2D 2D offset 视图 → 连续驻留副本（host 中转，含 Offset）。
+func contiguizeMat2D(t *gotorch.Tensor[float32], rows, cols int) (*gotorch.Tensor[float32], error) {
+	st := t.Impl.Strides
+	if st[len(st)-1] == 1 && st[len(st)-2] == cols && t.Impl.Offset == 0 {
+		return t, nil
+	}
+	phys := t.Impl.Offset + 1
+	for d := range st {
+		phys += (t.Impl.Sizes[d] - 1) * st[d]
+	}
+	host, err := FetchHost(t.Impl.Dev, phys)
+	if err != nil {
+		return nil, err
+	}
+	logical := make([]float32, t.Impl.Numel)
+	idx := make([]int, len(st))
+	for i := 0; i < t.Impl.Numel; i++ {
+		off := t.Impl.Offset
+		for d := range idx {
+			off += idx[d] * st[d]
+		}
+		if off >= len(host) {
+			return nil, fmt.Errorf("%w: contiguize2D offset %d out of range", ErrUnsupported, off)
+		}
+		logical[i] = host[off]
+		for d := len(idx) - 1; d >= 0; d-- {
+			idx[d]++
+			if idx[d] < t.Impl.Sizes[d] {
+				break
+			}
+			idx[d] = 0
+		}
+	}
+	return hostToResident(logical, rows, cols)
 }

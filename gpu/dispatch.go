@@ -38,6 +38,11 @@ const (
 
 func devLayout(t *gotorch.Tensor[float32]) (int, error) {
 	if t.Impl.Contig {
+		if t.Impl.Offset != 0 {
+			// 连续 offset 视图（Narrow）：igemm 基址须加 offset——统一
+			// 报错走 contiguize 物化路径，避免静默读错存储段
+			return -1, nil
+		}
 		return layContig, nil
 	}
 	s, st := t.Impl.Sizes, t.Impl.Strides
