@@ -2,8 +2,10 @@ package gotorch
 
 import (
 	"fmt"
-	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 	"math"
+	"slices"
+
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
 // Cat concatenates tensors along dim (aten::cat). All inputs must share rank
@@ -32,9 +34,28 @@ func Cat[T DType](tensors []*Tensor[T], dim int) (*Tensor[T], error) {
 	}
 	return record("Cat", tensors,
 		func() (*Tensor[T], error) {
-			out, err := Zeros[T](outSizes...)
-			if err != nil {
-				return nil, err
+			var out *Tensor[T]
+			if slices.ContainsFunc(tensors, func(t *Tensor[T]) bool { return t.Impl.Dev != nil }) {
+				// 驻留输入保持输出驻留（层间序列拼接等）；分段经
+				// copyRegion 宿主中转回写。驻留仅 f32（gpu 包提供）
+				if GPUHook == nil || GPUHook.ZerosResident == nil {
+					return nil, fmt.Errorf("gotorch: resident Cat requires the gotorch/gpu package")
+				}
+				outF, err := GPUHook.ZerosResident(outSizes)
+				if err != nil {
+					return nil, err
+				}
+				o, ok := any(outF).(*Tensor[T])
+				if !ok {
+					return nil, fmt.Errorf("gotorch: resident Cat only supported for float32")
+				}
+				out = o
+			} else {
+				o, err := Zeros[T](outSizes...)
+				if err != nil {
+					return nil, err
+				}
+				out = o
 			}
 			off := 0
 			for _, t := range tensors {

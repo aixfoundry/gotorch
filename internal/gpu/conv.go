@@ -59,10 +59,12 @@ func init() {
 }
 
 var (
-	convMod     uintptr
-	convGradMod uintptr
-	convErr     error
-	convOnce    sync.Once
+	convMod      uintptr
+	convGradMod  uintptr
+	convErr      error
+	convOnce     sync.Once
+	convGradOnce sync.Once
+	convGradErr  error
 )
 
 func ensureConvModule() error {
@@ -162,7 +164,7 @@ func Col2Im2DNCHWF32(col, dx DevicePtr, b, cOut, inH, inW, oH, oW, kh, kw, sh, s
 
 // ConvColScatterF32 dcol(B,K,ohw)→dx 通道段散布（标准 conv 输入梯度；
 // groups 时 K=icg·kh·kw、COFF=g·icg）。dx 须预清零。
-func ConvColScatterF32(dcol, dx DevicePtr, b, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, coff int) error {
+func ConvColScatterF32(dcol, dx DevicePtr, b, cFull, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, coff, boff int) error {
 	if err := ensureConvModule(); err != nil {
 		return err
 	}
@@ -172,13 +174,13 @@ func ConvColScatterF32(dcol, dx DevicePtr, b, c, oh, ow, ih, iw, kh, kw, sh, sw,
 	}
 	args := []unsafe.Pointer{
 		unsafe.Pointer(&dcol), unsafe.Pointer(&dx),
-		unsafe.Pointer(&b), unsafe.Pointer(&c),
+		unsafe.Pointer(&b), unsafe.Pointer(&cFull), unsafe.Pointer(&c),
 		unsafe.Pointer(&oh), unsafe.Pointer(&ow),
 		unsafe.Pointer(&ih), unsafe.Pointer(&iw),
 		unsafe.Pointer(&kh), unsafe.Pointer(&kw),
 		unsafe.Pointer(&sh), unsafe.Pointer(&sw),
 		unsafe.Pointer(&ph), unsafe.Pointer(&pw),
-		unsafe.Pointer(&coff),
+		unsafe.Pointer(&coff), unsafe.Pointer(&boff),
 	}
 	total := uint64(b * c * kh * kw * oh * ow)
 	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
@@ -224,22 +226,23 @@ func ConvGroupScatterF32(src, dx DevicePtr, b, cFull, ic, ih, iw, coff int) erro
 // groups 时 K=icg·kh·kw、COFF=g·icg）。dx 须预清零。
 
 func ensureConvGradModule() error {
-	convOnce.Do(func() {
+	// 独立 Once：内层 convOnce.Do 在 convGradOnce.Do 内会自重入死锁
+	convGradOnce.Do(func() {
 		if err := ensureConvModule(); err != nil {
-			convErr = err
+			convGradErr = err
 			return
 		}
 		image, err := ptx.Get(ptx.ModuleConvGrad)
 		if err != nil {
-			convErr = err
+			convGradErr = err
 			return
 		}
 		mod, err := LoadModule(image)
 		if err != nil {
-			convErr = err
+			convGradErr = err
 			return
 		}
 		convGradMod = mod
 	})
-	return convErr
+	return convGradErr
 }

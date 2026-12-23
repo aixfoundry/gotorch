@@ -216,3 +216,87 @@ func TestLSTMGRUGPUVsCPU(t *testing.T) {
 		})
 	}
 }
+
+// TestRNNStackedBidirGPUVsCPU 多层×双向 RNN 驻留对拍（sliceDirRows 的
+// narrow 组合 + 反向双向梯度合并）。
+func TestRNNStackedBidirGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(79))
+	B, S, E, H := 2, 3, 4, 3
+	xs := randnF32(rng, B*S*E)
+
+	run := func(device bool, layers int, bidir bool) (out, gx []float32) {
+		gotorch.ManualSeed(1)
+		initx.SetSeed(1)
+		rnn, err := nn.NewRNN[float32](E, H, layers, "tanh", true, true, 0, bidir, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, _ := gotorch.New(xs, B, S, E)
+		if device {
+			if err := ToDevice(&rnn.Module); err != nil {
+				t.Fatal(err)
+			}
+			xr, err := Resident(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x = xr
+		}
+		if err := x.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		o, _, err := rnn.Forward(x, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedData := make([]float32, B*S*H*rnn.NumDirections())
+		for i := range seedData {
+			seedData[i] = 1
+		}
+		seed, _ := gotorch.New(seedData, o.Shape()...)
+		if err := o.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		g := x.Grad()
+		if g == nil {
+			t.Fatal("x grad is nil")
+		}
+		oc := o.Contiguous()
+		gc := g.Contiguous()
+		if device {
+			of, ferr := Fetch(oc)
+			if ferr != nil {
+				t.Fatal(ferr)
+			}
+			gf, ferr := Fetch(gc)
+			if ferr != nil {
+				t.Fatal(ferr)
+			}
+			return of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel],
+				gf.Impl.Data[gf.Impl.Offset : gf.Impl.Offset+gf.Impl.Numel]
+		}
+		return oc.Impl.Data[oc.Impl.Offset : oc.Impl.Offset+oc.Impl.Numel],
+			gc.Impl.Data[gc.Impl.Offset : gc.Impl.Offset+gc.Impl.Numel]
+	}
+	for _, tc := range []struct {
+		name   string
+		layers int
+		bidir  bool
+	}{{"2layer", 2, false}, {"bidir", 1, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			co, cg := run(false, tc.layers, tc.bidir)
+			gof, gg := run(true, tc.layers, tc.bidir)
+			for i := range co {
+				if math.Abs(float64(co[i]-gof[i])) > 1e-3 {
+					t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gof[i], co[i])
+				}
+			}
+			for i := range cg {
+				if math.Abs(float64(cg[i]-gg[i])) > 1e-3 {
+					t.Fatalf("gx[%d]: gpu %v vs cpu %v", i, gg[i], cg[i])
+				}
+			}
+		})
+	}
+}

@@ -421,8 +421,58 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 			}
 			return out, nil
 		},
-		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-			// 反向暂走宿主：p 与行归约组合的 f32 数值稳妥优先（前向驻留）
+		func(g, o *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "grad")
+			if err != nil {
+				return nil, err
+			}
+			if !logMode {
+				// softmax 反向内核链：dx = p·(g − Σg·p)，全驻留
+				//（p=前向 out；Σg·p 走 RowReduce，广播减后逐元素乘）
+				mulProg := func() *igpu.Program {
+					bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+					bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+					bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+					ra, _ := bd.LoadInput(0)
+					rb, _ := bd.LoadInput(1)
+					rr, _ := bd.Emit(igpu.OpMul, ra, rb)
+					bd.Store(0, rr)
+					p, _ := bd.Program()
+					return p
+				}()
+				gp, err := newResident(m*n, m, n)
+				if err != nil {
+					return nil, err
+				}
+				defer gp.Impl.Dev.Free()
+				if err := launchBinary(mulProg, gR.Impl.Dev, o.Impl.Dev, gp.Impl.Dev, m*n); err != nil {
+					return nil, err
+				}
+				s, err := newResident(m, m)
+				if err != nil {
+					return nil, err
+				}
+				defer s.Impl.Dev.Free()
+				if err := igpu.RowReduceF32(gp.Impl.Dev.Ptr(), s.Impl.Dev.Ptr(), uint64(m), uint64(n), igpu.ReduceSum); err != nil {
+					return nil, err
+				}
+				u, err := newResident(m*n, xShape...)
+				if err != nil {
+					return nil, err
+				}
+				if err := broadcastRowOp(gR.Impl.Dev, s.Impl.Dev, u.Impl.Dev, m, n, igpu.OpSub); err != nil {
+					return nil, err
+				}
+				dx, err := newResident(m*n, xShape...)
+				if err != nil {
+					return nil, err
+				}
+				if err := launchBinary(mulProg, o.Impl.Dev, u.Impl.Dev, dx.Impl.Dev, m*n); err != nil {
+					return nil, err
+				}
+				return []*gotorch.Tensor[float32]{dx}, nil
+			}
+			// log_softmax 反向暂走宿主：dx = g − p·Σg（p 需 exp(y)）
 			gf := g.Impl.Data
 			if g.Impl.Dev != nil {
 				f, err := Fetch(g)

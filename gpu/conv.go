@@ -198,12 +198,14 @@ func Conv2DBackward(x, w, g *gotorch.Tensor[float32], geo ConvGeometry, withBias
 					col.Free()
 					return nil, nil, nil, err
 				}
-				if err := igpu.ConvColScatterF32(dcp, dx.Impl.Dev.Ptr(),
-					1, icg, geo.OH, geo.OW, geo.H, geo.W, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, gi*icg); err != nil {
-					xg.Free()
-					col.Free()
-					return nil, nil, nil, err
-				}
+			}
+			// dx 散布：col 已含全批段——整批一次（CFULL=全通道数，
+			// 批次步长必须用 dx 的 CIn，组内 C 会串批次）
+			if err := igpu.ConvColScatterF32(col.Ptr(), dx.Impl.Dev.Ptr(),
+				geo.B, geo.CIn, icg, geo.OH, geo.OW, geo.H, geo.W, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, gi*icg, 0); err != nil {
+				xg.Free()
+				col.Free()
+				return nil, nil, nil, err
 			}
 			xg.Free()
 			col.Free()

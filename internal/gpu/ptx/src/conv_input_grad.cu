@@ -62,11 +62,12 @@ extern "C" __global__ void conv_group_scatter_f32(
 }
 
 // col→dx 散布（标准 conv 输入梯度，含 stride/pad；dcol 布局 (B,K,ohw)，
-// K=c·kh·kw；线程=dcol 元素，atomicAdd 累加；COFF 为 dx 通道段偏移）。
+// K=c·kh·kw；线程=dcol 元素，atomicAdd 累加；COFF 为 dx 通道段偏移，
+// BOFF 为 dx 批次偏移；CFULL 为 dx 全通道数——批次步长必须用全通道）。
 extern "C" __global__ void conv_col_scatter_f32(
     const float* __restrict__ dcol, float* __restrict__ dx,
-    int B, int C, int OH, int OW, int IH, int IW,
-    int KH, int KW, int SH, int SW, int PH, int PW, int COFF)
+    int B, int CFULL, int C, int OH, int OW, int IH, int IW,
+    int KH, int KW, int SH, int SW, int PH, int PW, int COFF, int BOFF)
 {
     int64_t tid = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
     int64_t total = (int64_t)B * C * KH * KW * OH * OW;
@@ -82,6 +83,6 @@ extern "C" __global__ void conv_col_scatter_f32(
     int ih = oh * SH - PH + kh;
     int iw = ow * SW - PW + kw;
     if (ih < 0 || ih >= IH || iw < 0 || iw >= IW) return;
-    int64_t dst = (((int64_t)b * C + COFF + c) * IH + ih) * IW + iw;
+    int64_t dst = (((int64_t)(b + BOFF) * CFULL + COFF + c) * IH + ih) * IW + iw;
     atomicAdd(&dx[dst], dcol[tid]);
 }
