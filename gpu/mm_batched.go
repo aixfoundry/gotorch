@@ -66,9 +66,12 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			return out, handled, err
 		}
 	}
-	if len(as) < 3 || a.Impl.Strides[len(as)-1] != 1 {
+	if len(as) < 3 {
 		return nil, false, nil
 	}
+	// strided a/b are fine: stage() materializes a contiguous resident
+	// copy before classifyMat, so permuted attention tensors (Q·Kᵀ etc)
+	// take the batched path instead of falling back to the 2D error.
 	if !(len(bs) == 2 || (len(bs) == len(as) && sameShape(as[:len(as)-2], bs[:len(bs)-2]))) {
 		return nil, false, nil
 	}
