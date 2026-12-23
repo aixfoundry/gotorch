@@ -14,7 +14,7 @@ var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
 // gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
 // H2D 暂存）；驻留但不支持 → error（不漏进读 Data 的 CPU 内核）。
 
-var dumpTraceOn = os.Getenv("GOTORCH_MHADBG") != ""
+var dumpTraceOn = os.Getenv("GOTORCH_DUMPTRACE") != ""
 
 func init() {
 	gotorch.DebugSink = func(name string, t *gotorch.Tensor[float32]) {
@@ -24,15 +24,15 @@ func init() {
 		if t.Impl.Dev == nil {
 			c := t.CloneImpl()
 			if len(c.Data) >= 29 {
-				fmt.Println("MHADBG", name, c.Data[4:8], "|", c.Data[12:16], "|", c.Data[20:24], "|", c.Data[76:80])
+				fmt.Println("DUMPTRACE", name, c.Data[4:8], "|", c.Data[12:16], "|", c.Data[20:24], "|", c.Data[76:80])
 			} else {
-				fmt.Println("MHADBG", name, c.Data[:4])
+				fmt.Println("DUMPTRACE", name, c.Data[:4])
 			}
 			return
 		}
 		f, err := Fetch(t.Contiguous())
 		if err != nil {
-			fmt.Println("MHADBG", name, "err:", err)
+			fmt.Println("DUMPTRACE", name, "err:", err)
 			return
 		}
 		n := 4
@@ -41,9 +41,9 @@ func init() {
 		}
 		d := f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
 		if len(d) >= 29 {
-			fmt.Println("MHADBG", name, d[4:8], "|", d[12:16], "|", d[20:24], "|", d[76:80])
+			fmt.Println("DUMPTRACE", name, d[4:8], "|", d[12:16], "|", d[20:24], "|", d[76:80])
 		} else {
-			fmt.Println("MHADBG", name, d[:n])
+			fmt.Println("DUMPTRACE", name, d[:n])
 		}
 	}
 	gotorch.RegisterGPUHook(&gotorch.GPUDispatch{

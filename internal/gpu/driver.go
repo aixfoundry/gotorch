@@ -233,9 +233,9 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 	return DevicePtr(p), err
 }
 
-// allocTrace env 门控的分配/释放追踪（GOTORCH_ALLOCDBG=1）：定位显存块
+// allocTrace env 门控的分配/释放追踪（GOTORCH_ALLOCTRACE=1）：定位显存块
 // 生命周期竞态用，默认零开销。
-var allocTraceOn = os.Getenv("GOTORCH_ALLOCDBG") != ""
+var allocTraceOn = os.Getenv("GOTORCH_ALLOCTRACE") != ""
 
 // scribbleOn：新缓冲涂 0xAA，区分「产出算子写偏」与「被覆写」。
 var scribbleOn = os.Getenv("GOTORCH_SCRIBBLE") != ""
@@ -256,7 +256,7 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 	if fn != nil {
 		name = fn.Name()
 	}
-	fmt.Fprintf(os.Stderr, "ALLOCDBG %s ptr=%d bytes=%d from=%s\n", kind, uint64(p), bytes, name)
+	fmt.Fprintf(os.Stderr, "ALLOCTRACE %s ptr=%d bytes=%d from=%s\n", kind, uint64(p), bytes, name)
 }
 
 // Free 释放显存。
