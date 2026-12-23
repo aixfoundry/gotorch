@@ -43,6 +43,8 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 - 全归约 Sum/Mean 直访内核 **129×**（310ms→2.4ms/4M）
 - 归约极值直访内核 max **89×**、argmax **27.7×**（NaN/tie 语义对齐 torch）
 - Bmm 13×、GEMV 3.5×、elementwise 并行 2.2-2.7×
+- conv2d 反向（gweight/gradInput/im2col）样本循环并行：端到端训练步 2.3-2.5×
+  （v8n 320² 5.92→2.54s、v6n 640² 12.83→5.23s，goyolo 训练步基准）
 - 可选 SIMD：`GOEXPERIMENT=simd`（matmul/conv/elementwise/unary 快路径，
   relu 5.7×）
 
