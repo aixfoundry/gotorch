@@ -89,6 +89,7 @@ func newMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout floa
 		return nil, err
 	}
 	m.inProjWeight = w
+	m.Module.syncSelf = any(m).(paramSyncer[T])
 	if err := m.Module.RegisterParameter("in_proj_weight", w); err != nil {
 		return nil, err
 	}
@@ -134,6 +135,18 @@ func newMultiheadAttention[T gotorch.DType](embedDim, numHeads int, dropout floa
 
 // InProjWeight exposes the parameters (bias nil when bias=false).
 func (m *MultiheadAttention[T]) InProjWeight() *gotorch.Tensor[T] { return m.inProjWeight }
+
+// syncParam re-points the packed in-projection fields after SwapParams
+// replaces registry entries (Forward slices the fields directly); out_proj
+// is a registered child Linear and syncs itself.
+func (m *MultiheadAttention[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "in_proj_weight":
+		m.inProjWeight = t
+	case "in_proj_bias":
+		m.inProjBias = t
+	}
+}
 
 // InProjBias exposes the parameters (bias nil when bias=false).
 func (m *MultiheadAttention[T]) InProjBias() *gotorch.Tensor[T] { return m.inProjBias }

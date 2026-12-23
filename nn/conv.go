@@ -1077,7 +1077,6 @@ func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, st
 	}
 	c.weight = w
 	c.Module.syncSelf = any(c).(paramSyncer[T])
-	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -1744,7 +1743,6 @@ func NewConvTranspose1d[T gotorch.DType](inChannels, outChannels, kernel, stride
 		return nil, err
 	}
 	c.weight = w
-	c.Module.syncSelf = any(c).(paramSyncer[T])
 	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err

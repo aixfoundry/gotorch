@@ -52,10 +52,19 @@ func NewEmbedding[T gotorch.DType](numEmbeddings, embeddingDim, paddingIdx int) 
 		}
 	}
 	e.weight = w
+	e.Module.syncSelf = any(e).(paramSyncer[T])
 	if err := e.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
 	return e, nil
+}
+
+// syncParam re-points the plain weight field after SwapParams replaces the
+// registry entry (Forward reads the field directly).
+func (e *Embedding[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	if name == "weight" {
+		e.weight = t
+	}
 }
 
 // Weight exposes the lookup table.
