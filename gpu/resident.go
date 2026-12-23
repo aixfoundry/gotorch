@@ -49,7 +49,7 @@ func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		return x, nil
 	}
 	if !x.Impl.Contig {
-		return nil, fmt.Errorf("%w: Fetch needs contiguous", ErrUnsupported)
+		return fetchStrided(x)
 	}
 	out := make([]float32, x.Impl.Numel)
 	if err := igpu.D2H(igpu.F32Bytes(out), igpu.DevicePtr(uint64(x.Impl.Dev.Ptr())+uint64(x.Impl.Offset*4))); err != nil {
@@ -141,4 +141,44 @@ func ToHost(m *nn.Module[float32]) error {
 		}
 		return Fetch(t)
 	})
+}
+
+// fetchStrided D2H's a strided device tensor into its logical host layout:
+// one D2H per contiguous innermost run (stride 1), scalar D2H otherwise.
+// Runs are rare — softpermute outputs keep stride 1 on the inner dim.
+func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	st, sz := x.Impl.Strides, x.Impl.Sizes
+	r := len(st)
+	out := make([]float32, x.Impl.Numel)
+	run := 1
+	last := r
+	for k := r - 1; k >= 0 && st[k] == 1; k-- {
+		run *= sz[k]
+		last = k
+	}
+	// sibling host stride: elements covered by dims (dd-1 … last)
+	sib := func(dd int) int {
+		p := 1
+		for k := dd; k > last; k-- {
+			p *= sz[k]
+		}
+		return p
+	}
+	var walk func(dd, off, lin int) error
+	walk = func(dd, off, lin int) error {
+		if dd < last {
+			return igpu.D2H(igpu.F32Bytes(out[lin:lin+run]),
+				igpu.DevicePtr(uint64(x.Impl.Offset*4)+uint64(off)*4))
+		}
+		for i := range sz[dd] {
+			if err := walk(dd-1, off+i*st[dd], lin+i*sib(dd)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(r-1, 0, 0); err != nil {
+		return nil, err
+	}
+	return gotorch.New(out, sz...)
 }
