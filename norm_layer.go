@@ -42,6 +42,21 @@ func LayerNorm[T DType](x *Tensor[T], normalizedShape []int, weight, bias *Tenso
 	if bias != nil {
 		inputs = append(inputs, bias)
 	}
+
+	if GPUHook != nil && GPUHook.LayerNorm != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Dev != nil {
+			var wf, bf *Tensor[float32]
+			if weight != nil {
+				wf = any(weight).(*Tensor[float32])
+			}
+			if bias != nil {
+				bf = any(bias).(*Tensor[float32])
+			}
+			if out, handled, err := GPUHook.LayerNorm(xf, wf, bf, eps, M, N); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
 	TraceAttrs("axis", int64(r-k), "eps", eps)
 	var xhat, stdv []float64
 	return record("LayerNorm", inputs,

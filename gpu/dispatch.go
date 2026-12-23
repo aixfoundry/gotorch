@@ -23,6 +23,7 @@ func init() {
 		Binary:         dispatchBinary,
 		SoftmaxLastDim: dispatchSoftmax,
 		DropoutTrain:   dispatchDropout,
+		LayerNorm:      dispatchLayerNorm,
 	})
 }
 

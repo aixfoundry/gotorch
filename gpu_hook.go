@@ -49,6 +49,9 @@ type GPUDispatch struct {
 	SoftmaxLastDim func(x *Tensor[float32], logMode bool) (*Tensor[float32], bool, error)
 	// DropoutTrain 训练态 inverted dropout（宿主采样掩码 H2D 后驻留乘）。
 	DropoutTrain func(x *Tensor[float32], p float64, seed int64) (*Tensor[float32], bool, error)
+	// LayerNorm 最后一维归一化（m×n 驻留）：前向驻留内核链；反向宿主
+	// f64 计算后 dx/dγ/dβ 均驻留返回。w/b 可为 nil（无仿射）。
+	LayerNorm func(x, w, b *Tensor[float32], eps float64, m, n int) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。
