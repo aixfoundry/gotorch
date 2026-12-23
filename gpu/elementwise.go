@@ -276,6 +276,91 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 		return nil, false, nil
 	}
 	xs0, ys0 := x.Impl.Sizes, y.Impl.Sizes
+	xR, err := stage(x, "Binary x")
+	if err != nil {
+		return nil, true, err
+	}
+	yR, err := stage(y, "Binary y")
+	if err != nil {
+		return nil, true, err
+	}
+	n := xR.Impl.Numel
+
+	// ---- scalar y (numel 1 or 0-dim): ModeScalar broadcast, dy = 0 ----
+	if y.Impl.Numel == 1 {
+		out, err := gotorch.Record("gpu.Binary:scalar:"+name, []*gotorch.Tensor[float32]{x, y},
+			func() (*gotorch.Tensor[float32], error) {
+				o, serr := newResident(n, xR.Impl.Sizes...)
+				if serr != nil {
+					return nil, serr
+				}
+				var ptrs igpu.Ptrs
+				ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+				ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+				if serr := igpu.LaunchElemVM(scalarProg(name), &ptrs, uint64(n)); serr != nil {
+					return nil, serr
+				}
+				return o, nil
+			},
+			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+				gR, gerr := stage(g, "scalar broadcast g")
+				if gerr != nil {
+					return nil, gerr
+				}
+				dx, derr := newResident(n, xR.Impl.Sizes...)
+				if derr != nil {
+					return nil, derr
+				}
+				var ptrs igpu.Ptrs
+				ptrs.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
+				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+				ptrs.OutPtrs[0] = uint64(dx.Impl.Dev.Ptr())
+				if derr := igpu.LaunchElemVM(scalarBwdProg(name), &ptrs, uint64(n)); derr != nil {
+					return nil, derr
+				}
+				return []*gotorch.Tensor[float32]{dx}, nil
+			})
+		if err != nil {
+			return nil, true, err
+		}
+		return out, true, nil
+	}
+
+	// ---- trailing broadcast: y numel == xs last dim ([1,4,8400] ×
+	// [1,1,8400] — per-anchor DFL normalization). ModeMod: y index =
+	// out % ysLast. Backward needs a scatter — unsupported on device.
+	ysLast := 0
+	if len(ys0) > 0 {
+		ysLast = ys0[len(ys0)-1]
+	}
+	if ysLast > 0 && y.Impl.Numel == ysLast && xR.Impl.Numel%ysLast == 0 &&
+		fmt.Sprint(xR.Impl.Sizes[len(xR.Impl.Sizes)-1:]) == fmt.Sprint([]int{ysLast}) {
+		out, err := gotorch.Record("gpu.Binary:mod:"+name, []*gotorch.Tensor[float32]{x, y},
+			func() (*gotorch.Tensor[float32], error) {
+				o, serr := newResident(n, xR.Impl.Sizes...)
+				if serr != nil {
+					return nil, serr
+				}
+				var ptrs igpu.Ptrs
+				ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+				ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+				if serr := igpu.LaunchElemVM(modProg(name, ysLast), &ptrs, uint64(n)); serr != nil {
+					return nil, serr
+				}
+				return o, nil
+			},
+			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+				return nil, fmt.Errorf("%w: gpu mod broadcast %q backward (scatter)", ErrUnsupported, name)
+			})
+		if err != nil {
+			return nil, true, err
+		}
+		return out, true, nil
+	}
+
+	// ---- mul first-dim broadcast ([OC,P] × [OC,1]) ----
 	bcastDiv := 0
 	if name == "mul" && len(xs0) == len(ys0) && len(ys0) >= 2 && ys0[0] == xs0[0] {
 		allOnes := true
@@ -288,111 +373,13 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			bcastDiv = x.Impl.Numel / ys0[0]
 		}
 	}
-	// trailing broadcast: y numel == xs last dim (e.g. [1,4,8400] ×
-	// [1,1,8400] — per-anchor normalization) → y index = out % ysLast,
-	// the builder's ModeMod slot. Backward: dy sees g mod-expanded.
-	ysLast := ys0[len(ys0)-1]
-	if y.Impl.Numel == ysLast && fmt.Sprint(xs0[len(xs0)-1:]) == fmt.Sprint([]int{ysLast}) {
-		xR, err := stage(x, "Binary x")
-		if err != nil {
-			return nil, true, err
-		}
-		yR, err := stage(y, "Binary y mod")
-		if err != nil {
-			return nil, true, err
-		}
-		n := xR.Impl.Numel
-		out, err := gotorch.Record("gpu.Binary:mod:"+name, []*gotorch.Tensor[float32]{x, y},
-			func() (*gotorch.Tensor[float32], error) {
-				o, err := newResident(n, xR.Impl.Sizes...)
-				if err != nil {
-					return nil, err
-				}
-				var ptrs igpu.Ptrs
-				ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
-				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
-				ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
-				if err := igpu.LaunchElemVM(modProg(name, ysLast), &ptrs, uint64(n)); err != nil {
-					return nil, err
-				}
-				return o, nil
-			},
-			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-				// dy: g scattered-summed onto the ysLast slots — needs a
-				// scatter kernel; unsupported until one lands (training
-				// on GPU for these ops is N/A anyway)
-				return nil, fmt.Errorf("%w: gpu mod broadcast %q backward (scatter)", ErrUnsupported, name)
-			})
-		if err != nil {
-			return nil, true, err
-		}
-		return out, true, nil
-	}
-
-	// scalar y (numel 1): broadcast via ModeScalar over the resident y —
-	// no host round trip at all. Backward treats y as a constant (dy=0).
-	if y.Impl.Numel == 1 {
-		xR, err := stage(x, "Binary x")
-		if err != nil {
-			return nil, true, err
-		}
-		yR, err := stage(y, "Binary y scalar")
-		if err != nil {
-			return nil, true, err
-		}
-		n := xR.Impl.Numel
-		out, err := gotorch.Record("gpu.Binary:scalar:"+name, []*gotorch.Tensor[float32]{x, y},
-			func() (*gotorch.Tensor[float32], error) {
-				o, err := newResident(n, xR.Impl.Sizes...)
-				if err != nil {
-					return nil, err
-				}
-				var ptrs igpu.Ptrs
-				ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
-				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
-				ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
-				if err := igpu.LaunchElemVM(scalarProg(name), &ptrs, uint64(n)); err != nil {
-					return nil, err
-				}
-				return o, nil
-			},
-			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-				gR, err := stage(g, "scalar broadcast g")
-				if err != nil {
-					return nil, err
-				}
-				dx, err := newResident(n, xR.Impl.Sizes...)
-				if err != nil {
-					return nil, err
-				}
-				var ptrs igpu.Ptrs
-				ptrs.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
-				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
-				ptrs.OutPtrs[0] = uint64(dx.Impl.Dev.Ptr())
-				if err := igpu.LaunchElemVM(scalarBwdProg(name), &ptrs, uint64(n)); err != nil {
-					return nil, err
-				}
-				return []*gotorch.Tensor[float32]{dx}, nil
-			})
-		if err != nil {
-			return nil, true, err
-		}
-		return out, true, nil
-	}
-	if bcastDiv == 0 && fmt.Sprint(xs0) != fmt.Sprint(ys0) {
-		return nil, true, fmt.Errorf("%w: gpu Binary %q needs same shape (或 y 首维广播), got %v vs %v", ErrUnsupported, name, xs0, ys0)
-	}
-	xR, err := stage(x, "Binary x")
-	if err != nil {
-		return nil, true, err
-	}
-	yR, err := stage(y, "Binary y")
-	if err != nil {
-		return nil, true, err
-	}
-	n := xR.Impl.Numel
 	if bcastDiv > 0 {
 		return mulBcastDiv(x, y, xR, yR, bcastDiv, outShapeOf(x))
+	}
+
+	// ---- same shape ----
+	if fmt.Sprint(xs0) != fmt.Sprint(ys0) {
+		return nil, true, fmt.Errorf("%w: gpu Binary %q needs same shape (或 y 首维广播), got %v vs %v", ErrUnsupported, name, xs0, ys0)
 	}
 	var fwdProg func(b *igpu.Builder, a, c uint8) uint8
 	switch name {
@@ -424,10 +411,10 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	case "mul":
 		bwd = bwdProg(func(b *igpu.Builder) {
 			g, _ := b.LoadInput(0)
-			x, _ := b.LoadInput(1)
-			y, _ := b.LoadInput(2)
-			dx, _ := b.Emit(igpu.OpMul, g, y)
-			dy, _ := b.Emit(igpu.OpMul, g, x)
+			xs, _ := b.LoadInput(1)
+			ys, _ := b.LoadInput(2)
+			dx, _ := b.Emit(igpu.OpMul, g, ys)
+			dy, _ := b.Emit(igpu.OpMul, g, xs)
 			b.SetOutputDType(1, igpu.DTF32)
 			b.Store(0, dx)
 			b.Store(1, dy)
@@ -435,81 +422,57 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	case "sub":
 		bwd = bwdProg(func(b *igpu.Builder) {
 			g, _ := b.LoadInput(0)
-			b.SetOutputDType(1, igpu.DTF32)
-			r, _ := b.Emit(igpu.OpNeg, g)
+			neg, _ := b.Emit(igpu.OpNeg, g)
 			b.Store(0, g)
-			b.Store(1, r)
+			b.Store(1, neg)
 		})
-	case "max", "min":
-		// torch maximum/minimum backward（宿主探针钉）：胜侧全量、tie
-		// 两侧各 g/2
-		isMax := name == "max"
+	case "div":
 		bwd = bwdProg(func(b *igpu.Builder) {
 			g, _ := b.LoadInput(0)
-			x, _ := b.LoadInput(1)
-			y, _ := b.LoadInput(2)
-			zero := must(b, 0)
-			half := must(b, 0.5)
-			gh, _ := b.Emit(igpu.OpMul, g, half)
-			b.SetOutputDType(1, igpu.DTF32)
-			var winA, winB uint8
-			if isMax {
-				winA, _ = b.Emit(igpu.OpGt, x, y)
-				winB, _ = b.Emit(igpu.OpGt, y, x)
-			} else {
-				winA, _ = b.Emit(igpu.OpLt, x, y)
-				winB, _ = b.Emit(igpu.OpLt, y, x)
-			}
-			eq, _ := b.Emit(igpu.OpEq, x, y)
-			tieA, _ := b.EmitTernary(igpu.OpWhere, eq, gh, zero)
-			tieB, _ := b.EmitTernary(igpu.OpWhere, eq, gh, zero)
-			dx, _ := b.EmitTernary(igpu.OpWhere, winA, g, tieA)
-			dy, _ := b.EmitTernary(igpu.OpWhere, winB, g, tieB)
-			b.Store(0, dx)
-			b.Store(1, dy)
-		})
-	default: // div
-		bwd = bwdProg(func(b *igpu.Builder) {
-			g, _ := b.LoadInput(0)
-			x, _ := b.LoadInput(1)
-			y, _ := b.LoadInput(2)
-			dx, _ := b.Emit(igpu.OpDiv, g, y)
-			yy, _ := b.Emit(igpu.OpMul, y, y)
-			gx, _ := b.Emit(igpu.OpMul, g, x)
-			ng, _ := b.Emit(igpu.OpNeg, gx)
-			dy, _ := b.Emit(igpu.OpDiv, ng, yy)
+			xs, _ := b.LoadInput(1)
+			ys, _ := b.LoadInput(2)
+			ys2, _ := b.Emit(igpu.OpMul, ys, ys)
+			q, _ := b.Emit(igpu.OpDiv, xs, ys2)
+			dx, _ := b.Emit(igpu.OpDiv, g, ys)
+			dy, _ := b.Emit(igpu.OpNeg, q)
+			dy2, _ := b.Emit(igpu.OpMul, g, dy)
 			b.SetOutputDType(1, igpu.DTF32)
 			b.Store(0, dx)
-			b.Store(1, dy)
+			b.Store(1, dy2)
 		})
+	default:
+		return nil, true, fmt.Errorf("%w: gpu binary %q backward", ErrUnsupported, name)
 	}
-	// mul/sub 反向需要双输入（sub 只用 g），统一三输入槽填法。
 	out, err := gotorch.Record("gpu.Binary:"+name, []*gotorch.Tensor[float32]{x, y},
 		func() (*gotorch.Tensor[float32], error) {
-			out, err := newResident(n, xR.Impl.Sizes...)
-			if err != nil {
-				return nil, err
+			o, serr := newResident(n, xR.Impl.Sizes...)
+			if serr != nil {
+				return nil, serr
 			}
-			if err := launchBinary(fwd, xR.Impl.Dev, yR.Impl.Dev, out.Impl.Dev, n); err != nil {
-				return nil, err
+			var ptrs igpu.Ptrs
+			ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+			ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+			ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+			if serr := igpu.LaunchElemVM(fwd, &ptrs, uint64(n)); serr != nil {
+				return nil, serr
 			}
-			return out, nil
+			return o, nil
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-			gR, err := stage(g, "grad")
-			if err != nil {
-				return nil, err
+			gR, gerr := stage(g, "Binary g")
+			if gerr != nil {
+				return nil, gerr
 			}
-			dx, err := newResident(n, xR.Impl.Sizes...)
-			if err != nil {
-				return nil, err
+			dx, derr := newResident(n, xR.Impl.Sizes...)
+			if derr != nil {
+				return nil, derr
 			}
-			dy, err := newResident(n, yR.Impl.Sizes...)
-			if err != nil {
-				return nil, err
+			dy, dyerr := newResident(yR.Impl.Numel, yR.Impl.Sizes...)
+			if dyerr != nil {
+				return nil, dyerr
 			}
-			if err := launchBinary2Out(bwd, gR.Impl.Dev, xR.Impl.Dev, yR.Impl.Dev, dx.Impl.Dev, dy.Impl.Dev, n); err != nil {
-				return nil, err
+			if lerr := launchBinary2Out(bwd, gR.Impl.Dev, xR.Impl.Dev, yR.Impl.Dev, dx.Impl.Dev, dy.Impl.Dev, n); lerr != nil {
+				return nil, lerr
 			}
 			return []*gotorch.Tensor[float32]{dx, dy}, nil
 		})
