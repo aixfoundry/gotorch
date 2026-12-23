@@ -97,6 +97,10 @@ func TestMHAStageDump(t *testing.T) {
 		vh, _ := v.Reshape(S, N*H, Hd)
 		vh, _ = vh.Transpose(0, 1)
 		scaleT, _ := gotorch.Full(scale, N*H, 1, 1)
+		if device {
+			// nn.MHA 的 scaleT 是宿主张量（不复刻 ToDevice）
+			scaleT, _ = gotorch.Full(scale, N*H, 1, 1)
+		}
 		qs2, err := qh.Mul(scaleT)
 		if err != nil {
 			panic(err)
@@ -132,6 +136,9 @@ func TestMHAStageDump(t *testing.T) {
 		}
 		op, _ = op.Add(mk(ob, E))
 		fetch("out", op)
+		ot, _ := op.Transpose(0, 1) // (N,S,E) 转置视图（nn.MHA 返回路径）
+		oc := ot.Contiguous()
+		fetch("outT", oc)
 		return out
 	}
 	cpu := stages(false)

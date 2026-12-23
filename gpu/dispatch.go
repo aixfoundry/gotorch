@@ -24,7 +24,7 @@ func init() {
 		if t.Impl.Dev == nil {
 			c := t.CloneImpl()
 			if len(c.Data) >= 29 {
-				fmt.Println("MHADBG", name, c.Data[:4], "b1:", c.Data[25:29])
+				fmt.Println("MHADBG", name, c.Data[4:8], "|", c.Data[12:16], "|", c.Data[20:24], "|", c.Data[76:80])
 			} else {
 				fmt.Println("MHADBG", name, c.Data[:4])
 			}
@@ -41,7 +41,7 @@ func init() {
 		}
 		d := f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
 		if len(d) >= 29 {
-			fmt.Println("MHADBG", name, d[:4], "b1:", d[25:29])
+			fmt.Println("MHADBG", name, d[4:8], "|", d[12:16], "|", d[20:24], "|", d[76:80])
 		} else {
 			fmt.Println("MHADBG", name, d[:n])
 		}

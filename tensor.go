@@ -6,6 +6,7 @@ package gotorch
 import (
 	"errors"
 	"fmt"
+	"os"
 	"unsafe"
 
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -366,6 +367,9 @@ func gpuFetchStridedImpl[T DType](impl *TensorImpl[T]) (*TensorImpl[T], error) {
 		return nil, err
 	}
 	host := igpu.BytesF32(b)
+	if gatherDbg {
+		fmt.Println("FETCHSTRIDED sizes", impl.Sizes, "strides", impl.Strides, "phys", phys, "devptr", uint64(impl.Dev.Ptr()), "host[0:12]", host[:12])
+	}
 	data := make([]T, impl.Numel)
 	idx := make([]int, len(impl.Sizes))
 	for i := 0; i < impl.Numel; i++ {
@@ -663,3 +667,5 @@ func normDim(dim, n int) int { return NormDim(dim, n) }
 
 // product is the package-internal spelling of Product.
 func product(sizes []int) int { return Product(sizes) }
+
+var gatherDbg = os.Getenv("GOTORCH_GATHERDBG") != ""
