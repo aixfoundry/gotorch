@@ -288,6 +288,47 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			bcastDiv = x.Impl.Numel / ys0[0]
 		}
 	}
+	// trailing broadcast: y numel == xs last dim (e.g. [1,4,8400] ×
+	// [1,1,8400] — per-anchor normalization) → y index = out % ysLast,
+	// the builder's ModeMod slot. Backward: dy sees g mod-expanded.
+	ysLast := ys0[len(ys0)-1]
+	if y.Impl.Numel == ysLast && fmt.Sprint(xs0[len(xs0)-1:]) == fmt.Sprint([]int{ysLast}) {
+		xR, err := stage(x, "Binary x")
+		if err != nil {
+			return nil, true, err
+		}
+		yR, err := stage(y, "Binary y mod")
+		if err != nil {
+			return nil, true, err
+		}
+		n := xR.Impl.Numel
+		out, err := gotorch.Record("gpu.Binary:mod:"+name, []*gotorch.Tensor[float32]{x, y},
+			func() (*gotorch.Tensor[float32], error) {
+				o, err := newResident(n, xR.Impl.Sizes...)
+				if err != nil {
+					return nil, err
+				}
+				var ptrs igpu.Ptrs
+				ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+				ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+				if err := igpu.LaunchElemVM(modProg(name, ysLast), &ptrs, uint64(n)); err != nil {
+					return nil, err
+				}
+				return o, nil
+			},
+			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+				// dy: g scattered-summed onto the ysLast slots — needs a
+				// scatter kernel; unsupported until one lands (training
+				// on GPU for these ops is N/A anyway)
+				return nil, fmt.Errorf("%w: gpu mod broadcast %q backward (scatter)", ErrUnsupported, name)
+			})
+		if err != nil {
+			return nil, true, err
+		}
+		return out, true, nil
+	}
+
 	// scalar y (numel 1): broadcast via ModeScalar over the resident y —
 	// no host round trip at all. Backward treats y as a constant (dy=0).
 	if y.Impl.Numel == 1 {
@@ -892,6 +933,30 @@ func scalarBwdProg(name string) *igpu.Program {
 		r, _ = b.Emit(igpu.OpDiv, g, yv)
 	default:
 		r = g
+	}
+	b.Store(0, r)
+	p, _ := b.Program()
+	return p
+}
+
+// modProg: x <op> y[i % ysLast] — the builder's ModeMod input slot maps
+// each output index to its mod slot.
+func modProg(name string, ysLast int) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeMod, uint32(ysLast), 0)
+	a, _ := b.LoadInput(0)
+	yv, _ := b.LoadInput(1)
+	var r uint8
+	switch name {
+	case "mul":
+		r, _ = b.Emit(igpu.OpMul, a, yv)
+	case "div":
+		r, _ = b.Emit(igpu.OpDiv, a, yv)
+	case "add":
+		r, _ = b.Emit(igpu.OpAdd, a, yv)
+	case "sub":
+		r, _ = b.Emit(igpu.OpSub, a, yv)
 	}
 	b.Store(0, r)
 	p, _ := b.Program()
