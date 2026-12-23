@@ -66,6 +66,11 @@ func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, 
 	if a.Impl.Dev == nil && b.Impl.Dev == nil {
 		return nil, false, nil
 	}
+	if len(a.Impl.Sizes) >= 3 || len(b.Impl.Sizes) >= 3 {
+		if out, handled, err := dispatchMMBatched(a, b); handled {
+			return out, handled, err
+		}
+	}
 	as, bs := a.Impl.Sizes, b.Impl.Sizes
 	if len(as) != 2 || len(bs) != 2 || as[1] != bs[0] {
 		return nil, true, fmt.Errorf("%w: gpu MM needs 2D (m,k)·(k,n), got %v·%v", ErrUnsupported, as, bs)
@@ -159,7 +164,8 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 	var prog *igpu.Program
 	numel := xR.Impl.Numel
 	switch {
-	case len(xs) == 2 && len(ys) == 1 && xs[1] == ys[0]:
+	case len(ys) == 1 && len(xs) >= 2 && xs[len(xs)-1] == ys[0]:
+		// 任意秩 + 末维广播（bias）
 		prog = biasAddProgram(ys[0])
 	case fmt.Sprint(xs) == fmt.Sprint(ys):
 		b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
@@ -188,20 +194,24 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 			return o, nil
 		},
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-			// dx = g（广播/同形加对 x 均为 passthrough）
+			// dx = g（广播/同形加对 x 均为 passthrough）；g 可为宿主 seed
+			gR, err := stage(g, "Add grad")
+			if err != nil {
+				return nil, err
+			}
 			var gy *gotorch.Tensor[float32]
-			if len(ys) == 1 && len(xs) == 2 {
+			if len(ys) == 1 && len(xs) >= 2 {
 				gy, err = newResident(ys[0], ys[0])
 				if err != nil {
 					return nil, err
 				}
-				if err := igpu.ColReduceF32(g.Impl.Dev.Ptr(), gy.Impl.Dev.Ptr(), uint64(xs[0]), uint64(xs[1]), igpu.ReduceSum); err != nil {
+				if err := igpu.ColReduceF32(gR.Impl.Dev.Ptr(), gy.Impl.Dev.Ptr(), uint64(numel/xs[len(xs)-1]), uint64(xs[len(xs)-1]), igpu.ReduceSum); err != nil {
 					return nil, err
 				}
 			} else {
-				gy = g
+				gy = gR
 			}
-			return []*gotorch.Tensor[float32]{g, gy}, nil
+			return []*gotorch.Tensor[float32]{gR, gy}, nil
 		})
 	if err != nil {
 		return nil, true, err

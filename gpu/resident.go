@@ -19,7 +19,10 @@ func Resident(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		return x, nil
 	}
 	if !x.Impl.Contig {
-		return nil, fmt.Errorf("%w: Resident needs contiguous", ErrUnsupported)
+		// strided 张量显式物化为连续驻留（数值等价重排；拒绝会漏进
+		// CPU 内核，物化不改变语义）
+		c := x.CloneImpl()
+		return Resident(&gotorch.Tensor[float32]{Impl: c})
 	}
 	if x.Impl.RequiresGrad || x.Impl.GradFn != nil {
 		return nil, fmt.Errorf("%w: Resident of grad-tracked tensor (use NewLeafParam)", ErrUnsupported)

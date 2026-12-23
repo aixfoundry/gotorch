@@ -45,6 +45,7 @@ type drvAPI struct {
 	cuMemFree                func(dptr uint64) int32
 	cuMemsetD8Async          func(dst uint64, uc byte, count uint64, stream uintptr) int32
 	cuMemcpyHtoDAsync        func(dst uint64, src unsafe.Pointer, byteSize uint64, stream uintptr) int32
+	cuMemcpyDtoDAsync        func(dst, src uint64, byteSize uint64, stream uintptr) int32
 	cuMemcpyDtoHAsync        func(dst unsafe.Pointer, src uint64, byteSize uint64, stream uintptr) int32
 	cuModuleLoadData         func(mod *uintptr, image unsafe.Pointer) int32
 	cuModuleGetFunction      func(fn *uintptr, mod uintptr, name *byte) int32
@@ -93,6 +94,7 @@ func loadDriver() (*drvAPI, error) {
 		{&a.cuMemFree, "cuMemFree_v2"},
 		{&a.cuMemsetD8Async, "cuMemsetD8Async"}, // 现代符号，无 legacy 分叉
 		{&a.cuMemcpyHtoDAsync, "cuMemcpyHtoDAsync_v2"},
+		{&a.cuMemcpyDtoDAsync, "cuMemcpyDtoDAsync_v2"},
 		{&a.cuMemcpyDtoHAsync, "cuMemcpyDtoHAsync_v2"},
 		{&a.cuModuleLoadData, "cuModuleLoadData"},
 		{&a.cuModuleGetFunction, "cuModuleGetFunction"},
@@ -253,6 +255,22 @@ func Memset8(dst DevicePtr, v byte, count uint64) error {
 }
 
 // H2D 阻塞拷贝主机数据到显存。data 长度不得超过分配大小。
+// D2D 设备间拷贝（stream 0，阻塞至完成）。
+func D2D(dst, src DevicePtr, byteSize uint64) error {
+	if byteSize == 0 {
+		return nil
+	}
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemcpyDtoDAsync(uint64(dst), uint64(src), byteSize, 0); code != 0 {
+			return cudaErr("cuMemcpyDtoDAsync", code)
+		}
+		if code := a.cuCtxSynchronize(); code != 0 {
+			return cudaErr("cuCtxSynchronize", code)
+		}
+		return nil
+	})
+}
+
 func H2D(dst DevicePtr, data []byte) error {
 	if len(data) == 0 {
 		return nil

@@ -218,8 +218,21 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
 	}
-	if fmt.Sprint(x.Impl.Sizes) != fmt.Sprint(y.Impl.Sizes) {
-		return nil, true, fmt.Errorf("%w: gpu Binary %q needs same shape, got %v vs %v", ErrUnsupported, name, x.Impl.Sizes, y.Impl.Sizes)
+	xs0, ys0 := x.Impl.Sizes, y.Impl.Sizes
+	bcastDiv := 0
+	if name == "mul" && len(xs0) == len(ys0) && len(ys0) >= 2 && ys0[0] == xs0[0] {
+		allOnes := true
+		for _, d := range ys0[1:] {
+			if d != 1 {
+				allOnes = false
+			}
+		}
+		if allOnes {
+			bcastDiv = x.Impl.Numel / ys0[0]
+		}
+	}
+	if bcastDiv == 0 && fmt.Sprint(xs0) != fmt.Sprint(ys0) {
+		return nil, true, fmt.Errorf("%w: gpu Binary %q needs same shape (或 y 首维广播), got %v vs %v", ErrUnsupported, name, xs0, ys0)
 	}
 	xR, err := stage(x, "Binary x")
 	if err != nil {
@@ -230,6 +243,9 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 		return nil, true, err
 	}
 	n := xR.Impl.Numel
+	if bcastDiv > 0 {
+		return mulBcastDiv(x, y, xR, yR, bcastDiv, outShapeOf(x))
+	}
 	var fwdProg func(b *igpu.Builder, a, c uint8) uint8
 	switch name {
 	case "mul":
@@ -341,17 +357,19 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 		return nil, false, nil
 	}
 	xs := x.Impl.Sizes
-	if len(xs) != 2 || !x.Impl.Contig {
-		return nil, true, fmt.Errorf("%w: gpu Softmax needs 2D contiguous (last-dim), got %v", ErrUnsupported, xs)
+	// 任意秩：rows=前面积乘，n=末维（MHA 的 (B·H, L, L) 等）
+	if !x.Impl.Contig || len(xs) < 1 {
+		return nil, true, fmt.Errorf("%w: gpu Softmax needs contiguous (last-dim), got %v", ErrUnsupported, xs)
 	}
-	m, n := xs[0], xs[1]
+	m, n := x.Impl.Numel/xs[len(xs)-1], xs[len(xs)-1]
+	xShape := append([]int(nil), xs...)
 	name := "gpu.Softmax"
 	if logMode {
 		name = "gpu.LogSoftmax"
 	}
 	out, err := gotorch.Record(name, []*gotorch.Tensor[float32]{x},
 		func() (*gotorch.Tensor[float32], error) {
-			out, err := newResident(m*n, m, n)
+			out, err := newResident(m*n, xShape...)
 			if err != nil {
 				return nil, err
 			}
@@ -435,7 +453,7 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 					}
 				}
 			}
-			dxt, err := gotorch.New(dx, m, n)
+			dxt, err := gotorch.New(dx, xShape...)
 			if err != nil {
 				return nil, err
 			}
@@ -587,4 +605,101 @@ func dispatchDropout(x *gotorch.Tensor[float32], p float64, seed int64) (*gotorc
 		return nil, true, err
 	}
 	return out, true, nil
+}
+
+// mulBcastDiv x(B,…)·y(B,1,1)（per-batch 标量广播乘）；反向 dy=Σ(g·x) per batch。
+func mulBcastDiv(x, y, xR, yR *gotorch.Tensor[float32], bcastDiv int, outShape []int) (*gotorch.Tensor[float32], bool, error) {
+	n := xR.Impl.Numel
+	b := yR.Impl.Numel
+	prog := func() *igpu.Program {
+		bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+		bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+		bd.SetInput(1, igpu.DTF32, igpu.ModeDiv, uint32(bcastDiv), 0)
+		ra, _ := bd.LoadInput(0)
+		rb, _ := bd.LoadInput(1)
+		rr, _ := bd.Emit(igpu.OpMul, ra, rb)
+		bd.Store(0, rr)
+		p, _ := bd.Program()
+		return p
+	}()
+	out, err := gotorch.Record("gpu.Binary:mulB", []*gotorch.Tensor[float32]{x, y},
+		func() (*gotorch.Tensor[float32], error) {
+			out, err := newResident(n, outShape...)
+			if err != nil {
+				return nil, err
+			}
+			var ptrs igpu.Ptrs
+			ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+			ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+			ptrs.OutPtrs[0] = uint64(out.Impl.Dev.Ptr())
+			if err := igpu.LaunchElemVM(prog, &ptrs, uint64(n)); err != nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, err := stage(g, "grad")
+			if err != nil {
+				return nil, err
+			}
+			dx, err := newResident(n, outShape...)
+			if err != nil {
+				return nil, err
+			}
+			// dx = g·y_bcast：复用前向程序
+			var ptrs igpu.Ptrs
+			ptrs.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
+			ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+			ptrs.OutPtrs[0] = uint64(dx.Impl.Dev.Ptr())
+			if err := igpu.LaunchElemVM(prog, &ptrs, uint64(n)); err != nil {
+				return nil, err
+			}
+			// dy = Σ(g·x) per batch：gs=g·x → ColReduce (b)
+			gsx, err := newResident(n, n)
+			if err != nil {
+				return nil, err
+			}
+			defer gsx.Impl.Dev.Free()
+			mulProg := func() *igpu.Program {
+				bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+				bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+				bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+				ra, _ := bd.LoadInput(0)
+				rb, _ := bd.LoadInput(1)
+				rr, _ := bd.Emit(igpu.OpMul, ra, rb)
+				bd.Store(0, rr)
+				p, _ := bd.Program()
+				return p
+			}()
+			var p2 igpu.Ptrs
+			p2.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
+			p2.InPtrs[1] = uint64(xR.Impl.Dev.Ptr())
+			p2.OutPtrs[0] = uint64(gsx.Impl.Dev.Ptr())
+			if err := igpu.LaunchElemVM(mulProg, &p2, uint64(n)); err != nil {
+				return nil, err
+			}
+			dyFlat, err := newResident(b, b)
+			if err != nil {
+				return nil, err
+			}
+			if err := igpu.ColReduceF32(gsx.Impl.Dev.Ptr(), dyFlat.Impl.Dev.Ptr(), uint64(b), uint64(bcastDiv), igpu.ReduceSum); err != nil {
+				return nil, err
+			}
+			dy, err := newResident(b, yR.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := igpu.D2D(dy.Impl.Dev.Ptr(), dyFlat.Impl.Dev.Ptr(), uint64(b)*4); err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[float32]{dx, dy}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+func outShapeOf(t *gotorch.Tensor[float32]) []int {
+	return append([]int(nil), t.Impl.Sizes...)
 }

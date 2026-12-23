@@ -1,6 +1,10 @@
 package gotorch
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"runtime/debug"
+)
 
 // View returns a view with the same strides-compatible shape; -1 infers
 // one dimension. Requires a contiguous tensor (PyTorch view semantics).
@@ -70,6 +74,10 @@ func inferSizes(sizes []int, wantNumel int) ([]int, error) {
 		known *= out[at]
 	}
 	if known != wantNumel {
+		if os.Getenv("GOTORCH_VIEWDBG") != "" {
+			fmt.Println("VIEWDBG sizes:", sizes, "known:", known, "want:", wantNumel)
+			fmt.Println(string(debug.Stack()))
+		}
 		return nil, fmt.Errorf("%w: view sizes %v have %d elements, want %d", ErrShapeMismatch, sizes, known, wantNumel)
 	}
 	return out, nil

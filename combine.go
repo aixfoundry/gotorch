@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"fmt"
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 	"math"
 )
 
@@ -224,6 +225,26 @@ func sliceCopy[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
 // copyRegion writes src into the given dim range of contiguous dst; every
 // other dim must already align.
 func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
+	if src.Impl.Dev != nil || dst.Impl.Dev != nil {
+		// 驻留参与：宿主中转后整缓冲写回（Cat/narrow 反向组合的驻留路径）
+		if !dst.Impl.Contig || dst.Impl.Offset != 0 {
+			panic("copyRegion: resident dst must be full contiguous")
+		}
+		sh, dh := src, dst
+		if src.Impl.Dev != nil {
+			sh = &Tensor[T]{Impl: fetchHostImpl[T](src.Impl)}
+		}
+		if dst.Impl.Dev != nil {
+			dh = &Tensor[T]{Impl: fetchHostImpl[T](dst.Impl)}
+		}
+		copyRegion(sh, dh, dim, start)
+		if dst.Impl.Dev != nil {
+			if err := dst.Impl.Dev.Write(igpu.F32Bytes(any(dh.Impl.Data).([]float32))); err != nil {
+				panic(err)
+			}
+		}
+		return
+	}
 	n := len(src.Impl.Sizes)
 	idx := make([]int, n)
 	for v := range src.IterSeq() {
