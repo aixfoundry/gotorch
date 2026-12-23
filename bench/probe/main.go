@@ -103,4 +103,19 @@ func main() {
 		}
 	}
 	fmt.Printf("10x 4M math.Exp: %v per-iter=%v (sink=%v)\n", time.Since(start), time.Since(start)/10, s)
+	start = time.Now()
+	for range 10 {
+		for j := range x {
+			s += math.Log(float64(-x[j]))
+		}
+	}
+	fmt.Printf("10x 4M math.Log: %v per-iter=%v (sink=%v)\n", time.Since(start), time.Since(start)/10, s)
+	var s2 float64
+	start = time.Now()
+	for range 10 {
+		for j := range x {
+			s2 += math.Sqrt(float64(x[j]))
+		}
+	}
+	fmt.Printf("10x 4M math.Sqrt: %v per-iter=%v (sink=%v)\n", time.Since(start), time.Since(start)/10, s2)
 }

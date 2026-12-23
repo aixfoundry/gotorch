@@ -1553,7 +1553,7 @@ func LogAddExp[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 		func() (*Tensor[T], error) {
 			return binaryOp(nil, a, b, func(x, y T) T {
 				return floatKernel2(x, y, func(p, q float64) float64 {
-					return max(p, q) + math.Log1p(math.Exp(-math.Abs(p-q)))
+					return max(p, q) + math.Log1p(expF64(-math.Abs(p-q)))
 				})
 			})
 		},
@@ -1596,7 +1596,7 @@ func LogAddExp[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 func (a *Tensor[T]) LogAddExp(b *Tensor[T]) (*Tensor[T], error) { return LogAddExp(a, b) }
 
 // sigmoidF is the logistic function.
-func sigmoidF(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
+func sigmoidF(x float64) float64 { return 1 / (1 + expF64(-x)) }
 
 // Softplus returns log(1+exp(x)) elementwise (aten::softplus, β=1,
 // threshold=20): above the threshold it switches to x to keep the gradient
@@ -1615,7 +1615,7 @@ func (t *Tensor[T]) Softplus() (*Tensor[T], error) {
 					if x > 20 {
 						return x
 					}
-					return math.Log1p(math.Exp(x))
+					return math.Log1p(expF64(x))
 				})
 			})
 		},

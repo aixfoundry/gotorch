@@ -179,7 +179,7 @@ func halfToF32Val(v any) float32 {
 }
 
 // fnExp returns exp for numeric T.
-func fnExp[T DType](v T) T { return floatKernel(v, math.Exp) }
+func fnExp[T DType](v T) T { return floatKernel(v, expF64) }
 
 // fnLog returns ln for numeric T.
 func fnLog[T DType](v T) T { return floatKernel(v, math.Log) }
