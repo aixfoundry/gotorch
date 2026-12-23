@@ -64,6 +64,10 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 
 - 表驱动测试（table-driven）为默认风格。
 - 数值结果与参考实现（PyTorch）对比时，容差显式写在用例里。
+- GPU 驻留算子：前向与 backward 都须过 hook，backward 必须显式处理
+  驻留梯度（`g.Impl.Dev != nil`，训练链上游 loss 产驻留梯度）；测试须含
+  「驻留 loss→算子→Backward」链式场景——仅 Backward(host seed) 的对拍
+  不算数，真实训练链会 panic（见 gpu/dispatch.go 头注释约定）。
 - 真 PyTorch 2.12.1 可用于数值参考：wrapper `/home/pana/.local/share/gotorch-pylibs/gotorch-py3`（CUDA13 依赖由 uv 缓存 + rknn venv 补齐；陷阱：`libnccl.so.*` 通配会误加载备份文件，备份勿放库目录）。
 - 期望值优先用该 torch 生成，再写死进测试并注明来源。
 - 每个 PR 至少通过：`gofmt -l .`（空）、`go vet ./...`、`go test ./...`。

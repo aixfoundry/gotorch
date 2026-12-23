@@ -13,6 +13,13 @@ var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
 // GPU 分发实现：root 算子（MatMul/Add/Relu/MseLoss/optim.SGD）经
 // gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
 // H2D 暂存）；驻留但不支持 → error（不漏进读 Data 的 CPU 内核）。
+//
+// 驻留 fallback 约定：新增驻留算子（含宿主 round-trip 类 fallback）时，
+// 前向与 backward 两条路都必须过 hook——backward 闭包必须显式处理
+// g.Impl.Dev != nil 分支（训练链上游 loss 产驻留梯度），且测试须覆盖
+// 「上游产驻留梯度」的链式场景。仅 Backward(host seed) 的测试不算数：
+// host seed 不经过驻留路径，初次 Backward(nil) 之外的真实训练链会 panic
+// （upsample round-trip 初版即漏于此）。
 
 var dumpTraceOn = os.Getenv("GOTORCH_DUMPTRACE") != ""
 
