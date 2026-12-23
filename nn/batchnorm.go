@@ -47,6 +47,7 @@ func NewBatchNorm2d[T gotorch.DType](numFeatures int, momentum, eps float64) (*B
 	}
 	b.runningMean, _ = gotorch.Zeros[T](numFeatures)
 	b.runningVar, _ = gotorch.Ones[T](numFeatures)
+	b.Module.syncSelf = any(b).(paramSyncer[T])
 	b.numBatchesTracked, _ = gotorch.Zeros[T]()
 	if err := b.Module.RegisterBuffer("running_mean", b.runningMean); err != nil {
 		return nil, err
@@ -399,4 +400,17 @@ type BatchNorm3d[T gotorch.DType] = BatchNorm2d[T]
 // NewBatchNorm3d builds a C-channel 3-D batch norm ([N,C,D,H,W]).
 func NewBatchNorm3d[T gotorch.DType](numFeatures int, momentum, eps float64) (*BatchNorm2d[T], error) {
 	return NewBatchNorm2d[T](numFeatures, momentum, eps)
+}
+
+func (b *BatchNorm2d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		b.weight = t
+	case "bias":
+		b.bias = t
+	case "running_mean":
+		b.runningMean = t
+	case "running_var":
+		b.runningVar = t
+	}
 }

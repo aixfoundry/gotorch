@@ -61,6 +61,7 @@ func NewConv2d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 		return nil, err
 	}
 	c.weight = w
+	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -89,6 +90,15 @@ func (c *Conv2d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
 
 // setWeightTensor re-points the plain weight field (nn utils Remove* hook).
 func (c *Conv2d[T]) setWeightTensor(w *gotorch.Tensor[T]) { c.weight = w }
+
+func (c *Conv2d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		c.weight = t
+	case "bias":
+		c.bias = t
+	}
+}
 
 // Bias exposes the parameters.
 func (c *Conv2d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
@@ -582,6 +592,7 @@ func NewConv3d[T gotorch.DType](inChannels, outChannels int, kernel, stride, pad
 		return nil, err
 	}
 	c.weight = w
+	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -609,6 +620,15 @@ func (c *Conv3d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
 
 // setWeightTensor re-points the plain weight field (nn utils Remove* hook).
 func (c *Conv3d[T]) setWeightTensor(w *gotorch.Tensor[T]) { c.weight = w }
+
+func (c *Conv3d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		c.weight = t
+	case "bias":
+		c.bias = t
+	}
+}
 
 // Bias exposes the parameters.
 func (c *Conv3d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
@@ -1056,6 +1076,8 @@ func NewConvTranspose3d[T gotorch.DType](inChannels, outChannels int, kernel, st
 		return nil, err
 	}
 	c.weight = w
+	c.Module.syncSelf = any(c).(paramSyncer[T])
+	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -1336,6 +1358,7 @@ func NewConv1d[T gotorch.DType](inChannels, outChannels, kernel, stride, padding
 		return nil, err
 	}
 	c.weight = w
+	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -1363,6 +1386,15 @@ func (c *Conv1d[T]) Weight() *gotorch.Tensor[T] { return c.weight }
 
 // setWeightTensor re-points the plain weight field (nn utils Remove* hook).
 func (c *Conv1d[T]) setWeightTensor(w *gotorch.Tensor[T]) { c.weight = w }
+
+func (c *Conv1d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		c.weight = t
+	case "bias":
+		c.bias = t
+	}
+}
 
 // Bias exposes the parameters.
 func (c *Conv1d[T]) Bias() *gotorch.Tensor[T] { return c.bias }
@@ -1457,6 +1489,7 @@ func NewConvTranspose2d[T gotorch.DType](inChannels, outChannels int, kernel, st
 		return nil, err
 	}
 	c.weight = w
+	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -1711,6 +1744,8 @@ func NewConvTranspose1d[T gotorch.DType](inChannels, outChannels, kernel, stride
 		return nil, err
 	}
 	c.weight = w
+	c.Module.syncSelf = any(c).(paramSyncer[T])
+	c.Module.syncSelf = any(c).(paramSyncer[T])
 	if err := c.Module.RegisterParameter("weight", w); err != nil {
 		return nil, err
 	}
@@ -1747,4 +1782,31 @@ func (c *ConvTranspose1d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 		return nil, fmt.Errorf("nn: conv_transpose1d expects [N,%d,L], got %v", c.InChannels, s)
 	}
 	return gotorch.ConvTranspose1d(x, c.weight, c.bias, c.Stride, c.Padding, c.Dilation, c.OutputPadding, c.Groups)
+}
+
+func (c *ConvTranspose2d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		c.weight = t
+	case "bias":
+		c.bias = t
+	}
+}
+
+func (c *ConvTranspose1d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		c.weight = t
+	case "bias":
+		c.bias = t
+	}
+}
+
+func (c *ConvTranspose3d[T]) syncParam(name string, t *gotorch.Tensor[T]) {
+	switch name {
+	case "weight":
+		c.weight = t
+	case "bias":
+		c.bias = t
+	}
 }

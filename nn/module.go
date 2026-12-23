@@ -22,8 +22,11 @@ type Module[T gotorch.DType] struct {
 	bufKeys   []string
 	childKeys []string
 	Training  bool
-	preHooks  []*fwdPreHookEntry[T] // forward_pre_hook registrations, firing order
-	fwdHooks  []*fwdHookEntry[T]    // forward_hook registrations, firing order
+	// syncSelf is the embedding block's concrete self (set by built-in
+	// blocks at construction) so SwapParams can re-point plain fields.
+	syncSelf any
+	preHooks []*fwdPreHookEntry[T] // forward_pre_hook registrations, firing order
+	fwdHooks []*fwdHookEntry[T]    // forward_hook registrations, firing order
 	// wnRep is the nn-utils weight reparametrization installed by
 	// WeightNorm/SpectralNorm (nn/utils.go); nil keeps the plain weight.
 	wnRep *weightReparam[T]
@@ -285,4 +288,63 @@ func Call[T gotorch.DType](m Forwarder[T], x *gotorch.Tensor[T]) (*gotorch.Tenso
 		}
 	}
 	return out, nil
+}
+
+// paramSyncer lets a built-in block re-point its plain tensor fields when
+// SwapParams replaces a registered parameter or buffer (Conv2d.weight etc —
+// the fields are what Forward reads, the registry is bookkeeping).
+type paramSyncer[T gotorch.DType] interface {
+	syncParam(name string, t *gotorch.Tensor[T])
+}
+
+// SwapParams replaces registered parameters and buffers via f (dotted name,
+// current tensor → new tensor; nil skips that entry), recursing into child
+// modules. Built-in blocks keep their plain tensor fields in sync, so
+// Forward picks the replacement up. GPU residency is the caller's business
+// (gotorch/gpu.SwapParamsResident wraps this with device copies).
+func (m *Module[T]) SwapParams(f func(name string, t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error)) error {
+	return m.swapParams("", f)
+}
+
+func (m *Module[T]) swapParams(prefix string, f func(name string, t *gotorch.Tensor[T]) (*gotorch.Tensor[T], error)) error {
+	for _, k := range m.paramKeys {
+		t := m.params[k]
+		nt, err := f(prefix+k, t)
+		if err != nil {
+			return fmt.Errorf("nn: swap param %q: %w", prefix+k, err)
+		}
+		if nt == nil || nt == t {
+			continue
+		}
+		m.params[k] = nt
+		m.syncField(k, nt)
+	}
+	for _, k := range m.bufKeys {
+		t := m.buffers[k]
+		nt, err := f(prefix+k, t)
+		if err != nil {
+			return fmt.Errorf("nn: swap buffer %q: %w", prefix+k, err)
+		}
+		if nt == nil || nt == t {
+			continue
+		}
+		m.buffers[k] = nt
+		m.syncField(k, nt)
+	}
+	for _, k := range m.childKeys {
+		if err := m.children[k].swapParams(prefix+k+".", f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncField re-points a block's plain tensor field after a registry
+// replacement: the block registered its concrete self in syncSelf at
+// construction (children are stored as *Module, so the embedding block is
+// unreachable from here otherwise).
+func (m *Module[T]) syncField(name string, nt *gotorch.Tensor[T]) {
+	if s, ok := m.syncSelf.(paramSyncer[T]); ok {
+		s.syncParam(name, nt)
+	}
 }
