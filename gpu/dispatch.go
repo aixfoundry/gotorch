@@ -14,7 +14,38 @@ var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
 // gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
 // H2D 暂存）；驻留但不支持 → error（不漏进读 Data 的 CPU 内核）。
 
+var mhaDbg = os.Getenv("GOTORCH_MHADBG") != ""
+
 func init() {
+	gotorch.DebugSink = func(name string, t *gotorch.Tensor[float32]) {
+		if !mhaDbg || t == nil {
+			return
+		}
+		if t.Impl.Dev == nil {
+			c := t.CloneImpl()
+			if len(c.Data) >= 29 {
+				fmt.Println("MHADBG", name, c.Data[:4], "b1:", c.Data[25:29])
+			} else {
+				fmt.Println("MHADBG", name, c.Data[:4])
+			}
+			return
+		}
+		f, err := Fetch(t.Contiguous())
+		if err != nil {
+			fmt.Println("MHADBG", name, "err:", err)
+			return
+		}
+		n := 4
+		if n > f.Impl.Numel {
+			n = f.Impl.Numel
+		}
+		d := f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
+		if len(d) >= 29 {
+			fmt.Println("MHADBG", name, d[:4], "b1:", d[25:29])
+		} else {
+			fmt.Println("MHADBG", name, d[:n])
+		}
+	}
 	gotorch.RegisterGPUHook(&gotorch.GPUDispatch{
 		MatMul:         dispatchMM,
 		Add:            dispatchAdd,

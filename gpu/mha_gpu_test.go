@@ -7,6 +7,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/nn/initx"
 )
 
 // TestMultiheadAttentionGPUVsCPU MHA 端到端驻留：QKV 投影/scores GEMM/
@@ -20,6 +21,8 @@ func TestMultiheadAttentionGPUVsCPU(t *testing.T) {
 	xs := randnF32(rng, B*S*E)
 
 	run := func(device, noBwd bool) (out, gx []float32) {
+		gotorch.ManualSeed(1)
+		initx.SetSeed(1)
 		mha, err := nn.NewMultiheadAttentionBatchFirst[float32](E, H, 0, true)
 		if err != nil {
 			t.Fatal(err)
