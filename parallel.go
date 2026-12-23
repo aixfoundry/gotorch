@@ -30,6 +30,11 @@ var parallelThreshold = 1 << 20
 var elementwiseParallelThreshold = 1 << 20
 
 // parallelWorkerCount resolves the parallelWorkers knob to a concrete count.
+// ParallelWorkers reports the resolved worker count for kernel-level
+// parallel loops (parallelWorkers knob or GOMAXPROCS), for packages that
+// build their own chunked loops on the same budget.
+func ParallelWorkers() int { return parallelWorkerCount() }
+
 func parallelWorkerCount() int {
 	w := parallelWorkers
 	if w <= 0 {

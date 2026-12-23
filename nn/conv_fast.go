@@ -1,6 +1,10 @@
 package nn
 
-import "github.com/aixfoundry/gotorch"
+import (
+	"sync"
+
+	"github.com/aixfoundry/gotorch"
+)
 
 // Shared GEMM kernels for the conv2d backward, the ConvTranspose2d forward
 // and the ConvTranspose3d forward. All contract the k^d tap loop into matrix
@@ -19,51 +23,80 @@ import "github.com/aixfoundry/gotorch"
 // Benchmarks: BenchmarkConv2dBackward / BenchmarkConvTranspose2d /
 // BenchmarkConvTranspose3d (conv3d_groups_test.go).
 
-// convGradInput runs the shared GEMM+col2im above.
+// convGradInput runs the shared GEMM+col2im above. Samples write disjoint
+// dst ranges, so the sample loop parallelizes over chunks with one reusable
+// col buffer per chunk — results are bitwise identical to the serial loop.
 func convGradInput[T gotorch.DType](wd, src []T, n, C, R, inH, inW, oh, ow, kH, kW, sH, sW, pH, pW, dH, dW int) []T {
 	kk := kH * kW
 	cols := oh * ow
 	dst := make([]T, n*C*inH*inW)
-	col := make([]T, C*kk*cols)
-	for nI := range n {
-		clear(col)
-		srcRows := src[nI*R*cols : (nI+1)*R*cols]
-		for r := range R {
-			srow := srcRows[r*cols : (r+1)*cols]
-			for ci := range C {
-				wBase := (r*C + ci) * kk
-				for tap := range kk {
-					wv := wd[wBase+tap]
-					if wv == zeroT[T]() {
-						continue
-					}
-					axpyT(col[(ci*kk+tap)*cols:(ci*kk+tap+1)*cols], srow, wv)
-				}
-			}
-		}
-		// col2im: contiguous col rows scattered-add into dst (no FMA —
-		// the k² contraction already happened in the GEMM).
-		for ci := range C {
-			dbase := dst[(nI*C+ci)*inH*inW : (nI*C+ci+1)*inH*inW]
-			for tap := range kk {
-				kh, kw := tap/kW, tap%kW
-				crow := col[(ci*kk+tap)*cols : (ci*kk+tap+1)*cols]
-				for y := range oh {
-					iy := y*sH - pH + kh*dH
-					if iy < 0 || iy >= inH {
-						continue
-					}
-					for x := range ow {
-						ix := x*sW - pW + kw*dW
-						if ix < 0 || ix >= inW {
+	perSample := func(nLo, nHi int, col []T) {
+		for nI := nLo; nI < nHi; nI++ {
+			clear(col)
+			srcRows := src[nI*R*cols : (nI+1)*R*cols]
+			for r := range R {
+				srow := srcRows[r*cols : (r+1)*cols]
+				for ci := range C {
+					wBase := (r*C + ci) * kk
+					for tap := range kk {
+						wv := wd[wBase+tap]
+						if wv == zeroT[T]() {
 							continue
 						}
-						dbase[iy*inW+ix] = tAdd(dbase[iy*inW+ix], crow[y*ow+x])
+						axpyT(col[(ci*kk+tap)*cols:(ci*kk+tap+1)*cols], srow, wv)
+					}
+				}
+			}
+			// col2im: contiguous col rows scattered-add into dst (no FMA —
+			// the k² contraction already happened in the GEMM).
+			for ci := range C {
+				dbase := dst[(nI*C+ci)*inH*inW : (nI*C+ci+1)*inH*inW]
+				for tap := range kk {
+					kh, kw := tap/kW, tap%kW
+					crow := col[(ci*kk+tap)*cols : (ci*kk+tap+1)*cols]
+					for y := range oh {
+						iy := y*sH - pH + kh*dH
+						if iy < 0 || iy >= inH {
+							continue
+						}
+						for x := range ow {
+							ix := x*sW - pW + kw*dW
+							if ix < 0 || ix >= inW {
+								continue
+							}
+							dbase[iy*inW+ix] = tAdd(dbase[iy*inW+ix], crow[y*ow+x])
+						}
 					}
 				}
 			}
 		}
 	}
+	if n > 1 {
+		// chunk samples across workers; each chunk owns one col buffer
+		// (C·kk·cols elements — chunking keeps the per-worker footprint at
+		// one buffer regardless of n). Workload gate: the k² contraction
+		// (C·R·kk per sample) pays for the synchronization; the buffer
+		// budget caps workers so deep narrow layers don't blow memory.
+		workers := min(gotorch.ParallelWorkers(), n)
+		colElems := C * kk * cols
+		workers = min(workers, max(2<<30/(colElems*4), 1)) // ≤2 GB col buffers
+		if C*R*kk*cols*n < 1<<21 || workers < 2 {
+			perSample(0, n, make([]T, colElems))
+			return dst
+		}
+		chunk := (n + workers - 1) / workers
+		var wg sync.WaitGroup
+		for lo := 0; lo < n; lo += chunk {
+			hi := min(lo+chunk, n)
+			wg.Go(func() {
+				col := make([]T, C*kk*cols)
+				perSample(lo, hi, col)
+			})
+		}
+		wg.Wait()
+		return dst
+	}
+	perSample(0, n, make([]T, C*kk*cols))
 	return dst
 }
 
@@ -83,10 +116,11 @@ func convWeightGrad[T gotorch.DType](gd []T, x *gotorch.Tensor[T], c *Conv2d[T])
 	kk := kH * kW
 	cols := oh * ow
 	xd := x.Data()
-	xcol := make([]T, ic*kk*cols)
 	gw := make([]T, oc*ic*kk)
-	for nI := range n {
-		// im2col for this sample: xcol [(ic,tap), p]
+	// per-sample im2col in [ic·tap, p] layout (same as the serial loop's
+	// per-sample xcol, materialized for all samples so the oc accumulation
+	// can parallelize without re-deriving xcol per worker)
+	im2One := func(nI int, xcol []T) {
 		for i := range oh {
 			for j := range ow {
 				outCol := i*ow + j
@@ -108,6 +142,69 @@ func convWeightGrad[T gotorch.DType](gd []T, x *gotorch.Tensor[T], c *Conv2d[T])
 				}
 			}
 		}
+	}
+	// im2col dominates when ic·k²·cols is large; parallelize its sample
+	// loop when there is meaningful work per sample. The materialized
+	// xcols keeps the total write traffic identical (each sample written
+	// once), unlike re-deriving per oc worker.
+	// workload ≥32M MAC and the materialized xcols stay ≤4 GB
+	if n*oc*ic*kk*cols >= 1<<25 && n*ic*kk*cols*4 <= 4<<30 {
+		xcols := make([][]T, n)
+		for nI := range xcols {
+			xcols[nI] = make([]T, ic*kk*cols)
+		}
+		var wg sync.WaitGroup
+		for nI := range n {
+			wg.Go(func() { im2One(nI, xcols[nI]) })
+		}
+		wg.Wait()
+		// gw accumulation: parallelize over oc — each worker owns disjoint
+		// gw ranges and folds samples in ascending order, bitwise identical
+		// to the serial loop.
+		if oc >= 8 {
+			var wg2 sync.WaitGroup
+			ocChunk := (oc + gotorch.ParallelWorkers() - 1) / gotorch.ParallelWorkers()
+			for oLo := 0; oLo < oc; oLo += ocChunk {
+				oHi := min(oLo+ocChunk, oc)
+				wg2.Go(func() {
+					for ocI := oLo; ocI < oHi; ocI++ {
+						for icI := range ic {
+							for tap := range kk {
+								xrBase := (icI*kk + tap) * cols
+								var acc T
+								for nI := range n {
+									grow := gd[(nI*oc+ocI)*cols : (nI*oc+ocI+1)*cols]
+									acc = tAdd(acc, dotT(grow, xcols[nI][xrBase:xrBase+cols]))
+								}
+								gw[(ocI*ic+icI)*kk+tap] = acc
+							}
+						}
+					}
+				})
+			}
+			wg2.Wait()
+			return gw
+		}
+		// few output channels: serial accumulation over the materialized cols
+		for ocI := range oc {
+			for icI := range ic {
+				for tap := range kk {
+					xrBase := (icI*kk + tap) * cols
+					var acc T
+					for nI := range n {
+						grow := gd[(nI*oc+ocI)*cols : (nI*oc+ocI+1)*cols]
+						acc = tAdd(acc, dotT(grow, xcols[nI][xrBase:xrBase+cols]))
+					}
+					gw[(ocI*ic+icI)*kk+tap] = acc
+				}
+			}
+		}
+		return gw
+	}
+	xcol := make([]T, ic*kk*cols)
+	for nI := range n {
+		// im2col for this sample: xcol [(ic,tap), p]
+		im2One(nI, xcol)
 		// gw[ocI,icI,tap] += dot(g[nI,ocI], xcol[icI,tap])
 		for ocI := range oc {
 			grow := gd[(nI*oc+ocI)*cols : (nI*oc+ocI+1)*cols]
