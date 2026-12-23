@@ -55,6 +55,11 @@ type GPUDispatch struct {
 	// GroupNorm (N,C,·…) 驻留按 G 组归一化（InstanceNorm=G=C 特例）。
 	// inner=空间元素数；前向驻留，反向宿主 f64 后驻留返回。
 	GroupNorm func(x, w, b *Tensor[float32], groups int, eps float64, inner int) (*Tensor[float32], bool, error)
+	// Embedding 权重 (V,D) 驻留 gather（indices 宿主或驻留均可）；
+	// 反向 scatter-add 到 dW（驻留）。
+	Embedding func(w *Tensor[float32], idx *Tensor[int64]) (*Tensor[float32], bool, error)
+	// RMSNorm 最后一维均方根归一化（无 β）；模式同 LayerNorm。
+	RMSNorm func(x, w *Tensor[float32], eps float64, m, n int) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。

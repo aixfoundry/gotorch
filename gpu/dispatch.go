@@ -25,6 +25,8 @@ func init() {
 		DropoutTrain:   dispatchDropout,
 		LayerNorm:      dispatchLayerNorm,
 		GroupNorm:      dispatchGroupNorm,
+		Embedding:      dispatchEmbedding,
+		RMSNorm:        dispatchRMSNorm,
 	})
 }
 

@@ -862,6 +862,18 @@ func RMSNorm[T DType](x *Tensor[T], normalizedShape []int, weight *Tensor[T], ep
 		inputs = append(inputs, weight)
 	}
 	TraceAttrs("axis", int64(r-k), "eps", eps)
+	if GPUHook != nil && GPUHook.RMSNorm != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Dev != nil {
+			var wf *Tensor[float32]
+			if weight != nil {
+				wf = any(weight).(*Tensor[float32])
+			}
+			if out, handled, err := GPUHook.RMSNorm(xf, wf, eps, M, N); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
+
 	var rr []float64
 	return record("RMSNorm", inputs,
 		func() (*Tensor[T], error) {

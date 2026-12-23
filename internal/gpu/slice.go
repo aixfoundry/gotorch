@@ -15,6 +15,9 @@ func unsafeSlice[F, T any](v []F) []T {
 // F32Bytes / BytesF32 零拷贝切换 []float32 ↔ []byte。
 func F32Bytes(v []float32) []byte { return unsafeSlice[float32, byte](v) }
 func BytesF32(b []byte) []float32 { return unsafeSlice[byte, float32](b) }
+
+// I64Bytes 零拷贝 []int64 ↔ []byte。
+func I64Bytes(v []int64) []byte   { return unsafeSlice[int64, byte](v) }
 func F64Bytes(v []float64) []byte { return unsafeSlice[float64, byte](v) }
 func BytesF64(b []byte) []float64 { return unsafeSlice[byte, float64](b) }
 func I32Bytes(v []int32) []byte   { return unsafeSlice[int32, byte](v) }

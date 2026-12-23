@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_pool_grad.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_pool_grad.ptx gen_embedding.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -44,10 +44,13 @@ const (
 	// ModulePoolGrad 自有内核（ptx/src/pool_input_grad.cu，MIT）：pool
 	// 输入梯度 scatter（max first-seen / avg 均匀散布）。
 	ModulePoolGrad = "pool_grad"
-	ModuleShape    = "shape"
-	ModuleUnary    = "unary"
-	ModuleBinary   = "binary"
-	ModuleConvert  = "convert"
+	// ModuleEmbedding 自有内核（ptx/src/embedding.cu，MIT）：embedding
+	// 行 gather 与梯度 scatter-add（atomicAdd）。
+	ModuleEmbedding = "embedding"
+	ModuleShape     = "shape"
+	ModuleUnary     = "unary"
+	ModuleBinary    = "binary"
+	ModuleConvert   = "convert"
 )
 
 var moduleFiles = map[string]string{
@@ -58,6 +61,7 @@ var moduleFiles = map[string]string{
 	ModuleConvPoolBN:   "gen_conv_pool_bn.ptx",
 	ModuleConvGrad:     "gen_conv_grad.ptx",
 	ModulePoolGrad:     "gen_pool_grad.ptx",
+	ModuleEmbedding:    "gen_embedding.ptx",
 	ModuleShape:        "gen_shape.ptx",
 	ModuleUnary:        "gen_unary.ptx",
 	ModuleBinary:       "gen_binary.ptx",
