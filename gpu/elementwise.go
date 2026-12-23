@@ -429,17 +429,7 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 			if !logMode {
 				// softmax 反向内核链：dx = p·(g − Σg·p)，全驻留
 				//（p=前向 out；Σg·p 走 RowReduce，广播减后逐元素乘）
-				mulProg := func() *igpu.Program {
-					bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
-					bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
-					bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
-					ra, _ := bd.LoadInput(0)
-					rb, _ := bd.LoadInput(1)
-					rr, _ := bd.Emit(igpu.OpMul, ra, rb)
-					bd.Store(0, rr)
-					p, _ := bd.Program()
-					return p
-				}()
+				mulProg := sameShapeOpProgram(igpu.OpMul)
 				gp, err := newResident(m*n, m, n)
 				if err != nil {
 					return nil, err
@@ -473,13 +463,9 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 				return []*gotorch.Tensor[float32]{dx}, nil
 			}
 			// log_softmax 反向走宿主：dx = g − p·Σg（p 需 exp(y)）
-			gf := g.Impl.Data
-			if g.Impl.Dev != nil {
-				f, err := Fetch(g)
-				if err != nil {
-					return nil, err
-				}
-				gf = f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
+			gf, ferr := gradHostValues(g)
+			if ferr != nil {
+				return nil, ferr
 			}
 			xf, err := Fetch(x)
 			if err != nil {
@@ -627,17 +613,7 @@ func dispatchDropout(x *gotorch.Tensor[float32], p float64, seed int64) (*gotorc
 		mb.Free()
 		return nil, true, err
 	}
-	prog := func() *igpu.Program {
-		bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
-		bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
-		bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
-		ra, _ := bd.LoadInput(0)
-		rb, _ := bd.LoadInput(1)
-		rr, _ := bd.Emit(igpu.OpMul, ra, rb)
-		bd.Store(0, rr)
-		p2, _ := bd.Program()
-		return p2
-	}()
+	prog := sameShapeOpProgram(igpu.OpMul)
 	// mask 缓冲被前向/反向闭包持有，finalizer 兜底回收。
 	out, err := gotorch.Record("gpu.Dropout", []*gotorch.Tensor[float32]{x},
 		func() (*gotorch.Tensor[float32], error) {
@@ -723,17 +699,7 @@ func mulBcastDiv(x, y, xR, yR *gotorch.Tensor[float32], bcastDiv int, outShape [
 				return nil, err
 			}
 			defer gsx.Impl.Dev.Free()
-			mulProg := func() *igpu.Program {
-				bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
-				bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
-				bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
-				ra, _ := bd.LoadInput(0)
-				rb, _ := bd.LoadInput(1)
-				rr, _ := bd.Emit(igpu.OpMul, ra, rb)
-				bd.Store(0, rr)
-				p, _ := bd.Program()
-				return p
-			}()
+			mulProg := sameShapeOpProgram(igpu.OpMul)
 			var p2 igpu.Ptrs
 			p2.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
 			p2.InPtrs[1] = uint64(xR.Impl.Dev.Ptr())

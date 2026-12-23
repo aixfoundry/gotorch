@@ -220,14 +220,7 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 		// 任意秩 + 末维广播（bias）
 		prog = biasAddProgram(ys[0])
 	case fmt.Sprint(xs) == fmt.Sprint(ys):
-		b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
-		b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
-		b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
-		r0, _ := b.LoadInput(0)
-		r1, _ := b.LoadInput(1)
-		rr, _ := b.Emit(igpu.OpAdd, r0, r1)
-		b.Store(0, rr)
-		prog, _ = b.Program()
+		prog = sameShapeOpProgram(igpu.OpAdd)
 	default:
 		return nil, true, fmt.Errorf("%w: gpu Add supports (m,n)+(n) or same-shape, got %v+%v", ErrUnsupported, xs, ys)
 	}

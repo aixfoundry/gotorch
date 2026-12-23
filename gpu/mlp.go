@@ -388,6 +388,31 @@ func biasAddProgram(rowLen int) *igpu.Program {
 	return p
 }
 
+// sameShapeOpProgram 同形双输入单输出程序：out[i] = in0[i] op in1[i]。
+func sameShapeOpProgram(op uint8) *igpu.Program {
+	bd := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	bd.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	bd.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	ra, _ := bd.LoadInput(0)
+	rb, _ := bd.LoadInput(1)
+	rr, _ := bd.Emit(op, ra, rb)
+	bd.Store(0, rr)
+	p, _ := bd.Program()
+	return p
+}
+
+// gradHostValues 梯度的逻辑序宿主取值（宿主原样；驻留 D2H）。
+func gradHostValues(g *gotorch.Tensor[float32]) ([]float32, error) {
+	if g.Impl.Dev == nil {
+		return g.Impl.Data[g.Impl.Offset : g.Impl.Offset+g.Impl.Numel], nil
+	}
+	f, err := Fetch(g)
+	if err != nil {
+		return nil, err
+	}
+	return f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel], nil
+}
+
 func unaryProgram(op uint8) *igpu.Program {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)

@@ -181,13 +181,9 @@ func layerNormBackward(x *igpu.Buffer, wR, g *gotorch.Tensor[float32], eps float
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	gf := g.Impl.Data
-	if g.Impl.Dev != nil {
-		f, ferr := Fetch(g)
-		if ferr != nil {
-			return nil, nil, nil, ferr
-		}
-		gf = f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
+	gf, err := gradHostValues(g)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	var wh []float32
 	if wR != nil {
