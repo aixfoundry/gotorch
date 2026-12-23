@@ -52,7 +52,7 @@ func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		return nil, fmt.Errorf("%w: Fetch needs contiguous", ErrUnsupported)
 	}
 	out := make([]float32, x.Impl.Numel)
-	if err := x.Impl.Dev.Read(igpu.F32Bytes(out)); err != nil {
+	if err := igpu.D2H(igpu.F32Bytes(out), igpu.DevicePtr(uint64(x.Impl.Dev.Ptr())+uint64(x.Impl.Offset*4))); err != nil {
 		return nil, err
 	}
 	return gotorch.New(out, x.Impl.Sizes...)

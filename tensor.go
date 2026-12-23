@@ -340,7 +340,7 @@ func gpuCloneResident[T DType](impl *TensorImpl[T], hostData []T) (*TensorImpl[T
 		return nil, err
 	}
 	if hostData == nil {
-		if err := igpu.D2D(b.Ptr(), impl.Dev.Ptr(), uint64(impl.Numel)*4); err != nil {
+		if err := igpu.D2D(b.Ptr(), impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), uint64(impl.Numel)*4); err != nil {
 			return nil, err
 		}
 	} else {
@@ -357,7 +357,7 @@ func gpuCloneResident[T DType](impl *TensorImpl[T], hostData []T) (*TensorImpl[T
 
 // gpuFetchStridedImpl 驻留 strided 张量 D2H 物理区后逻辑重排连续化。
 func gpuFetchStridedImpl[T DType](impl *TensorImpl[T]) (*TensorImpl[T], error) {
-	phys := 1
+	phys := impl.Offset + 1
 	for d := range impl.Strides {
 		phys += (impl.Sizes[d] - 1) * impl.Strides[d]
 	}

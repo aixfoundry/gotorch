@@ -117,13 +117,19 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 	outShape := append(append([]int(nil), as[:len(as)-2]...), am, n)
 	outShapeFlat := batch * am * n
 
-	// b 2D：offset 视图（Narrow 段权重）须显式物化——Ptr() 直接用会读错存储段
-	if len(bs) == 2 && (bR.Impl.Offset != 0) {
-		bC, cerr := contiguizeMat2D(bR, k, n)
-		if cerr != nil {
-			return nil, true, cerr
+	// b 2D 布局分类：行主 / (k,n) T 视图（物理 (n,k)，transB）/ 物化
+	tB := false
+	if len(bs) == 2 {
+		if bR.Impl.Offset != 0 || bR.Impl.Strides[1] != 1 {
+			bC, cerr := contiguizeMat2D(bR, k, n)
+			if cerr != nil {
+				return nil, true, cerr
+			}
+			bR = bC
+		} else if bR.Impl.Strides[0] == 1 && bs[0] == k && bR.Impl.Strides[1] == n && n != 1 && bR.Impl.Strides[0] != n {
+			// (k,n) T 视图 of (n,k) 物理（对称维时以 stride 语义判定）
+			tB = true
 		}
-		bR = bC
 	}
 	fwd := func() (*gotorch.Tensor[float32], error) {
 		out, err := newResident(outShapeFlat, outShape...)
@@ -139,7 +145,7 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			} else {
 				bp = bR.Impl.Dev.Ptr()
 			}
-			if err := igemm(ap, bp, out.Impl.Dev.Ptr()+igpu.DevicePtr(ib*am*n*4), am, n, k, ma.transposed, mb != nil && mb.transposed); err != nil {
+			if err := igemm(ap, bp, out.Impl.Dev.Ptr()+igpu.DevicePtr(ib*am*n*4), am, n, k, ma.transposed, mb != nil && mb.transposed || (mb == nil && tB)); err != nil {
 				return nil, err
 			}
 		}
@@ -165,7 +171,7 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 				bp = bR.Impl.Dev.Ptr()
 			}
 			// dA_b = g_b·opB：B 转置视图时物理直接乘，否则 transB
-			if err := igemm(gp, bp, ga.Impl.Dev.Ptr()+igpu.DevicePtr(ib*op.batchStride*4), am, k, n, false, !(mb != nil && mb.transposed)); err != nil {
+			if err := igemm(gp, bp, ga.Impl.Dev.Ptr()+igpu.DevicePtr(ib*op.batchStride*4), am, k, n, false, !(mb != nil && mb.transposed) && !(mb == nil && tB)); err != nil {
 				return nil, err
 			}
 		}

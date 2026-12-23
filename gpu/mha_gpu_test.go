@@ -15,7 +15,6 @@ func TestMultiheadAttentionGPUVsCPU(t *testing.T) {
 	// 组合层前向数值不一致待查（batched MM/softmax-3D/Add 广播各自隔离
 	// 对拍均 ✓）；反向链 root combine/sumToShape 宿主遍历假设待驻留化。
 	requireGPU(t)
-	t.Skipf("MHA resident path in progress（组合层前向偏差待查）")
 	rng := rand.New(rand.NewSource(61))
 	B, S, E, H := 2, 5, 8, 2
 	xs := randnF32(rng, B*S*E)

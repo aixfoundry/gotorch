@@ -2,10 +2,13 @@ package gpu
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
+
+var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
 
 // GPU 分发实现：root 算子（MatMul/Add/Relu/MseLoss/optim.SGD）经
 // gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
@@ -56,6 +59,13 @@ func devLayout(t *gotorch.Tensor[float32]) (int, error) {
 // 参与梯度的宿主张量不支持——参数须先行驻留）。
 func stage(t *gotorch.Tensor[float32], what string) (*gotorch.Tensor[float32], error) {
 	if t.Impl.Dev != nil {
+		// 2D 转置视图留给 devLayout（nn.Linear w.T()）；strided 与
+		// Offset≠0 视图（Narrow 段）显式物化——内核 Ptr()/归约假设
+		// 连续且从段基址读
+		if t.Impl.Offset != 0 || (!t.Impl.Contig && !(len(t.Impl.Sizes) == 2 && t.Impl.Strides[0] == 1 && t.Impl.Strides[1] == t.Impl.Sizes[0])) {
+			c := t.CloneImpl()
+			return &gotorch.Tensor[float32]{Impl: c}, nil
+		}
 		return t, nil
 	}
 	if t.Impl.RequiresGrad || t.Impl.GradFn != nil {
@@ -68,6 +78,9 @@ func stage(t *gotorch.Tensor[float32], what string) (*gotorch.Tensor[float32], e
 // 反向按布局映射 GEMM trans 组合：dA = g·opB(B)、dB = opA(A)·g，
 // 转置视图的梯度以转置视图回传（叶子拿到正确物理布局）。
 func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if traceHook {
+		fmt.Println("HOOK MM", a.Impl.Dev != nil, b.Impl.Dev != nil, a.Impl.Sizes, b.Impl.Sizes)
+	}
 	if a.Impl.Dev == nil && b.Impl.Dev == nil {
 		return nil, false, nil
 	}
@@ -154,6 +167,9 @@ func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, 
 
 // dispatchAdd 全同形或 (m,n)+(n) 行广播；反向 passthrough / 列归约。
 func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if traceHook {
+		fmt.Println("HOOK Add", x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes)
+	}
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
 	}

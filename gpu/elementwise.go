@@ -215,6 +215,9 @@ func dispatchLeakyRelu(x *gotorch.Tensor[float32], slope float64) (*gotorch.Tens
 // ---- 同形二元 dispatch（mul/sub/div）----
 
 func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	if traceHook {
+		fmt.Println("HOOK Binary", name, x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes, x.Impl.Strides)
+	}
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
 	}
@@ -353,6 +356,9 @@ func launchBinary2Out(prog *igpu.Program, g, x, y, dx, dy *igpu.Buffer, n int) e
 // ---- Softmax / log_softmax（最后一维，2D 驻留）----
 
 func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[float32], bool, error) {
+	if traceHook {
+		fmt.Println("HOOK Softmax", x.Impl.Dev != nil, x.Impl.Sizes, x.Impl.Strides)
+	}
 	if x.Impl.Dev == nil {
 		return nil, false, nil
 	}
