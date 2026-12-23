@@ -3,8 +3,6 @@ package gpu
 import (
 	"fmt"
 	"math/rand"
-	"strconv"
-	"sync"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -290,15 +288,55 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			bcastDiv = x.Impl.Numel / ys0[0]
 		}
 	}
-	// scalar y ([...] or [] with numel 1): broadcast as x·s / x÷s / x±s.
-	// The scalar is fetched once and folded into a const program, cached
-	// per (op, value). Backward treats y as a constant (dy = 0).
+	// scalar y (numel 1): broadcast via ModeScalar over the resident y —
+	// no host round trip at all. Backward treats y as a constant (dy=0).
 	if y.Impl.Numel == 1 {
-		ys, err := Fetch(y)
+		xR, err := stage(x, "Binary x")
 		if err != nil {
 			return nil, true, err
 		}
-		return dispatchScalarBroadcast(name, x, float64(ys.Impl.Data[0]))
+		yR, err := stage(y, "Binary y scalar")
+		if err != nil {
+			return nil, true, err
+		}
+		n := xR.Impl.Numel
+		out, err := gotorch.Record("gpu.Binary:scalar:"+name, []*gotorch.Tensor[float32]{x, y},
+			func() (*gotorch.Tensor[float32], error) {
+				o, err := newResident(n, xR.Impl.Sizes...)
+				if err != nil {
+					return nil, err
+				}
+				var ptrs igpu.Ptrs
+				ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+				ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+				if err := igpu.LaunchElemVM(scalarProg(name), &ptrs, uint64(n)); err != nil {
+					return nil, err
+				}
+				return o, nil
+			},
+			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+				gR, err := stage(g, "scalar broadcast g")
+				if err != nil {
+					return nil, err
+				}
+				dx, err := newResident(n, xR.Impl.Sizes...)
+				if err != nil {
+					return nil, err
+				}
+				var ptrs igpu.Ptrs
+				ptrs.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
+				ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+				ptrs.OutPtrs[0] = uint64(dx.Impl.Dev.Ptr())
+				if err := igpu.LaunchElemVM(scalarBwdProg(name), &ptrs, uint64(n)); err != nil {
+					return nil, err
+				}
+				return []*gotorch.Tensor[float32]{dx}, nil
+			})
+		if err != nil {
+			return nil, true, err
+		}
+		return out, true, nil
 	}
 	if bcastDiv == 0 && fmt.Sprint(xs0) != fmt.Sprint(ys0) {
 		return nil, true, fmt.Errorf("%w: gpu Binary %q needs same shape (或 y 首维广播), got %v vs %v", ErrUnsupported, name, xs0, ys0)
@@ -815,108 +853,47 @@ func outShapeOf(t *gotorch.Tensor[float32]) []int {
 	return append([]int(nil), t.Impl.Sizes...)
 }
 
-// scalarBroadcastProgram builds a unary program computing x <op> s with s
-// baked in as a constant; programs are cached per (op, value).
-var scalarCache sync.Map // string → *igpu.Program
+// scalarProg / scalarBwdProg: static per-op programs with a ModeScalar
+// y slot (y broadcasts over every output element).
+func scalarProg(name string) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeScalar, 0, 0)
+	a, _ := b.LoadInput(0)
+	yv, _ := b.LoadInput(1)
+	var r uint8
+	switch name {
+	case "mul":
+		r, _ = b.Emit(igpu.OpMul, a, yv)
+	case "div":
+		r, _ = b.Emit(igpu.OpDiv, a, yv)
+	case "add":
+		r, _ = b.Emit(igpu.OpAdd, a, yv)
+	case "sub":
+		r, _ = b.Emit(igpu.OpSub, a, yv)
+	}
+	b.Store(0, r)
+	p, _ := b.Program()
+	return p
+}
 
-func dispatchScalarBroadcast(name string, x *gotorch.Tensor[float32], scalar float64) (*gotorch.Tensor[float32], bool, error) {
-	e, ok := elemTable["sigmoid"] // placeholder lookup to reuse the dispatch path shape
-	_ = e
-	if !ok {
-		return nil, false, nil
+// scalarBwdProg: dx = g·y (mul) / g÷y (div) / g (add, sub).
+func scalarBwdProg(name string) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeScalar, 0, 0)
+	g, _ := b.LoadInput(0)
+	yv, _ := b.LoadInput(1)
+	var r uint8
+	switch name {
+	case "mul":
+		r, _ = b.Emit(igpu.OpMul, g, yv)
+	case "div":
+		r, _ = b.Emit(igpu.OpDiv, g, yv)
+	default:
+		r = g
 	}
-	key := name + "|" + strconv.FormatFloat(scalar, 'f', -1, 32)
-	progAny, _ := scalarCache.Load(key)
-	prog, _ := progAny.(*igpu.Program)
-	if prog == nil {
-		b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
-		b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
-		a, _ := b.LoadInput(0)
-		sv, _ := b.LoadConstF32(float32(scalar))
-		var r uint8
-		switch name {
-		case "mul":
-			r, _ = b.Emit(igpu.OpMul, a, sv)
-		case "div":
-			r, _ = b.Emit(igpu.OpDiv, a, sv)
-		case "add":
-			r, _ = b.Emit(igpu.OpAdd, a, sv)
-		case "sub":
-			r, _ = b.Emit(igpu.OpSub, a, sv)
-		default:
-			return nil, false, fmt.Errorf("%w: gpu scalar broadcast %q", ErrUnsupported, name)
-		}
-		b.Store(0, r)
-		p, err := b.Program()
-		if err != nil {
-			return nil, false, err
-		}
-		prog = p
-		scalarCache.Store(key, prog)
-	}
-	xR, err := stage(x, "scalar broadcast x")
-	if err != nil {
-		return nil, true, err
-	}
-	n := xR.Impl.Numel
-	out, err := gotorch.Record("gpu.ScalarBroadcast:"+name, []*gotorch.Tensor[float32]{x},
-		func() (*gotorch.Tensor[float32], error) {
-			o, err := newResident(n, xR.Impl.Sizes...)
-			if err != nil {
-				return nil, err
-			}
-			if err := launchUnary(prog, xR.Impl.Dev, o.Impl.Dev, n); err != nil {
-				return nil, err
-			}
-			return o, nil
-		},
-		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-			// dx = g·s (mul) / g÷s (div) / g (add, sub) — y is a constant
-			// scalar, so dy is zero and dx is an elementwise scale
-			gR, err := stage(g, "scalar broadcast g")
-			if err != nil {
-				return nil, err
-			}
-			bkey := name + "|bwd|" + strconv.FormatFloat(scalar, 'f', -1, 32)
-			bAny, _ := scalarCache.Load(bkey)
-			bwd, _ := bAny.(*igpu.Program)
-			if bwd == nil {
-				b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
-				b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
-				b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
-				gSlot, _ := b.LoadInput(0)
-				xs, _ := b.LoadInput(1) // unused placeholder for add/sub
-				sv, _ := b.LoadConstF32(float32(scalar))
-				var r uint8
-				switch name {
-				case "mul":
-					r, _ = b.Emit(igpu.OpMul, gSlot, sv)
-				case "div":
-					r, _ = b.Emit(igpu.OpDiv, gSlot, sv)
-				default: // add, sub
-					r = gSlot
-					_ = xs
-					_ = sv
-				}
-				b.Store(0, r)
-				p, perr := b.Program()
-				if perr != nil {
-					return nil, perr
-				}
-				bwd = p
-				scalarCache.Store(bkey, bwd)
-			}
-			dx, err := newResident(n, xR.Impl.Sizes...)
-			if err != nil {
-				return nil, err
-			}
-			if err := launchBinary(bwd, gR.Impl.Dev, xR.Impl.Dev, dx.Impl.Dev, n); err != nil {
-				return nil, err
-			}
-			return []*gotorch.Tensor[float32]{dx}, nil
-		})
-	if err != nil {
-		return nil, true, err
-	}
-	return out, true, nil
+	b.Store(0, r)
+	p, _ := b.Program()
+	return p
 }
