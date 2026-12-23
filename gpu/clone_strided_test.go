@@ -6,7 +6,9 @@ import (
 	"github.com/aixfoundry/gotorch"
 )
 
-func TestCloneStridedDebug(t *testing.T) {
+// TestCloneStridedResident 驻留 strided 转置视图 CloneImpl/Contiguous/
+// Fetch 链的逐元素回归（(5,2,8)→transpose→(2,5,8) 逻辑序）。
+func TestCloneStridedResident(t *testing.T) {
 	requireGPU(t)
 	src := make([]float32, 80)
 	for i := range src {
@@ -33,9 +35,12 @@ func TestCloneStridedDebug(t *testing.T) {
 			}
 		}
 	}
-	var got []float32
+	got := make([]float32, 0, 80)
 	if c.Dev != nil {
-		f, _ := Fetch(&gotorch.Tensor[float32]{Impl: c})
+		f, err := Fetch(&gotorch.Tensor[float32]{Impl: c})
+		if err != nil {
+			t.Fatal(err)
+		}
 		got = f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
 	} else {
 		got = c.Data
