@@ -47,21 +47,23 @@ func init() {
 		}
 	}
 	gotorch.RegisterGPUHook(&gotorch.GPUDispatch{
-		MatMul:         dispatchMM,
-		Add:            dispatchAdd,
-		Relu:           dispatchRelu,
-		MseLoss:        dispatchMSE,
-		SGDStep:        dispatchSGD,
-		Unary:          dispatchUnary,
-		LeakyRelu:      dispatchLeakyRelu,
-		Binary:         dispatchBinary,
-		SoftmaxLastDim: dispatchSoftmax,
-		DropoutTrain:   dispatchDropout,
-		LayerNorm:      dispatchLayerNorm,
-		GroupNorm:      dispatchGroupNorm,
-		Embedding:      dispatchEmbedding,
-		RMSNorm:        dispatchRMSNorm,
-		ElemLoss:       dispatchElemLoss,
+		ResidentFromHost: Resident,
+		FetchToHost:      Fetch,
+		MatMul:           dispatchMM,
+		Add:              dispatchAdd,
+		Relu:             dispatchRelu,
+		MseLoss:          dispatchMSE,
+		SGDStep:          dispatchSGD,
+		Unary:            dispatchUnary,
+		LeakyRelu:        dispatchLeakyRelu,
+		Binary:           dispatchBinary,
+		SoftmaxLastDim:   dispatchSoftmax,
+		DropoutTrain:     dispatchDropout,
+		LayerNorm:        dispatchLayerNorm,
+		GroupNorm:        dispatchGroupNorm,
+		Embedding:        dispatchEmbedding,
+		RMSNorm:          dispatchRMSNorm,
+		ElemLoss:         dispatchElemLoss,
 	})
 }
 
