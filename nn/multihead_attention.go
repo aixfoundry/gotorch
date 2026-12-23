@@ -448,7 +448,6 @@ func (m *MultiheadAttention[T]) forwardSeqFirst(query, key, value *gotorch.Tenso
 	}
 	out, err := m.outProj.Forward(merged)
 	gotorch.DebugDump("mhout", out)
-	gotorch.DebugDump("mhout2", out)
 	if err != nil {
 		return nil, nil, err
 	}

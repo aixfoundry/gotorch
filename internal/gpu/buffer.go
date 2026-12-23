@@ -21,6 +21,11 @@ func NewBuffer(bytes uint64) (*Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
+	if scribbleOn {
+		if err := Memset8(p, 0xAA, bytes); err != nil {
+			return nil, err
+		}
+	}
 	b := &Buffer{ptr: p, bytes: bytes}
 	runtime.SetFinalizer(b, (*Buffer).Free)
 	return b, nil

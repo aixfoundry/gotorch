@@ -9,6 +9,7 @@ package gpu
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -228,11 +229,39 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 		}
 		return nil
 	})
+	allocTrace("alloc", DevicePtr(p), bytes)
 	return DevicePtr(p), err
+}
+
+// allocTrace env 门控的分配/释放追踪（GOTORCH_ALLOCDBG=1）：定位显存块
+// 生命周期竞态用，默认零开销。
+var allocTraceOn = os.Getenv("GOTORCH_ALLOCDBG") != ""
+
+// scribbleOn：新缓冲涂 0xAA，区分「产出算子写偏」与「被覆写」。
+var scribbleOn = os.Getenv("GOTORCH_SCRIBBLE") != ""
+
+func init() {
+	if scribbleOn {
+		allocTraceOn = true
+	}
+}
+
+func allocTrace(kind string, p DevicePtr, bytes uint64) {
+	if !allocTraceOn {
+		return
+	}
+	pc, _, _, _ := runtime.Caller(2)
+	fn := runtime.FuncForPC(pc)
+	name := "?"
+	if fn != nil {
+		name = fn.Name()
+	}
+	fmt.Fprintf(os.Stderr, "ALLOCDBG %s ptr=%d bytes=%d from=%s\n", kind, uint64(p), bytes, name)
 }
 
 // Free 释放显存。
 func Free(p DevicePtr) error {
+	allocTrace("free", p, 0)
 	return withCtx(func(a *drvAPI) error {
 		if code := a.cuMemFree(uint64(p)); code != 0 {
 			return cudaErr("cuMemFree", code)
