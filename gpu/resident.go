@@ -156,10 +156,11 @@ func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) 
 		run *= sz[k]
 		last = k
 	}
-	// sibling host stride: elements covered by dims (dd-1 … last)
+	// sibling host stride for dim dd: the element count of the inner dims
+	// (dd+1 … r-1) — one index step in dim dd advances lin by this much
 	sib := func(dd int) int {
 		p := 1
-		for k := dd; k > last; k-- {
+		for k := dd + 1; k < r; k++ {
 			p *= sz[k]
 		}
 		return p
