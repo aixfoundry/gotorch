@@ -28,7 +28,7 @@
 |---|---:|---|
 | matmul | ~1.0× | **持平**（cuBLAS 同核 ~17 TFLOPS fp32） |
 | MLP fwd+bwd 端到端 | ~1.4× | 训练主路径可用 |
-| elementwise | ~3.5× | 逐迭代输出分配 ~0.56ms 占比大（cuMemAlloc+Free 实测） |
+| elementwise | ~3.5× | launch+同步语义开销（分配池化 A/B 实证非瓶颈：池化无收益，`cuMemFree` 隐式设备同步是管线串行化生命线——移除同步反而劣化；输出缓冲优化需 torch 式显式 Retain/Release 语义，暂不做） |
 | conv2d fwd | ~26× | im2col+GEMM vs cudnn implicit（已知差距） |
 | softmax | ~76× | 多内核链 + RowReduce 未融合（已知差距） |
 
