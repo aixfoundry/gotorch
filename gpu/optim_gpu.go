@@ -55,6 +55,28 @@ func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, c
 	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw, Groups: groups}
 	geo.OH = (h+2*pH-kH)/sH + 1
 	geo.OW = (wDim+2*pW-kW)/sW + 1
+	// depthwise（groups==cIn==cOut）专用：直连前向内核替代
+	// gather→per-group [1,k²]×[k²,1] 小 GEMM 链（DW 最差形态，
+	// v10n RepVGGDW 7×7 实靶）。conv+bias 语义；BN+SiLU 链由
+	// Conv2DBNSiluForward 融合入口覆盖。
+	if groups == cIn && groups == cOut && geo.KDH == 1 && geo.KDW == 1 {
+		var bias igpu.DevicePtr
+		if b != nil {
+			if b.Impl.Dev == nil || !b.Impl.Contig || b.Impl.Numel != cOut {
+				return nil, true, fmt.Errorf("%w: dw conv bias must be resident contiguous (C=%d)", ErrUnsupported, cOut)
+			}
+			bias = b.Impl.Dev.Ptr()
+		}
+		out, err := newResident(bN*cOut*geo.OH*geo.OW, bN, cOut, geo.OH, geo.OW)
+		if err != nil {
+			return nil, true, err
+		}
+		if err := igpu.Conv2DDWFwdF32(x.Impl.Dev.Ptr(), w.Impl.Dev.Ptr(), bias, out.Impl.Dev.Ptr(),
+			bN, cIn, h, wDim, geo.OH, geo.OW, kH, kW, sH, sW, pH, pW, kdh, kdw, b != nil); err != nil {
+			return nil, true, err
+		}
+		return out, true, nil
+	}
 	out, err := Conv2DForward(x, w, b, geo)
 	return out, true, err
 }
@@ -78,6 +100,49 @@ func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, 
 		return nil, nil, nil, true, fmt.Errorf("%w: conv backward g must be contiguous", ErrUnsupported)
 	}
 	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw, Groups: groups}
+	// depthwise 专用反向：dx/dW 直连内核（gather / per-tap 归约），
+	// 替代 per-(g,b) 小 GEMM 链；db 沿用双重归约。
+	if groups == cIn && groups == cOut && geo.KDH == 1 && geo.KDW == 1 {
+		if !x.Impl.Contig {
+			return nil, nil, nil, true, fmt.Errorf("%w: dw conv backward x must be contiguous", ErrUnsupported)
+		}
+		dx, err := newResident(bN*cIn*h*wDim, bN, cIn, h, wDim)
+		if err != nil {
+			return nil, nil, nil, true, err
+		}
+		if err := igpu.Conv2DDWDxF32(g.Impl.Dev.Ptr(), w.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(),
+			bN, cIn, h, wDim, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw); err != nil {
+			return nil, nil, nil, true, err
+		}
+		dw, err := newResident(cOut*kH*kW, cOut, 1, kH, kW)
+		if err != nil {
+			return nil, nil, nil, true, err
+		}
+		if err := igpu.Conv2DDWdWF32(x.Impl.Dev.Ptr(), g.Impl.Dev.Ptr(), dw.Impl.Dev.Ptr(),
+			bN, cIn, h, wDim, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw); err != nil {
+			return nil, nil, nil, true, err
+		}
+		var db *gotorch.Tensor[float32]
+		if withBias {
+			ohw := oH * oW
+			db, err = newResident(cOut, cOut)
+			if err != nil {
+				return nil, nil, nil, true, err
+			}
+			tmp, err := igpu.NewBuffer(uint64(bN*cOut) * 4)
+			if err != nil {
+				return nil, nil, nil, true, err
+			}
+			defer tmp.Free()
+			if err := igpu.RowReduceF32(g.Impl.Dev.Ptr(), tmp.Ptr(), uint64(bN*cOut), uint64(ohw), igpu.ReduceSum); err != nil {
+				return nil, nil, nil, true, err
+			}
+			if err := igpu.ColReduceF32(tmp.Ptr(), db.Impl.Dev.Ptr(), uint64(bN), uint64(cOut), igpu.ReduceSum); err != nil {
+				return nil, nil, nil, true, err
+			}
+		}
+		return dx, dw, db, true, nil
+	}
 	dx, dw, db, err2 := Conv2DBackward(x, w, g, geo, withBias)
 	return dx, dw, db, true, err2
 }

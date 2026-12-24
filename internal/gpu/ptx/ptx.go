@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_pool_grad.ptx gen_embedding.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -50,6 +50,10 @@ const (
 	// SiLU 尾段）——替代 im2col→GEMM→BN→SiLU 三连发，消两次 launch 与
 	// 中间缓冲物化。depthwise（groups=cIn）前向同内核覆盖。
 	ModuleConvFused = "conv_fused"
+	// ModuleConvDW 自有内核（ptx/src/conv_dw.cu，MIT）：depthwise conv
+	// 前向直连 + 反向 dx（gather 确定性）与 dW（per-tap 归约）——替代
+	// gather→per-group GEMM→scatter 链。
+	ModuleConvDW = "conv_dw"
 	// ModulePoolGrad 自有内核（ptx/src/pool_input_grad.cu，MIT）：pool
 	// 输入梯度 scatter（max first-seen / avg 均匀散布）。
 	ModulePoolGrad = "pool_grad"
@@ -71,6 +75,7 @@ var moduleFiles = map[string]string{
 	ModuleConvGrad:      "gen_conv_grad.ptx",
 	ModuleConvTranspose: "gen_conv_transpose.ptx",
 	ModuleConvFused:     "gen_conv_fused.ptx",
+	ModuleConvDW:        "gen_conv_dw.ptx",
 	ModulePoolGrad:      "gen_pool_grad.ptx",
 	ModuleEmbedding:     "gen_embedding.ptx",
 	ModuleShape:         "gen_shape.ptx",

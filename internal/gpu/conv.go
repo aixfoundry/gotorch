@@ -403,3 +403,134 @@ func Conv2DBNSiluF32(x, w, scale, shift, out DevicePtr, b, cIn, h, wDim, cOut, o
 	}
 	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
 }
+
+// Conv2DDWBackSpec 镜像 struct Conv2DDWBackSpec（64B，4 字节对齐，
+// conv_dw.cu）。
+type Conv2DDWBackSpec struct {
+	Batch   uint32
+	InH     uint32
+	InW     uint32
+	CIn     uint32
+	OutH    uint32
+	OutW    uint32
+	COut    uint32
+	KH      uint32
+	KW      uint32
+	StrideH uint32
+	StrideW uint32
+	PadH    int32
+	PadW    int32
+	KDilH   uint32
+	KDilW   uint32
+	Groups  uint32
+}
+
+var (
+	convDWMod  uintptr
+	convDWErr  error
+	convDWOnce sync.Once
+)
+
+func ensureConvDWModule() error {
+	convDWOnce.Do(func() {
+		if err := Init(); err != nil {
+			convDWErr = err
+			return
+		}
+		image, err := ptx.Get(ptx.ModuleConvDW)
+		if err != nil {
+			convDWErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			convDWErr = err
+			return
+		}
+		convDWMod = mod
+	})
+	return convDWErr
+}
+
+func init() {
+	if unsafe.Sizeof(Conv2DDWBackSpec{}) != 64 {
+		panic(fmt.Sprintf("gpu: Conv2DDWBackSpec layout mismatch: got %d, want 64", unsafe.Sizeof(Conv2DDWBackSpec{})))
+	}
+}
+
+// Conv2DDWFwdF32 depthwise conv 前向直连（conv+bias，无激活；BN+SiLU
+// 链走 Conv2DBNSiluF32）。替代 groups gather→per-group 小 GEMM 链。
+func Conv2DDWFwdF32(x, w, bias, out DevicePtr, b, c, h, wDim, oh, ow, kh, kw, sh, sw, ph, pw, kdh, kdw int, hasBias bool) error {
+	if err := ensureConvDWModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convDWMod, "conv_dw_fwd_f32")
+	if err != nil {
+		return err
+	}
+	spec := Conv2DDWBackSpec{
+		Batch: uint32(b), InH: uint32(h), InW: uint32(wDim), CIn: uint32(c),
+		OutH: uint32(oh), OutW: uint32(ow), COut: uint32(c),
+		KH: uint32(kh), KW: uint32(kw), StrideH: uint32(sh), StrideW: uint32(sw),
+		PadH: int32(ph), PadW: int32(pw), KDilH: uint32(kdh), KDilW: uint32(kdw),
+		Groups: 1,
+	}
+	total := uint64(b * c * oh * ow)
+	_ = hasBias // bias 指针为 0 时内核按 nullptr 跳过
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&x), unsafe.Pointer(&w), unsafe.Pointer(&bias),
+		unsafe.Pointer(&out), unsafe.Pointer(&total), unsafe.Pointer(&spec),
+	}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// Conv2DDWDxF32 depthwise conv 输入梯度（gather，确定性无 atomic）。
+// g (B,cOut,OH,OW) 连续；w torch [oc,ic,KH,KW]（DW 直读 [c,KH,KW] 视图）；
+// dx (B,cIn,H,W) 预分配。
+func Conv2DDWDxF32(g, w, dx DevicePtr, b, c, h, wDim, oh, ow, kh, kw, sh, sw, ph, pw, kdh, kdw int) error {
+	if err := ensureConvDWModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convDWMod, "conv_dw_dx_f32")
+	if err != nil {
+		return err
+	}
+	spec := Conv2DDWBackSpec{
+		Batch: uint32(b), InH: uint32(h), InW: uint32(wDim), CIn: uint32(c),
+		OutH: uint32(oh), OutW: uint32(ow), COut: uint32(c),
+		KH: uint32(kh), KW: uint32(kw), StrideH: uint32(sh), StrideW: uint32(sw),
+		PadH: int32(ph), PadW: int32(pw), KDilH: uint32(kdh), KDilW: uint32(kdw),
+		Groups: 1,
+	}
+	total := uint64(b * c * h * wDim)
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&g), unsafe.Pointer(&w), unsafe.Pointer(&dx),
+		unsafe.Pointer(&total), unsafe.Pointer(&spec),
+	}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// Conv2DDWdWF32 depthwise conv 权重梯度（per-(c,tap) 归约）。dw torch
+// [c,1,KH,KW] 布局（= [c,KH,KW] 连续）。
+func Conv2DDWdWF32(x, g, dw DevicePtr, b, c, h, wDim, oh, ow, kh, kw, sh, sw, ph, pw, kdh, kdw int) error {
+	if err := ensureConvDWModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convDWMod, "conv_dw_dweight_f32")
+	if err != nil {
+		return err
+	}
+	spec := Conv2DDWBackSpec{
+		Batch: uint32(b), InH: uint32(h), InW: uint32(wDim), CIn: uint32(c),
+		OutH: uint32(oh), OutW: uint32(ow), COut: uint32(c),
+		KH: uint32(kh), KW: uint32(kw), StrideH: uint32(sh), StrideW: uint32(sw),
+		PadH: int32(ph), PadW: int32(pw), KDilH: uint32(kdh), KDilW: uint32(kdw),
+		Groups: 1,
+	}
+	total := uint64(c * kh * kw)
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&x), unsafe.Pointer(&g), unsafe.Pointer(&dw),
+		unsafe.Pointer(&total), unsafe.Pointer(&spec),
+	}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
