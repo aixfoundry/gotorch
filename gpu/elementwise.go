@@ -365,7 +365,8 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	if len(ys0) > 0 {
 		ysLast = ys0[len(ys0)-1]
 	}
-	if ysLast > 0 && y.Impl.Numel == ysLast && xR.Impl.Numel%ysLast == 0 &&
+	if ysLast > 0 && y.Impl.Numel == ysLast && y.Impl.Numel != xR.Impl.Numel &&
+		xR.Impl.Numel%ysLast == 0 &&
 		fmt.Sprint(xR.Impl.Sizes[len(xR.Impl.Sizes)-1:]) == fmt.Sprint([]int{ysLast}) {
 		out, err := gotorch.Record("gpu.Binary:mod:"+name, []*gotorch.Tensor[float32]{x, y},
 			func() (*gotorch.Tensor[float32], error) {
