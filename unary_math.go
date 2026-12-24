@@ -138,6 +138,11 @@ func Acos[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Acos() }
 
 // Atan returns arctan(t) elementwise (aten::atan). Backward: g/(1+x²).
 func (t *Tensor[T]) Atan() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "atan", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Atan", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, floatFn1[T](math.Atan)) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

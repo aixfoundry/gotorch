@@ -32,6 +32,25 @@ func IndexSelect[T DType](x *Tensor[T], dim int, indices *Tensor[int64]) (*Tenso
 	}
 	outSizes := append([]int(nil), x.Impl.Sizes...)
 	outSizes[d] = indices.Impl.Sizes[0]
+	// 驻留 x：宿主 round-trip（fwd+bwd 对称，无专用索引内核）
+	if x.Impl.Dev != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok {
+			out, err := indexHostRoundTrip(xf, outSizes,
+				func(hx *Tensor[float32], os []int) *Tensor[float32] {
+					return indexSelectForward(hx, d, indexInts(indices), os)
+				},
+				func(hg *Tensor[float32]) *Tensor[float32] {
+					return indexScatterAdd(hg, d, indexInts(indices), x.Impl.Sizes, outSizes)
+				},
+				"IndexSelect")
+			if err != nil {
+				return nil, err
+			}
+			if out != nil {
+				return any(out).(*Tensor[T]), nil
+			}
+		}
+	}
 	return record("IndexSelect", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return indexSelectForward(x, d, indexInts(indices), outSizes), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -46,6 +65,38 @@ func IndexSelect[T DType](x *Tensor[T], dim int, indices *Tensor[int64]) (*Tenso
 // IndexSelect is the method form of IndexSelect.
 func (x *Tensor[T]) IndexSelect(dim int, indices *Tensor[int64]) (*Tensor[T], error) {
 	return IndexSelect(x, dim, indices)
+}
+
+// indexHostRoundTrip 索引算子驻留宿主回环（fwd+bwd 对称，见
+// gpu/dispatch.go 头注释约定）；hook 不可用返回 (nil, nil) 走原 CPU
+// 路径（驻留由 Data 守卫显式报错）。f32 专用。
+func indexHostRoundTrip(x *Tensor[float32], outSizes []int,
+	fwd func(hx *Tensor[float32], os []int) *Tensor[float32],
+	bwd func(hg *Tensor[float32]) *Tensor[float32], op string) (*Tensor[float32], error) {
+	if GPUHook == nil || GPUHook.FetchToHost == nil || GPUHook.ResidentFromHost == nil {
+		return nil, nil
+	}
+	hx, err := GPUHook.FetchToHost(x)
+	if err != nil {
+		return nil, err
+	}
+	return record(op+"RT", []*Tensor[float32]{x},
+		func() (*Tensor[float32], error) {
+			up := fwd(hx, outSizes)
+			return GPUHook.ResidentFromHost(up)
+		},
+		func(g *Tensor[float32], _ *Tensor[float32]) ([]*Tensor[float32], error) {
+			hg, err := gradToHost(g)
+			if err != nil {
+				return nil, err
+			}
+			ga := bwd(hg)
+			rf, err := GPUHook.ResidentFromHost(ga)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[float32]{rf}, nil
+		})
 }
 
 // indexSelectForward gathers rows along d from x.
@@ -121,6 +172,25 @@ func Gather[T DType](x *Tensor[T], dim int, index *Tensor[int64]) (*Tensor[T], e
 		}
 	}
 	idxSizes := append([]int(nil), index.Impl.Sizes...)
+	// 驻留 x：宿主 round-trip（同 IndexSelect）
+	if x.Impl.Dev != nil {
+		if xf, ok := any(x).(*Tensor[float32]); ok {
+			out, err := indexHostRoundTrip(xf, idxSizes,
+				func(hx *Tensor[float32], os []int) *Tensor[float32] {
+					return gatherForward(hx, d, indexInts(index), os)
+				},
+				func(hg *Tensor[float32]) *Tensor[float32] {
+					return gatherBackward(hg, d, indexInts(index), x.Impl.Sizes, idxSizes)
+				},
+				"Gather")
+			if err != nil {
+				return nil, err
+			}
+			if out != nil {
+				return any(out).(*Tensor[T]), nil
+			}
+		}
+	}
 	return record("Gather", []*Tensor[T]{x},
 		func() (*Tensor[T], error) { return gatherForward(x, d, iv, idxSizes), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {

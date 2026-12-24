@@ -75,6 +75,9 @@ type GPUDispatch struct {
 	// 反向广播填充驻留。Max/Min 走 FetchToHost round-trip（保 torch
 	// NaN/平局语义）；无 argmax 内核，Argmax 驻留显式报错。
 	Reduce func(name string, x *Tensor[float32], lastDim bool) (*Tensor[float32], bool, error)
+	// ClampMin 下界裁剪（OpMax(x, min) 融合；反向 x>min 掩码），min 融入
+	// 程序常量。
+	ClampMin func(x *Tensor[float32], min float64) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。

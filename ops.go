@@ -1492,6 +1492,16 @@ func (a *Tensor[T]) Hypot(b *Tensor[T]) (*Tensor[T], error) { return Hypot(a, b)
 // ClampMin clamps to at least min (aten::clamp_min). Backward passes the
 // gradient only where self > min (strict, matching Clamp).
 func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.ClampMin != nil {
+		if af, ok := any(t).(*Tensor[float32]); ok {
+			if out, handled, err := GPUHook.ClampMin(af, asFloat64(min)); handled {
+				if err != nil {
+					return nil, err
+				}
+				return any(out).(*Tensor[T]), nil
+			}
+		}
+	}
 	return record("ClampMin", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			if out, ok := unaryFast(t, unClampMin, min, zeroTyped[T]()); ok {

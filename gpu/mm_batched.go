@@ -48,9 +48,17 @@ func classifyMat(t *gotorch.Tensor[float32], batch, rows, cols int, what string)
 	if transposed {
 		phys = physRows * physCols
 	}
+	// batchStride 必须取真实批维的 stride：尺寸 1 的前导维 st[0]=numel
+	// 是垃圾值（[1,84,4,16] → 5376），按 st[0] 迭代指针飞出缓冲——
+	// ILLEGAL_ADDRESS 或静默错值。批维=倒数第三维且等于 batch 时取
+	// st[r-3]（[1,84,4,16]→64、[1,2,32,4]→128）。
+	batchStride := st[0]
+	if r >= 3 && batch == t.Impl.Sizes[r-3] {
+		batchStride = st[r-3]
+	}
 	return &mmMat{
 		t: t, rows: rows, cols: cols,
-		batchStride:   st[0],
+		batchStride:   batchStride,
 		rowStride:     rowStride,
 		transposed:    transposed,
 		physicalCount: batch * phys,
@@ -66,11 +74,21 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			return out, handled, err
 		}
 	}
-	if len(as) < 3 || a.Impl.Strides[len(as)-1] != 1 {
-		// permuted strided inputs (Q·Kᵀ) are rejected: the batched launch
-		// assumes the classifying layout, and a wrong launch is an
-		// ILLEGAL_ADDRESS that poisons the whole CUDA context
+	if len(as) < 3 {
 		return nil, false, nil
+	}
+	// 先物化再判布局：permuted 输入（Q·Kᵀ 等）stage 后 contiguize 安全
+	// 收集，不再早退拒收（裸 classify 在错误布局上是 ILLEGAL_ADDRESS）
+	aR, err := stage(a, "MM a")
+	if err != nil {
+		return nil, true, err
+	}
+	if aR.Impl.Strides[len(as)-1] != 1 {
+		aC, cerr := contiguizeMat(aR, a.Impl.Numel/(as[len(as)-2]*as[len(as)-1]), as[len(as)-2], as[len(as)-1])
+		if cerr != nil {
+			return nil, true, cerr
+		}
+		aR = aC
 	}
 	if !(len(bs) == 2 || (len(bs) == len(as) && sameShape(as[:len(as)-2], bs[:len(bs)-2]))) {
 		return nil, false, nil
@@ -84,10 +102,6 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		return nil, true, fmt.Errorf("%w: gpu MM k mismatch %v·%v", ErrUnsupported, as, bs)
 	}
 	batch := a.Impl.Numel / (am * k)
-	aR, err := stage(a, "MM a")
-	if err != nil {
-		return nil, true, err
-	}
 	bR, err := stage(b, "MM b")
 	if err != nil {
 		return nil, true, err
@@ -149,7 +163,7 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 				bp = bR.Impl.Dev.Ptr()
 			}
 			if err := igemm(ap, bp, out.Impl.Dev.Ptr()+igpu.DevicePtr(ib*am*n*4), am, n, k, ma.transposed, mb != nil && mb.transposed || (mb == nil && tB)); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("gpu MM fwd batch %d/%d (m=%d,n=%d,k=%d,bstride=%d,astr=%v,aoff=%d,abytes=%d): %w", ib, batch, am, n, k, ma.batchStride, a.Impl.Strides, a.Impl.Offset, ma.t.Impl.Dev.Bytes(), err)
 			}
 		}
 		return out, nil

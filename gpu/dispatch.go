@@ -72,6 +72,7 @@ func init() {
 		RMSNorm:          dispatchRMSNorm,
 		ElemLoss:         dispatchElemLoss,
 		Reduce:           dispatchReduce,
+		ClampMin:         dispatchClampMin,
 	})
 }
 
@@ -227,6 +228,9 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 	var prog *igpu.Program
 	numel := xR.Impl.Numel
 	switch {
+	case y.Impl.Numel == 1:
+		// 标量 y：ModeScalar 广播（dispatchBinary 的 scalar 分支，dy=0）
+		return dispatchBinary("add", x, y)
 	case len(ys) == 1 && len(xs) >= 2 && xs[len(xs)-1] == ys[0]:
 		// 任意秩 + 末维广播（bias）
 		prog = biasAddProgram(ys[0])

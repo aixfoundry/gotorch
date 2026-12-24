@@ -620,8 +620,15 @@ func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (
 	if !shapeEq(input.Shape(), target.Shape()) {
 		return nil, fmt.Errorf("%w: bce shapes %v vs %v", ErrShapeMismatch, input.Shape(), target.Shape())
 	}
-	if reduction == ReduceMean {
-		if out, handled, err := gpuElemLoss(input, target, "bce_with_logits", 0); handled {
+	{
+		// GPU：mean/sum/none 三归约全覆盖（none=YOLO cls loss 主路径）
+		name := "bce_with_logits"
+		if reduction == ReduceSum {
+			name = "bce_with_logits_sum"
+		} else if reduction == ReduceNone {
+			name = "bce_with_logits_none"
+		}
+		if out, handled, err := gpuElemLoss(input, target, name, 0); handled {
 			return out, err
 		}
 	}

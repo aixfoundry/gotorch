@@ -139,6 +139,9 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 			bp, uint64(c), int32(n)); st != cublasStat {
 			return cbStatus("cublasGemm", st)
 		}
+		if launchSyncOn {
+			return Sync()
+		}
 		return nil
 	})
 }

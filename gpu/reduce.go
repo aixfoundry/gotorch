@@ -11,18 +11,20 @@ import (
 // FullReduceF32/RowReduceF32；bwd 用广播填充内核（ModeScalar/ModeDiv
 // 读约减后梯度，mean 折 invN 常量），输出保持驻留。
 
-// dispatchReduce GPUHook.Reduce 实现：驻留 f32 连续输入即接管。
+// dispatchReduce GPUHook.Reduce 实现：驻留 f32 输入即接管（视图 stage
+// 物化——Dev.Ptr() 是缓冲基址，Offset 视图裸读会错区/越界）。
 func dispatchReduce(name string, x *gotorch.Tensor[float32], lastDim bool) (*gotorch.Tensor[float32], bool, error) {
 	if x.Impl.Dev == nil {
 		return nil, false, nil
 	}
-	if !x.Impl.Contig {
-		return nil, true, fmt.Errorf("%w: gpu Reduce needs contiguous, got strides %v", ErrUnsupported, x.Impl.Strides)
-	}
 	if x.Impl.Numel == 0 {
 		return nil, true, fmt.Errorf("%w: gpu Reduce of empty tensor", ErrUnsupported)
 	}
-	out, err := reduceF32(name, x, lastDim)
+	xR, err := stage(x, "Reduce x")
+	if err != nil {
+		return nil, true, err
+	}
+	out, err := reduceF32(name, xR, lastDim)
 	return out, true, err
 }
 

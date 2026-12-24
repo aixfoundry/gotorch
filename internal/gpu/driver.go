@@ -363,8 +363,10 @@ func GetFunction(mod uintptr, name string) (uintptr, error) {
 // （H2D/D2H 阻塞拷贝）。基准（RTX 3090）显示每 op sync 的 launch 开销
 // ~15µs，SGD 24×1M 逐参数路径 924µs 里大半是它。cuMemFree 对在用显存
 // 延迟回收，无 use-after-free 风险。
+var launchSyncOn = os.Getenv("GOTORCH_LAUNCHSYNC") != ""
+
 func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {
-	return withCtx(func(a *drvAPI) error {
+	err := withCtx(func(a *drvAPI) error {
 		var params unsafe.Pointer
 		if len(args) > 0 {
 			params = unsafe.Pointer(unsafe.SliceData(args))
@@ -375,6 +377,14 @@ func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []un
 		}
 		return nil
 	})
+	if err == nil && launchSyncOn {
+		// 调试：逐启动同步——异步窗口会把 ILLEGAL_ADDRESS 挪到后面的
+		// 首个同步点，定位坏内核时打开
+		if serr := Sync(); serr != nil {
+			return serr
+		}
+	}
+	return err
 }
 
 func cStringPtr(s string) *byte {

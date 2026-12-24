@@ -120,6 +120,14 @@ func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], erro
 	if err != nil {
 		return nil, err
 	}
+	// GPU 训练态 running 更新回传了新驻留副本：同步模块字段（注册表条目
+	// 由下次 SwapParams 刷新——仅影响再次换装，无正确性影响）
+	if m.runningMean != b.runningMean && m.runningMean != nil {
+		b.runningMean = m.runningMean
+		b.runningVar = m.runningVar
+		b.buffers["running_mean"] = m.runningMean
+		b.buffers["running_var"] = m.runningVar
+	}
 	if unbatched {
 		return out.Reshape(shape[1], shape[2])
 	}
@@ -196,8 +204,28 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 				}
 				gSaved = gSavedD
 				if s.training && s.runningMean != nil {
-					// 宿主 running 更新（与 CPU 路径同式：biased var）
-					rm, rv := s.runningMean.Data(), s.runningVar.Data()
+					// 宿主 running 更新（与 CPU 路径同式：biased var）。
+					// SwapParamsResident 会把 running 统计也换成驻留副本：
+					// Fetch 回宿主更新后回传新驻留副本（s 字段同步，调用方
+					// Forward 再同步回模块字段与注册表）。f32 专用（驻留
+					// 本就 f32-only）。
+					rmU, rvU := s.runningMean, s.runningVar
+					if rmf2, ok2 := any(rmU).(*gotorch.Tensor[float32]); ok2 && rmU.Impl.Dev != nil {
+						fh, ferr := gotorch.GPUHook.FetchToHost(rmf2)
+						if ferr != nil {
+							return nil, ferr
+						}
+						fv2, ok3 := any(rvU).(*gotorch.Tensor[float32])
+						if !ok3 {
+							return nil, fmt.Errorf("nn: batchnorm: resident running stats must be float32")
+						}
+						fv, ferr := gotorch.GPUHook.FetchToHost(fv2)
+						if ferr != nil {
+							return nil, ferr
+						}
+						rmU, rvU = any(fh).(*gotorch.Tensor[T]), any(fv).(*gotorch.Tensor[T])
+					}
+					rm, rv := rmU.Data(), rvU.Data()
 					tr := s.tracked.Data()
 					bn := float64(1 - s.momentum)
 					for ch := range c {
@@ -205,6 +233,18 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 						rv[ch] = fromF64[T](bn*toF64(rv[ch]) + s.momentum*toF64(varStat[ch]))
 					}
 					tr[0] = tAdd(tr[0], fromF64[T](1))
+					if rmU != s.runningMean {
+						nr, ferr := gotorch.GPUHook.ResidentFromHost(any(rmU).(*gotorch.Tensor[float32]))
+						if ferr != nil {
+							return nil, ferr
+						}
+						nv, ferr := gotorch.GPUHook.ResidentFromHost(any(rvU).(*gotorch.Tensor[float32]))
+						if ferr != nil {
+							return nil, ferr
+						}
+						s.runningMean = any(nr).(*gotorch.Tensor[T])
+						s.runningVar = any(nv).(*gotorch.Tensor[T])
+					}
 				}
 				return any(outD).(*gotorch.Tensor[T]), nil
 			}

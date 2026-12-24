@@ -131,6 +131,28 @@ func elemPrograms() map[string]struct {
 				b.Store(0, r)
 			}),
 		},
+		"atan": {
+			// atan(x) = atan2(x, 1)（VM 无一元 OpAtan，二元 Atan2 表达）；
+			// bwd g/(1+x²)
+			fwd: func() *igpu.Program {
+				b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+				b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+				rx, _ := b.LoadInput(0)
+				one, _ := b.LoadConstF32(1)
+				rr, _ := b.Emit(igpu.OpAtan2, rx, one)
+				b.Store(0, rr)
+				p, _ := b.Program()
+				return p
+			}(),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				x2, _ := b.Emit(igpu.OpMul, x, x)
+				d, _ := b.Emit(igpu.OpAdd, oneC(b), x2)
+				r, _ := b.Emit(igpu.OpDiv, g, d)
+				b.Store(0, r)
+			}),
+		},
 		// gelu/silu 程序待接线对拍后再启用
 	}
 }
@@ -274,6 +296,15 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
+	}
+	// 标量 x：add/mul 交换律换位走 y-标量路径；sub 专用（dx=Σg、dy=−g）
+	if x.Impl.Numel == 1 && y.Impl.Numel > 1 {
+		switch name {
+		case "add", "mul":
+			return dispatchBinary(name, y, x)
+		case "sub":
+			return dispatchScalarXSub(x, y)
+		}
 	}
 	xs0, ys0 := x.Impl.Sizes, y.Impl.Sizes
 	xR, err := stage(x, "Binary x")
@@ -439,6 +470,34 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			b.SetOutputDType(1, igpu.DTF32)
 			b.Store(0, dx)
 			b.Store(1, dy2)
+		})
+	case "max", "min":
+		// torch maximum/minimum backward（宿主探针钉）：胜侧全量、tie
+		// 两侧各 g/2
+		isMax := name == "max"
+		bwd = bwdProg(func(b *igpu.Builder) {
+			g, _ := b.LoadInput(0)
+			xs, _ := b.LoadInput(1)
+			ys, _ := b.LoadInput(2)
+			zero := must(b, 0)
+			half := must(b, 0.5)
+			gh, _ := b.Emit(igpu.OpMul, g, half)
+			b.SetOutputDType(1, igpu.DTF32)
+			var winA, winB uint8
+			if isMax {
+				winA, _ = b.Emit(igpu.OpGt, xs, ys)
+				winB, _ = b.Emit(igpu.OpGt, ys, xs)
+			} else {
+				winA, _ = b.Emit(igpu.OpLt, xs, ys)
+				winB, _ = b.Emit(igpu.OpLt, ys, xs)
+			}
+			eq, _ := b.Emit(igpu.OpEq, xs, ys)
+			tieA, _ := b.EmitTernary(igpu.OpWhere, eq, gh, zero)
+			tieB, _ := b.EmitTernary(igpu.OpWhere, eq, gh, zero)
+			dx, _ := b.EmitTernary(igpu.OpWhere, winA, g, tieA)
+			dy, _ := b.EmitTernary(igpu.OpWhere, winB, g, tieB)
+			b.Store(0, dx)
+			b.Store(1, dy)
 		})
 	default:
 		return nil, true, fmt.Errorf("%w: gpu binary %q backward", ErrUnsupported, name)
@@ -855,6 +914,75 @@ func mulBcastDiv(x, y, xR, yR *gotorch.Tensor[float32], bcastDiv int, outShape [
 
 func outShapeOf(t *gotorch.Tensor[float32]) []int {
 	return append([]int(nil), t.Impl.Sizes...)
+}
+
+// dispatchScalarXSub 标量 x − 张量 y（RsubS 形态）：fwd x−y（ModeScalar
+// x 槽）；bwd dx=Σg（标量 FullReduce）、dy=−g。
+func dispatchScalarXSub(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+	xR, err := stage(x, "sub scalar x")
+	if err != nil {
+		return nil, true, err
+	}
+	yR, err := stage(y, "sub scalar y")
+	if err != nil {
+		return nil, true, err
+	}
+	n := y.Impl.Numel
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeScalar, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	a, _ := b.LoadInput(0)
+	yv, _ := b.LoadInput(1)
+	rr, _ := b.Emit(igpu.OpSub, a, yv)
+	if err := b.Store(0, rr); err != nil {
+		return nil, true, err
+	}
+	prog, perr := b.Program()
+	if perr != nil {
+		return nil, true, perr
+	}
+	out, err := gotorch.Record("gpu.Binary:scalarXSub", []*gotorch.Tensor[float32]{x, y},
+		func() (*gotorch.Tensor[float32], error) {
+			o, serr := newResident(n, y.Impl.Sizes...)
+			if serr != nil {
+				return nil, serr
+			}
+			var ptrs igpu.Ptrs
+			ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+			ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+			ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+			if serr := igpu.LaunchElemVM(prog, &ptrs, uint64(n)); serr != nil {
+				return nil, serr
+			}
+			return o, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, gerr := stage(g, "scalarXSub g")
+			if gerr != nil {
+				return nil, gerr
+			}
+			// dx = Σg（标量驻留）
+			dx, derr := newResident(1, 1)
+			if derr != nil {
+				return nil, derr
+			}
+			if kerr := igpu.FullReduceF32(gR.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(), uint64(n), igpu.ReduceSum); kerr != nil {
+				return nil, kerr
+			}
+			// dy = −g
+			dy, derr := newResident(n, y.Impl.Sizes...)
+			if derr != nil {
+				return nil, derr
+			}
+			if kerr := launchUnary(unaryProgram(igpu.OpNeg), gR.Impl.Dev, dy.Impl.Dev, n); kerr != nil {
+				return nil, kerr
+			}
+			return []*gotorch.Tensor[float32]{dx, dy}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
 }
 
 // scalarProg / scalarBwdProg: static per-op programs with a ModeScalar
