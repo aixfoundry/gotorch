@@ -28,7 +28,7 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil &&
 			GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
 			// GPU kernel is last-dim only: round-trip through the host
-			// (DFL heads softmax over a middle dim; tensors are small).
+			// for middle-dim softmax（小张量宿主路径开销可接受）.
 			h, err := GPUHook.FetchToHost(tf)
 			if err != nil {
 				return nil, err

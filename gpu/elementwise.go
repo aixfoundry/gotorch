@@ -358,8 +358,8 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 		return out, true, nil
 	}
 
-	// ---- trailing broadcast: y numel == xs last dim ([1,4,8400] ×
-	// [1,1,8400] — per-anchor DFL normalization). ModeMod: y index =
+	// ---- trailing broadcast: y broadcasts over the last dim（如
+	// [1,4,N] × [1,1,N]）. ModeMod: y index =
 	// out % ysLast. Backward needs a scatter — unsupported on device.
 	ysLast := 0
 	if len(ys0) > 0 {

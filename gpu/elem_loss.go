@@ -201,7 +201,7 @@ func elemNoneBwdProgram(name string, param float64) (*igpu.Program, error) {
 }
 
 // dispatchElemLoss GPUHook.ElemLoss 实现：input/target 任一驻留即接管。
-// name 可带归约后缀 "_sum"/"_none"（缺省 mean；none=YOLO cls loss 主路径）。
+// name 可带归约后缀 "_sum"/"_none"（缺省 mean；对应 torch 的三归约模式）。
 func dispatchElemLoss(name string, input, target *gotorch.Tensor[float32], param float64) (*gotorch.Tensor[float32], bool, error) {
 	if input.Impl.Dev == nil && target.Impl.Dev == nil {
 		return nil, false, nil
@@ -254,7 +254,7 @@ func elemLossF32(name, red string, input, target *gotorch.Tensor[float32], param
 	return gotorch.Record("gpu.ElemLoss."+name, []*gotorch.Tensor[float32]{input, target},
 		func() (*gotorch.Tensor[float32], error) {
 			if red == "none" {
-				// 逐元素损失直出（YOLO cls loss 的 ReduceNone）
+				// ReduceNone：逐元素损失直出，不归约
 				out, err := newResident(n, input.Impl.Sizes...)
 				if err != nil {
 					return nil, err

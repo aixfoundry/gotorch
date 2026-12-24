@@ -621,7 +621,7 @@ func BceWithLogitsLoss[T DType](input, target *Tensor[T], reduction Reduction) (
 		return nil, fmt.Errorf("%w: bce shapes %v vs %v", ErrShapeMismatch, input.Shape(), target.Shape())
 	}
 	{
-		// GPU：mean/sum/none 三归约全覆盖（none=YOLO cls loss 主路径）
+		// GPU：mean/sum/none 三归约全覆盖（torch 的 reduction 语义）
 		name := "bce_with_logits"
 		if reduction == ReduceSum {
 			name = "bce_with_logits_sum"
