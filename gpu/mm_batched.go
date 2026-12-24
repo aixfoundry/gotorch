@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -207,6 +208,20 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			return nil, err
 		}
 		op := ma
+		// strided-batch 快路径：两操作数均批量且布局均匀（batchStride
+		// 可直接作 GEMM 批步长）——单次 cuBLAS strided-batch 消 launch×batch。
+		// non-uniform / a 广播 / b 2D 仍走逐批循环。
+		if !aBcast && mb != nil && batch > 1 && batch <= math.MaxInt32 &&
+			int64(op.batchStride) <= math.MaxInt64 && int64(mb.batchStride) <= math.MaxInt64 {
+			if err := igpu.GemmStridedBatchedF32(
+				op.t.Impl.Dev.Ptr(), mb.t.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(),
+				int32(am), int32(n), int32(k), ma.transposed, mb.transposed,
+				int64(op.batchStride), int64(mb.batchStride), int64(am*n),
+				int32(batch)); err != nil {
+				return nil, fmt.Errorf("gpu MM strided-batch fwd (m=%d,n=%d,k=%d,batch=%d): %w", am, n, k, batch, err)
+			}
+			return out, nil
+		}
 		for ib := 0; ib < batch; ib++ {
 			aOff := ib * op.batchStride * 4
 			if aBcast {

@@ -31,6 +31,13 @@ var (
 	cbDgemm     func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, a uint64, lda int32, b uint64, ldb int32, beta unsafe.Pointer, c uint64, ldc int32) int32
 	cbCreate    func(hdl *uintptr) int32
 	cbSetStream func(hdl, stream uintptr) int32
+	// GemmStridedBatchedEx 单符号（无 _v2 分叉；computeType=COMPUTE_32F
+	// 语义下 alpha/beta 传 float*，同 GemmEx）。
+	cbGemmStridedBatched func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer,
+		a uint64, atype int32, lda int32, strideA int64,
+		b uint64, btype int32, ldb int32, strideB int64,
+		beta unsafe.Pointer, c uint64, ctype int32, ldc int32, strideC int64,
+		batchCount int32, computeType, algo int32) int32
 )
 
 func ensureCublas() error {
@@ -50,6 +57,7 @@ func ensureCublas() error {
 		purego.RegisterLibFunc(&cbDgemm, lib, "cublasDgemm_v2")
 		// GemmEx 单符号（无 _v2 分叉，nm 实证）。
 		purego.RegisterLibFunc(&cbGemmEx, lib, "cublasGemmEx")
+		purego.RegisterLibFunc(&cbGemmStridedBatched, lib, "cublasGemmStridedBatchedEx")
 		if err := withCtx(func(a *drvAPI) error {
 			if st := cbCreate(&cublasHdl); st != cublasStat {
 				return fmt.Errorf("gpu: cublasCreate failed: status %d", st)
@@ -209,4 +217,44 @@ func GemmF16(a, b, c DevicePtr, m, n, k int32, transA, transB bool) error {
 // GemmBF16 同 GemmF16，bfloat16 存储。
 func GemmBF16(a, b, c DevicePtr, m, n, k int32, transA, transB bool) error {
 	return halfGemm(a, b, c, m, n, k, transA, transB, cudaR16BF)
+}
+
+// cudaR32F CUDA_R_32F。
+const cudaR32F int32 = 0
+
+// GemmStridedBatchedF32 批量 GEMM：C_i = A_i·B_i，batch 个 (m,k)·(k,n)
+// row-major 矩阵，批间元素步长 strideA/B/C。单次 launch（消 launch×batch）。
+// op 映射与 gemm() 同一套实证公式（第一矩阵取 b 缓冲）。
+func GemmStridedBatchedF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool,
+	strideA, strideB, strideC int64, batch int32) error {
+	if err := ensureCublas(); err != nil {
+		return err
+	}
+	// trans 映射与 gemm() 相同：物理转置布局在 row-major 下 op 取反。
+	opA := cublasOpN
+	lda := int32(k)
+	if transA {
+		opA = cublasOpT
+		lda = int32(m)
+	}
+	opB := cublasOpN
+	ldb := int32(n)
+	if transB {
+		opB = cublasOpT
+		ldb = int32(k)
+	}
+	return withCtx(func(_ *drvAPI) error {
+		alpha, beta := float32(1), float32(0)
+		if st := cbGemmStridedBatched(cublasHdl, opB, opA, n, m, k,
+			unsafe.Pointer(&alpha), uint64(b), cudaR32F, ldb, strideB,
+			uint64(a), cudaR32F, lda, strideA,
+			unsafe.Pointer(&beta), uint64(c), cudaR32F, int32(n), strideC,
+			batch, compute32F, gemmDefAlgo); st != cublasStat {
+			return cbStatus("cublasGemmStridedBatchedEx", st)
+		}
+		if launchSyncOn {
+			return Sync()
+		}
+		return nil
+	})
 }
