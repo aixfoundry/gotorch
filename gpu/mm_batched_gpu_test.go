@@ -192,3 +192,59 @@ func TestMMBatchedABcastGPUVsCPU(t *testing.T) {
 		}
 	}
 }
+
+// TestMMBatchedMultiBatchDimGPUVsCPU 批维跨多个非 1 前导维（v12/v13
+// area-attention [4,2,400,32]·[4,2,32,400] 形态）：batch=8 由 sizes[:r-2]
+// 乘积构成，batchStride 必须是全批维 stride 的均匀分解；单批维假设按
+// st[0] 推进指针会在第二维翻转时读穿缓冲（ILLEGAL_ADDRESS 污染
+// context）。fwd 与宿主对拍；不再支持的布局显式 ErrUnsupported。
+func TestMMBatchedMultiBatchDimGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(91))
+	const b0, b1, m, kk = 4, 2, 6, 8 // 缩小版 [4,2,m,k]·[4,2,k,m]
+	q := randnF32(rng, b0*b1*m*kk)
+	// k 物理连续 [4,2,m,k]，逻辑 kT = Transpose(2,3) → [4,2,k,m]
+	kPhys := randnF32(rng, b0*b1*m*kk)
+	run := func(device bool) []float32 {
+		qt, _ := gotorch.New(append([]float32(nil), q...), b0, b1, m, kk)
+		kt, _ := gotorch.New(append([]float32(nil), kPhys...), b0, b1, m, kk)
+		if device {
+			qr, err := Resident(qt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			qt = qr
+			kr, err := Resident(kt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kt = kr
+		}
+		kT, err := kt.Transpose(2, 3) // [4,2,kk,m] 视图
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := gotorch.MatMul(qt, kT) // [4,2,m,m]
+		if err != nil {
+			if device {
+				t.Fatalf("device-side rejection: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if device {
+			f, err := Fetch(o)
+			if err != nil {
+				t.Fatalf("ASYNC after batched MM: %v", err)
+			}
+			return f.Impl.Data
+		}
+		return o.Data()
+	}
+	gout := run(true)
+	cout := run(false)
+	for i := range cout {
+		if math.Abs(float64(gout[i]-cout[i])) > 1e-4*math.Max(1, math.Abs(float64(cout[i]))) {
+			t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gout[i], cout[i])
+		}
+	}
+}

@@ -41,20 +41,57 @@ func classifyMat(t *gotorch.Tensor[float32], batch, rows, cols int, what string)
 	} else if rowStride != cols {
 		return nil, fmt.Errorf("%w: %s: unsupported matrix strides %v for %dx%d", ErrUnsupported, what, st, rows, cols)
 	}
-	if r >= 3 && st[0]%(rows*cols) != 0 && st[0] < rows*cols {
-		return nil, fmt.Errorf("%w: %s: non-uniform batch stride %v", ErrUnsupported, what, st)
-	}
 	phys := rows * cols
 	if transposed {
 		phys = physRows * physCols
 	}
-	// batchStride 必须取真实批维的 stride：尺寸 1 的前导维 st[0]=numel
-	// 是垃圾值（[1,84,4,16] → 5376），按 st[0] 迭代指针飞出缓冲——
-	// ILLEGAL_ADDRESS 或静默错值。批维=倒数第三维且等于 batch 时取
-	// st[r-3]（[1,84,4,16]→64、[1,2,32,4]→128）。
-	batchStride := st[0]
-	if r >= 3 && batch == t.Impl.Sizes[r-3] {
-		batchStride = st[r-3]
+	// 批维 stride：batch 个矩阵由前 r-2 维的乘积构成，逐批指针推进
+	// ib*batchStride 只对「前导维均匀切分矩阵块」合法。判据（torch
+	// broadcast stride 语义）：从倒数第三维向左，每维 stride 须等于
+	// 已累计块元素数乘同一外部因子 f（f=1 连续；f>1 外层转置视图整体
+	// 缩放，如 (b0,b1)·Transpose(0,1)）。尺寸 1 维 stride 是垃圾值
+	// （[1,84,4,16]→5376），跳过。典型合法：连续 [B,m,k]（批 stride
+	// mk）、permute 批维 [4,2,N,h]（批 stride Nh）、批维 1 广播。
+	// 不满足的布局显式拒绝——按错误 stride 迭代读穿缓冲
+	// （ILLEGAL_ADDRESS 污染 context）或静默错值（v12/v13 注意力
+	// [4,2,N,h] 单取 st[0] 的教训）。
+	batchStride := 0
+	{
+		// 期望 stride 序列：末矩阵块元素数 phys，向左每维 ×dim；
+		// 允许整体乘一个公共因子 f（外层转置视图会缩放全部 stride，
+		// 如 contiguous (b0,b1) Transpose(0,1) → strides [f·b1·m·k, f·m·k,…]）。
+		stride := phys
+		var factor int = -1
+		ok := true
+		for d := r - 3; d >= 0; d-- {
+			if t.Impl.Sizes[d] == 1 {
+				continue
+			}
+			s := t.Impl.Strides[d]
+			if s%stride != 0 {
+				ok = false
+				break
+			}
+			f := s / stride
+			if factor == -1 {
+				factor = f
+			} else if f != factor {
+				ok = false
+				break
+			}
+			stride *= t.Impl.Sizes[d]
+		}
+		if !ok {
+			return nil, fmt.Errorf("%w: %s: non-uniform batch dims %v/%v (batch %d needs uniform leading strides)",
+				ErrUnsupported, what, t.Impl.Sizes, t.Impl.Strides, batch)
+		}
+		if factor == -1 {
+			factor = 1
+		}
+		batchStride = phys * factor
+	}
+	if batchStride*batch > strideMax(t) {
+		return nil, fmt.Errorf("%w: %s: batch span %d exceeds storage %d", ErrUnsupported, what, batchStride*batch, strideMax(t))
 	}
 	return &mmMat{
 		t: t, rows: rows, cols: cols,
@@ -519,4 +556,9 @@ func allOnes(dims []int) bool {
 		}
 	}
 	return true
+}
+
+// strideMax 返回驻留缓冲可容纳的元素数（批迭代越界守卫用）。
+func strideMax(t *gotorch.Tensor[float32]) int {
+	return int(t.Impl.Dev.Bytes() / 4)
 }
