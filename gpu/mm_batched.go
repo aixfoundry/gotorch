@@ -90,7 +90,12 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		}
 		aR = aC
 	}
-	if !(len(bs) == 2 || (len(bs) == len(as) && sameShape(as[:len(as)-2], bs[:len(bs)-2]))) {
+	// a 批维 1 × b 批量（torch matmul 广播）：a 单矩阵逐批复用。
+	// 形状门放行 as 批维全 1 的情形；batch 取 b 的批元素数。
+	aBcast := len(as) == len(bs) && len(bs) >= 3 && allOnes(as[:len(as)-2]) &&
+		!sameShape(as[:len(as)-2], bs[:len(bs)-2])
+	if !(len(bs) == 2 || aBcast ||
+		(len(bs) == len(as) && sameShape(as[:len(as)-2], bs[:len(bs)-2]))) {
 		return nil, false, nil
 	}
 	k, n := as[len(as)-1], bs[len(bs)-1]
@@ -102,18 +107,25 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		return nil, true, fmt.Errorf("%w: gpu MM k mismatch %v·%v", ErrUnsupported, as, bs)
 	}
 	batch := a.Impl.Numel / (am * k)
+	if aBcast && len(bs) >= 3 {
+		batch = b.Impl.Numel / (bs[len(bs)-2] * n)
+	}
 	bR, err := stage(b, "MM b")
 	if err != nil {
 		return nil, true, err
 	}
-	ma, err := classifyMat(aR, batch, am, k, "MM a")
+	aBatch := batch // a 自身批元素数（aBcast 时 =1）
+	if aBcast {
+		aBatch = 1
+	}
+	ma, err := classifyMat(aR, aBatch, am, k, "MM a")
 	if err != nil {
 		// 行收集连续化（strided 视图 → 连续驻留副本）
-		aC, cerr := contiguizeMat(aR, batch, am, k)
+		aC, cerr := contiguizeMat(aR, aBatch, am, k)
 		if cerr != nil {
 			return nil, true, cerr
 		}
-		ma, err = classifyMat(aC, batch, am, k, "MM a'")
+		ma, err = classifyMat(aC, aBatch, am, k, "MM a'")
 		if err != nil {
 			return nil, true, err
 		}
@@ -130,8 +142,12 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			}
 		}
 	}
-	// 输出形状：a 前导 + (am, n)
-	outShape := append(append([]int(nil), as[:len(as)-2]...), am, n)
+	// 输出形状：a 前导（广播时取 b 前导）+ (am, n)
+	outLead := as[:len(as)-2]
+	if aBcast {
+		outLead = bs[:len(bs)-2]
+	}
+	outShape := append(append([]int(nil), outLead...), am, n)
 	outShapeFlat := batch * am * n
 
 	// b 2D 布局分类：行主 / (k,n) T 视图（物理 (n,k)，transB）/ 物化
@@ -155,7 +171,11 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		}
 		op := ma
 		for ib := 0; ib < batch; ib++ {
-			ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+			aOff := ib * op.batchStride * 4
+			if aBcast {
+				aOff = 0 // a 批维 1 广播：单矩阵逐批复用
+			}
+			ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(aOff)
 			var bp igpu.DevicePtr
 			if mb != nil {
 				bp = mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
@@ -173,8 +193,19 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		if err != nil {
 			return nil, err
 		}
-		// ga = g·opB(B)（b 广播 → 同 B 全批）
-		ga, err := newResident(a.Impl.Numel, a.Impl.Sizes...)
+		// ga = g·opB(B)（b 广播 → 同 B 全批；a 批维 1 广播 → 逐批计算后
+		// 跨批累加回 a 的单矩阵）
+		var gaAcc *gotorch.Tensor[float32]
+		if aBcast {
+			gaAcc, err = newResident(a.Impl.Numel, a.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
+			if err := igpu.Memset8(gaAcc.Impl.Dev.Ptr(), 0, uint64(gaAcc.Impl.Numel)*4); err != nil {
+				return nil, err
+			}
+		}
+		ga, err := newResident(batch*am*k, batch, am, k)
 		if err != nil {
 			return nil, err
 		}
@@ -187,10 +218,23 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			} else {
 				bp = bR.Impl.Dev.Ptr()
 			}
+			beta := float32(0)
+			if aBcast && ib > 0 {
+				beta = 1 // a 批维 1 广播：跨批累加回单矩阵
+			}
+			var apOut igpu.DevicePtr
+			if aBcast {
+				apOut = gaAcc.Impl.Dev.Ptr()
+			} else {
+				apOut = ga.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+			}
 			// dA_b = g_b·opB：B 转置视图时物理直接乘，否则 transB
-			if err := igemm(gp, bp, ga.Impl.Dev.Ptr()+igpu.DevicePtr(ib*op.batchStride*4), am, k, n, false, !(mb != nil && mb.transposed) && !(mb == nil && tB)); err != nil {
+			if err := igemmAcc(gp, bp, apOut, am, k, n, false, !(mb != nil && mb.transposed) && !(mb == nil && tB), beta); err != nil {
 				return nil, err
 			}
+		}
+		if aBcast {
+			ga = gaAcc
 		}
 		// gb：b 广播 → Σ A_bᵀ·g_b；(k,n)；b 批量 → per-batch
 		var gb *gotorch.Tensor[float32]
@@ -201,7 +245,11 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			}
 			for ib := 0; ib < batch; ib++ {
 				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
-				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+				aOff := ib * op.batchStride * 4
+				if aBcast {
+					aOff = 0 // a 广播：单矩阵参与每批
+				}
+				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(aOff)
 				beta := float32(0)
 				if ib > 0 {
 					beta = 1
@@ -234,7 +282,11 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			}
 			for ib := 0; ib < batch; ib++ {
 				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
-				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+				aOff := ib * op.batchStride * 4
+				if aBcast {
+					aOff = 0
+				}
+				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(aOff)
 				if err := igemm(ap, gp, gb.Impl.Dev.Ptr()+igpu.DevicePtr(ib*k*n*4), k, n, am, true, false); err != nil {
 					return nil, err
 				}
@@ -457,4 +509,14 @@ func contiguizeMat2D(t *gotorch.Tensor[float32], rows, cols int) (*gotorch.Tenso
 		}
 	}
 	return hostToResident(logical, rows, cols)
+}
+
+// allOnes 批维全 1（torch 广播批维判定）。
+func allOnes(dims []int) bool {
+	for _, d := range dims {
+		if d != 1 {
+			return false
+		}
+	}
+	return true
 }

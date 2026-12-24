@@ -182,6 +182,76 @@ func elemPrograms() map[string]struct {
 				b.Store(0, r)
 			}),
 		},
+		// gelu(x) = 0.5x(1+erf(x/√2))：VM OpErf 单 launch 融合；bwd
+		// g·(cdf + x·pdf)（同宿主解析式；erff 域容差对拍）。寄存器 16
+		// 上限内手工分配（EmitInto/LoadConstInto，勿走自动分配）。
+		"gelu": {
+			fwd: func() *igpu.Program {
+				b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+				b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+				x, _ := b.LoadInput(0)
+				r, _ := b.Emit(igpu.OpMul, x, must(b, invSqrt2)) // x/√2
+				e, _ := b.Emit(igpu.OpErf, r)
+				o, _ := b.Emit(igpu.OpAdd, e, oneC(b))
+				_ = b.EmitInto(x, igpu.OpMul, x, must(b, 0.5)) // 复用 x 槽 = 0.5x
+				out, _ := b.Emit(igpu.OpMul, x, o)
+				b.Store(0, out)
+				p, _ := b.Program()
+				return p
+			}(),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				h, _ := b.Emit(igpu.OpMul, x, must(b, invSqrt2))
+				e, _ := b.Emit(igpu.OpErf, h)
+				_ = b.EmitInto(h, igpu.OpMul, e, must(b, 0.5))
+				_ = b.EmitInto(h, igpu.OpAdd, h, must(b, 0.5))        // h = cdf
+				_ = b.EmitInto(e, igpu.OpMul, x, x)                   // e = x²
+				_ = b.EmitInto(e, igpu.OpMul, e, must(b, -0.5))       // e = −x²/2
+				_ = b.EmitInto(e, igpu.OpExp, e)                      // e = exp(−x²/2)
+				_ = b.EmitInto(e, igpu.OpMul, e, must(b, invSqrt2Pi)) // e = pdf
+				_ = b.EmitInto(e, igpu.OpMul, x, e)                   // e = x·pdf
+				_ = b.EmitInto(x, igpu.OpAdd, h, e)                   // x = cdf + x·pdf
+				_ = b.EmitInto(x, igpu.OpMul, g, x)
+				b.Store(0, x)
+			}),
+		},
+		// gelugrad = cdf + x·pdf（GELU 一阶导；GeluGradF Custom 前向体，
+		// 驻留二阶链用）
+		"gelugrad": {
+			fwd: func() *igpu.Program {
+				b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+				b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+				x, _ := b.LoadInput(0)
+				h, _ := b.Emit(igpu.OpMul, x, must(b, invSqrt2))
+				e, _ := b.Emit(igpu.OpErf, h)
+				cdf, _ := b.Emit(igpu.OpMul, e, must(b, 0.5))
+				cdf, _ = b.Emit(igpu.OpAdd, cdf, must(b, 0.5))
+				x2, _ := b.Emit(igpu.OpMul, x, x)
+				nh, _ := b.Emit(igpu.OpMul, x2, must(b, -0.5))
+				ep, _ := b.Emit(igpu.OpExp, nh)
+				pdf, _ := b.Emit(igpu.OpMul, ep, must(b, invSqrt2Pi))
+				xp, _ := b.Emit(igpu.OpMul, x, pdf)
+				r, _ := b.Emit(igpu.OpAdd, cdf, xp)
+				b.Store(0, r)
+				p, _ := b.Program()
+				return p
+			}(),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				// 二阶 d/dx geluGrad = pdf·(1 − x²)（宿主 GeluGradF 反向
+				// 同构解析式）。
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				x2, _ := b.Emit(igpu.OpMul, x, x)
+				nh, _ := b.Emit(igpu.OpMul, x2, must(b, -0.5))
+				ep, _ := b.Emit(igpu.OpExp, nh)
+				pdf, _ := b.Emit(igpu.OpMul, ep, must(b, invSqrt2Pi))
+				_ = b.EmitInto(x2, igpu.OpSub, oneC(b), x2) // 复用 x2 = 1−x²
+				_ = b.EmitInto(pdf, igpu.OpMul, pdf, x2)    // pdf·(1−x²)
+				_ = b.EmitInto(x, igpu.OpMul, g, pdf)       // g·…
+				b.Store(0, x)
+			}),
+		},
 		// gelu/silu 程序待接线对拍后再启用
 	}
 }
@@ -194,6 +264,12 @@ func oneC(b *igpu.Builder) uint8 {
 	}
 	return r
 }
+
+// gelu 常数域（宿主 f64 域对拍容差内）。
+const (
+	invSqrt2   float32 = 0.7071067811865476
+	invSqrt2Pi float32 = 0.3989422804014327
+)
 
 // must 辅助：builder 常量发射（程序构造期错误直接 panic——构造期即发现）。
 func must(b *igpu.Builder, v float32) uint8 {

@@ -48,6 +48,11 @@ func Tanh[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Tanh() }
 // GELU returns the exact (erf) Gaussian error linear unit elementwise:
 // 0.5*x*(1+erf(x/√2)) (aten::gelu). Backward is the closed-form derivative.
 func (t *Tensor[T]) GELU() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "gelu", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("GELU", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return unary(t, geluF[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
@@ -56,36 +61,7 @@ func (t *Tensor[T]) GELU() (*Tensor[T], error) {
 				// 基元精确分解——落 Custom 节点 GeluGradF（前向 = fused
 				// geluGrad 内核；backward = pdf·(2−x²) 的 recorded 复合，
 				// 二阶值正确且图连通）。
-				df, err := Custom[T]("GeluGradF", []*Tensor[T]{t},
-					func() (*Tensor[T], error) { return unary(t, geluGrad[T]) },
-					func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
-						x2, err := t.Mul(t)
-						if err != nil {
-							return nil, err
-						}
-						e, err := x2.MulS(fromFloat64[T](-0.5))
-						if err != nil {
-							return nil, err
-						}
-						ex, err := e.Exp()
-						if err != nil {
-							return nil, err
-						}
-						c, err := ex.DivS(fromFloat64[T](math.Sqrt2 * math.SqrtPi))
-						if err != nil {
-							return nil, err
-						}
-						w, err := x2.RsubS(fromFloat64[T](2))
-						if err != nil {
-							return nil, err
-						}
-						gd, err := c.Mul(w)
-						if err != nil {
-							return nil, err
-						}
-						ga, err := g2.Mul(gd)
-						return []*Tensor[T]{ga}, err
-					})
+				df, err := customGeluGrad[T](t)
 				if err != nil {
 					return nil, err
 				}
@@ -95,6 +71,47 @@ func (t *Tensor[T]) GELU() (*Tensor[T], error) {
 			ga, err := binaryOp(nil, g, t, func(gg, x T) T {
 				return arith[T]().mul(gg, geluGrad(x))
 			})
+			return []*Tensor[T]{ga}, err
+		})
+}
+
+// customGeluGrad is the GeluGradF Custom node (first-order fused kernel or
+// CPU analytic; second-order recorded composite), shared by GELU's
+// create_graph backward.
+func customGeluGrad[T DType](t *Tensor[T]) (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "gelugrad", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
+	return Custom[T]("GeluGradF", []*Tensor[T]{t},
+		func() (*Tensor[T], error) { return unary(t, geluGrad[T]) },
+		func(g2, _ *Tensor[T]) ([]*Tensor[T], error) {
+			x2, err := t.Mul(t)
+			if err != nil {
+				return nil, err
+			}
+			e, err := x2.MulS(fromFloat64[T](-0.5))
+			if err != nil {
+				return nil, err
+			}
+			ex, err := e.Exp()
+			if err != nil {
+				return nil, err
+			}
+			c, err := ex.DivS(fromFloat64[T](math.Sqrt2 * math.SqrtPi))
+			if err != nil {
+				return nil, err
+			}
+			w, err := x2.RsubS(fromFloat64[T](2))
+			if err != nil {
+				return nil, err
+			}
+			gd, err := c.Mul(w)
+			if err != nil {
+				return nil, err
+			}
+			ga, err := g2.Mul(gd)
 			return []*Tensor[T]{ga}, err
 		})
 }

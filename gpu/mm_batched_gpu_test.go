@@ -112,3 +112,83 @@ func TestMMBatchedGPUVsCPU(t *testing.T) {
 		}
 	}
 }
+
+// TestMMBatchedABcastGPUVsCPU a 批维 1 × b 批量（torch matmul 广播，
+// v1 local 层 [loc,B,k]·[loc,k,n] 形态）：fwd+bwd 与宿主一致。
+func TestMMBatchedABcastGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(83))
+	const loc, B, kk, nn2 = 4, 3, 5, 6
+	as := randnF32(rng, kk)
+	bs := randnF32(rng, loc*kk*nn2)
+	seed := randnF32(rng, loc*1*nn2)
+	run := func(device bool) (out, da, db []float32) {
+		a, err := gotorch.New(append([]float32(nil), as...), 1, 1, kk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := gotorch.New(append([]float32(nil), bs...), loc, kk, nn2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device {
+			ar, rerr := Resident(a)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			a = ar
+			br, berr := Resident(b)
+			if berr != nil {
+				t.Fatal(berr)
+			}
+			b = br
+		}
+		if err := a.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		a3, _ := a.Permute(1, 0, 2) // [1,1,kk] strided 批维 1 视图
+		o, err := gotorch.MatMul(a3, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device {
+			f, _ := Fetch(o)
+			out = f.Impl.Data
+		} else {
+			out = o.Data()
+		}
+		sd, _ := gotorch.New(seed, o.Impl.Sizes...)
+		if err := o.Backward(sd); err != nil {
+			t.Fatal(err)
+		}
+		ga, gb := a.Grad(), b.Grad()
+		if device {
+			f1, _ := Fetch(ga)
+			f2, _ := Fetch(gb)
+			da, db = f1.Impl.Data, f2.Impl.Data
+		} else {
+			da, db = ga.Data(), gb.Data()
+		}
+		return out, da, db
+	}
+	gout, gda, gdb := run(true)
+	cout, cda, cdb := run(false)
+	for i := range cout {
+		if math.Abs(float64(gout[i]-cout[i])) > 1e-4*math.Max(1, math.Abs(float64(cout[i]))) {
+			t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gout[i], cout[i])
+		}
+	}
+	for i := range cda {
+		if math.Abs(float64(gda[i]-cda[i])) > 1e-4*math.Max(1, math.Abs(float64(cda[i]))) {
+			t.Fatalf("da[%d]: gpu %v vs cpu %v", i, gda[i], cda[i])
+		}
+	}
+	for i := range cdb {
+		if math.Abs(float64(gdb[i]-cdb[i])) > 1e-4*math.Max(1, math.Abs(float64(cdb[i]))) {
+			t.Fatalf("db[%d]: gpu %v vs cpu %v", i, gdb[i], cdb[i])
+		}
+	}
+}
