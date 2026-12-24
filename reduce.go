@@ -17,9 +17,14 @@ import (
 // sumToShape over the pre-reduction shape.
 func (t *Tensor[T]) Sum(dims ...int) (*Tensor[T], error) {
 	src := t.Impl.Sizes
-	// GPU：全量或末维（驻留 f32 连续）；其余维组合走 CPU（驻留报错）
-	if t.Impl.Dev != nil && (len(dims) == 0 || (len(dims) == 1 && normDim(dims[0], len(src)) == len(src)-1)) {
-		if out, handled, err := gpuReduce(t, "sum", len(dims) == 1); handled {
+	// GPU：全量（dim=-1）或任意单维（驻留 f32 连续）；多维组合走 CPU
+	// （驻留报错）
+	if t.Impl.Dev != nil && len(dims) <= 1 {
+		dim := -1
+		if len(dims) == 1 {
+			dim = normDim(dims[0], len(src))
+		}
+		if out, handled, err := gpuReduce(t, "sum", dim); handled {
 			return out, err
 		}
 	}
@@ -52,9 +57,13 @@ func (t *Tensor[T]) Mean(dims ...int) (*Tensor[T], error) {
 	// nil dims 全量归约：count = numel。
 	count := t.Impl.Numel
 	src := t.Impl.Sizes
-	// GPU：全量或末维（同 Sum 条件）
-	if t.Impl.Dev != nil && (len(dims) == 0 || (len(dims) == 1 && normDim(dims[0], len(src)) == len(src)-1)) {
-		if out, handled, err := gpuReduce(t, "mean", len(dims) == 1); handled {
+	// GPU：全量（dim=-1）或任意单维（同 Sum 条件）
+	if t.Impl.Dev != nil && len(dims) <= 1 {
+		dim := -1
+		if len(dims) == 1 {
+			dim = normDim(dims[0], len(src))
+		}
+		if out, handled, err := gpuReduce(t, "mean", dim); handled {
 			return out, err
 		}
 	}
@@ -265,6 +274,121 @@ func gradToHost[T DType](g *Tensor[T]) (*Tensor[float32], error) {
 		return gf, nil
 	}
 	return GPUHook.FetchToHost(gf)
+}
+
+// residentFromHostT 宿主张量驻留化（H2D 中转的泛型壳）。
+func residentFromHostT[T DType](h *Tensor[T]) (*Tensor[T], error) {
+	hf, ok := any(h).(*Tensor[float32])
+	if !ok {
+		return nil, fmt.Errorf("gotorch: round trip is f32-only")
+	}
+	rf, err := GPUHook.ResidentFromHost(hf)
+	if err != nil {
+		return nil, err
+	}
+	ro, ok2 := any(rf).(*Tensor[T])
+	if !ok2 {
+		return nil, fmt.Errorf("gotorch: round trip is f32-only")
+	}
+	return ro, nil
+}
+
+// amaxRoundTrip 驻留 Amax/Amin 宿主 round-trip：fwd 走 amaxForward（CPU
+// 精确代码），bwd 同一散布比较——位级与宿主路径一致（MinMax round-trip
+// 同模式；极值张量小，宿主开销可接受），边界驻留化保训练链驻留。
+// f32-only（内核资产 v1 域约束）；泛型调用侧 any 收敛。
+func amaxRoundTrip(t *Tensor[float32], dims []int, keepDims, wantMax bool) (*Tensor[float32], bool, error) {
+	xf := t
+	if GPUHook == nil || GPUHook.FetchToHost == nil || GPUHook.ResidentFromHost == nil {
+		return nil, false, nil
+	}
+	hf, err := GPUHook.FetchToHost(xf)
+	if err != nil {
+		return nil, true, err
+	}
+	sizes := t.Impl.Sizes
+	drop, err := reduceMask(sizes, dims)
+	if err != nil {
+		return nil, true, err
+	}
+	var extKeep *Tensor[float32]
+	out, err := record("AmaxRT", []*Tensor[float32]{t},
+		func() (*Tensor[float32], error) {
+			ek, out, err := amaxForward(hf, drop, keepDims, wantMax)
+			if err != nil {
+				return nil, err
+			}
+			extKeep = ek
+			return residentFromHostT(out)
+		},
+		func(g, _ *Tensor[float32]) ([]*Tensor[float32], error) {
+			gh, err := gradToHost(g)
+			if err != nil {
+				return nil, err
+			}
+			gExp := gh
+			if !keepDims {
+				if gExp, err = expandReduced(gh, sizes, drop); err != nil {
+					return nil, err
+				}
+			}
+			data := make([]float32, t.Impl.Numel)
+			i := 0
+			idx := make([]int, len(sizes))
+			for v := range hf.IterSeq() {
+				if eqAny(any(v), any(flatValue(extKeep, outIndex(idx, sizes, drop)))) {
+					data[i] = flatValue(gExp, i)
+				}
+				increment(idx, sizes)
+				i++
+			}
+			ga, err := tensorFrom(data, sizes)
+			if err != nil {
+				return nil, err
+			}
+			ro, err := residentFromHostT(ga)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[float32]{ro}, nil
+		},
+		// jvp：切线过同一宿主计算（平局 (Σt)/tie_count），边界驻留化。
+		func(_, tans []*Tensor[float32], o *Tensor[float32]) (*Tensor[float32], error) {
+			th, err := gradToHost(tans[0])
+			if err != nil {
+				return nil, err
+			}
+			outNum := product(o.Impl.Sizes)
+			sums := make([]float64, outNum)
+			counts := make([]int, outNum)
+			idx := make([]int, len(sizes))
+			i := 0
+			for v := range hf.IterSeq() {
+				of := outIndex(idx, sizes, drop)
+				if eqAny(any(v), any(flatValue(extKeep, of))) {
+					sums[of] += asFloat64(flatValue(th, i))
+					counts[of]++
+				}
+				increment(idx, sizes)
+				i++
+			}
+			data := make([]float32, outNum)
+			for j := range data {
+				if counts[j] > 0 {
+					data[j] = float32(sums[j] / float64(counts[j]))
+				}
+			}
+			tan, err := tensorFrom(data, o.Impl.Sizes)
+			if err != nil {
+				return nil, err
+			}
+			ro, err := residentFromHostT(tan)
+			if err != nil {
+				return nil, err
+			}
+			return ro, nil
+		})
+	return out, true, nil
 }
 
 // ArgMax returns the first-index-of-maximum as a 0-dim int64 tensor.
@@ -1345,6 +1469,13 @@ func Amin[T DType](t *Tensor[T], dims []int, keepDims bool) (*Tensor[T], error) 
 // returns one of the input values unchanged, so extremum equality is exact.
 func amaxRecord[T DType](t *Tensor[T], dims []int, keepDims, wantMax bool) (*Tensor[T], error) {
 	sizes := t.Impl.Sizes
+	if t.Impl.Dev != nil {
+		if xf, ok := any(t).(*Tensor[float32]); ok {
+			if out, handled, err := amaxRoundTrip(xf, dims, keepDims, wantMax); handled {
+				return any(out).(*Tensor[T]), err
+			}
+		}
+	}
 	drop, err := reduceMask(sizes, dims)
 	if err != nil {
 		return nil, err

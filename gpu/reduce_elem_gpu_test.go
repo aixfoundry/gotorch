@@ -143,6 +143,148 @@ func TestReduceGPUVsCPU(t *testing.T) {
 		}
 		closeOrDie(t, "mean(-1)", run(true), run(false))
 	})
+
+	// 中间维 Sum/Mean（out [4,5]；fwd 树序容差，bwd 广播填充驻留）
+	t.Run("dim1", func(t *testing.T) {
+		xs3 := randnF32(rand.New(rand.NewSource(31)), 4*3*5)
+		run := func(device, mean bool) (out, dx []float32) {
+			xt, err := gotorch.New(append([]float32(nil), xs3...), 4, 3, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if device {
+				if xt, err = Resident(xt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := xt.SetRequiresGrad(true); err != nil {
+				t.Fatal(err)
+			}
+			var s *gotorch.Tensor[float32]
+			if mean {
+				s, err = xt.Mean(1)
+			} else {
+				s, err = xt.Sum(1)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if device {
+				f, err := Fetch(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = f.Impl.Data
+			} else {
+				out = s.Data()
+			}
+			seed, err := gotorch.New(append([]float32(nil), xs3[:4*5]...), 4, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Backward(seed); err != nil {
+				t.Fatal(err)
+			}
+			if device {
+				g, err := Fetch(xt.Grad())
+				if err != nil {
+					t.Fatal(err)
+				}
+				dx = g.Impl.Data
+			} else {
+				dx = xt.Grad().Data()
+			}
+			return out, dx
+		}
+		for _, mean := range []bool{false, true} {
+			name := "sum(1)"
+			if mean {
+				name = "mean(1)"
+			}
+			gout, gdx := run(true, mean)
+			cout, cdx := run(false, mean)
+			closeOrDie(t, name+" out", gout, cout)
+			closeOrDie(t, name+" dx", gdx, cdx)
+		}
+	})
+}
+
+// TestAmaxRoundTripGPUVsCPU 驻留 Amax/Amin round-trip：fwd/bwd 与宿主
+// 路径位级一致（同一 amaxForward/散布代码），容差按恒等 0。
+func TestAmaxRoundTripGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(29))
+	xs := randnF32(rng, 4*3*5)
+	run := func(device bool, dims []int, keep bool, wantMax bool) (out, dx []float32) {
+		xt, err := gotorch.New(append([]float32(nil), xs...), 4, 3, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device {
+			if xt, err = Resident(xt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := xt.SetRequiresGrad(true); err != nil {
+			t.Fatal(err)
+		}
+		var s *gotorch.Tensor[float32]
+		if wantMax {
+			s, err = xt.Amax(dims, keep)
+		} else {
+			s, err = xt.Amin(dims, keep)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device {
+			f, err := Fetch(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = f.Impl.Data
+		} else {
+			out = s.Data()
+		}
+		seedShape := s.Shape()
+		seed, err := gotorch.New(append([]float32(nil), xs[:gotorch.Product(seedShape)]...), seedShape...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		if device {
+			g, err := Fetch(xt.Grad())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dx = g.Impl.Data
+		} else {
+			dx = xt.Grad().Data()
+		}
+		return out, dx
+	}
+	for _, tc := range []struct {
+		name    string
+		dims    []int
+		keep    bool
+		wantMax bool
+	}{{"amax_dim1", []int{1}, false, true}, {"amax_dim1_keep", []int{1}, true, true},
+		{"amin_dim0", []int{0}, false, false}, {"amax_dim2", []int{2}, false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gout, gdx := run(true, tc.dims, tc.keep, tc.wantMax)
+			cout, cdx := run(false, tc.dims, tc.keep, tc.wantMax)
+			for i := range cout {
+				if gout[i] != cout[i] {
+					t.Fatalf("%s out[%d]: gpu %v vs cpu %v", tc.name, i, gout[i], cout[i])
+				}
+				if gdx[i] != cdx[i] {
+					t.Fatalf("%s dx[%d]: gpu %v vs cpu %v", tc.name, i, gdx[i], cdx[i])
+				}
+			}
+		})
+	}
 }
 
 // TestMinMaxRoundTripGPUVsCPU Max/Min 驻留 round-trip（保 torch NaN 恒胜/
@@ -237,6 +379,7 @@ func TestUnaryBinaryNewGPUVsCPU(t *testing.T) {
 		}},
 		{"maximum", func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Maximum(y) }},
 		{"minimum", func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Minimum(y) }},
+		{"gelu", func(x, _ *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.GELU() }},
 	}
 	seed := make([]float32, 128)
 	for i := range seed {
@@ -304,7 +447,8 @@ func TestUnaryBinaryNewGPUVsCPU(t *testing.T) {
 			}
 			gout, gdx, gdy := run(true)
 			cout, cdx, cdy := run(false)
-			if tc.name == "exp" || tc.name == "log" || tc.name == "sqrt" {
+			if tc.name == "exp" || tc.name == "log" || tc.name == "sqrt" || tc.name == "gelu" {
+				// gelu：GPU erff 为 f32 域超越函数，宿主 f64 域——相对容差
 				closeOrDie(t, tc.name+" out", gout, cout)
 				closeOrDie(t, tc.name+" dx", gdx, cdx)
 			} else {

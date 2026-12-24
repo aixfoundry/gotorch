@@ -70,11 +70,11 @@ type GPUDispatch struct {
 	// beta/delta（bce/l1 忽略）或 kl_div 的归约尺度；Sum/None 由调用方
 	// 回落 CPU（驻留守卫显式报错）。
 	ElemLoss func(name string, input, target *Tensor[float32], param float64) (*Tensor[float32], bool, error)
-	// Reduce 全量（lastDim=false，出 0-dim 标量）或末维（true，出去掉
-	// 末维的形状）归约，name ∈ {"sum","mean"}；驻留 f32 连续输入专用，
+	// Reduce 全量（dim=-1，出 0-dim 标量）或任意单维（dim≥0，出去掉该
+	// 维的形状）归约，name ∈ {"sum","mean"}；驻留 f32 连续输入专用，
 	// 反向广播填充驻留。Max/Min 走 FetchToHost round-trip（保 torch
 	// NaN/平局语义）；无 argmax 内核，Argmax 驻留显式报错。
-	Reduce func(name string, x *Tensor[float32], lastDim bool) (*Tensor[float32], bool, error)
+	Reduce func(name string, x *Tensor[float32], dim int) (*Tensor[float32], bool, error)
 	// ClampMin 下界裁剪（OpMax(x, min) 融合；反向 x>min 掩码），min 融入
 	// 程序常量。
 	ClampMin func(x *Tensor[float32], min float64) (*Tensor[float32], bool, error)
@@ -107,8 +107,9 @@ func gpuElemLoss[T DType](input, target *Tensor[T], name string, param float64) 
 	return any(out).(*Tensor[T]), true, nil
 }
 
-// gpuReduce 归约族 hook 分发（驻留 f32）。handled=false 时调用方走 CPU。
-func gpuReduce[T DType](t *Tensor[T], name string, lastDim bool) (*Tensor[T], bool, error) {
+// gpuReduce 归约族 hook 分发（驻留 f32）。dim=-1 全量，dim≥0 单维
+// （已 normDim）。handled=false 时调用方走 CPU。
+func gpuReduce[T DType](t *Tensor[T], name string, dim int) (*Tensor[T], bool, error) {
 	if GPUHook == nil || GPUHook.Reduce == nil {
 		return nil, false, nil
 	}
@@ -116,7 +117,7 @@ func gpuReduce[T DType](t *Tensor[T], name string, lastDim bool) (*Tensor[T], bo
 	if !ok {
 		return nil, false, nil
 	}
-	out, handled, err := GPUHook.Reduce(name, af, lastDim)
+	out, handled, err := GPUHook.Reduce(name, af, dim)
 	if !handled {
 		return nil, false, nil
 	}
