@@ -85,6 +85,11 @@ type GPUDispatch struct {
 	// ClampMin 下界裁剪（OpMax(x, min) 融合；反向 x>min 掩码），min 融入
 	// 程序常量。
 	ClampMin func(x *Tensor[float32], min float64) (*Tensor[float32], bool, error)
+	// Conv2DBNSiluForward 推理融合 conv：单内核 conv + 逐通道 BN 折叠
+	// (scale, shift) + SiLU。scale/shift 由调用方按
+	// scale=γ/√(σ²+eps)、shift=β−γμ/√(σ²+eps)+convBias 折叠（GPU 路径
+	// 纯推理优化；仅 f32；无可融合组合时调用方不走此 hook）。
+	Conv2DBNSiluForward func(x, w, scale, shift *Tensor[float32], b, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int) (*Tensor[float32], bool, error)
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。

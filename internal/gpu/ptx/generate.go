@@ -11,6 +11,7 @@ package ptx
 // ---- 自有内核（MIT，src/）----
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/conv_input_grad.cu -o gen_conv_grad.ptx"
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/conv_transpose.cu -o gen_conv_transpose.ptx"
+//go:generate sh -c "nvcc -arch=compute_75 -ptx src/conv_bn_silu.cu -o gen_conv_fused.ptx"
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/pool_input_grad.cu -o gen_pool_grad.ptx"
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/embedding.cu -o gen_embedding.ptx"
 

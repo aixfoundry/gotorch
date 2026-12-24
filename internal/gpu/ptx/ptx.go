@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_pool_grad.ptx gen_embedding.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_pool_grad.ptx gen_embedding.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -45,6 +45,11 @@ const (
 	// ConvTranspose2d 前向与 dx 的 gather 内核（确定性、无 atomic）——
 	// compute-cuda col2im_2d_nchw 的 kh 方向符号与 torch gather 相反，不可用。
 	ModuleConvTranspose = "conv_transpose"
+	// ModuleConvFused 自有内核（ptx/src/conv_bn_silu.cu，MIT）：Conv2D+BN+SiLU
+	// 推理融合（每线程一个输出元素直连 conv，BN 折叠为逐通道 scale/shift，
+	// SiLU 尾段）——替代 im2col→GEMM→BN→SiLU 三连发，消两次 launch 与
+	// 中间缓冲物化。depthwise（groups=cIn）前向同内核覆盖。
+	ModuleConvFused = "conv_fused"
 	// ModulePoolGrad 自有内核（ptx/src/pool_input_grad.cu，MIT）：pool
 	// 输入梯度 scatter（max first-seen / avg 均匀散布）。
 	ModulePoolGrad = "pool_grad"
@@ -65,6 +70,7 @@ var moduleFiles = map[string]string{
 	ModuleConvPoolBN:    "gen_conv_pool_bn.ptx",
 	ModuleConvGrad:      "gen_conv_grad.ptx",
 	ModuleConvTranspose: "gen_conv_transpose.ptx",
+	ModuleConvFused:     "gen_conv_fused.ptx",
 	ModulePoolGrad:      "gen_pool_grad.ptx",
 	ModuleEmbedding:     "gen_embedding.ptx",
 	ModuleShape:         "gen_shape.ptx",

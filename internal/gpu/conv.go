@@ -321,3 +321,85 @@ func ensureConvTransposeModule() error {
 	})
 	return convTErr
 }
+
+// Conv2DFusedSpec 镜像 struct Conv2DFusedSpec（64B，4 字节对齐，
+// conv_bn_silu.cu）。
+type Conv2DFusedSpec struct {
+	Batch   uint32
+	InH     uint32
+	InW     uint32
+	CIn     uint32
+	OutH    uint32
+	OutW    uint32
+	COut    uint32
+	KH      uint32
+	KW      uint32
+	StrideH uint32
+	StrideW uint32
+	PadH    int32
+	PadW    int32
+	KDilH   uint32
+	KDilW   uint32
+	Groups  uint32
+}
+
+var (
+	convFusedMod  uintptr
+	convFusedErr  error
+	convFusedOnce sync.Once
+)
+
+func ensureConvFusedModule() error {
+	convFusedOnce.Do(func() {
+		if err := Init(); err != nil {
+			convFusedErr = err
+			return
+		}
+		image, err := ptx.Get(ptx.ModuleConvFused)
+		if err != nil {
+			convFusedErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			convFusedErr = err
+			return
+		}
+		convFusedMod = mod
+	})
+	return convFusedErr
+}
+
+func init() {
+	if unsafe.Sizeof(Conv2DFusedSpec{}) != 64 {
+		panic(fmt.Sprintf("gpu: Conv2DFusedSpec layout mismatch: got %d, want 64", unsafe.Sizeof(Conv2DFusedSpec{})))
+	}
+}
+
+// Conv2DBNSiluF32 推理融合前向：out = silu(BN_fold(conv(x)))。x/w 连续
+// NCHW；scale/shift 为逐输出通道驻留常量（BN γ/β/running/bias 由调用方
+// 折叠：scale=γ/√(σ²+eps)，shift=β−γμ/√(σ²+eps)+convBias）。groups=1
+// 标准与 groups=cIn depthwise 均覆盖（权重索引式通用）。
+func Conv2DBNSiluF32(x, w, scale, shift, out DevicePtr, b, cIn, h, wDim, cOut, oh, ow, kh, kw, sh, sw, ph, pw, kdh, kdw, groups int) error {
+	if err := ensureConvFusedModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convFusedMod, "conv2d_bn_silu_f32")
+	if err != nil {
+		return err
+	}
+	spec := Conv2DFusedSpec{
+		Batch: uint32(b), InH: uint32(h), InW: uint32(wDim), CIn: uint32(cIn),
+		OutH: uint32(oh), OutW: uint32(ow), COut: uint32(cOut),
+		KH: uint32(kh), KW: uint32(kw), StrideH: uint32(sh), StrideW: uint32(sw),
+		PadH: int32(ph), PadW: int32(pw), KDilH: uint32(kdh), KDilW: uint32(kdw),
+		Groups: uint32(groups),
+	}
+	total := uint64(b * cOut * oh * ow)
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&x), unsafe.Pointer(&w), unsafe.Pointer(&scale),
+		unsafe.Pointer(&shift), unsafe.Pointer(&out), unsafe.Pointer(&total),
+		unsafe.Pointer(&spec),
+	}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}

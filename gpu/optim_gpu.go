@@ -21,6 +21,7 @@ func init() {
 	gotorch.GPUHook.ZerosResident = zerosResident
 	gotorch.GPUHook.Conv2DForward = dispatchConv2DForward
 	gotorch.GPUHook.Conv2DBackward = dispatchConv2DBackward
+	gotorch.GPUHook.Conv2DBNSiluForward = dispatchConv2DBNSiluForward
 	gotorch.GPUHook.ConvTranspose2DForward = dispatchConvTranspose2DForward
 	gotorch.GPUHook.ConvTranspose2DBackward = dispatchConvTranspose2DBackward
 	gotorch.GPUHook.CrossEntropy = dispatchCE
