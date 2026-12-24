@@ -23,6 +23,12 @@ func elemLossCases() []struct {
 		{"bce_with_logits", func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 			return gotorch.BceWithLogitsLoss(x, y, gotorch.ReduceMean)
 		}},
+		{"bce", func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+			return gotorch.BceLoss(x, y, nil, gotorch.ReduceMean)
+		}},
+		{"bce_none", func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+			return gotorch.BceLoss(x, y, nil, gotorch.ReduceNone)
+		}},
 		{"l1", func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 			return gotorch.L1Loss(x, y, gotorch.ReduceMean)
 		}},
@@ -60,12 +66,29 @@ func TestElemLossGPUVsCPU(t *testing.T) {
 		if name == "bce_with_logits" {
 			return ys01
 		}
+		if name == "bce" || name == "bce_none" {
+			// 概率侧：σ(xs)∈(0,1)，label 0/1
+			p := make([]float32, len(xs))
+			for i, v := range xs {
+				p[i] = float32(1 / (1 + math.Exp(-float64(v))))
+			}
+			return p
+		}
 		return ys
 	}
 	for _, tc := range elemLossCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			run := func(device bool) (loss float64, gx []float32) {
-				xt, err := gotorch.New(append([]float32(nil), xs...), n)
+				// bce 概率侧：输入张量本身取 σ(xs)（CPU 路径校验 [0,1]）
+				in := xs
+				if tc.name == "bce" || tc.name == "bce_none" {
+					p := make([]float32, len(xs))
+					for i, v := range xs {
+						p[i] = float32(1 / (1 + math.Exp(-float64(v))))
+					}
+					in = p
+				}
+				xt, err := gotorch.New(append([]float32(nil), in...), n)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -89,11 +112,27 @@ func TestElemLossGPUVsCPU(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				lv, err := l.Item()
+				// ReduceNone 输出为逐元素张量：以 sum 为对标量
+				lsum := l
+				if tc.name == "bce_none" {
+					if lsum, err = l.Sum(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				lv, err := lsum.Item()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := l.Backward(nil); err != nil {
+				// ReduceNone 需显式 seed（ones）；对标 sum 一致
+				if tc.name == "bce_none" {
+					seed, err := gotorch.Ones[float32](l.Shape()...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := l.Backward(seed); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := l.Backward(nil); err != nil {
 					t.Fatal(err)
 				}
 				if device {

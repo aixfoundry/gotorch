@@ -18,6 +18,7 @@ import (
 
 const (
 	lossNameBCE      = "bce_with_logits"
+	lossNameBCEPlain = "bce"
 	lossNameL1       = "l1"
 	lossNameSmoothL1 = "smooth_l1"
 	lossNameHuber    = "huber"
@@ -53,6 +54,21 @@ func elemLossFwdProgram(name string, param float64, invN float32) (*igpu.Program
 		l1p := mustReg(b.Emit(igpu.OpLog1p, e))
 		t := mustReg(b.Emit(igpu.OpSub, mx, xy))
 		loss = mustReg(b.Emit(igpu.OpAdd, t, l1p))
+	case lossNameBCEPlain:
+		// −[y·log x + (1−y)·log(1−x)]，log 钳位 −100（torch BceLoss；
+		// x∈(0,1) 概率侧。寄存器预算：x,y,2 常量 + 8 临时 ≤ 16）
+		clamp := mustReg(b.LoadConstF32(-100))
+		one := mustReg(b.LoadConstF32(1))
+		lx := mustReg(b.Emit(igpu.OpLog, x))          // log x
+		lxc := mustReg(b.Emit(igpu.OpMax, lx, clamp)) // ≥ −100
+		ylx := mustReg(b.Emit(igpu.OpMul, y, lxc))
+		om := mustReg(b.Emit(igpu.OpSub, one, y)) // 1−y
+		nx := mustReg(b.Emit(igpu.OpSub, one, x)) // 1−x
+		lnx := mustReg(b.Emit(igpu.OpLog, nx))
+		lnxc := mustReg(b.Emit(igpu.OpMax, lnx, clamp))
+		t2 := mustReg(b.Emit(igpu.OpMul, om, lnxc)) // (1−y)·log(1−x)
+		neg := mustReg(b.Emit(igpu.OpAdd, ylx, t2))
+		loss = mustReg(b.Emit(igpu.OpNeg, neg))
 	case lossNameL1:
 		d := mustReg(b.Emit(igpu.OpSub, x, y))
 		loss = mustReg(b.Emit(igpu.OpAbs, d))
@@ -118,6 +134,17 @@ func elemLossBwdProgram(name string, param float64, scale float32) (*igpu.Progra
 		s := mustReg(b.Emit(igpu.OpSigmoid, x))
 		dxy := mustReg(b.Emit(igpu.OpSub, s, y))
 		dx = mustReg(b.Emit(igpu.OpMul, dxy, sc))
+	case lossNameBCEPlain:
+		// dx = scale·(x−y)/max(x(1−x),1e−12)（torch eps-sat 分母）
+		// 寄存器预算：x,y,sc + 2 常量 + 5 临时 ≤ 16
+		one := mustReg(b.LoadConstF32(1))
+		eps := mustReg(b.LoadConstF32(1e-12))
+		dxy := mustReg(b.Emit(igpu.OpSub, x, y))
+		nx := mustReg(b.Emit(igpu.OpSub, one, x)) // 1−x
+		num := mustReg(b.Emit(igpu.OpMul, x, nx)) // x(1−x)
+		die := mustReg(b.Emit(igpu.OpMax, num, eps))
+		q := mustReg(b.Emit(igpu.OpDiv, dxy, die))
+		dx = mustReg(b.Emit(igpu.OpMul, q, sc))
 	case lossNameKLDiv:
 		// dx = −scale·y（scale 已含归约尺度）
 		ne := mustReg(b.Emit(igpu.OpNeg, y))
@@ -168,6 +195,16 @@ func elemNoneBwdProgram(name string, param float64) (*igpu.Program, error) {
 		sig := mustReg(b.Emit(igpu.OpSigmoid, x))
 		dxy := mustReg(b.Emit(igpu.OpSub, sig, y))
 		dx = mustReg(b.Emit(igpu.OpMul, g, dxy))
+	case lossNameBCEPlain:
+		// dx = g·(x−y)/max(x(1−x),1e−12)
+		one := mustReg(b.LoadConstF32(1))
+		eps := mustReg(b.LoadConstF32(1e-12))
+		dxy := mustReg(b.Emit(igpu.OpSub, x, y))
+		nx := mustReg(b.Emit(igpu.OpSub, one, x))
+		num := mustReg(b.Emit(igpu.OpMul, x, nx))
+		die := mustReg(b.Emit(igpu.OpMax, num, eps))
+		q := mustReg(b.Emit(igpu.OpDiv, dxy, die))
+		dx = mustReg(b.Emit(igpu.OpMul, g, q))
 	case lossNameL1:
 		d := mustReg(b.Emit(igpu.OpSub, x, y))
 		sg := mustReg(b.Emit(igpu.OpSign, d))

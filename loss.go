@@ -990,6 +990,21 @@ func BceLoss[T DType](input, target, weight *Tensor[T], reduction Reduction) (*T
 	if !shapeEq(input.Shape(), target.Shape()) {
 		return nil, fmt.Errorf("%w: bce shapes %v vs %v", ErrShapeMismatch, input.Shape(), target.Shape())
 	}
+	{
+		// GPU：weight=None 时三归约全覆盖（融合内核族 lossNameBCEPlain；
+		// weight 路径仍走 CPU——逐元素权重乘由调用方图节点承担）
+		if weight == nil {
+			name := "bce"
+			if reduction == ReduceSum {
+				name = "bce_sum"
+			} else if reduction == ReduceNone {
+				name = "bce_none"
+			}
+			if out, handled, err := gpuElemLoss(input, target, name, 0); handled {
+				return out, err
+			}
+		}
+	}
 	n := input.Numel()
 	return record("BceLoss", []*Tensor[T]{input, target},
 		func() (*Tensor[T], error) {
