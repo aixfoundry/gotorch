@@ -43,6 +43,8 @@ func TestElementwiseGPUVsCPU(t *testing.T) {
 		{"tanh", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Tanh() }},
 		{"softplus", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Softplus() }},
 		{"leakyrelu", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.LeakyRelu(0.1) }},
+		{"mish", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Mish() }},
+		{"leakyrelu_upper", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.LeakyReLU(0.1) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

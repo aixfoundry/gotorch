@@ -153,6 +153,35 @@ func elemPrograms() map[string]struct {
 				b.Store(0, r)
 			}),
 		},
+		// mish(x) = x·tanh(softplus(x))：单 program 融合（softplus→tanh
+		// 组合，一次 launch）；bwd g·(th + xσ(1−th²))（同宿主解析式）
+		"mish": {
+			fwd: func() *igpu.Program {
+				b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+				b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+				x, _ := b.LoadInput(0)
+				sp, _ := b.Emit(igpu.OpSoftplus, x)
+				th, _ := b.Emit(igpu.OpTanh, sp)
+				r, _ := b.Emit(igpu.OpMul, x, th)
+				b.Store(0, r)
+				p, _ := b.Program()
+				return p
+			}(),
+			bwd: bwdProg(func(b *igpu.Builder) {
+				g, _ := b.LoadInput(0)
+				x, _ := b.LoadInput(1)
+				sp, _ := b.Emit(igpu.OpSoftplus, x)
+				th, _ := b.Emit(igpu.OpTanh, sp)
+				th2, _ := b.Emit(igpu.OpMul, th, th)
+				o, _ := b.Emit(igpu.OpSub, oneC(b), th2)
+				s, _ := b.Emit(igpu.OpSigmoid, x)
+				xs, _ := b.Emit(igpu.OpMul, x, s)
+				c, _ := b.Emit(igpu.OpMul, xs, o)
+				f, _ := b.Emit(igpu.OpAdd, th, c)
+				r, _ := b.Emit(igpu.OpMul, g, f)
+				b.Store(0, r)
+			}),
+		},
 		// gelu/silu 程序待接线对拍后再启用
 	}
 }

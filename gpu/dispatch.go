@@ -227,6 +227,17 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 	xs, ys := xR.Impl.Sizes, y.Impl.Sizes
 	var prog *igpu.Program
 	numel := xR.Impl.Numel
+	// suffixBcast: ys 右对齐补 1 后与 xs 全等（如 [1,C,N]+[C,N]）——
+	// numel 相同，ModeFull 逐元素即正确（VM 广播 pickmode 同约定）
+	suffixBcast := len(ys) <= len(xs) && x.Impl.Numel == y.Impl.Numel && func() bool {
+		off := len(xs) - len(ys)
+		for j, d := range ys {
+			if xs[off+j] != d {
+				return false
+			}
+		}
+		return true
+	}()
 	switch {
 	case y.Impl.Numel == 1:
 		// 标量 y：ModeScalar 广播（dispatchBinary 的 scalar 分支，dy=0）
@@ -234,6 +245,8 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 	case len(ys) == 1 && len(xs) >= 2 && xs[len(xs)-1] == ys[0]:
 		// 任意秩 + 末维广播（bias）
 		prog = biasAddProgram(ys[0])
+	case suffixBcast:
+		prog = sameShapeOpProgram(igpu.OpAdd)
 	case fmt.Sprint(xs) == fmt.Sprint(ys):
 		prog = sameShapeOpProgram(igpu.OpAdd)
 	default:

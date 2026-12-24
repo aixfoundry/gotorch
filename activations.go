@@ -328,6 +328,11 @@ func softplusStable(x float64) float64 {
 // Mish returns x·tanh(softplus(x)) elementwise (aten::mish). Backward is the
 // analytic closed form: g·(tanh(sp) + x·σ(x)·(1−tanh²(sp))).
 func (t *Tensor[T]) Mish() (*Tensor[T], error) {
+	if GPUHook != nil && GPUHook.Unary != nil {
+		if out, handled, err := gpuDispatchNamed1(t, "mish", GPUHook.Unary); handled {
+			return out, err
+		}
+	}
 	return record("Mish", []*Tensor[T]{t},
 		func() (*Tensor[T], error) {
 			return unary(t, floatFn1[T](func(x float64) float64 { return x * math.Tanh(softplusStable(x)) }))
@@ -512,6 +517,14 @@ func Hardtanh[T DType](t *Tensor[T], minVal, maxVal T) (*Tensor[T], error) {
 // (aten::leaky_relu; torch default slope 0.01). Backward follows the same
 // split.
 func (t *Tensor[T]) LeakyReLU(negativeSlope T) (*Tensor[T], error) {
+	if out, handled, err := gpuDispatch1(t, func(x *Tensor[float32]) (*Tensor[float32], bool, error) {
+		if GPUHook == nil || GPUHook.LeakyRelu == nil {
+			return nil, false, nil
+		}
+		return GPUHook.LeakyRelu(x, asFloat64(negativeSlope))
+	}); handled {
+		return out, err
+	}
 	slope := asFloat64(negativeSlope)
 	TraceAttrs("alpha", slope)
 	return record("LeakyReLU", []*Tensor[T]{t},
