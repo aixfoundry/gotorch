@@ -691,6 +691,16 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 func binaryBwdProg(name string) (*igpu.Program, error) {
 	var bwd *igpu.Program
 	switch name {
+	case "add":
+		// dx=dy=g（双输出直传；bcast0 路径经 2-out 程序统一取梯度）
+		bwd = bwdProg(func(b *igpu.Builder) {
+			g, _ := b.LoadInput(0)
+			_, _ = b.LoadInput(1)
+			_, _ = b.LoadInput(2)
+			b.SetOutputDType(1, igpu.DTF32)
+			b.Store(0, g)
+			b.Store(1, g)
+		})
 	case "mul":
 		bwd = bwdProg(func(b *igpu.Builder) {
 			g, _ := b.LoadInput(0)
