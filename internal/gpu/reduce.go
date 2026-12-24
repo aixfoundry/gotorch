@@ -121,20 +121,12 @@ func FullReduceF32(in DevicePtr, out DevicePtr, n uint64, op uint32) error {
 		if err := ensureReduceModule(); err != nil {
 			return err
 		}
+		// sum 与 max/min 同走两阶段（stage1 块内部分和 + stage2 汇总）：
+		// 固定块数固定遍历序，结果跨 run 确定性（atomicAdd 单内核路径
+		// 求和序随块调度漂移，训练 loss 逐 run 涨落、极端下爆 NaN）。
 		blocks := n/1024 + 1
 		if blocks > 256 {
 			blocks = 256
-		}
-		if op == ReduceSum {
-			fn, err := GetFunction(reduceMod, "reduce_sum_all_f32")
-			if err != nil {
-				return err
-			}
-			if err := Memset8(out, 0, 4); err != nil {
-				return err
-			}
-			args := []unsafe.Pointer{unsafe.Pointer(&in), unsafe.Pointer(&out), unsafe.Pointer(&n)}
-			return Launch(fn, [3]uint32{uint32(blocks), 1, 1}, [3]uint32{reduceBlockDim, 1, 1}, 0, args)
 		}
 		part, err := Alloc(blocks * 4)
 		if err != nil {
