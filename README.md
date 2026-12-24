@@ -40,6 +40,10 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 性能（Xeon E5-2680 v4 ×2 + RTX 3090 空闲机实测，五方对比详见
 [docs/benchmarks.md](docs/benchmarks.md)）：
 
+**YOLO 端到端五方矩阵**（goyolo 14 版本 × 推理/训练，gotorch CPU/SIMD/GPU
+vs torch CPU/CUDA）：GPU 推理/训练 **14/14 全通**，详见
+[docs/bench_matrix.md](docs/bench_matrix.md)。
+
 **GPU（纯 Go CUDA driver，无 CGO）与 PyTorch CUDA 对比**：
 
 - matmul 2048³ f32 **持平**（0.89 vs 0.77ms，cuBLAS 同核）

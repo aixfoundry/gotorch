@@ -250,6 +250,64 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 	case fmt.Sprint(xs) == fmt.Sprint(ys):
 		prog = sameShapeOpProgram(igpu.OpAdd)
 	default:
+		// 首维广播（anchors [1,C,A] + [B,C,A] 类 decode）：块重复语义，
+		// 与 dispatchBinary 的 bcast0 分支同内核（idx % numelIn）
+		xs0, ys0 := x.Impl.Sizes, y.Impl.Sizes
+		if len(xs0) == len(ys0) && len(xs0) >= 2 && (ys0[0] == 1 || xs0[0] == 1) &&
+			xs0[0] != ys0[0] && func() bool {
+			for j := 1; j < len(xs0); j++ {
+				if xs0[j] != ys0[j] {
+					return false
+				}
+			}
+			return true
+		}() {
+			return dispatchBinary("add", x, y)
+		}
+		// 中间轴广播（darknet v1 上采样路 (b,c,hw)+(c,hw)）：y 物化成
+		// x 形状后走同形加；dy = batch 维归约（ReduceSum 分块）
+		if len(ys) == 2 && len(xs) == 3 && xs[1] == ys[0] && xs[2] == ys[1] &&
+			xR.Impl.Contig && yR.Impl.Contig {
+			yE, berr := yR.BroadcastTo(xR.Impl.Sizes...)
+			if berr != nil {
+				return nil, true, berr
+			}
+			yEx, aerr := stage(yE, "Add bcast-mid y")
+			if aerr != nil {
+				return nil, true, aerr
+			}
+			numel := xR.Impl.Numel
+			out, rerr := gotorch.Record("gpu.Add:bcastMid", []*gotorch.Tensor[float32]{x, y},
+				func() (*gotorch.Tensor[float32], error) {
+					o, serr := newResident(numel, xR.Impl.Sizes...)
+					if serr != nil {
+						return nil, serr
+					}
+					if serr := launchBinary(sameShapeOpProgram(igpu.OpAdd), xR.Impl.Dev, yEx.Impl.Dev, o.Impl.Dev, numel); serr != nil {
+						return nil, serr
+					}
+					return o, nil
+				},
+				func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+					gR2, serr := stage(g, "Add bcastMid grad")
+					if serr != nil {
+						return nil, serr
+					}
+					gy, serr := newResident(y.Impl.Numel, y.Impl.Sizes...)
+					if serr != nil {
+						return nil, serr
+					}
+					// dy = Σ over batch：[B, C*HW] 跨行（axis 0）归约 → [C*HW]
+					if serr := igpu.ColReduceF32(gR2.Impl.Dev.Ptr(), gy.Impl.Dev.Ptr(), uint64(xR.Impl.Sizes[0]), uint64(y.Impl.Numel), igpu.ReduceSum); serr != nil {
+						return nil, serr
+					}
+					return []*gotorch.Tensor[float32]{gR2, gy}, nil
+				})
+			if rerr != nil {
+				return nil, true, rerr
+			}
+			return out, true, nil
+		}
 		return nil, true, fmt.Errorf("%w: gpu Add supports (m,n)+(n) or same-shape, got %v+%v", ErrUnsupported, xs, ys)
 	}
 	if !xR.Impl.Contig {

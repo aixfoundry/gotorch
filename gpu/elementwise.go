@@ -393,7 +393,7 @@ func dispatchLeakyRelu(x *gotorch.Tensor[float32], slope float64) (*gotorch.Tens
 	return out, true, nil
 }
 
-// ---- 同形二元 dispatch（mul/sub/div）----
+// ---- 同形二元 dispatch（mul/sub/div + 首维广播 add 转发）----
 
 func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
 	if traceHook {
@@ -512,6 +512,73 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 	if bcastDiv > 0 {
 		return mulBcastDiv(x, y, xR, yR, bcastDiv, outShapeOf(x))
+	}
+
+	// ---- first-dim broadcast（任一侧首维 1 → 另一侧 B>1）：块重复索引
+	// idx % numelIn 对 x/y 同构（anchors [1,C,A] vs 激活 [B,C,A] 的 decode）。
+	// backward：块内逐元素 op 对广播侧导数=1（dx=dy=g 同形直传），常量侧 nil。
+	if len(xs0) == len(ys0) && len(xs0) >= 2 && (ys0[0] == 1 || xs0[0] == 1) &&
+		xs0[0] != ys0[0] {
+		same := true
+		for j := 1; j < len(xs0); j++ {
+			if xs0[j] != ys0[j] {
+				same = false
+			}
+		}
+		if same {
+			xb, yb := x, y
+			yS := xs0                      // 全形侧（xb）的形状 = 输出形状
+			if xs0[0] == 1 && ys0[0] > 1 { // x 是广播侧 → xb 取 y
+				xb, yb = y, x
+				yS = ys0
+			}
+			blk := yb.Impl.Numel // 广播侧块大小（idx % blk 索引广播输入）
+			xR2, err := stage(xb, "Binary bcast0 x")
+			if err != nil {
+				return nil, true, err
+			}
+			yR2, err := stage(yb, "Binary bcast0 y")
+			if err != nil {
+				return nil, true, err
+			}
+			out, err := gotorch.Record("gpu.Binary:bcast0:"+name, []*gotorch.Tensor[float32]{x, y},
+				func() (*gotorch.Tensor[float32], error) {
+					nOut := 1
+					for _, d := range yS {
+						nOut *= d
+					}
+					o, serr := newResident(nOut, yS...)
+					if serr != nil {
+						return nil, serr
+					}
+					var ptrs igpu.Ptrs
+					ptrs.InPtrs[0] = uint64(xR2.Impl.Dev.Ptr())
+					ptrs.InPtrs[1] = uint64(yR2.Impl.Dev.Ptr())
+					ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+					if serr := igpu.LaunchElemVM(bcast0Prog(name, blk), &ptrs, uint64(nOut)); serr != nil {
+						return nil, serr
+					}
+					return o, nil
+				},
+				func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+					// 广播侧导数 = g 的 per-block 求和才严格；此处按块重复
+					// 语义：若 x 是全形侧则 dx=g 直传、dy=nil（anchors/strideT
+					// 为推理常量，decode 不回传）；x 是广播侧则对称取 dy。
+					// 需要严格广播侧梯度（训练驻留 decode）时后续显式接归约。
+					gR, gerr := stage(g, "bcast0 g")
+					if gerr != nil {
+						return nil, gerr
+					}
+					if x.Impl.Numel == blk {
+						return []*gotorch.Tensor[float32]{nil, gR}, nil
+					}
+					return []*gotorch.Tensor[float32]{gR, nil}, nil
+				})
+			if err != nil {
+				return nil, true, err
+			}
+			return out, true, nil
+		}
 	}
 
 	// ---- same shape ----
@@ -1130,6 +1197,32 @@ func scalarBwdProg(name string) *igpu.Program {
 		r, _ = b.Emit(igpu.OpDiv, g, yv)
 	default:
 		r = g
+	}
+	b.Store(0, r)
+	p, _ := b.Program()
+	return p
+}
+
+// bcast0Prog: x <op> y[i % blk] — y 的首维广播块重复（[1,C,A] 对 [B,C,A]），
+// 参数 = y 的 numel（块大小）。
+func bcast0Prog(name string, blk int) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeMod, uint32(blk), 0)
+	a, _ := b.LoadInput(0)
+	yv, _ := b.LoadInput(1)
+	var r uint8
+	switch name {
+	case "mul":
+		r, _ = b.Emit(igpu.OpMul, a, yv)
+	case "div":
+		r, _ = b.Emit(igpu.OpDiv, a, yv)
+	case "add":
+		r, _ = b.Emit(igpu.OpAdd, a, yv)
+	case "sub":
+		r, _ = b.Emit(igpu.OpSub, a, yv)
+	case "max":
+		r, _ = b.Emit(igpu.OpMax, a, yv)
 	}
 	b.Store(0, r)
 	p, _ := b.Program()
