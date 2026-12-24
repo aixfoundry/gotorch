@@ -61,10 +61,13 @@ func init() {
 var (
 	convMod      uintptr
 	convGradMod  uintptr
+	convTMod     uintptr
 	convErr      error
 	convOnce     sync.Once
 	convGradOnce sync.Once
 	convGradErr  error
+	convTOnce    sync.Once
+	convTErr     error
 )
 
 func ensureConvModule() error {
@@ -225,6 +228,56 @@ func ConvGroupScatterF32(src, dx DevicePtr, b, cFull, ic, ih, iw, coff int) erro
 // ConvColScatterF32 dcol(B,K,ohw)→dx 通道段散布（标准 conv 输入梯度；
 // groups 时 K=icg·kh·kw、COFF=g·icg）。dx 须预清零。
 
+// ConvTransposeFwdF32 ConvTranspose2d 前向 gather 内核（torch
+// slow_conv_transpose2d 的 col2im gather 语义，见 conv_transpose.cu）：
+// out[b,oc,y,x] = bias? + Σ x[b,ic,i,j]·W[ic,oc,kh,kw]，源位置 i 由
+// y = i·s−p+kh·d 逆解（i=(y+p−kh·d)/s 整除时有效）。确定性、无 atomic；
+// bias 可空。x/w/out 连续 NCHW。
+func ConvTransposeFwdF32(x, w, bias, out DevicePtr, b, ic, oc, ih, iw, oh, ow, kh, kw, sh, sw, ph, pw, dh, dw int, hasBias bool) error {
+	if err := ensureConvTransposeModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convTMod, "conv_transpose_fwd_f32")
+	if err != nil {
+		return err
+	}
+	hb := 0
+	if hasBias {
+		hb = 1
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&x), unsafe.Pointer(&w), unsafe.Pointer(&bias), unsafe.Pointer(&out),
+		unsafe.Pointer(&b), unsafe.Pointer(&ic), unsafe.Pointer(&oc),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw), unsafe.Pointer(&oh), unsafe.Pointer(&ow),
+		unsafe.Pointer(&kh), unsafe.Pointer(&kw), unsafe.Pointer(&sh), unsafe.Pointer(&sw),
+		unsafe.Pointer(&ph), unsafe.Pointer(&pw), unsafe.Pointer(&dh), unsafe.Pointer(&dw),
+		unsafe.Pointer(&hb),
+	}
+	total := uint64(b * oc * oh * ow)
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// ConvTransposeDxF32 ConvTranspose2d 输入梯度 gather 内核（conv_transpose.cu）：
+// dx[b,ic,i,j] = Σ g[b,oc,y,x]·W[ic,oc,kh,kw]，y = i·s−p+kh·d。确定性、无 atomic。
+func ConvTransposeDxF32(g, w, dx DevicePtr, b, ic, oc, ih, iw, oh, ow, kh, kw, sh, sw, ph, pw, dh, dw int) error {
+	if err := ensureConvTransposeModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(convTMod, "conv_transpose_dx_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&g), unsafe.Pointer(&w), unsafe.Pointer(&dx),
+		unsafe.Pointer(&b), unsafe.Pointer(&ic), unsafe.Pointer(&oc),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw), unsafe.Pointer(&oh), unsafe.Pointer(&ow),
+		unsafe.Pointer(&kh), unsafe.Pointer(&kw), unsafe.Pointer(&sh), unsafe.Pointer(&sw),
+		unsafe.Pointer(&ph), unsafe.Pointer(&pw), unsafe.Pointer(&dh), unsafe.Pointer(&dw),
+	}
+	total := uint64(b * ic * ih * iw)
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
 func ensureConvGradModule() error {
 	// 独立 Once：内层 convOnce.Do 在 convGradOnce.Do 内会自重入死锁
 	convGradOnce.Do(func() {
@@ -245,4 +298,26 @@ func ensureConvGradModule() error {
 		convGradMod = mod
 	})
 	return convGradErr
+}
+
+// ensureConvTransposeModule 独立 Once（与 convGrad 同理，防自重入死锁）。
+func ensureConvTransposeModule() error {
+	convTOnce.Do(func() {
+		if err := Init(); err != nil {
+			convTErr = err
+			return
+		}
+		image, err := ptx.Get(ptx.ModuleConvTranspose)
+		if err != nil {
+			convTErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			convTErr = err
+			return
+		}
+		convTMod = mod
+	})
+	return convTErr
 }

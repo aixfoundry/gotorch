@@ -1553,6 +1553,17 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 	// (x, w, b)-kernel: the forward runs it on the primals, the jvp rule on
 	// the tangents (线性算子切线 = 同核作用于切线，jvpConvTangent 先例).
 	kern := func(xx, ww, bb *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+		// 设备驻留输入走 GPU 分发（数据侧宿主输入自动 H2D；JVP 切线
+		// 同核路由）。CPU 路径位级不动。
+		if xx.Impl.Dev != nil || ww.Impl.Dev != nil {
+			out, err := convTransposeGPU(xx, ww, bb, n, inC, inH, inW,
+				c.OutChannels, oH, oW, c.KernelSize, c.Stride, c.Padding,
+				c.Dilation, c.OutputPadding, outShape)
+			if err != nil {
+				return nil, err
+			}
+			return out, nil
+		}
 		// The torch weight order [ic, oc, kH, kW] is exactly
 		// convGradInput's (ci·R+r)·kk+tap with C=oc, R=ic, so wd is used
 		// without reordering. src=x [inH,inW], dst=out [oH,oW].
@@ -1578,14 +1589,31 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			return kern(x, w, b)
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
-			gd := g.Data()
-			wd := w.Data()
-			xd := x.Data()
 			kH, kW := c.KernelSize[0], c.KernelSize[1]
 			sH, sW := c.Stride[0], c.Stride[1]
 			pH, pW := c.Padding[0], c.Padding[1]
 			dH, dW := c.Dilation[0], c.Dilation[1]
 			hw := inH * inW
+			// 设备驻留梯度走 GPU 分发（gTF 断言限定 float32）；驻留而
+			// 钩子缺失 → 显式报错（无 CPU 回落路径）。output_padding 加
+			// 宽的边带不进任何 tap，梯度按 torch 语义丢弃（内核无需 op）。
+			// Data() 在驻留张量上 panic，CPU 路径变量须在其后取。
+			if g.Impl.Dev != nil {
+				gx, gw2, gb2, err := convTransposeGPUBackward(g, x, w,
+					n, inC, inH, inW, c.OutChannels, oH, oW,
+					kH, kW, sH, sW, pH, pW, dH, dW, b != nil)
+				if err != nil {
+					return nil, err
+				}
+				var gbt *gotorch.Tensor[T]
+				if gb2 != nil {
+					gbt = any(gb2).(*gotorch.Tensor[T])
+				}
+				return []*gotorch.Tensor[T]{any(gx).(*gotorch.Tensor[T]), any(gw2).(*gotorch.Tensor[T]), gbt}, nil
+			}
+			gd := g.Data()
+			wd := w.Data()
+			xd := x.Data()
 			gx := make([]T, x.Numel())
 			gw := make([]T, w.Numel())
 			var gb []T
@@ -1689,6 +1717,67 @@ func (c *ConvTranspose2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], 
 			return acc, nil
 		})
 	return body, err
+}
+
+// convTransposeGPU 驻留输入的 ConvTranspose2d 前向分发（nn.Conv2d
+// gpuDispatch 先例）：经 GPUHook 走 gather 内核；仅 f32。
+func convTransposeGPU[T gotorch.DType](x, w, b *gotorch.Tensor[T],
+	n, inC, inH, inW, outC, oH, oW int,
+	k, s, p, d, op [2]int, outShape []int) (*gotorch.Tensor[T], error) {
+	xf, ok := any(x).(*gotorch.Tensor[float32])
+	wf, okW := any(w).(*gotorch.Tensor[float32])
+	if !ok || !okW {
+		return nil, fmt.Errorf("nn: conv_transpose2d: device residency only supported for float32")
+	}
+	var bf *gotorch.Tensor[float32]
+	if b != nil {
+		bf, ok = any(b).(*gotorch.Tensor[float32])
+		if !ok {
+			return nil, fmt.Errorf("nn: conv_transpose2d: device residency only supported for float32")
+		}
+	}
+	if gotorch.GPUHook == nil || gotorch.GPUHook.ConvTranspose2DForward == nil {
+		return nil, fmt.Errorf("nn: conv_transpose2d: resident input requires the gotorch/gpu package")
+	}
+	o, handled, err := gotorch.GPUHook.ConvTranspose2DForward(xf, wf, bf,
+		n, inC, inH, inW, outC, oH, oW,
+		k[0], k[1], s[0], s[1], p[0], p[1], d[0], d[1], op[0], op[1])
+	if err != nil {
+		return nil, err
+	}
+	if !handled {
+		return nil, fmt.Errorf("nn: conv_transpose2d: gpu hook did not handle resident input")
+	}
+	return any(o).(*gotorch.Tensor[T]), nil
+}
+
+// convTransposeGPUBackward 驻留梯度的 ConvTranspose2d 反向分发；返回
+// (dx, dw, db)——db 为 nil 当 withBias=false（驻留约定：上游 loss 产
+// 驻留梯度，训练链真实形态）。
+func convTransposeGPUBackward[T gotorch.DType](g, x, w *gotorch.Tensor[T],
+	n, inC, inH, inW, outC, oH, oW, kH, kW, sH, sW, pH, pW, dH, dW int, withBias bool) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], error) {
+	gf, ok := any(g).(*gotorch.Tensor[float32])
+	wf, okW := any(w).(*gotorch.Tensor[float32])
+	xf, okX := any(x).(*gotorch.Tensor[float32])
+	if !ok || !okW || !okX {
+		return nil, nil, nil, fmt.Errorf("nn: conv_transpose2d: device residency only supported for float32")
+	}
+	if gotorch.GPUHook == nil || gotorch.GPUHook.ConvTranspose2DBackward == nil {
+		return nil, nil, nil, fmt.Errorf("nn: conv_transpose2d: resident grad requires the gotorch/gpu package")
+	}
+	dx, dw, db, handled, err := gotorch.GPUHook.ConvTranspose2DBackward(xf, wf, gf,
+		n, inC, inH, inW, outC, oH, oW, kH, kW, sH, sW, pH, pW, dH, dW, withBias)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if !handled {
+		return nil, nil, nil, fmt.Errorf("nn: conv_transpose2d: gpu hook did not handle resident grad")
+	}
+	var gdb *gotorch.Tensor[T]
+	if db != nil {
+		gdb = any(db).(*gotorch.Tensor[T])
+	}
+	return any(dx).(*gotorch.Tensor[T]), any(dw).(*gotorch.Tensor[T]), gdb, nil
 }
 
 // ConvTranspose1d is the strided transposed 1-D convolution module

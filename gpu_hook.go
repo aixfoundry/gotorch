@@ -44,6 +44,13 @@ type GPUDispatch struct {
 	// (dx, dw, db)；db 为 nil 当 withBias=false。
 	Conv2DForward  func(x, w, b *Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int) (*Tensor[float32], bool, error)
 	Conv2DBackward func(x, w, g *Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int, withBias bool) (dx, dw, db *Tensor[float32], handled bool, err error)
+	// ConvTranspose2DForward/ConvTranspose2DBackward NCHW f32 转置 conv
+	//（groups=1）。分发约定同 Conv2D*：前向由 nn.ConvTranspose2d 的
+	// Custom 前向体调用（含 JVP 切线核）；反向由 Custom 反向闭包调用
+	//（g 为 (B,cOut,oH,oW) 驻留梯度），返回 (dx, dw, db)；db 为 nil 当
+	// withBias=false。w 为 torch 转置布局 [cIn,cOut,kH,kW]。
+	ConvTranspose2DForward  func(x, w, b *Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw, oPH, oPW int) (*Tensor[float32], bool, error)
+	ConvTranspose2DBackward func(x, w, g *Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw int, withBias bool) (dx, dw, db *Tensor[float32], handled bool, err error)
 	// Unary 逐元素激活族（sigmoid/tanh/silu/softplus/gelu），反向融合内核。
 	Unary func(name string, x *Tensor[float32]) (*Tensor[float32], bool, error)
 	// LeakyRelu 负斜率激活（slope 融入程序常量）。

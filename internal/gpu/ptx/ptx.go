@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_pool_grad.ptx gen_embedding.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_pool_grad.ptx gen_embedding.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -41,6 +41,10 @@ const (
 	// 输入梯度 scatter（atomicAdd）——compute-cuda col2im_2d_nchw 是
 	// transposed-conv 专用（stride 语义不符），见 gpu/conv.go。
 	ModuleConvGrad = "conv_grad"
+	// ModuleConvTranspose 自有内核（ptx/src/conv_transpose.cu，MIT）：
+	// ConvTranspose2d 前向与 dx 的 gather 内核（确定性、无 atomic）——
+	// compute-cuda col2im_2d_nchw 的 kh 方向符号与 torch gather 相反，不可用。
+	ModuleConvTranspose = "conv_transpose"
 	// ModulePoolGrad 自有内核（ptx/src/pool_input_grad.cu，MIT）：pool
 	// 输入梯度 scatter（max first-seen / avg 均匀散布）。
 	ModulePoolGrad = "pool_grad"
@@ -54,18 +58,19 @@ const (
 )
 
 var moduleFiles = map[string]string{
-	ModuleBootstrap:    "gen_bootstrap.ptx",
-	ModuleElemVM:       "gen_elem_vm.ptx",
-	ModuleElemVMReduce: "gen_elem_vm_reduce.ptx",
-	ModuleReduce:       "gen_reduce.ptx",
-	ModuleConvPoolBN:   "gen_conv_pool_bn.ptx",
-	ModuleConvGrad:     "gen_conv_grad.ptx",
-	ModulePoolGrad:     "gen_pool_grad.ptx",
-	ModuleEmbedding:    "gen_embedding.ptx",
-	ModuleShape:        "gen_shape.ptx",
-	ModuleUnary:        "gen_unary.ptx",
-	ModuleBinary:       "gen_binary.ptx",
-	ModuleConvert:      "gen_convert.ptx",
+	ModuleBootstrap:     "gen_bootstrap.ptx",
+	ModuleElemVM:        "gen_elem_vm.ptx",
+	ModuleElemVMReduce:  "gen_elem_vm_reduce.ptx",
+	ModuleReduce:        "gen_reduce.ptx",
+	ModuleConvPoolBN:    "gen_conv_pool_bn.ptx",
+	ModuleConvGrad:      "gen_conv_grad.ptx",
+	ModuleConvTranspose: "gen_conv_transpose.ptx",
+	ModulePoolGrad:      "gen_pool_grad.ptx",
+	ModuleEmbedding:     "gen_embedding.ptx",
+	ModuleShape:         "gen_shape.ptx",
+	ModuleUnary:         "gen_unary.ptx",
+	ModuleBinary:        "gen_binary.ptx",
+	ModuleConvert:       "gen_convert.ptx",
 }
 
 // Get 返回指定 module 的 PTX 镜像。

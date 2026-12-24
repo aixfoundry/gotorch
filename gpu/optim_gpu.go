@@ -21,6 +21,8 @@ func init() {
 	gotorch.GPUHook.ZerosResident = zerosResident
 	gotorch.GPUHook.Conv2DForward = dispatchConv2DForward
 	gotorch.GPUHook.Conv2DBackward = dispatchConv2DBackward
+	gotorch.GPUHook.ConvTranspose2DForward = dispatchConvTranspose2DForward
+	gotorch.GPUHook.ConvTranspose2DBackward = dispatchConvTranspose2DBackward
 	gotorch.GPUHook.CrossEntropy = dispatchCE
 	gotorch.GPUHook.Pool2D = dispatchPool2D
 	gotorch.GPUHook.BNForward = dispatchBNForward
@@ -76,6 +78,63 @@ func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, 
 	}
 	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw, Groups: groups}
 	dx, dw, db, err2 := Conv2DBackward(x, w, g, geo, withBias)
+	return dx, dw, db, true, err2
+}
+
+// dispatchConvTranspose2DForward nn.ConvTranspose2d Custom 前向体（含
+// JVP 切线核）的 GPU 分发入口。
+func dispatchConvTranspose2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw, oPH, oPW int) (*gotorch.Tensor[float32], bool, error) {
+	if x.Impl.Dev == nil && w.Impl.Dev == nil {
+		return nil, false, nil
+	}
+	if w.Impl.Dev == nil {
+		return nil, true, fmt.Errorf("%w: conv_transpose2d weight must be device-resident with resident input", ErrUnsupported)
+	}
+	if x.Impl.Dev == nil {
+		xt, err := Resident(x)
+		if err != nil {
+			return nil, true, err
+		}
+		x = xt
+	}
+	if !x.Impl.Contig || !w.Impl.Contig {
+		return nil, true, fmt.Errorf("%w: conv_transpose2d x/w must be contiguous", ErrUnsupported)
+	}
+	if b != nil && b.Impl.Dev == nil {
+		return nil, true, fmt.Errorf("%w: conv_transpose2d bias must be device-resident with resident input", ErrUnsupported)
+	}
+	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw}
+	xs := x.Impl.Sizes
+	// dispatch 与 CPU 前向共享 iH/iW：宿主输入经 stage 物化不改逻辑形状；
+	// 驻留输入直接核对（防调侧错序传参）
+	if len(xs) != 4 || xs[0] != bN || xs[1] != cIn {
+		return nil, true, fmt.Errorf("%w: conv_transpose2d dispatch x %v ≠ [%d,%d,·,·]", ErrUnsupported, xs, bN, cIn)
+	}
+	out, err := ConvTranspose2DForward(x, w, b, geo)
+	return out, true, err
+}
+
+// dispatchConvTranspose2DBackward nn.ConvTranspose2d Custom 反向闭包的
+// GPU 分发入口（驻留约定：上游 loss 产驻留梯度，g 必驻留）。
+func dispatchConvTranspose2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw int, withBias bool) (dx, dw, db *gotorch.Tensor[float32], handled bool, err error) {
+	if g.Impl.Dev == nil {
+		return nil, nil, nil, false, nil
+	}
+	if w.Impl.Dev == nil {
+		return nil, nil, nil, true, fmt.Errorf("%w: conv_transpose2d backward: weight must be resident", ErrUnsupported)
+	}
+	if x.Impl.Dev == nil {
+		xt, err := Resident(x)
+		if err != nil {
+			return nil, nil, nil, true, err
+		}
+		x = xt
+	}
+	if !g.Impl.Contig {
+		return nil, nil, nil, true, fmt.Errorf("%w: conv_transpose2d backward g must be contiguous", ErrUnsupported)
+	}
+	geo := ConvGeometry{B: bN, CIn: cIn, H: h, W: wDim, COut: cOut, OH: oH, OW: oW, KH: kH, KW: kW, SH: sH, SW: sW, PH: pH, PW: pW, KDH: kdh, KDW: kdw}
+	dx, dw, db, err2 := ConvTranspose2DBackward(x, w, g, geo, withBias)
 	return dx, dw, db, true, err2
 }
 

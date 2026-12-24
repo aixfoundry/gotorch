@@ -244,3 +244,114 @@ func convGeometry(x *gotorch.Tensor[float32], kH, kW, sH, sW, pH, pW int) (ConvG
 	geo.OW = (geo.W+2*geo.PW-geo.KW)/geo.SW + 1
 	return geo, nil
 }
+
+// ConvTranspose2DForward 前向内核组合：gather 内核（conv_transpose.cu，
+// torch slow_conv_transpose2d 同构、确定性无 atomic），bias 尾段融合。
+// x/w 须驻留连续 NCHW；x [B,IC,IH,IW]，w 为 torch 转置布局 [IC,OC,KH,KW]；
+// b 可为 nil 或驻留 (OC)。oH/oW 由调用方按 torch 公式给出。
+func ConvTranspose2DForward(x, w, b *gotorch.Tensor[float32], geo ConvGeometry) (*gotorch.Tensor[float32], error) {
+	out, err := newResident(geo.B*geo.COut*geo.OH*geo.OW, geo.B, geo.COut, geo.OH, geo.OW)
+	if err != nil {
+		return nil, err
+	}
+	if err := igpu.ConvTransposeFwdF32(x.Impl.Dev.Ptr(), w.Impl.Dev.Ptr(),
+		devOrNull(b), out.Impl.Dev.Ptr(),
+		geo.B, geo.CIn, geo.COut, geo.H, geo.W, geo.OH, geo.OW,
+		geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, geo.KDH, geo.KDW,
+		b != nil); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ConvTranspose2DBackward 反向内核组合：返回 (dx, dw, db)（db 为 nil 当
+// withBias=false）。g 驻留连续 (B,COut,OH,OW)。
+//   - dx：gather 内核（conv_transpose_dx_f32，W 直接吃 torch 布局）；
+//   - dw：torch slow_conv_transpose2d acc_grad_parameters 同构——per-sample
+//     im2col(g)ᵀ·x 的 β 链 GEMM 累加成 dWᵀ(OC·kk, IC)，再 Transpose2D 回
+//     torch [IC,OC,KH,KW]；
+//   - db：g 的行/列双重归约（Conv2DBackward 同式）。
+//
+// dilation=1（kernel dilation 进 im2col 的 k_dil 会产出宽布局 dW，需收缩
+// 步，v1 不做——不支持时显式 ErrUnsupported）。
+func ConvTranspose2DBackward(x, w, g *gotorch.Tensor[float32], geo ConvGeometry, withBias bool) (dx, dw, db *gotorch.Tensor[float32], err error) {
+	if geo.KDH != 1 || geo.KDW != 1 {
+		return nil, nil, nil, fmt.Errorf("%w: conv_transpose2d backward: kernel dilation must be 1 on GPU (got %d/%d)", ErrUnsupported, geo.KDH, geo.KDW)
+	}
+	ohw := geo.OH * geo.OW
+	ihw := geo.H * geo.W
+	kk := geo.KH * geo.KW
+	// dx：确定性 gather
+	dx, err = newResident(geo.B*geo.CIn*ihw, geo.B, geo.CIn, geo.H, geo.W)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := igpu.ConvTransposeDxF32(g.Impl.Dev.Ptr(), w.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(),
+		geo.B, geo.CIn, geo.COut, geo.H, geo.W, geo.OH, geo.OW,
+		geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, geo.KDH, geo.KDW); err != nil {
+		return nil, nil, nil, err
+	}
+	// dw：per-sample β 链 GEMM → dWᵀ [OC·kk, IC] → torch 布局转置
+	dwt, err := igpu.NewBuffer(uint64(geo.COut*kk*geo.CIn) * 4)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer dwt.Free()
+	gcol, err := igpu.NewBuffer(uint64(geo.B*geo.COut*kk*ihw) * 4)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer gcol.Free()
+	// gcol[(oc·kk+tap), ihw]：im2col 以 g 为图像、列网格=输入空间
+	// （stride=转置 stride、pad=转置 pad、k_dil=转置 dilation）
+	if err := igpu.Im2Col2DNCHWF32(g.Impl.Dev.Ptr(), gcol.Ptr(),
+		geo.B, geo.COut, geo.OH, geo.OW, geo.H, geo.W, geo.KH, geo.KW, geo.SH, geo.SW, geo.PH, geo.PW, geo.KDH, geo.KDW); err != nil {
+		return nil, nil, nil, err
+	}
+	for bi := range geo.B {
+		gp := gcol.Ptr() + igpu.DevicePtr(bi*geo.COut*kk*ihw*4)
+		xp := x.Impl.Dev.Ptr() + igpu.DevicePtr(bi*geo.CIn*ihw*4)
+		beta := float32(0)
+		if bi > 0 {
+			beta = 1
+		}
+		// dWᵀ(OC·kk, IC) = gcol(OC·kk, ihw)·x(iC, ihw)ᵀ
+		if err := igpu.GemmF32(gp, xp, dwt.Ptr(), int32(geo.COut*kk), int32(geo.CIn), int32(ihw), false, true, 1, beta); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	dw, err = newResident(geo.CIn*geo.COut*kk, geo.CIn, geo.COut, geo.KH, geo.KW)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := igpu.Transpose2D(dw.Impl.Dev.Ptr(), dwt.Ptr(), 1, uint64(geo.COut*kk), uint64(geo.CIn), 4); err != nil {
+		return nil, nil, nil, err
+	}
+	// db(cOut) = Σ_{b,oh,ow} g：行归约 (B·cOut,ohw)→(B·cOut) + 列归约 →(cOut)
+	if withBias {
+		db, err = newResident(geo.COut, geo.COut)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		tmp, err := igpu.NewBuffer(uint64(geo.B*geo.COut) * 4)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		defer tmp.Free()
+		if err := igpu.RowReduceF32(g.Impl.Dev.Ptr(), tmp.Ptr(), uint64(geo.B*geo.COut), uint64(ohw), igpu.ReduceSum); err != nil {
+			return nil, nil, nil, err
+		}
+		if err := igpu.ColReduceF32(tmp.Ptr(), db.Impl.Dev.Ptr(), uint64(geo.B), uint64(geo.COut), igpu.ReduceSum); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return dx, dw, db, nil
+}
+
+// devOrNull 驻留 bias 指针（nil 张量 → 0 指针，内核按 HASBIAS 忽略）。
+func devOrNull(t *gotorch.Tensor[float32]) igpu.DevicePtr {
+	if t == nil {
+		return 0
+	}
+	return t.Impl.Dev.Ptr()
+}
