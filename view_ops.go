@@ -920,7 +920,7 @@ func (t *Tensor[T]) UnsafeSplitWithSizes(sizes []int, dim int) ([]*Tensor[T], er
 }
 
 // TensorSplitIndices splits t along dim at the given boundaries (aten::
-// tensor_split.arr 索引变体；边界负值折叠、末段吸收余量——shape_ops2.go
+// tensor_split.arr 索引变体；边界负值折叠、末段吸收余量——shape_ops.go
 // splitAtBounds 探针语义；sections 数恒 = len(indices)+1)。
 func TensorSplitIndices[T DType](t *Tensor[T], indices []int, dim int) ([]*Tensor[T], error) {
 	n := len(t.Impl.Sizes)
