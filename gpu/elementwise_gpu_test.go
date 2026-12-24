@@ -165,6 +165,69 @@ func TestBinaryGPUVsCPU(t *testing.T) {
 	}
 }
 
+// TestBcast0GradGPUVsCPU 首维广播 backward：广播侧梯度 = 跨块求和
+// （此前 shortcut 返回 nil 是静默错梯度）。
+func TestBcast0GradGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(23))
+	full := randnF32(rng, 2*6*8)
+	bcast := randnF32(rng, 6*8)
+	rs := randnF32(rng, 2*6*8)
+	run := func(swap, device bool) (out, gSmall []float32) {
+		x, _ := gotorch.New(full, 2, 6, 8) // 全形侧
+		y, _ := gotorch.New(bcast, 1, 6, 8)
+		if swap { // 广播侧换到 x：验证梯度定向
+			x, y = y, x
+		}
+		if device {
+			xr, err := Resident(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			yr, err := Resident(y)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x, y = xr, yr
+		}
+		_ = x.SetRequiresGrad(true)
+		_ = y.SetRequiresGrad(true)
+		o, err := x.Mul(y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _ := gotorch.New(rs, 2, 6, 8)
+		if err := o.Backward(r); err != nil {
+			t.Fatal(err)
+		}
+		gSmall = gradHost(t, y)
+		if device {
+			of, _ := Fetch(o)
+			out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+		} else {
+			out = o.Impl.Data[o.Impl.Offset : o.Impl.Offset+o.Impl.Numel]
+		}
+		return
+	}
+	for _, swap := range []bool{false, true} {
+		co, cg := run(swap, false)
+		go_, gg := run(swap, true)
+		for i := range co {
+			if math.Abs(float64(co[i]-go_[i])) > 2e-5 {
+				t.Fatalf("swap=%v out[%d]: gpu %v vs cpu %v", swap, i, go_[i], co[i])
+			}
+		}
+		if len(gg) != len(cg) || len(cg) == 0 {
+			t.Fatalf("swap=%v bcast-side grad: gpu len %d vs cpu len %d（nil/缺位=静默错梯度）", swap, len(gg), len(cg))
+		}
+		for i := range cg {
+			if math.Abs(float64(cg[i]-gg[i])) > 2e-5*math.Max(1, math.Abs(float64(cg[i]))) {
+				t.Fatalf("swap=%v bcast grad[%d]: gpu %v vs cpu %v", swap, i, gg[i], cg[i])
+			}
+		}
+	}
+}
+
 // TestSoftmaxGPUVsCPU softmax/log_softmax 最后一维 GPU vs CPU。
 func TestSoftmaxGPUVsCPU(t *testing.T) {
 	requireGPU(t)

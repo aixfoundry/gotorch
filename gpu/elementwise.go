@@ -515,8 +515,10 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 
 	// ---- first-dim broadcast（任一侧首维 1 → 另一侧 B>1）：块重复索引
-	// idx % numelIn 对 x/y 同构（anchors [1,C,A] vs 激活 [B,C,A] 的 decode）。
-	// backward：块内逐元素 op 对广播侧导数=1（dx=dy=g 同形直传），常量侧 nil。
+	// idx % numelIn 对 x/y 同构（[1,C,A] 对 [B,C,A] 的块重复）。
+	// backward：同形 per-op 梯度程序作用到物化广播张量——全形侧逐元素
+	// 直传；广播侧跨块求和（[B,blk] 行归约）。广播侧 requires grad 时
+	// 梯度必须显式算，直传/nil 都是静默错值。
 	if len(xs0) == len(ys0) && len(xs0) >= 2 && (ys0[0] == 1 || xs0[0] == 1) &&
 		xs0[0] != ys0[0] {
 		same := true
@@ -561,18 +563,49 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 					return o, nil
 				},
 				func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-					// 广播侧导数 = g 的 per-block 求和才严格；此处按块重复
-					// 语义：若 x 是全形侧则 dx=g 直传、dy=nil（anchors/strideT
-					// 为推理常量，decode 不回传）；x 是广播侧则对称取 dy。
-					// 需要严格广播侧梯度（训练驻留 decode）时后续显式接归约。
+					// 同形 per-op 梯度程序作用到物化广播张量：全形侧逐元素
+					// 直传；广播侧 = 跨块求和（[B, blk] 行归约）——mul 的
+					// dx=g·y、dy=Σg·x 等公式与同形路径同源，直传/nil 都是
+					// 静默错值。
 					gR, gerr := stage(g, "bcast0 g")
 					if gerr != nil {
 						return nil, gerr
 					}
-					if x.Impl.Numel == blk {
-						return []*gotorch.Tensor[float32]{nil, gR}, nil
+					bw, berr := binaryBwdProg(name)
+					if berr != nil {
+						return nil, berr
 					}
-					return []*gotorch.Tensor[float32]{gR, nil}, nil
+					yE, berr := yR2.BroadcastTo(yS...)
+					if berr != nil {
+						return nil, berr
+					}
+					yEx, berr := stage(yE, "bcast0 y full")
+					if berr != nil {
+						return nil, berr
+					}
+					dxF, berr := newResident(g.Impl.Numel, yS...)
+					if berr != nil {
+						return nil, berr
+					}
+					dyF, berr := newResident(g.Impl.Numel, yS...)
+					if berr != nil {
+						return nil, berr
+					}
+					if lerr := launchBinary2Out(bw, gR.Impl.Dev, xR2.Impl.Dev, yEx.Impl.Dev, dxF.Impl.Dev, dyF.Impl.Dev, g.Impl.Numel); lerr != nil {
+						return nil, lerr
+					}
+					gb, berr := newResident(blk, yS[1:]...)
+					if berr != nil {
+						return nil, berr
+					}
+					if kerr := igpu.ColReduceF32(dyF.Impl.Dev.Ptr(), gb.Impl.Dev.Ptr(),
+						uint64(g.Impl.Numel/blk), uint64(blk), igpu.ReduceSum); kerr != nil {
+						return nil, kerr
+					}
+					if x.Impl.Numel == blk {
+						return []*gotorch.Tensor[float32]{gb, dxF}, nil
+					}
+					return []*gotorch.Tensor[float32]{dxF, gb}, nil
 				})
 			if err != nil {
 				return nil, true, err
@@ -610,6 +643,52 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 		p, _ := b.Program()
 		return p
 	}()
+	bwd, berr := binaryBwdProg(name)
+	if berr != nil {
+		return nil, true, berr
+	}
+	out, err := gotorch.Record("gpu.Binary:"+name, []*gotorch.Tensor[float32]{x, y},
+		func() (*gotorch.Tensor[float32], error) {
+			o, serr := newResident(n, xR.Impl.Sizes...)
+			if serr != nil {
+				return nil, serr
+			}
+			var ptrs igpu.Ptrs
+			ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
+			ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+			ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+			if serr := igpu.LaunchElemVM(fwd, &ptrs, uint64(n)); serr != nil {
+				return nil, serr
+			}
+			return o, nil
+		},
+		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+			gR, gerr := stage(g, "Binary g")
+			if gerr != nil {
+				return nil, gerr
+			}
+			dx, derr := newResident(n, xR.Impl.Sizes...)
+			if derr != nil {
+				return nil, derr
+			}
+			dy, dyerr := newResident(yR.Impl.Numel, yR.Impl.Sizes...)
+			if dyerr != nil {
+				return nil, dyerr
+			}
+			if lerr := launchBinary2Out(bwd, gR.Impl.Dev, xR.Impl.Dev, yR.Impl.Dev, dx.Impl.Dev, dy.Impl.Dev, n); lerr != nil {
+				return nil, lerr
+			}
+			return []*gotorch.Tensor[float32]{dx, dy}, nil
+		})
+	if err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
+// binaryBwdProg 同形二元 backward 程序（per-op 解析式；mul/div/max/min
+// 读双方元素，add/sub 仅 g）。
+func binaryBwdProg(name string) (*igpu.Program, error) {
 	var bwd *igpu.Program
 	switch name {
 	case "mul":
@@ -673,45 +752,9 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			b.Store(1, dy)
 		})
 	default:
-		return nil, true, fmt.Errorf("%w: gpu binary %q backward", ErrUnsupported, name)
+		return nil, fmt.Errorf("%w: gpu binary %q backward", ErrUnsupported, name)
 	}
-	out, err := gotorch.Record("gpu.Binary:"+name, []*gotorch.Tensor[float32]{x, y},
-		func() (*gotorch.Tensor[float32], error) {
-			o, serr := newResident(n, xR.Impl.Sizes...)
-			if serr != nil {
-				return nil, serr
-			}
-			var ptrs igpu.Ptrs
-			ptrs.InPtrs[0] = uint64(xR.Impl.Dev.Ptr())
-			ptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
-			ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
-			if serr := igpu.LaunchElemVM(fwd, &ptrs, uint64(n)); serr != nil {
-				return nil, serr
-			}
-			return o, nil
-		},
-		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-			gR, gerr := stage(g, "Binary g")
-			if gerr != nil {
-				return nil, gerr
-			}
-			dx, derr := newResident(n, xR.Impl.Sizes...)
-			if derr != nil {
-				return nil, derr
-			}
-			dy, dyerr := newResident(yR.Impl.Numel, yR.Impl.Sizes...)
-			if dyerr != nil {
-				return nil, dyerr
-			}
-			if lerr := launchBinary2Out(bwd, gR.Impl.Dev, xR.Impl.Dev, yR.Impl.Dev, dx.Impl.Dev, dy.Impl.Dev, n); lerr != nil {
-				return nil, lerr
-			}
-			return []*gotorch.Tensor[float32]{dx, dy}, nil
-		})
-	if err != nil {
-		return nil, true, err
-	}
-	return out, true, nil
+	return bwd, nil
 }
 
 // launchBinary2Out 双输入双输出程序（dy 侧对宿主常量也会算出但被丢弃）。

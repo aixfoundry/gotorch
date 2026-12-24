@@ -250,7 +250,7 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 	case fmt.Sprint(xs) == fmt.Sprint(ys):
 		prog = sameShapeOpProgram(igpu.OpAdd)
 	default:
-		// 首维广播（anchors [1,C,A] + [B,C,A] 类 decode）：块重复语义，
+		// 首维广播（[1,C,A] + [B,C,A] 类）：块重复语义，
 		// 与 dispatchBinary 的 bcast0 分支同内核（idx % numelIn）
 		xs0, ys0 := x.Impl.Sizes, y.Impl.Sizes
 		if len(xs0) == len(ys0) && len(xs0) >= 2 && (ys0[0] == 1 || xs0[0] == 1) &&
@@ -264,7 +264,7 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 		}() {
 			return dispatchBinary("add", x, y)
 		}
-		// 中间轴广播（darknet v1 上采样路 (b,c,hw)+(c,hw)）：y 物化成
+		// 中间轴广播（[B,C,H,W] 上采样路 (b,c,hw)+(c,hw) 类）：y 物化成
 		// x 形状后走同形加；dy = batch 维归约（ReduceSum 分块）
 		if len(ys) == 2 && len(xs) == 3 && xs[1] == ys[0] && xs[2] == ys[1] &&
 			xR.Impl.Contig && yR.Impl.Contig {
