@@ -1,8 +1,12 @@
 package gotorch
 
 import (
+	"fmt"
 	"math"
 	"math/big"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -53,26 +57,30 @@ func TestExpF64Within1ULP(t *testing.T) {
 		}
 		return int(ib - ia)
 	}
-	check := func(x float64) {
+	check := func(x float64) error {
 		got := expF64(x)
 		if x < -745.2 { // 下溢区：fdlibm 直接回 0，真值对比语义退化
-			return
+			return nil
 		}
 		if ref := expRefHighPrec(x); got != ref && ulp(got, ref) > 1 {
-			t.Fatalf("expF64(%v) = %b, 真值 = %b（>1 ULP）", x, got, ref)
+			return fmt.Errorf("expF64(%v) = %b, 真值 = %b（>1 ULP）", x, got, ref)
 		}
+		return nil
 	}
+	// 采样点先收集（循环序与原实现逐位一致），再多核并行对拍
+	//（big.Float oracle 每点 ~50µs，单线程 22s → 32 核 ~1s）。
+	var xs []float64
 	// softmax 实际域：(−80,0] 稠密网格
 	for x := -80.0; x <= 0.0; x += 1e-3 {
-		check(x)
+		xs = append(xs, x)
 	}
 	// 极端负域（下溢过渡带边界内）
 	for x := -745.0; x < -80.0; x += 3.7 {
-		check(x)
+		xs = append(xs, x)
 	}
 	// 上溢过渡带
 	for x := 700.0; x < 710.0; x += 1e-1 {
-		check(x)
+		xs = append(xs, x)
 	}
 	// 全指数域随机尾数采样（2047=Inf/NaN 类跳过）
 	rng := uint64(12345)
@@ -83,8 +91,36 @@ func TestExpF64Within1ULP(t *testing.T) {
 			if math.IsNaN(x) {
 				continue
 			}
-			check(x)
+			xs = append(xs, x)
 		}
+	}
+	var idx atomic.Int64
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for range runtime.GOMAXPROCS(0) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(idx.Add(1)) - 1
+				if i >= len(xs) {
+					return
+				}
+				if err := check(xs[i]); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		t.Fatal(firstErr)
 	}
 	// 特殊值：精确语义类必须逐位一致（±Overflow 边界的有限/Inf 差异归
 	// ≤1 ULP oracle 管——实测 archExp 在边界误报 +Inf，expF64 正确）

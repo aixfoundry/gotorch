@@ -695,7 +695,24 @@ func foldAddContig[F float32 | float64](data, src []F, outNumel int) {
 }
 
 // addRed returns the numeric add fold via arith.
-func addRed[T DType](a, b T) T { return arith[T]().add(a, b) }
+// addRed 归约加法：内置类型直加（arith[T]().add 的 any 往返逐元素堆
+// 分配，大归约慢两个量级）；结果与 wrapOps 路径逐位一致（half/命名
+// 类型回落原路径）。
+func addRed[T DType](a, b T) T {
+	switch x := any(a).(type) {
+	case float32:
+		return any(x + any(b).(float32)).(T)
+	case float64:
+		return any(x + any(b).(float64)).(T)
+	case int64:
+		return any(x + any(b).(int64)).(T)
+	case complex64:
+		return any(x + any(b).(complex64)).(T)
+	case complex128:
+		return any(x + any(b).(complex128)).(T)
+	}
+	return arith[T]().add(a, b)
+}
 
 // maxRed folds with greater-than, first-seen wins ties (NaN 恒败：IEEE 语义，
 // fmax/fmin/Maximum/nanExtreme 依赖). Reduce-extremum forward kernels use

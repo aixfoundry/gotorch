@@ -33,12 +33,15 @@ func TestTransformerConverges(t *testing.T) {
 }
 
 // Determinism guard: two identical runs must land on the exact same accuracy.
+// 确定性是逐算子的逐位属性：首几个 epoch 即覆盖全部算子/链路，重复 300
+// epoch 对检测力无增益（收敛阈值由 TestTransformerConverges 全量覆盖）。
 func TestTransformerDeterministic(t *testing.T) {
-	a1, l1, err := runTraining(epochs)
+	const detEpochs = 8
+	a1, l1, err := runTraining(detEpochs)
 	if err != nil {
 		t.Fatalf("runTraining 1: %v", err)
 	}
-	a2, l2, err := runTraining(epochs)
+	a2, l2, err := runTraining(detEpochs)
 	if err != nil {
 		t.Fatalf("runTraining 2: %v", err)
 	}
