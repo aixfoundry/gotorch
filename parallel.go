@@ -264,32 +264,59 @@ func mmBlockRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi
 				r2 := ad[ao+(i+2)*d.aM:]
 				r3 := ad[ao+(i+3)*d.aM:]
 				obase := flat*m*n + i*n
+				aK1 := d.aK == 1
 				for j0 := clo; j0+4 <= chi; j0 += 4 {
 					var s00, s01, s02, s03, s10, s11, s12, s13,
 						s20, s21, s22, s23, s30, s31, s32, s33 F
-					for kk := range k {
-						bp := bd[bo+kk*d.bK+j0:]
-						b0, b1, b2, b3 := bp[0], bp[1], bp[2], bp[3]
-						a0 := r0[kk*d.aK]
-						a1 := r1[kk*d.aK]
-						a2 := r2[kk*d.aK]
-						a3 := r3[kk*d.aK]
-						s00 += a0 * b0
-						s01 += a0 * b1
-						s02 += a0 * b2
-						s03 += a0 * b3
-						s10 += a1 * b0
-						s11 += a1 * b1
-						s12 += a1 * b2
-						s13 += a1 * b3
-						s20 += a2 * b0
-						s21 += a2 * b1
-						s22 += a2 * b2
-						s23 += a2 * b3
-						s30 += a3 * b0
-						s31 += a3 * b1
-						s32 += a3 * b2
-						s33 += a3 * b3
+					if aK1 {
+						// a 行内连续（Linear 前向 a 形态）：去掉 4 次
+						// kk*d.aK 乘法；逐元素 kk 升序左折不变
+						for kk := range k {
+							bp := bd[bo+kk*d.bK+j0:]
+							b0, b1, b2, b3 := bp[0], bp[1], bp[2], bp[3]
+							a0, a1, a2, a3 := r0[kk], r1[kk], r2[kk], r3[kk]
+							s00 += a0 * b0
+							s01 += a0 * b1
+							s02 += a0 * b2
+							s03 += a0 * b3
+							s10 += a1 * b0
+							s11 += a1 * b1
+							s12 += a1 * b2
+							s13 += a1 * b3
+							s20 += a2 * b0
+							s21 += a2 * b1
+							s22 += a2 * b2
+							s23 += a2 * b3
+							s30 += a3 * b0
+							s31 += a3 * b1
+							s32 += a3 * b2
+							s33 += a3 * b3
+						}
+					} else {
+						for kk := range k {
+							bp := bd[bo+kk*d.bK+j0:]
+							b0, b1, b2, b3 := bp[0], bp[1], bp[2], bp[3]
+							a0 := r0[kk*d.aK]
+							a1 := r1[kk*d.aK]
+							a2 := r2[kk*d.aK]
+							a3 := r3[kk*d.aK]
+							s00 += a0 * b0
+							s01 += a0 * b1
+							s02 += a0 * b2
+							s03 += a0 * b3
+							s10 += a1 * b0
+							s11 += a1 * b1
+							s12 += a1 * b2
+							s13 += a1 * b3
+							s20 += a2 * b0
+							s21 += a2 * b1
+							s22 += a2 * b2
+							s23 += a2 * b3
+							s30 += a3 * b0
+							s31 += a3 * b1
+							s32 += a3 * b2
+							s33 += a3 * b3
+						}
 					}
 					out[obase+j0], out[obase+j0+1], out[obase+j0+2], out[obase+j0+3] = s00, s01, s02, s03
 					out[obase+n+j0], out[obase+n+j0+1], out[obase+n+j0+2], out[obase+n+j0+3] = s10, s11, s12, s13
@@ -339,6 +366,35 @@ func mmBlockRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi
 					}
 					outRow[j] = s
 				}
+			} else if d.bK == 1 {
+				// b 列内连续（nn.Linear w.T() 形态：bN=out、bK=1）：
+				// 4 列并列点积共享 a 读，逐元素仍按 kk 升序严格左折（位级
+				// 等价）。原逐列核在内层单累加器 + 每次重读 a，受限于标量
+				// 依赖链与带宽。
+				j := clo
+				for ; j+4 <= chi; j += 4 {
+					var s0, s1, s2, s3 F
+					b0 := bd[bo+j*d.bN:]
+					b1 := bd[bo+(j+1)*d.bN:]
+					b2 := bd[bo+(j+2)*d.bN:]
+					b3 := bd[bo+(j+3)*d.bN:]
+					for kk := range k {
+						av := arow[kk*d.aK]
+						s0 += av * b0[kk]
+						s1 += av * b1[kk]
+						s2 += av * b2[kk]
+						s3 += av * b3[kk]
+					}
+					outRow[j], outRow[j+1], outRow[j+2], outRow[j+3] = s0, s1, s2, s3
+				}
+				for ; j < chi; j++ {
+					var s F
+					bj := bd[bo+j*d.bN:]
+					for kk := range k {
+						s += arow[kk*d.aK] * bj[kk]
+					}
+					outRow[j] = s
+				}
 			} else {
 				for j := clo; j < chi; j++ {
 					var s F
@@ -366,7 +422,7 @@ func mmBlockRange[F float32 | float64 | int64](out, ad, bd []F, d mmDims, lo, hi
 // row-major) collapses to a flat r*unit walk; every other layout uses a
 // per-slot odometer. Declines (caller keeps the serial loop): below-
 // threshold work, degenerate folds (redSize ≤ 1) and single-slot outputs.
-func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop map[int]bool, f func(T, T) T) bool {
+func reduceParallelInto[T DType](data []T, impl *TensorImpl[T], drop []bool, f func(T, T) T) bool {
 	if parallelWorkerCount() < 2 || impl.Numel < parallelThreshold {
 		return false
 	}

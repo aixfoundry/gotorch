@@ -312,6 +312,34 @@ func BinaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error)
 	}
 	ia := broadcastImpls(shape, a)
 	ib := broadcastImpls(shape, b)
+	// 快路径：同形连续或末维广播（连续/无偏移）直接线性索引，跳过
+	// broadcastIndex 逐元素里程计（同元素同 f，位级等价）。
+	if a.Impl.Contig && b.Impl.Contig && a.Impl.Offset == 0 && b.Impl.Offset == 0 {
+		ad, bd, dd := ia.Data, ib.Data, dst.Impl.Data
+		switch {
+		case shapeEq(a.Impl.Sizes, shape) && shapeEq(b.Impl.Sizes, shape):
+			for i := range dst.Impl.Numel {
+				dd[i] = f(ad[i], bd[i])
+			}
+			return dst, nil
+		case len(shape) > 0 && shapeEq(a.Impl.Sizes, shape) && shapeEq(b.Impl.Sizes, shape[len(shape)-1:]):
+			n := shape[len(shape)-1]
+			for i := 0; i < dst.Impl.Numel; i += n {
+				for j := range n {
+					dd[i+j] = f(ad[i+j], bd[j])
+				}
+			}
+			return dst, nil
+		case len(shape) > 0 && shapeEq(b.Impl.Sizes, shape) && shapeEq(a.Impl.Sizes, shape[len(shape)-1:]):
+			n := shape[len(shape)-1]
+			for i := 0; i < dst.Impl.Numel; i += n {
+				for j := range n {
+					dd[i+j] = f(ad[j], bd[i+j])
+				}
+			}
+			return dst, nil
+		}
+	}
 	for i := range dst.Impl.Numel {
 		dst.Impl.Data[i] = f(ia.Data[broadcastIndex(ia, shape, i)], ib.Data[broadcastIndex(ib, shape, i)])
 	}

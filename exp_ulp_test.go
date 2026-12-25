@@ -12,29 +12,45 @@ import (
 
 // expRefHighPrec 用 big.Float 220 位精度计算 exp(x)（arg-reduce + Taylor），
 // 返回最近邻 float64——实现无关的真值 oracle。
-func expRefHighPrec(x float64) float64 {
-	const prec = 220
-	bx := new(big.Float).SetPrec(prec).SetFloat64(x)
-	// ln2 与 1/ln2：60 位有效十进制字面量，舍入到 prec
-	ln2, _, _ := big.ParseFloat("0.693147180559945309417232121458176568075500134360255254120680", 10, prec, big.ToNearestEven)
-	invLn2, _, _ := big.ParseFloat("1.442695040888963407359924681001892137426645954152985934135449", 10, prec, big.ToNearestEven)
+const expRefPrec = 220
 
+var expLn2, expInvLn2 = func() (*big.Float, *big.Float) {
+	ln2, _, _ := big.ParseFloat("0.693147180559945309417232121458176568075500134360255254120680", 10, expRefPrec, big.ToNearestEven)
+	invLn2, _, _ := big.ParseFloat("1.442695040888963407359924681001892137426645954152985934135449", 10, expRefPrec, big.ToNearestEven)
+	return ln2, invLn2
+}()
+
+// expScratch 一次 oracle 调用的 big.Float 工作区（Pool 复用；原实现每次
+// 调用解析两遍 60 位常量并逐项分配，49 万点对拍下解析/分配即主开销）。
+type expScratch struct {
+	bx, kf, kBig, r, term, sum, den *big.Float
+}
+
+var expScratchPool = sync.Pool{New: func() any {
+	mk := func() *big.Float { return new(big.Float).SetPrec(expRefPrec) }
+	return &expScratch{mk(), mk(), mk(), mk(), mk(), mk(), mk()}
+}}
+
+func expRefHighPrec(x float64) float64 {
+	const prec = expRefPrec
+	sc := expScratchPool.Get().(*expScratch)
+	defer expScratchPool.Put(sc)
+	bx := sc.bx.SetFloat64(x)
 	// k = round(x/ln2)
-	kf := new(big.Float).SetPrec(prec).Mul(bx, invLn2)
+	kf := sc.kf.Mul(bx, expInvLn2)
 	ki, _ := kf.Int64()
 	k := int(ki)
-	if kf.Sign() < 0 && new(big.Float).SetPrec(prec).SetInt64(int64(k)).Cmp(kf) > 0 {
+	if kf.Sign() < 0 && sc.kBig.SetInt64(int64(k)).Cmp(kf) > 0 {
 		k--
 	}
 	// r = x − k·ln2（|r| ≤ ln2/2）
-	r := new(big.Float).SetPrec(prec).Sub(bx, new(big.Float).SetPrec(prec).Mul(new(big.Float).SetPrec(prec).SetInt64(int64(k)), ln2))
-
+	r := sc.r.Sub(bx, sc.den.Mul(sc.kBig.SetInt64(int64(k)), expLn2))
 	// exp(r) = Σ rⁿ/n!，项指数跌破 -prec-2 即可终止
-	term := new(big.Float).SetPrec(prec).SetInt64(1)
-	sum := new(big.Float).SetPrec(prec).SetInt64(1)
+	term := sc.term.SetInt64(1)
+	sum := sc.sum.SetInt64(1)
 	for i := 1; i < 400; i++ {
 		term.Mul(term, r)
-		term.Quo(term, new(big.Float).SetPrec(prec).SetInt64(int64(i)))
+		term.Quo(term, sc.den.SetInt64(int64(i)))
 		sum.Add(sum, term)
 		if term.MantExp(nil) < -prec-2 {
 			break
@@ -46,9 +62,6 @@ func expRefHighPrec(x float64) float64 {
 	return math.Ldexp(f64sum, k)
 }
 
-// TestExpF64Within1ULP expF64（stdlib 可移植 Exp 原文内嵌，见 exp.go）与
-// 200 位真值 oracle 差 ≤1 ULP——可移植实现的精度承诺，实现无关且不受
-// amd64 archExp 汇编（实测远负域可差 2 ULP）影响。
 func TestExpF64Within1ULP(t *testing.T) {
 	ulp := func(a, b float64) int {
 		ia, ib := math.Float64bits(a), math.Float64bits(b)

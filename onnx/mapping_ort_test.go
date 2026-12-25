@@ -1,13 +1,17 @@
 package onnx
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	torch "github.com/aixfoundry/gotorch"
@@ -72,6 +76,9 @@ func runORT(t *testing.T, name string, feeds string, in *torch.Tensor[float32],
 		t.Skip("python oracle unavailable")
 	}
 	script := filepath.Join("testdata", "ort_check.py")
+	if msg, ok := ortWorkerCall(py, script, path, feeds, ref); ok {
+		return msg
+	}
 	cmd := exec.Command(py, script, path, feeds)
 	cmd.Env = append(os.Environ(), "GOTORCH_REF="+ref)
 	out, err := cmd.CombinedOutput()
@@ -79,6 +86,60 @@ func runORT(t *testing.T, name string, feeds string, in *torch.Tensor[float32],
 		t.Fatalf("oracle %s: %v\n%s", name, err, out)
 	}
 	return string(out)
+}
+
+// ortWorkerProc 常驻 python oracle 进程（--serve 模式）：import onnxruntime
+// 是逐用例 spawn 的主要成本（~0.3s × 30+ 用例），serve 模式只 import
+// 一次逐行处理。全部测试串行使用（tracing 全局单 goroutine 设计不允许
+// 并发 Export），锁仅作租约保护。
+type ortWorkerProc struct {
+	mu   sync.Mutex
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	out  *bufio.Reader
+	dead bool
+}
+
+var (
+	ortWorkerOnce sync.Once
+	ortWorker     *ortWorkerProc
+)
+
+func ortWorkerCall(py, script, path, feeds, ref string) (string, bool) {
+	ortWorkerOnce.Do(func() {
+		cmd := exec.Command(py, script, "--serve")
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return
+		}
+		if err := cmd.Start(); err != nil {
+			return
+		}
+		ortWorker = &ortWorkerProc{cmd: cmd, in: in, out: bufio.NewReader(out)}
+	})
+	if ortWorker == nil {
+		return "", false
+	}
+	w := ortWorker
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.dead {
+		return "", false
+	}
+	if _, err := fmt.Fprintf(w.in, "%s\t%s\t%s\n", path, feeds, ref); err != nil {
+		w.dead = true
+		return "", false
+	}
+	line, err := w.out.ReadString('\n')
+	if err != nil {
+		w.dead = true
+		return "", false
+	}
+	return strings.TrimRight(line, "\n"), true
 }
 
 // saveNPY writes a float32 .npy v1.0 file (the 128-byte header form numpy

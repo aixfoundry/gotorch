@@ -257,17 +257,17 @@ func TestParallelReduceEngaged(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		impl *TensorImpl[float64]
-		drop map[int]bool
+		drop []bool
 		want bool
 	}{
-		{"leading-block", impl, map[int]bool{0: true, 1: true}, true},
-		{"trailing-block", impl, map[int]bool{1: true, 2: true}, true},
-		{"single-dim0", impl, map[int]bool{0: true}, true},
-		{"single-dim-last", impl, map[int]bool{2: true}, true},
-		{"separated-F-R-F", impl, map[int]bool{1: true}, true},
-		{"separated-R-F-R", impl, map[int]bool{0: true, 2: true}, true},
-		{"full-reduction", impl, map[int]bool{0: true, 1: true, 2: true}, false},
-		{"degenerate-redsize1", y.Impl, map[int]bool{0: true}, false},
+		{"leading-block", impl, []bool{true, true, false}, true},
+		{"trailing-block", impl, []bool{false, true, true}, true},
+		{"single-dim0", impl, []bool{true, false, false}, true},
+		{"single-dim-last", impl, []bool{false, false, true}, true},
+		{"separated-F-R-F", impl, []bool{false, true, false}, true},
+		{"separated-R-F-R", impl, []bool{true, false, true}, true},
+		{"full-reduction", impl, []bool{true, true, true}, false},
+		{"degenerate-redsize1", y.Impl, []bool{true, false}, false},
 	} {
 		slots := 1
 		for i := range c.impl.Sizes {

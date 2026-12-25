@@ -520,7 +520,7 @@ func (t *Tensor[T]) reduceCount(dims []int) (int, error) {
 // slot so max/min work for any dtype.
 func reduceKeep[T DType](t *Tensor[T], dims []int, keep bool, f func(T, T) T) (*Tensor[T], error) {
 	n := len(t.Impl.Sizes)
-	drop := map[int]bool{}
+	drop := make([]bool, n)
 	if len(dims) == 0 {
 		for i := range n {
 			drop[i] = true
@@ -590,7 +590,7 @@ func reduceKeep[T DType](t *Tensor[T], dims []int, keep bool, f func(T, T) T) (*
 // (all-reduce, prefix or suffix): only then does a flat row-major walk visit
 // output slots in block-aligned runs, so the direct-access fast fold's
 // block↔slot mapping matches the odometer visitation order.
-func blockFoldable(n int, drop map[int]bool) bool {
+func blockFoldable(n int, drop []bool) bool {
 	leading := 0
 	for leading < n && drop[leading] {
 		leading++
@@ -612,7 +612,7 @@ func blockFoldable(n int, drop map[int]bool) bool {
 // (all-reduce over 4M f64: 278ms → 8.5ms, D3 baseline).
 func reduceKeepAdd[T DType](t *Tensor[T], dims []int, keep bool) (*Tensor[T], error) {
 	n := len(t.Impl.Sizes)
-	drop := map[int]bool{}
+	drop := make([]bool, n)
 	if len(dims) == 0 {
 		for i := range n {
 			drop[i] = true
@@ -1010,7 +1010,7 @@ func prodParallelF[F float32 | float64](data, src []F, outNumel int) {
 // 串行序保位级，跨槽输出分区并行)；everything else defers to reduceKeep.
 func reduceKeepProd[T DType](t *Tensor[T], dims []int, keep bool) (*Tensor[T], error) {
 	n := len(t.Impl.Sizes)
-	drop := map[int]bool{}
+	drop := make([]bool, n)
 	if len(dims) == 0 {
 		for i := range n {
 			drop[i] = true
