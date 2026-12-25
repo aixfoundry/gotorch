@@ -382,37 +382,39 @@ func contiguizeMat(t *gotorch.Tensor[float32], batch, rows, cols int) (*gotorch.
 	return out, nil
 }
 
-// contiguizeViaHost 全 strided 视图的宿主中转连续化（正确性优先，
-// 带宽开销为优化项）。
-func contiguizeViaHost(t *gotorch.Tensor[float32], batch, rows, cols int) (*gotorch.Tensor[float32], error) {
-	st, sz := t.Impl.Strides, t.Impl.Sizes
-	phys := 1
-	for d := range st {
-		phys += (sz[d] - 1) * st[d]
+// gatherContig 通用 strided 视图 → 连续行主物化（设备侧 gather 内核，
+// 替代宿主 round-trip：消 PCIe 往返且 CUDA Graph 捕获窗合法——D2H 守卫
+// 会拒绝宿主中转）。
+func gatherContig(t *gotorch.Tensor[float32], shape ...int) (*gotorch.Tensor[float32], error) {
+	if t.Impl.Numel > 1<<31 || len(t.Impl.Sizes) > 8 {
+		return nil, fmt.Errorf("%w: gather contig numel/rank out of kernel range", ErrUnsupported)
 	}
-	host, err := FetchHost(t.Impl.Dev, phys)
+	sizes := make([]int64, len(t.Impl.Sizes))
+	strides := make([]int64, len(t.Impl.Strides))
+	for i := range sizes {
+		sizes[i] = int64(t.Impl.Sizes[i])
+		strides[i] = int64(t.Impl.Strides[i])
+	}
+	b, err := igpu.NewBuffer(uint64(t.Impl.Numel) * 4)
 	if err != nil {
 		return nil, err
 	}
-	total := t.Impl.Numel
-	logical := make([]float32, total)
-	idx := make([]int, len(sz))
-	for i := 0; i < total; i++ {
-		off := t.Impl.Offset
-		for d := range sz {
-			off += idx[d] * st[d]
-		}
-		logical[i] = host[off]
-		// odometer
-		for d := len(sz) - 1; d >= 0; d-- {
-			idx[d]++
-			if idx[d] < sz[d] {
-				break
-			}
-			idx[d] = 0
-		}
+	if err := igpu.StridedGatherF32(t.Impl.Dev.Ptr()+igpu.DevicePtr(t.Impl.Offset*4), b.Ptr(), 0, sizes, strides, int64(t.Impl.Numel)); err != nil {
+		b.Free()
+		return nil, err
 	}
-	return hostToResident(logical, batch, rows, cols)
+	out := &gotorch.TensorImpl[float32]{Dev: b}
+	if err := out.SetSizesAndStrides(shape, nil); err != nil {
+		b.Free()
+		return nil, err
+	}
+	return &gotorch.Tensor[float32]{Impl: out}, nil
+}
+
+// contiguizeViaHost → gatherContig：全 strided 视图连续化（原宿主中转
+// 路径已被设备侧 gather 内核取代）。
+func contiguizeViaHost(t *gotorch.Tensor[float32], batch, rows, cols int) (*gotorch.Tensor[float32], error) {
+	return gatherContig(t, batch, rows, cols)
 }
 
 // igemmAcc β 累加 GEMM（C += A·B）。
@@ -527,40 +529,14 @@ func dispatchMMaBroadcast(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float3
 	return out, true, nil
 }
 
-// contiguizeMat2D 2D offset 视图 → 连续驻留副本（host 中转，含 Offset）。
+// contiguizeMat2D 2D offset/strided 视图 → 连续驻留副本（设备侧 gather
+// 内核；原宿主中转不可入捕获图且逐 iter PCIe 往返）。
 func contiguizeMat2D(t *gotorch.Tensor[float32], rows, cols int) (*gotorch.Tensor[float32], error) {
 	st := t.Impl.Strides
 	if st[len(st)-1] == 1 && st[len(st)-2] == cols && t.Impl.Offset == 0 {
 		return t, nil
 	}
-	phys := t.Impl.Offset + 1
-	for d := range st {
-		phys += (t.Impl.Sizes[d] - 1) * st[d]
-	}
-	host, err := FetchHost(t.Impl.Dev, phys)
-	if err != nil {
-		return nil, err
-	}
-	logical := make([]float32, t.Impl.Numel)
-	idx := make([]int, len(st))
-	for i := 0; i < t.Impl.Numel; i++ {
-		off := t.Impl.Offset
-		for d := range idx {
-			off += idx[d] * st[d]
-		}
-		if off >= len(host) {
-			return nil, fmt.Errorf("%w: contiguize2D offset %d out of range", ErrUnsupported, off)
-		}
-		logical[i] = host[off]
-		for d := len(idx) - 1; d >= 0; d-- {
-			idx[d]++
-			if idx[d] < t.Impl.Sizes[d] {
-				break
-			}
-			idx[d] = 0
-		}
-	}
-	return hostToResident(logical, rows, cols)
+	return gatherContig(t, rows, cols)
 }
 
 // allOnes 批维全 1（torch 广播批维判定）。

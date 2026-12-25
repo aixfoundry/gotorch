@@ -31,6 +31,10 @@ var (
 	cbDgemm     func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, a uint64, lda int32, b uint64, ldb int32, beta unsafe.Pointer, c uint64, ldc int32) int32
 	cbCreate    func(hdl *uintptr) int32
 	cbSetStream func(hdl, stream uintptr) int32
+	// SetWorkspace_v2 固定 cublas 内部 workspace 到我们预分配的显存块：
+	// 捕获窗内 cublas 首次在捕获流上跑 GEMM 会 lazily 分配 workspace
+	//（cuMemAlloc 入捕获流即捕获失败），固定后分配只发生在捕获前。
+	cbSetWorkspace func(hdl uintptr, ptr uint64, bytes uintptr) int32
 	// GemmStridedBatchedEx 单符号（无 _v2 分叉；computeType=COMPUTE_32F
 	// 语义下 alpha/beta 传 float*，同 GemmEx）。
 	cbGemmStridedBatched func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer,
@@ -52,6 +56,7 @@ func ensureCublas() error {
 		cublasLib = lib
 		purego.RegisterLibFunc(&cbCreate, lib, "cublasCreate_v2")
 		purego.RegisterLibFunc(&cbSetStream, lib, "cublasSetStream_v2")
+		purego.RegisterLibFunc(&cbSetWorkspace, lib, "cublasSetWorkspace_v2")
 		// gemm 有 legacy/_v2 双符号，绑 _v2（与 libcuda 的 _v2 陷阱同理）。
 		purego.RegisterLibFunc(&cbSgemm, lib, "cublasSgemm_v2")
 		purego.RegisterLibFunc(&cbDgemm, lib, "cublasDgemm_v2")
@@ -254,6 +259,52 @@ func GemmStridedBatchedF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool
 		}
 		if launchSyncOn {
 			return Sync()
+		}
+		return nil
+	})
+}
+
+// cublas 固定 workspace：64 MiB 覆盖 sm75–sm90 全部默认档（默认约
+// 4–32 MiB 视架构），进程生命周期持有——cublasSetWorkspace 之后 cublas
+// 不再自行 Alloc/Free workspace（捕获窗内致命）。对逐算子路径无害
+// （等价换一块预分配 scratch），只做一次。
+const cublasWSBytes = 64 << 20
+
+var (
+	cublasWSOnce sync.Once
+	cublasWSErr  error
+)
+
+func cublasUseFixedWorkspace() error {
+	cublasWSOnce.Do(func() {
+		if err := ensureCublas(); err != nil {
+			cublasWSErr = err
+			return
+		}
+		p, err := Alloc(cublasWSBytes)
+		if err != nil {
+			cublasWSErr = err
+			return
+		}
+		cublasWSErr = withCtx(func(_ *drvAPI) error {
+			if st := cbSetWorkspace(cublasHdl, uint64(p), cublasWSBytes); st != cublasStat {
+				return cbStatus("cublasSetWorkspace", st)
+			}
+			return nil
+		})
+	})
+	return cublasWSErr
+}
+
+// cublasBindStream 把全局 cublas handle 绑到指定流（捕获会话：暖机/
+// 录制/回放均用 capture stream，结束还原 stream 0）。
+func cublasBindStream(stream uintptr) error {
+	if err := ensureCublas(); err != nil {
+		return err
+	}
+	return withCtx(func(_ *drvAPI) error {
+		if st := cbSetStream(cublasHdl, stream); st != cublasStat {
+			return cbStatus("cublasSetStream", st)
 		}
 		return nil
 	})

@@ -60,6 +60,18 @@ type drvAPI struct {
 		extra unsafe.Pointer,
 	) int32
 	cuGetErrorName func(code int32, name **byte) int32
+	// CUDA Graph（流捕获）绑定：捕获 = 在专用 stream 上录一遍真前向，
+	// 实例化后单次 launch 回放（消逐算子 launch 开销）。
+	cuStreamCreate              func(pStream *uintptr, flags uint32) int32
+	cuStreamDestroy             func(stream uintptr) int32
+	cuStreamSynchronize         func(stream uintptr) int32
+	cuStreamBeginCapture        func(stream uintptr, mode uint32) int32
+	cuStreamEndCapture          func(stream uintptr, pGraph *uintptr) int32
+	cuStreamIsCapturing         func(stream uintptr, status *int32) int32
+	cuGraphInstantiateWithFlags func(pExec *uintptr, graph uintptr, flags uint64) int32
+	cuGraphLaunch               func(exec, stream uintptr) int32
+	cuGraphExecDestroy          func(exec uintptr) int32
+	cuGraphDestroy              func(graph uintptr) int32
 }
 
 var (
@@ -101,6 +113,18 @@ func loadDriver() (*drvAPI, error) {
 		{&a.cuModuleGetFunction, "cuModuleGetFunction"},
 		{&a.cuLaunchKernel, "cuLaunchKernel"},
 		{&a.cuGetErrorName, "cuGetErrorName"},
+		// CUDA Graph：cuGraphInstantiate 有 legacy/_v2/WithFlags 三符号，
+		// 绑 WithFlags（CUDA 11.4+ 稳定 3 参签名，规避 11/12 参数分叉）。
+		{&a.cuStreamCreate, "cuStreamCreate"},
+		{&a.cuStreamDestroy, "cuStreamDestroy"},
+		{&a.cuStreamSynchronize, "cuStreamSynchronize"},
+		{&a.cuStreamBeginCapture, "cuStreamBeginCapture"},
+		{&a.cuStreamEndCapture, "cuStreamEndCapture"},
+		{&a.cuStreamIsCapturing, "cuStreamIsCapturing"},
+		{&a.cuGraphInstantiateWithFlags, "cuGraphInstantiateWithFlags"},
+		{&a.cuGraphLaunch, "cuGraphLaunch"},
+		{&a.cuGraphExecDestroy, "cuGraphExecDestroy"},
+		{&a.cuGraphDestroy, "cuGraphDestroy"},
 	} {
 		purego.RegisterLibFunc(b.dst, lib, b.name)
 	}
@@ -211,7 +235,11 @@ func Available() bool { return Init() == nil }
 
 // Sync 阻塞等待上下文所有工作完成。
 // 首版每操作后同步以保证正确性；异步流水线后优化。
+// 捕获窗内禁止（cuCtxSynchronize 非图捕获合法操作）。
 func Sync() error {
+	if Capturing() {
+		return fmt.Errorf("%w: Sync", ErrCaptureActive)
+	}
 	return withCtx(func(a *drvAPI) error {
 		if code := a.cuCtxSynchronize(); code != 0 {
 			return cudaErr("cuCtxSynchronize", code)
@@ -220,8 +248,19 @@ func Sync() error {
 	})
 }
 
-// Alloc 分配显存并返回设备指针。
+// Alloc 分配显存并返回设备指针。捕获会话期间走 bump arena（回放间
+// 指针必须稳定）；测量会话只计数不接管。
 func Alloc(bytes uint64) (DevicePtr, error) {
+	if h := allocHookLoad(); h != nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.arena != nil {
+			return h.arena.bump(bytes)
+		}
+		// 测量口径与 arena bump 同一 256B 对齐——按原始字节计容会在
+		// 千级分配下少算对齐膨胀，捕获期必然 ErrArenaExhausted。
+		h.measure += (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
+	}
 	var p uint64
 	err := withCtx(func(a *drvAPI) error {
 		if code := a.cuMemAlloc(&p, bytes); code != 0 {
@@ -259,9 +298,13 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 	fmt.Fprintf(os.Stderr, "ALLOCTRACE %s ptr=%d bytes=%d from=%s\n", kind, uint64(p), bytes, name)
 }
 
-// Free 释放显存。
+// Free 释放显存。arena 拥有的指针（捕获图驻留内存）不真正释放——
+// 图回放引用这些地址，生命周期归 GraphExec.Free。
 func Free(p DevicePtr) error {
 	allocTrace("free", p, 0)
+	if arenaOwned(p) {
+		return nil
+	}
 	return withCtx(func(a *drvAPI) error {
 		if code := a.cuMemFree(uint64(p)); code != 0 {
 			return cudaErr("cuMemFree", code)
@@ -271,7 +314,18 @@ func Free(p DevicePtr) error {
 }
 
 // Memset8 将 dst 起始 count 字节置为 v 并阻塞至完成。
+// 捕获窗内改为 capture stream 上的异步 memset（成为图 memset 节点，
+// 回放每 iter 重放清零——zerosResident/Cat 依赖此语义）；异步化不再
+// 阻塞，宿主随后读取需经 Sync/D2H 的同步点保证可见。
 func Memset8(dst DevicePtr, v byte, count uint64) error {
+	if s := curStream(); s != 0 {
+		return withCtx(func(a *drvAPI) error {
+			if code := a.cuMemsetD8Async(uint64(dst), v, count, s); code != 0 {
+				return cudaErr("cuMemsetD8Async(capture)", code)
+			}
+			return nil
+		})
+	}
 	return withCtx(func(a *drvAPI) error {
 		if code := a.cuMemsetD8Async(uint64(dst), v, count, 0); code != 0 {
 			return cudaErr("cuMemsetD8Async", code)
@@ -284,14 +338,19 @@ func Memset8(dst DevicePtr, v byte, count uint64) error {
 }
 
 // H2D 阻塞拷贝主机数据到显存。data 长度不得超过分配大小。
-// D2D 设备间拷贝（stream 0，阻塞至完成）。
+// D2D 设备间拷贝（stream 0，阻塞至完成）。捕获窗内改为 capture stream
+// 异步拷贝（图 memcpy 节点），同步点收敛到捕获后的 D2H/Sync。
 func D2D(dst, src DevicePtr, byteSize uint64) error {
 	if byteSize == 0 {
 		return nil
 	}
+	stream := curStream()
 	return withCtx(func(a *drvAPI) error {
-		if code := a.cuMemcpyDtoDAsync(uint64(dst), uint64(src), byteSize, 0); code != 0 {
+		if code := a.cuMemcpyDtoDAsync(uint64(dst), uint64(src), byteSize, stream); code != 0 {
 			return cudaErr("cuMemcpyDtoDAsync", code)
+		}
+		if stream != 0 { // 捕获窗：异步，不做 ctx 同步
+			return nil
 		}
 		if code := a.cuCtxSynchronize(); code != 0 {
 			return cudaErr("cuCtxSynchronize", code)
@@ -300,9 +359,25 @@ func D2D(dst, src DevicePtr, byteSize uint64) error {
 	})
 }
 
+// captureTraceOn：捕获拒绝时打印调用栈（GOTORCH_CAPTURETRACE=1），
+// 定位不可图段用，默认零开销。
+var captureTraceOn = os.Getenv("GOTORCH_CAPTURETRACE") != ""
+
+func captureReject(what string) error {
+	if captureTraceOn {
+		buf := make([]byte, 4096)
+		n := runtime.Stack(buf, false)
+		fmt.Fprintf(os.Stderr, "CAPTURE-REJECT %s\n%s", what, buf[:n])
+	}
+	return fmt.Errorf("%w: %s", ErrCaptureActive, what)
+}
+
 func H2D(dst DevicePtr, data []byte) error {
 	if len(data) == 0 {
 		return nil
+	}
+	if Capturing() {
+		return captureReject("H2D（宿主数据不可入图，输入更新走回放前的 H2DAsync）")
 	}
 	return withCtx(func(a *drvAPI) error {
 		if code := a.cuMemcpyHtoDAsync(uint64(dst), unsafe.Pointer(unsafe.SliceData(data)), uint64(len(data)), 0); code != 0 {
@@ -315,10 +390,26 @@ func H2D(dst DevicePtr, data []byte) error {
 	})
 }
 
-// D2H 阻塞拷贝显存数据到主机。
+// H2DAsync 无阻塞上传（显式指定流）——图回放前更新输入缓冲用。
+func H2DAsync(dst DevicePtr, data []byte, stream uintptr) error {
+	if len(data) == 0 {
+		return nil
+	}
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemcpyHtoDAsync(uint64(dst), unsafe.Pointer(unsafe.SliceData(data)), uint64(len(data)), stream); code != 0 {
+			return cudaErr("cuMemcpyHtoDAsync(capture)", code)
+		}
+		return nil
+	})
+}
+
+// D2H 阻塞拷贝显存数据到主机。捕获窗内禁止（宿主回读非法）。
 func D2H(dst []byte, src DevicePtr) error {
 	if len(dst) == 0 {
 		return nil
+	}
+	if Capturing() {
+		return captureReject("D2H（宿主回读不可入图）")
 	}
 	return withCtx(func(a *drvAPI) error {
 		if code := a.cuMemcpyDtoHAsync(unsafe.Pointer(unsafe.SliceData(dst)), uint64(src), uint64(len(dst)), 0); code != 0 {
@@ -366,13 +457,14 @@ func GetFunction(mod uintptr, name string) (uintptr, error) {
 var launchSyncOn = os.Getenv("GOTORCH_LAUNCHSYNC") != ""
 
 func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {
+	stream := curStream()
 	err := withCtx(func(a *drvAPI) error {
 		var params unsafe.Pointer
 		if len(args) > 0 {
 			params = unsafe.Pointer(unsafe.SliceData(args))
 		}
 		if code := a.cuLaunchKernel(fn, gridDim[0], gridDim[1], gridDim[2],
-			blockDim[0], blockDim[1], blockDim[2], sharedMem, 0, params, nil); code != 0 {
+			blockDim[0], blockDim[1], blockDim[2], sharedMem, stream, params, nil); code != 0 {
 			return cudaErr("cuLaunchKernel", code)
 		}
 		return nil

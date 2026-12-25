@@ -2,7 +2,9 @@ package gpu
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"sync"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -98,6 +100,109 @@ func devLayout(t *gotorch.Tensor[float32]) (int, error) {
 	return -1, fmt.Errorf("%w: unsupported device layout %v/%v", ErrUnsupported, s, st)
 }
 
+// stageCache 捕获准备期宿主常量的驻留暂存缓存：测量遍（H2D 合法）把
+// 宿主张量上传一次并留存宿主字节副本，捕获遍按内容键命中后 D2D 拷入
+// arena——图回放读取稳定指针，宿主常量不再逐 iter H2D。键 = 形状签名
+// + 数据 FNV64（MulS 标量等每 iter 新建的张量按内容复用）；捕获遍命中
+// 还须字节逐一对账（防 hash 碰撞错值——错值红线）。仅 AllocSession 期
+// 读写，逐算子/训练路径零影响；每个 CaptureGraph 会话清空重建。
+var stageCache sync.Map // stageKey → stageEntry
+
+type stageKey struct {
+	shape string
+	hash  uint64
+}
+
+type stageEntry struct {
+	buf  *igpu.Buffer
+	host []float32
+}
+
+func stageCacheKey(t *gotorch.Tensor[float32]) (stageKey, []float32, bool) {
+	impl := t.Impl
+	data := impl.Data
+	if impl.Offset != 0 || len(data) < impl.Offset+impl.Numel {
+		// offset 视图/存储形态非平凡：不复用（走常规 Resident）
+		return stageKey{}, nil, false
+	}
+	vals := data[impl.Offset : impl.Offset+impl.Numel]
+	h := uint64(14695981039346656037)
+	for _, v := range vals {
+		bits := math.Float32bits(v)
+		for _, b := range [4]byte{byte(bits), byte(bits >> 8), byte(bits >> 16), byte(bits >> 24)} {
+			h ^= uint64(b)
+			h *= 1099511628211
+		}
+	}
+	return stageKey{fmt.Sprint(impl.Sizes, impl.Strides), h}, vals, true
+}
+
+// stageCacheReset 会话开始前清空（由 CaptureGraph 调用）。
+func stageCacheReset() { stageCache.Range(func(k, _ any) bool { stageCache.Delete(k); return true }) }
+
+// stageCached 捕获准备期的宿主常量驻留：测量遍 H2D 上传并留存字节副本；
+// 捕获遍按内容键命中且字节对账一致后 D2D 拷入 arena。返回 nil 表示非
+// 会话期 / 未命中 / 字节不符（走常规 Resident 或显式捕获失败）。
+func stageCached(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+	active, measuring := igpu.AllocSessionState()
+	if !active {
+		return nil, nil
+	}
+	key, vals, ok := stageCacheKey(t)
+	if !ok || len(vals) > 1<<20 {
+		return nil, nil
+	}
+	if measuring {
+		if e, loaded := stageCache.Load(key); loaded && floatEq(e.(stageEntry).host, vals) {
+			// 内容重复（同常量多用点）：复用已上传缓冲
+			return residentWrap(t.Impl.Sizes, e.(stageEntry).buf), nil
+		}
+		r, err := Resident(t)
+		if err != nil {
+			return nil, err
+		}
+		stageCache.Store(key, stageEntry{r.Impl.Dev, append([]float32(nil), vals...)})
+		return r, nil
+	}
+	// 捕获遍：命中且字节对账一致才可 D2D 入 arena；否则显式失败。
+	if e, loaded := stageCache.Load(key); loaded {
+		en := e.(stageEntry)
+		if !floatEq(en.host, vals) {
+			return nil, fmt.Errorf("%w: staged host constant changed between measure and capture (gpu: op illegal)", ErrUnsupported)
+		}
+		b, err := igpu.NewBuffer(uint64(t.Impl.Numel) * 4) // arena
+		if err != nil {
+			return nil, err
+		}
+		if err := igpu.D2D(b.Ptr(), en.buf.Ptr(), uint64(t.Impl.Numel)*4); err != nil {
+			b.Free()
+			return nil, err
+		}
+		return residentWrap(t.Impl.Sizes, b), nil
+	}
+	return nil, nil
+}
+
+func floatEq(a, b []float32) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// residentWrap 以连续行主呈现已驻留缓冲。
+func residentWrap(sizes []int, b *igpu.Buffer) *gotorch.Tensor[float32] {
+	impl := &gotorch.TensorImpl[float32]{Dev: b}
+	// 尺寸复制自合法张量，不会失败。
+	_ = impl.SetSizesAndStrides(sizes, nil)
+	return &gotorch.Tensor[float32]{Impl: impl}
+}
+
 // stage 返回驻留副本：已驻留原样返回；宿主张量 H2D（数据侧，不建图；
 // 参与梯度的宿主张量不支持——参数须先行驻留）。
 func stage(t *gotorch.Tensor[float32], what string) (*gotorch.Tensor[float32], error) {
@@ -113,6 +218,9 @@ func stage(t *gotorch.Tensor[float32], what string) (*gotorch.Tensor[float32], e
 	}
 	if t.Impl.RequiresGrad || t.Impl.GradFn != nil {
 		return nil, fmt.Errorf("%w: %s: host tensor requiring grad (make params resident first)", ErrUnsupported, what)
+	}
+	if c, err := stageCached(t); c != nil || err != nil {
+		return c, err
 	}
 	return Resident(t)
 }

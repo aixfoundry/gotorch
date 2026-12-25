@@ -303,20 +303,10 @@ func (t *Tensor[T]) IsContiguous() bool { return t.Impl.Contig }
 // elements, whatever the source strides.
 func (t *Tensor[T]) CloneImpl() *TensorImpl[T] {
 	if t.Impl.Dev != nil {
-		// 驻留张量：驻留连续化（重排后写新设备缓冲——保持链路驻留，
-		// 打断到宿主会让下游 stage 拒绝 requires-grad 张量）
-		if t.Impl.Contig {
-			ni, err := gpuCloneResident[T](t.Impl, nil)
-			if err != nil {
-				panic(err)
-			}
-			return ni
-		}
-		host, err := gpuFetchStridedImpl[T](t.Impl)
-		if err != nil {
-			panic(err)
-		}
-		ni, err := gpuCloneResident[T](t.Impl, host.Data)
+		// 驻留张量：设备侧连续化（contig→D2D 整块；strided→gather 内核
+		// 重排——无 PCIe 往返，CUDA Graph 捕获窗内合法；宿主中转的
+		// D2H 会被捕获守卫拒绝，图捕获失败面收窄到真不可图段）
+		ni, err := gpuCloneResident[T](t.Impl)
 		if err != nil {
 			panic(err)
 		}
@@ -334,59 +324,36 @@ func (t *Tensor[T]) CloneImpl() *TensorImpl[T] {
 	return out
 }
 
-// gpuCloneResident 驻留连续拷贝：contig 时 D2D 整块，否则 host 数据 H2D。
-func gpuCloneResident[T DType](impl *TensorImpl[T], hostData []T) (*TensorImpl[T], error) {
+// gpuCloneResident 驻留连续拷贝：contig 时 D2D 整块；strided 视图走
+// 设备侧 gather 内核（替代宿主 round-trip：消 PCIe 往返，且捕获窗内
+// D2H 非法——内核路径使物化可图）。
+func gpuCloneResident[T DType](impl *TensorImpl[T]) (*TensorImpl[T], error) {
 	b, err := igpu.NewBuffer(uint64(impl.Numel) * 4)
 	if err != nil {
 		return nil, err
 	}
-	if hostData == nil {
+	if impl.Contig {
 		if err := igpu.D2D(b.Ptr(), impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), uint64(impl.Numel)*4); err != nil {
+			b.Free()
 			return nil, err
 		}
 	} else {
-		if err := b.Write(igpu.F32Bytes(any(hostData).([]float32))); err != nil {
+		if _, f32 := any(float32(0)).(T); !f32 {
+			b.Free()
+			return nil, fmt.Errorf("gotorch: strided resident clone is f32-only")
+		}
+		sizes := make([]int64, len(impl.Sizes))
+		strides := make([]int64, len(impl.Strides))
+		for i := range sizes {
+			sizes[i] = int64(impl.Sizes[i])
+			strides[i] = int64(impl.Strides[i])
+		}
+		if err := igpu.StridedGatherF32(impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), b.Ptr(), 0, sizes, strides, int64(impl.Numel)); err != nil {
+			b.Free()
 			return nil, err
 		}
 	}
 	ni := &TensorImpl[T]{Dev: b}
-	if err := ni.SetSizesAndStrides(impl.Sizes, nil); err != nil {
-		return nil, err
-	}
-	return ni, nil
-}
-
-// gpuFetchStridedImpl 驻留 strided 张量 D2H 物理区后逻辑重排连续化。
-func gpuFetchStridedImpl[T DType](impl *TensorImpl[T]) (*TensorImpl[T], error) {
-	phys := impl.Offset + 1
-	for d := range impl.Strides {
-		phys += (impl.Sizes[d] - 1) * impl.Strides[d]
-	}
-	b := make([]byte, phys*4)
-	if err := impl.Dev.Read(b); err != nil {
-		return nil, err
-	}
-	host := igpu.BytesF32(b)
-	if gatherTraceOn {
-		fmt.Println("GATHERTRACE sizes", impl.Sizes, "strides", impl.Strides, "phys", phys, "devptr", uint64(impl.Dev.Ptr()), "host[0:12]", host[:12])
-	}
-	data := make([]T, impl.Numel)
-	idx := make([]int, len(impl.Sizes))
-	for i := 0; i < impl.Numel; i++ {
-		off := impl.Offset
-		for d := range idx {
-			off += idx[d] * impl.Strides[d]
-		}
-		data[i] = any(host[off]).(T)
-		for d := len(idx) - 1; d >= 0; d-- {
-			idx[d]++
-			if idx[d] < impl.Sizes[d] {
-				break
-			}
-			idx[d] = 0
-		}
-	}
-	ni := &TensorImpl[T]{Data: data}
 	if err := ni.SetSizesAndStrides(impl.Sizes, nil); err != nil {
 		return nil, err
 	}

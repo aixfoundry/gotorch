@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 	"github.com/aixfoundry/gotorch/internal/kernel"
 	"unsafe"
 )
@@ -293,6 +294,73 @@ func residentFromHostT[T DType](h *Tensor[T]) (*Tensor[T], error) {
 	return ro, nil
 }
 
+// amaxDevice 驻留 amax/amin 设备前向（捕获窗/准备期专用）：约简维置末
+// gather 物化 [outer, inner]（通用 strides 网格，内核合法替代 D2H）→
+// RowReduce 逐行极值。输出 = 非约简维原序形状（keepDims 由调用方以
+// 同线性重定形状消化）。形态不支持返回 nil,false。
+func amaxDevice(tf *Tensor[float32], dims []int, wantMax bool) (*Tensor[float32], bool) {
+	impl := tf.Impl
+	n := len(impl.Sizes)
+	if impl.Dev == nil || impl.Numel == 0 || n > 8 || impl.Numel > 1<<31 || n == 0 {
+		return nil, false
+	}
+	drop, err := reduceMask(impl.Sizes, dims)
+	if err != nil {
+		return nil, false
+	}
+	pSizes, pStrides := make([]int64, 0, n), make([]int64, 0, n)
+	outer, inner := 1, 1
+	for i := range n {
+		if drop[i] {
+			pSizes = append(pSizes, int64(impl.Sizes[i]))
+			pStrides = append(pStrides, int64(impl.Strides[i]))
+			inner *= impl.Sizes[i]
+		}
+	}
+	for i := range n {
+		if !drop[i] {
+			pSizes = append([]int64{int64(impl.Sizes[i])}, pSizes...)
+			pStrides = append([]int64{int64(impl.Strides[i])}, pStrides...)
+			outer *= impl.Sizes[i]
+		}
+	}
+	ib, err := igpu.NewBuffer(uint64(outer*inner) * 4)
+	if err != nil {
+		return nil, false
+	}
+	defer ib.Free()
+	if err := igpu.StridedGatherF32(impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), ib.Ptr(), 0, pSizes, pStrides, int64(outer*inner)); err != nil {
+		return nil, false
+	}
+	ob, err := igpu.NewBuffer(uint64(outer) * 4)
+	if err != nil {
+		return nil, false
+	}
+	op := uint32(igpu.ReduceMin)
+	if wantMax {
+		op = igpu.ReduceMax
+	}
+	if err := igpu.RowReduceF32(ib.Ptr(), ob.Ptr(), uint64(outer), uint64(inner), op); err != nil {
+		ob.Free()
+		return nil, false
+	}
+	outSizes := make([]int, 0, n)
+	for i := range n {
+		if !drop[i] {
+			outSizes = append(outSizes, impl.Sizes[i])
+		}
+	}
+	return residentWrapReduce(outSizes, ob), true
+}
+
+// residentWrapReduce 以连续行主呈现归约结果缓冲。
+func residentWrapReduce(sizes []int, b *igpu.Buffer) *Tensor[float32] {
+	impl := &TensorImpl[float32]{Dev: b}
+	// 尺寸复制自合法张量，不会失败。
+	_ = impl.SetSizesAndStrides(sizes, nil)
+	return &Tensor[float32]{Impl: impl}
+}
+
 // amaxRoundTrip 驻留 Amax/Amin 宿主 round-trip：fwd 走 amaxForward（CPU
 // 精确代码），bwd 同一散布比较——位级与宿主路径一致（MinMax round-trip
 // 同模式；极值张量小，宿主开销可接受），边界驻留化保训练链驻留。
@@ -301,6 +369,31 @@ func amaxRoundTrip(t *Tensor[float32], dims []int, keepDims, wantMax bool) (*Ten
 	xf := t
 	if GPUHook == nil || GPUHook.FetchToHost == nil || GPUHook.ResidentFromHost == nil {
 		return nil, false, nil
+	}
+	// 捕获窗/准备期：设备侧 amax（D2H 守卫会拒绝宿主 round-trip）。
+	// 推理 only——grad 追踪张量缺反向节点，显式拒绝（宁慢不错）。
+	if igpu.Capturing() || igpu.AllocSession() {
+		if t.Impl.RequiresGrad || t.Impl.GradFn != nil {
+			return nil, true, fmt.Errorf("gotorch: amax capture path is inference-only (grad-tracked tensor)")
+		}
+		if out, ok := amaxDevice(t, dims, wantMax); ok {
+			if keepDims {
+				sizes := append([]int(nil), t.Impl.Sizes...)
+				drop, err := reduceMask(t.Impl.Sizes, dims)
+				if err != nil {
+					return nil, true, err
+				}
+				for i := range sizes {
+					if drop[i] {
+						sizes[i] = 1
+					}
+				}
+				if err := out.Impl.SetSizesAndStrides(sizes, nil); err != nil {
+					return nil, true, err
+				}
+			}
+			return out, true, nil
+		}
 	}
 	hf, err := GPUHook.FetchToHost(xf)
 	if err != nil {

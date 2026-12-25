@@ -1,0 +1,214 @@
+package gpu
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+)
+
+// CUDA Graph 流捕获：捕获 = 在专用非默认流上把真前向录成一张执行图
+//（内核/memcpy/memset 节点，arena 保证节点指针跨回放稳定），实例化后
+// 每个 iter 一次 cuGraphLaunch 取代千级逐算子 launch。
+//
+// 约定（见 arena.go/cublas.go）：
+//   - 录制前必须先跑一遍暖机前向（MeasureAlloc 计容 + 消化 cublas
+//     workspace/模块懒加载/驱动 JIT——CUDA 要求捕获前暖机）；
+//   - 捕获窗内禁止宿主同步（H2D/D2H/Sync 显式 ErrCaptureActive，
+//     Memset/D2D 自动降级为图节点）；
+//   - 失败一律显式报错，由调用方回退逐算子路径。
+//
+// 范围 = 纯前向驻留子图（eval、输入驻留定形、输出驻留）。训练态
+//（BN running 更新的 D2H、dropout 种子 H2D）天然被守卫拒绝。
+
+// captureMu 串行化捕获会话（图与 arena 是进程级单实例资源）。
+var captureMu sync.Mutex
+
+// CU_STREAM_CAPTURE_MODE_GLOBAL（最严：进程内任何非法调用即捕获失效）。
+const captureModeGlobal = 0
+
+// GraphExec 一张已实例化的执行图及其配套流/arena。
+type GraphExec struct {
+	exec   uintptr
+	stream uintptr
+	arena  *Arena
+}
+
+// Capture 录制 record()（一次真前向）为执行图。arenaBytes 为捕获期
+// bump arena 容量（由 MeasureAlloc 量出的前向峰值 + 余量）。
+// record 失败或捕获非法时清理现场并显式报错。
+func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
+	if err := Init(); err != nil {
+		return nil, err
+	}
+	if err := cublasUseFixedWorkspace(); err != nil {
+		return nil, fmt.Errorf("gpu: cublas workspace: %w", err)
+	}
+	captureMu.Lock()
+	defer captureMu.Unlock()
+	if Capturing() {
+		return nil, errors.New("gpu: nested graph capture")
+	}
+	var stream uintptr
+	if err := withCtx(func(a *drvAPI) error {
+		if code := a.cuStreamCreate(&stream, 0); code != 0 {
+			return cudaErr("cuStreamCreate", code)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	arena, err := newArena(arenaBytes)
+	if err != nil {
+		destroyStream(stream)
+		return nil, fmt.Errorf("gpu: capture arena: %w", err)
+	}
+	g := &GraphExec{stream: stream, arena: arena}
+	installArena(arena)
+	captureStream.Store(stream)
+	if err := cublasBindStream(stream); err != nil {
+		captureFail(g, 0, err)
+		return nil, err
+	}
+	var graph uintptr
+	err = withCtx(func(a *drvAPI) error {
+		if code := a.cuStreamBeginCapture(stream, captureModeGlobal); code != 0 {
+			return cudaErr("cuStreamBeginCapture", code)
+		}
+		return nil
+	})
+	if err == nil {
+		// 录制窗：record 内任何错误（含 arena 耗尽/守卫拒绝，或驻留
+		// 路径既有 panic——CloneImpl 物化失败等）都使捕获流失效，
+		// EndCapture 收尾并把 panic 转显式错误（回退决策归调用方）。
+		err = func() (e error) {
+			defer func() {
+				if r := recover(); r != nil {
+					e = fmt.Errorf("gpu: capture record failed: %v", r)
+				}
+			}()
+			return record()
+		}()
+		var g uintptr
+		eerr := withCtx(func(a *drvAPI) error {
+			if code := a.cuStreamEndCapture(stream, &g); code != 0 {
+				return cudaErr("cuStreamEndCapture", code)
+			}
+			return nil
+		})
+		if err == nil {
+			err, graph = eerr, g
+		}
+	}
+	// 现场还原（cublas 流、分配器、捕获标记）无论成败都要做。
+	captureStream.Store(0)
+	if serr := cublasBindStream(0); serr != nil && err == nil {
+		err = serr
+	}
+	uninstallArena()
+	if err != nil {
+		captureFail(g, graph, err)
+		return nil, err
+	}
+	if err := withCtx(func(a *drvAPI) error {
+		if code := a.cuGraphInstantiateWithFlags(&g.exec, graph, 0); code != 0 {
+			return cudaErr("cuGraphInstantiateWithFlags", code)
+		}
+		return nil
+	}); err != nil {
+		captureFail(g, graph, err)
+		return nil, err
+	}
+	destroyGraph(graph)
+	return g, nil
+}
+
+// captureFail 捕获失败清理：销毁图与配套流/arena（arena 可能仍被半截
+// 捕获的指针引用，但图已作废，整块释放安全）。
+func captureFail(g *GraphExec, graph uintptr, cause error) {
+	if graph != 0 {
+		destroyGraph(graph)
+	}
+	if g != nil {
+		if g.exec != 0 {
+			_ = withCtx(func(a *drvAPI) error { a.cuGraphExecDestroy(g.exec); return nil })
+		}
+		_ = g.arena.release()
+		destroyStream(g.stream)
+	}
+	_ = cause
+}
+
+func destroyGraph(graph uintptr) {
+	_ = withCtx(func(a *drvAPI) error { a.cuGraphDestroy(graph); return nil })
+}
+
+func destroyStream(stream uintptr) {
+	_ = withCtx(func(a *drvAPI) error { a.cuStreamDestroy(stream); return nil })
+}
+
+// Launch 回放一次图并阻塞至完成（等流即可，不阻断其他流）。
+func (g *GraphExec) Launch() error {
+	if err := withCtx(func(a *drvAPI) error {
+		if code := a.cuGraphLaunch(g.exec, g.stream); code != 0 {
+			return cudaErr("cuGraphLaunch", code)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuStreamSynchronize(g.stream); code != 0 {
+			return cudaErr("cuStreamSynchronize", code)
+		}
+		return nil
+	})
+}
+
+// H2DAsync 图流上的无阻塞输入上传（回放前更新输入缓冲，同指针）。
+func (g *GraphExec) H2DAsync(dst DevicePtr, data []byte) error {
+	return H2DAsync(dst, data, g.stream)
+}
+
+// D2DAsync 图流上的无阻塞设备间拷贝（驻留输入更新）。
+func (g *GraphExec) D2DAsync(dst, src DevicePtr, byteSize uint64) error {
+	if byteSize == 0 {
+		return nil
+	}
+	return withCtx(func(a *drvAPI) error {
+		if code := a.cuMemcpyDtoDAsync(uint64(dst), uint64(src), byteSize, g.stream); code != 0 {
+			return cudaErr("cuMemcpyDtoDAsync(capture)", code)
+		}
+		return nil
+	})
+}
+
+// Free 销毁执行图、捕获流与 arena。此后图输出张量（arena 指针）失效。
+func (g *GraphExec) Free() error {
+	if g.exec != 0 {
+		if err := withCtx(func(a *drvAPI) error {
+			a.cuGraphExecDestroy(g.exec)
+			return nil
+		}); err != nil {
+			return err
+		}
+		g.exec = 0
+	}
+	if g.arena != nil {
+		if err := g.arena.release(); err != nil {
+			return err
+		}
+		g.arena = nil
+	}
+	if g.stream != 0 {
+		if err := withCtx(func(a *drvAPI) error {
+			if code := a.cuStreamDestroy(g.stream); code != 0 {
+				return cudaErr("cuStreamDestroy", code)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		g.stream = 0
+	}
+	return nil
+}

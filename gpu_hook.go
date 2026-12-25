@@ -90,6 +90,10 @@ type GPUDispatch struct {
 	// scale=γ/√(σ²+eps)、shift=β−γμ/√(σ²+eps)+convBias 折叠（GPU 路径
 	// 纯推理优化；仅 f32；无可融合组合时调用方不走此 hook）。
 	Conv2DBNSiluForward func(x, w, scale, shift *Tensor[float32], b, cIn, h, wDim, cOut, oH, oW, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int) (*Tensor[float32], bool, error)
+	// Capturing 报告当前处于 CUDA Graph 捕获窗或其测量暖机（依赖宿主
+	// 回读/上传的组合路径须让位——fold 类每 iter 重算的宿主中转不可
+	// 入图，且测量/捕获两遍须同一算子序列）。nil = 非 GPU 构建。
+	Capturing func() bool
 }
 
 // GPUHook 当前注册的 GPU 分发实现；只由 gotorch/gpu 包写一次。

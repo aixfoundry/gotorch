@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_upsample_nearest2d.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -60,28 +60,36 @@ const (
 	// ModuleEmbedding 自有内核（ptx/src/embedding.cu，MIT）：embedding
 	// 行 gather 与梯度 scatter-add（atomicAdd）。
 	ModuleEmbedding = "embedding"
-	ModuleShape     = "shape"
-	ModuleUnary     = "unary"
-	ModuleBinary    = "binary"
-	ModuleConvert   = "convert"
+	// ModuleStridedGather 自有内核（ptx/src/strided_gather.cu，MIT）：通用
+	// strided → contiguous f32 拷贝（驻留视图物化，替代宿主 round-trip）。
+	ModuleStridedGather = "strided_gather"
+	// ModuleUpsampleNearest 自有内核（ptx/src/upsample_nearest2d.cu，MIT）：
+	// nearest 2D 上采样（floor(dst·in/out)，与宿主 nearestMaps 逐位一致）。
+	ModuleUpsampleNearest = "upsample_nearest"
+	ModuleShape           = "shape"
+	ModuleUnary           = "unary"
+	ModuleBinary          = "binary"
+	ModuleConvert         = "convert"
 )
 
 var moduleFiles = map[string]string{
-	ModuleBootstrap:     "gen_bootstrap.ptx",
-	ModuleElemVM:        "gen_elem_vm.ptx",
-	ModuleElemVMReduce:  "gen_elem_vm_reduce.ptx",
-	ModuleReduce:        "gen_reduce.ptx",
-	ModuleConvPoolBN:    "gen_conv_pool_bn.ptx",
-	ModuleConvGrad:      "gen_conv_grad.ptx",
-	ModuleConvTranspose: "gen_conv_transpose.ptx",
-	ModuleConvFused:     "gen_conv_fused.ptx",
-	ModuleConvDW:        "gen_conv_dw.ptx",
-	ModulePoolGrad:      "gen_pool_grad.ptx",
-	ModuleEmbedding:     "gen_embedding.ptx",
-	ModuleShape:         "gen_shape.ptx",
-	ModuleUnary:         "gen_unary.ptx",
-	ModuleBinary:        "gen_binary.ptx",
-	ModuleConvert:       "gen_convert.ptx",
+	ModuleBootstrap:       "gen_bootstrap.ptx",
+	ModuleElemVM:          "gen_elem_vm.ptx",
+	ModuleElemVMReduce:    "gen_elem_vm_reduce.ptx",
+	ModuleReduce:          "gen_reduce.ptx",
+	ModuleConvPoolBN:      "gen_conv_pool_bn.ptx",
+	ModuleConvGrad:        "gen_conv_grad.ptx",
+	ModuleConvTranspose:   "gen_conv_transpose.ptx",
+	ModuleConvFused:       "gen_conv_fused.ptx",
+	ModuleConvDW:          "gen_conv_dw.ptx",
+	ModulePoolGrad:        "gen_pool_grad.ptx",
+	ModuleEmbedding:       "gen_embedding.ptx",
+	ModuleStridedGather:   "gen_strided_gather.ptx",
+	ModuleUpsampleNearest: "gen_upsample_nearest2d.ptx",
+	ModuleShape:           "gen_shape.ptx",
+	ModuleUnary:           "gen_unary.ptx",
+	ModuleBinary:          "gen_binary.ptx",
+	ModuleConvert:         "gen_convert.ptx",
 }
 
 // Get 返回指定 module 的 PTX 镜像。

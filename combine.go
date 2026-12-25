@@ -247,9 +247,17 @@ func sliceCopy[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
 // other dim must already align.
 func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
 	if src.Impl.Dev != nil || dst.Impl.Dev != nil {
-		// 驻留参与：宿主中转后整缓冲写回（Cat/narrow 反向组合的驻留路径）
+		// 驻留参与：双驻留连续时按段直拷（D2D，捕获窗内为图 memcpy
+		// 节点；逐算子路径同样免宿主中转往返）；否则宿主中转后整缓冲
+		// 写回（Cat/narrow 反向组合的旧驻留路径）
 		if !dst.Impl.Contig || dst.Impl.Offset != 0 {
 			panic("copyRegion: resident dst must be full contiguous")
+		}
+		if src.Impl.Dev != nil && dst.Impl.Dev != nil && src.Impl.Contig {
+			if err := copyRegionD2D(dst, src, dim, start); err != nil {
+				panic(err)
+			}
+			return
 		}
 		sh, dh := src, dst
 		if src.Impl.Dev != nil {
@@ -288,6 +296,34 @@ func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
 			idx[i] = 0
 		}
 	}
+}
+
+// copyRegionD2D 双驻留连续拷贝的设备路径：dim 前各维是相互独立的外层
+// 索引 q∈[0,preD)，每段映射为 dst 上一段连续区间（长度 len·inner，
+// dst 段基 = q·dstD·inner + start·inner）——preD 次 D2D，无宿主中转。
+func copyRegionD2D[T DType](dst, src *Tensor[T], dim, start int) error {
+	st := src.Impl.Sizes
+	r := len(st)
+	inner := 1
+	for k := dim + 1; k < r; k++ {
+		inner *= st[k]
+	}
+	preD := 1
+	for k := range dim {
+		preD *= st[k]
+	}
+	runLen := uint64(src.Impl.Numel) / uint64(preD) // = len·inner
+	dstD := dst.Impl.Sizes[dim]
+	dstBase := dst.Impl.Dev.Ptr() + igpu.DevicePtr(dst.Impl.Offset*4)
+	srcBase := src.Impl.Dev.Ptr() + igpu.DevicePtr(src.Impl.Offset*4)
+	for q := range preD {
+		dstOff := igpu.DevicePtr(uint64(q*dstD+start) * uint64(inner) * 4)
+		srcOff := igpu.DevicePtr(uint64(q) * runLen * 4)
+		if err := igpu.D2D(dstBase+dstOff, srcBase+srcOff, runLen*4); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Split splits t along dim into contiguous chunks with the given sizes

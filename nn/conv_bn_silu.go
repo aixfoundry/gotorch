@@ -25,6 +25,11 @@ func ConvBNSiluForward[T gotorch.DType](c *Conv2d[T], b *BatchNorm2d[T], x *goto
 	if hook == nil || hook.Conv2DBNSiluForward == nil || b.Training {
 		return nil, false, nil
 	}
+	// 捕获窗内融合不可图（fold 每调用 D2H×5+H2D×2）：让位给可图的
+	// conv→BN(eval)→SiLU 逐层内核链——图内节点近似零 launch 开销。
+	if hook.Capturing != nil && hook.Capturing() {
+		return nil, false, nil
+	}
 	xf, okX := any(x).(*gotorch.Tensor[float32])
 	wEff, werr := c.Module.effWeight(c.weight)
 	if werr != nil {

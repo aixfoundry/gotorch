@@ -28,6 +28,7 @@ func init() {
 	gotorch.GPUHook.Pool2D = dispatchPool2D
 	gotorch.GPUHook.BNForward = dispatchBNForward
 	gotorch.GPUHook.BNBackward = dispatchBNBackward
+	gotorch.GPUHook.Capturing = func() bool { return igpu.Capturing() || igpu.AllocSession() }
 }
 
 // dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。

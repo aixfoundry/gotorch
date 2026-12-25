@@ -1,6 +1,10 @@
 package gotorch
 
-import "fmt"
+import (
+	"fmt"
+
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+)
 
 // UpsampleNearest2d resizes the last two dims of [N,C,H,W] to (oH,oW) by
 // nearest-neighbor replication (aten::upsample_nearest2d). The source index
@@ -16,29 +20,27 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	return record("UpsampleNearest2d", []*Tensor[T]{x},
 		func() (*Tensor[T], error) {
 			if x.Impl.Dev != nil {
-				// no GPU kernel yet: round-trip through the host for this
-				// small-tensor op (neck upsample; PCIe cost is minor at these
-				// sizes). Output stays resident for the next layer. Device
-				// residency is f32-only, so the round trip is typed f32.
-				if xf, ok := any(x).(*Tensor[float32]); ok && GPUHook != nil &&
-					GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
-					h, err := GPUHook.FetchToHost(xf)
+				// 驻留 f32：设备侧 nearest 内核（floor(dst·in/out) 与宿主
+				// nearestMaps 逐位一致）——替代 D2H→宿主→H2D round-trip
+				//（消 PCIe 往返；捕获窗内 D2H 非法，内核路径可图）。
+				if xf, ok := any(x).(*Tensor[float32]); ok && xf.Impl.Contig {
+					b, err := igpu.NewBuffer(uint64(n*c*oH*oW) * 4)
 					if err != nil {
 						return nil, err
 					}
-					up, err := UpsampleNearest2d(h, oH, oW)
+					err = igpu.UpsampleNearest2DF32(
+						xf.Impl.Dev.Ptr()+igpu.DevicePtr(xf.Impl.Offset*4), b.Ptr(),
+						int32(n), int32(c), int32(h), int32(w), int32(oH), int32(oW))
 					if err != nil {
+						b.Free()
 						return nil, err
 					}
-					rf, err := GPUHook.ResidentFromHost(up)
-					if err != nil {
+					ni := &TensorImpl[float32]{Dev: b}
+					if err := ni.SetSizesAndStrides([]int{n, c, oH, oW}, nil); err != nil {
+						b.Free()
 						return nil, err
 					}
-					ro, ok2 := any(rf).(*Tensor[T])
-					if !ok2 {
-						return nil, fmt.Errorf("upsample: resident round trip is f32-only")
-					}
-					return ro, nil
+					return any(&Tensor[float32]{Impl: ni}).(*Tensor[T]), nil
 				}
 			}
 			data := make([]T, n*c*oH*oW)

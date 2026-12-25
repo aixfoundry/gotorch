@@ -3,12 +3,72 @@ package gotorch
 import (
 	"fmt"
 	"math"
+
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
 // Softmax/LogSoftmax transcribed from torch/nn/functional.py softmax
 // (functional.py:2223) and log_softmax (functional.py:2340): both reduce over
 // one normalized dim, subtracting the per-slice max for stability (the
 // _log_softmax / softmax CPU kernels).
+
+// gpuMidDimSoftmax 驻留 f32 中间维 softmax 的设备侧路径：strided 视图先
+// 设备侧物化为连续（StridedGatherF32——无 PCIe 往返，捕获窗内 D2H 非法，
+// 内核路径可图），连续张量的 dim d 恰是 [outer,dn,inner] 视图的末维，
+// 末维内核直跑；输出行主连续，即原 sizes 的连续布局。不支持形态返回
+// nil,false（调用方回退旧宿主 round-trip）。
+func gpuMidDimSoftmax(tf *Tensor[float32], d int, logMode bool) (*Tensor[float32], bool) {
+	if GPUHook == nil || GPUHook.SoftmaxLastDim == nil {
+		return nil, false
+	}
+	impl := tf.Impl
+	n := len(impl.Sizes)
+	if impl.Dev == nil || impl.Numel == 0 || n > 8 || impl.Numel > 1<<31 {
+		return nil, false
+	}
+	dn := impl.Sizes[d]
+	inner, outer := 1, 1
+	for i := d + 1; i < n; i++ {
+		inner *= impl.Sizes[i]
+	}
+	for i := range d {
+		outer *= impl.Sizes[i]
+	}
+	dev := impl.Dev
+	if !impl.Contig {
+		// strided → 连续物化（StridedGatherF32：无 PCIe 往返，捕获窗
+		// 合法）。物化缓冲持至内核入队返回；cuMemFree 对在用显存延迟
+		// 回收，捕获期为 arena no-op——均安全。
+		b, err := igpu.NewBuffer(uint64(impl.Numel) * 4)
+		if err != nil {
+			return nil, false
+		}
+		sizes := make([]int64, n)
+		strides := make([]int64, n)
+		for i := range n {
+			sizes[i] = int64(impl.Sizes[i])
+			strides[i] = int64(impl.Strides[i])
+		}
+		if err := igpu.StridedGatherF32(impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), b.Ptr(), 0, sizes, strides, int64(impl.Numel)); err != nil {
+			b.Free()
+			return nil, false
+		}
+		dev = b
+	}
+	av := &Tensor[float32]{Impl: &TensorImpl[float32]{Dev: dev}}
+	if err := av.Impl.SetSizesAndStrides([]int{outer, dn, inner}, nil); err != nil {
+		return nil, false
+	}
+	out, handled, err := GPUHook.SoftmaxLastDim(av, logMode)
+	if !handled || err != nil || out == nil {
+		return nil, false
+	}
+	// 输出行主连续，线性布局与原 sizes 一致——重定形状即可。
+	if err := out.Impl.SetSizesAndStrides(append([]int(nil), impl.Sizes...), nil); err != nil {
+		return nil, false
+	}
+	return out, true
+}
 
 // Softmax computes exp(x−max)/Σ exp(x−max) along dim (aten::softmax).
 // Backward is the standard softmax Jacobian per slice: dx = out·(g − Σ(out·g))
@@ -25,8 +85,12 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 			if out, handled, err := gpuDispatchSoftmax(t, false, GPUHook.SoftmaxLastDim); handled {
 				return out, err
 			}
-		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil &&
-			GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil {
+			// 设备侧路径：strided 物化（StridedGatherF32）+ 末维内核，
+			// 无 PCIe 往返且捕获窗合法；不支持形态回退宿主 round-trip。
+			if sm, ok2 := gpuMidDimSoftmax(tf, d, false); ok2 {
+				return any(sm).(*Tensor[T]), nil
+			}
 			// GPU kernel is last-dim only: round-trip through the host
 			// for middle-dim softmax（小张量宿主路径开销可接受）.
 			h, err := GPUHook.FetchToHost(tf)
@@ -211,8 +275,11 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			if out, handled, err := gpuDispatchSoftmax(t, true, GPUHook.SoftmaxLastDim); handled {
 				return out, err
 			}
-		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil &&
-			GPUHook.FetchToHost != nil && GPUHook.ResidentFromHost != nil {
+		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil {
+			// 设备侧路径同 Softmax（logMode）。
+			if sm, ok2 := gpuMidDimSoftmax(tf, d, true); ok2 {
+				return any(sm).(*Tensor[T]), nil
+			}
 			// GPU kernel is last-dim only: round-trip through the host
 			// (log_softmax over a middle dim; tensors are small).
 			h, err := GPUHook.FetchToHost(tf)
