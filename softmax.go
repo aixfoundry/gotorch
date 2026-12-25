@@ -12,62 +12,101 @@ import (
 // one normalized dim, subtracting the per-slice max for stability (the
 // _log_softmax / softmax CPU kernels).
 
-// gpuMidDimSoftmax 驻留 f32 中间维 softmax 的设备侧路径：strided 视图先
-// 设备侧物化为连续（StridedGatherF32——无 PCIe 往返，捕获窗内 D2H 非法，
-// 内核路径可图），连续张量的 dim d 恰是 [outer,dn,inner] 视图的末维，
-// 末维内核直跑；输出行主连续，即原 sizes 的连续布局。不支持形态返回
-// nil,false（调用方回退旧宿主 round-trip）。
+// gpuMidDimSoftmax 驻留 f32 中间维 softmax 的设备侧路径：StridedGatherF32
+// 把 dim d 排到尾维物化（无 PCIe 往返，捕获窗内合法）→ 末维内核直跑 →
+// 逆排列 gather 回原 sizes 布局。不支持形态返回 nil,false（调用方回退
+// 宿主 round-trip）。requires-grad 张量拒绝（此路径无反向；round-trip 对
+// grad 张量本就显式报错，不得在此静默丢图）。
 func gpuMidDimSoftmax(tf *Tensor[float32], d int, logMode bool) (*Tensor[float32], bool) {
 	if GPUHook == nil || GPUHook.SoftmaxLastDim == nil {
 		return nil, false
 	}
 	impl := tf.Impl
-	n := len(impl.Sizes)
+	sizes := impl.Sizes
+	n := len(sizes)
 	if impl.Dev == nil || impl.Numel == 0 || n > 8 || impl.Numel > 1<<31 {
 		return nil, false
 	}
-	dn := impl.Sizes[d]
+	if impl.RequiresGrad || impl.GradFn != nil {
+		return nil, false
+	}
+	dn := sizes[d]
 	inner, outer := 1, 1
 	for i := d + 1; i < n; i++ {
-		inner *= impl.Sizes[i]
+		inner *= sizes[i]
 	}
 	for i := range d {
-		outer *= impl.Sizes[i]
+		outer *= sizes[i]
 	}
-	dev := impl.Dev
-	if !impl.Contig {
-		// strided → 连续物化（StridedGatherF32：无 PCIe 往返，捕获窗
-		// 合法）。物化缓冲持至内核入队返回；cuMemFree 对在用显存延迟
-		// 回收，捕获期为 arena no-op——均安全。
-		b, err := igpu.NewBuffer(uint64(impl.Numel) * 4)
-		if err != nil {
-			return nil, false
+	numel := int64(impl.Numel)
+	int64s := func(v []int) []int64 {
+		out := make([]int64, len(v))
+		for i, x := range v {
+			out[i] = int64(x)
 		}
-		sizes := make([]int64, n)
-		strides := make([]int64, n)
-		for i := range n {
-			sizes[i] = int64(impl.Sizes[i])
-			strides[i] = int64(impl.Strides[i])
-		}
-		if err := igpu.StridedGatherF32(impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), b.Ptr(), 0, sizes, strides, int64(impl.Numel)); err != nil {
-			b.Free()
-			return nil, false
-		}
-		dev = b
+		return out
 	}
-	av := &Tensor[float32]{Impl: &TensorImpl[float32]{Dev: dev}}
-	if err := av.Impl.SetSizesAndStrides([]int{outer, dn, inner}, nil); err != nil {
+	// 正排列 [dims<d, dims>d, d]：输出缓冲线性布局 [outer, inner, dn]
+	permS := make([]int64, 0, n)
+	permSt := make([]int64, 0, n)
+	for i := range n {
+		if i != d {
+			permS = append(permS, int64(sizes[i]))
+			permSt = append(permSt, int64(impl.Strides[i]))
+		}
+	}
+	permS = append(permS, int64(sizes[d]))
+	permSt = append(permSt, int64(impl.Strides[d]))
+	buf, err := igpu.NewBuffer(uint64(numel) * 4)
+	if err != nil {
+		return nil, false
+	}
+	if err := igpu.StridedGatherF32(impl.Dev.Ptr()+igpu.DevicePtr(impl.Offset*4), buf.Ptr(), 0, permS, permSt, numel); err != nil {
+		buf.Free()
+		return nil, false
+	}
+	av := &Tensor[float32]{Impl: &TensorImpl[float32]{Dev: buf}}
+	if err := av.Impl.SetSizesAndStrides([]int{outer, inner, dn}, nil); err != nil {
+		buf.Free()
 		return nil, false
 	}
 	out, handled, err := GPUHook.SoftmaxLastDim(av, logMode)
 	if !handled || err != nil || out == nil {
+		buf.Free()
 		return nil, false
 	}
-	// 输出行主连续，线性布局与原 sizes 一致——重定形状即可。
-	if err := out.Impl.SetSizesAndStrides(append([]int(nil), impl.Sizes...), nil); err != nil {
+	// 逆排列：[outer,inner,dn] 缓冲 → 逻辑 [sizes]，d 维 stride=1
+	back := make([]int64, n)
+	prod := inner * dn
+	for i := d - 1; i >= 0; i-- {
+		back[i] = int64(prod)
+		prod *= sizes[i]
+	}
+	back[d] = 1
+	prod = dn
+	for i := n - 1; i > d; i-- {
+		back[i] = int64(prod)
+		prod *= sizes[i]
+	}
+	outBuf, err := igpu.NewBuffer(uint64(numel) * 4)
+	if err != nil {
+		out.Impl.Dev.Free()
 		return nil, false
 	}
-	return out, true
+	if err := igpu.StridedGatherF32(out.Impl.Dev.Ptr(), outBuf.Ptr(), 0, int64s(sizes), back, numel); err != nil {
+		buf.Free()
+		out.Impl.Dev.Free()
+		outBuf.Free()
+		return nil, false
+	}
+	buf.Free()
+	out.Impl.Dev.Free()
+	res := &Tensor[float32]{Impl: &TensorImpl[float32]{Dev: outBuf}}
+	if err := res.Impl.SetSizesAndStrides(append([]int(nil), sizes...), nil); err != nil {
+		outBuf.Free()
+		return nil, false
+	}
+	return res, true
 }
 
 // Softmax computes exp(x−max)/Σ exp(x−max) along dim (aten::softmax).
