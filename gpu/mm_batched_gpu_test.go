@@ -193,6 +193,129 @@ func TestMMBatchedABcastGPUVsCPU(t *testing.T) {
 	}
 }
 
+// TestMMBatchedLeadingOneBatchGradGPUVsCPU 前导 1 批维 batched MM 反向：
+// 梯度形状须跟随操作数形状（宿主 matmulGrad→sumShapeG 语义，含 leading-1）。
+// GPU 侧曾把 [1,2,m,k] 的 ga 物化成 [batch,m,k]（扁平 batch），下游
+// Transpose 节点形状校验失败（v10n/v26n 训练链断点）。驻留 loss→MM→
+// Backward 链路（真实训练梯度形态）+ 宿主对拍。
+func TestMMBatchedLeadingOneBatchGradGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(97))
+	const b0, b1, m, kk, nn2 = 1, 2, 3, 5, 6
+	qa := randnF32(rng, b0*b1*m*kk)
+	kBmm := randnF32(rng, b0*b1*kk*nn2) // bmm 连续 [b0,b1,kk,nn2]
+	kKT := randnF32(rng, b0*b1*m*kk)    // kt 物理 [b0,b1,m,kk]
+	w2d := randnF32(rng, kk*nn2)
+	tgtMM := randnF32(rng, b0*b1*m*nn2) // bmm/b2d 目标
+	tgtKT := randnF32(rng, b0*b1*m*m)   // kt 目标
+	type gradShape struct{ out, a, b []float32 }
+	cases := []struct {
+		name  string
+		kind  string // "bmm" b 同秩连续；"kt" b 转置视图；"b2d" b 2D
+		tgt   []float32
+		wanta []int
+		wantb []int
+	}{
+		{"bmm_lead1", "bmm", tgtMM, []int{b0, b1, m, kk}, []int{b0, b1, kk, nn2}},
+		{"kt_lead1", "kt", tgtKT, []int{b0, b1, m, kk}, []int{b0, b1, m, kk}},
+		{"b2d_lead1", "b2d", tgtMM, []int{b0, b1, m, kk}, []int{kk, nn2}},
+	}
+	run := func(device bool) map[string]gradShape {
+		res := map[string]gradShape{}
+		for _, tc := range cases {
+			a, err := gotorch.New(append([]float32(nil), qa...), b0, b1, m, kk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var b *gotorch.Tensor[float32]
+			switch tc.kind {
+			case "bmm":
+				b, err = gotorch.New(append([]float32(nil), kBmm...), b0, b1, kk, nn2)
+			case "kt":
+				b, err = gotorch.New(append([]float32(nil), kKT...), b0, b1, m, kk)
+			case "b2d":
+				b, err = gotorch.New(append([]float32(nil), w2d...), kk, nn2)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if device {
+				if a, err = Resident(a); err != nil {
+					t.Fatal(err)
+				}
+				if b, err = Resident(b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := a.SetRequiresGrad(true); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.SetRequiresGrad(true); err != nil {
+				t.Fatal(err)
+			}
+			bt := b
+			if tc.kind == "kt" {
+				if bt, err = b.Transpose(2, 3); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o, err := gotorch.MatMul(a, bt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tg, _ := gotorch.New(append([]float32(nil), tc.tgt...), o.Impl.Sizes...)
+			if device {
+				if tg, err = Resident(tg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loss, err := gotorch.MseLoss(o, tg, gotorch.ReduceMean)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := loss.Backward(nil); err != nil {
+				t.Fatal(err)
+			}
+			ga, gb := a.Grad(), b.Grad()
+			if !sameShape(ga.Impl.Sizes, tc.wanta) || !sameShape(gb.Impl.Sizes, tc.wantb) {
+				t.Fatalf("%s: grad shapes a=%v b=%v, want a=%v b=%v",
+					tc.name, ga.Impl.Sizes, gb.Impl.Sizes, tc.wanta, tc.wantb)
+			}
+			var da, db, dout []float32
+			if device {
+				f1, _ := Fetch(ga)
+				f2, _ := Fetch(gb)
+				f3, _ := Fetch(o)
+				da, db, dout = f1.Impl.Data, f2.Impl.Data, f3.Impl.Data
+			} else {
+				da, db, dout = ga.Data(), gb.Data(), o.Data()
+			}
+			res[tc.name] = gradShape{out: dout, a: da, b: db}
+		}
+		return res
+	}
+	cres := run(false) // 宿主形状语义（权威）
+	gres := run(true)
+	for _, tc := range cases {
+		c, g := cres[tc.name], gres[tc.name]
+		for i := range c.out {
+			if math.Abs(float64(g.out[i]-c.out[i])) > 1e-4*math.Max(1, math.Abs(float64(c.out[i]))) {
+				t.Fatalf("%s: out[%d]: gpu %v vs cpu %v", tc.name, i, g.out[i], c.out[i])
+			}
+		}
+		for i := range c.a {
+			if math.Abs(float64(g.a[i]-c.a[i])) > 1e-4*math.Max(1, math.Abs(float64(c.a[i]))) {
+				t.Fatalf("%s: da[%d]: gpu %v vs cpu %v", tc.name, i, g.a[i], c.a[i])
+			}
+		}
+		for i := range c.b {
+			if math.Abs(float64(g.b[i]-c.b[i])) > 1e-4*math.Max(1, math.Abs(float64(c.b[i]))) {
+				t.Fatalf("%s: db[%d]: gpu %v vs cpu %v", tc.name, i, g.b[i], c.b[i])
+			}
+		}
+	}
+}
+
 // TestMMBatchedMultiBatchDimGPUVsCPU 批维跨多个非 1 前导维（v12/v13
 // area-attention [4,2,400,32]·[4,2,32,400] 形态）：batch=8 由 sizes[:r-2]
 // 乘积构成，batchStride 必须是全批维 stride 的均匀分解；单批维假设按

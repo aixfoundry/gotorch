@@ -245,6 +245,11 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		if err != nil {
 			return nil, err
 		}
+		// 上游可传广播塌缩梯度（torch 语义允许），扁平指针推进按连续
+		// numel 计——形状不同但 numel 不符的梯度显式拒绝（防读穿缓冲）
+		if gR.Impl.Numel != batch*am*n {
+			return nil, fmt.Errorf("%w: gpu MM grad %v numel %d, want %d", ErrUnsupported, g.Impl.Sizes, gR.Impl.Numel, batch*am*n)
+		}
 		// ga = g·opB(B)（b 广播 → 同 B 全批；a 批维 1 广播 → 逐批计算后
 		// 跨批累加回 a 的单矩阵）
 		var gaAcc *gotorch.Tensor[float32]
@@ -257,9 +262,14 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 				return nil, err
 			}
 		}
-		ga, err := newResident(batch*am*k, batch, am, k)
-		if err != nil {
-			return nil, err
+		// 梯度形状跟随操作数形状（宿主 sumShapeG 语义，含前导 1 批维）：
+		// 扁平 [batch,am,k] 会让下游节点形状校验失败（v10n/v26n 训练链）
+		var ga *gotorch.Tensor[float32]
+		if !aBcast {
+			ga, err = newResident(a.Impl.Numel, a.Impl.Sizes...)
+			if err != nil {
+				return nil, err
+			}
 		}
 		op := ma
 		for ib := 0; ib < batch; ib++ {
@@ -306,7 +316,10 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 				if ib > 0 {
 					beta = 1
 				}
-				if err := igemmAcc(gp, ap, gb.Impl.Dev.Ptr(), k, n, am, op.transposed, false, beta); err != nil {
+				// dB = Σ A_bᵀ·g_b：C(k,n) = op(A)(k,am)·g(am,n)——A 连续
+				// 时 transA（a 物理转置布局时直读）；与 mb 批量分支的
+				// igemm(ap,gp,…,true,false) 同构
+				if err := igemmAcc(ap, gp, gb.Impl.Dev.Ptr(), k, n, am, !op.transposed, false, beta); err != nil {
 					return nil, err
 				}
 			}
@@ -475,6 +488,9 @@ func dispatchMMaBroadcast(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float3
 			gR, err := stage(g, "MM grad")
 			if err != nil {
 				return nil, err
+			}
+			if gR.Impl.Numel != batch*m*n {
+				return nil, fmt.Errorf("%w: gpu MM grad %v numel %d, want %d", ErrUnsupported, g.Impl.Sizes, gR.Impl.Numel, batch*m*n)
 			}
 			// dA = Σ_b g_b·opB(B_b)
 			ga, err := newResident(m*k, m, k)
