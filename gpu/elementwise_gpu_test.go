@@ -442,3 +442,93 @@ func TestScalarBcastYGradGPUVsCPU(t *testing.T) {
 		})
 	}
 }
+
+// TestBinaryRankMismatchGPUVsCPU rank-mismatch 首维广播二元（低秩侧与高秩
+// 侧 rank 差 1）：GPU 驻留前向+梯度 vs CPU 同输入对拍。v10/v26 训练链
+// e2e 验收（goyolo probe -mode train，父提交 1bb978c 已复现）发现 GPU
+// dispatchAdd/dispatchBinary 不支持该形态而宿主路径支持。
+func TestBinaryRankMismatchGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	cases := []struct {
+		name string
+		xfn  func(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+		xs   []int
+		ys   []int
+	}{
+		{"add_x_low", (*gotorch.Tensor[float32]).Add, []int{2, 64, 4}, []int{1, 2, 64, 4}},
+		{"add_y_low", (*gotorch.Tensor[float32]).Add, []int{1, 2, 64, 4}, []int{2, 64, 4}},
+		{"add_pad_lead", (*gotorch.Tensor[float32]).Add, []int{3, 4, 5, 6}, []int{4, 5, 6}},
+		{"mul_x_low", (*gotorch.Tensor[float32]).Mul, []int{2, 3, 5}, []int{1, 2, 3, 5}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rng := rand.New(rand.NewSource(21))
+			xd, yd := randnF32(rng, numelOf(tc.xs)), randnF32(rng, numelOf(tc.ys))
+			run := func(device bool) (out, gx, gy []float32) {
+				x, _ := gotorch.New(xd, tc.xs...)
+				y, _ := gotorch.New(yd, tc.ys...)
+				if device {
+					xr, err := Resident(x)
+					if err != nil {
+						t.Fatal(err)
+					}
+					yr, err := Resident(y)
+					if err != nil {
+						t.Fatal(err)
+					}
+					x, y = xr, yr
+				}
+				_ = x.SetRequiresGrad(true)
+				_ = y.SetRequiresGrad(true)
+				o, err := tc.xfn(x, y)
+				if err != nil {
+					t.Fatalf("forward: %v", err)
+				}
+				seed := make([]float32, numelOf(o.Shape()))
+				for i := range seed {
+					seed[i] = float32(i%7) - 3
+				}
+				r, _ := gotorch.New(seed, o.Shape()...)
+				if err := o.Backward(r); err != nil {
+					t.Fatalf("backward: %v", err)
+				}
+				gx, gy = gradHost(t, x), gradHost(t, y)
+				if device {
+					of, _ := Fetch(o)
+					out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+				} else {
+					out = o.Impl.Data[o.Impl.Offset : o.Impl.Offset+o.Impl.Numel]
+				}
+				return
+			}
+			co, cgx, cgy := run(false)
+			gof, ggx, ggy := run(true)
+			if len(gof) != len(co) {
+				t.Fatalf("out len: gpu %d vs cpu %d", len(gof), len(co))
+			}
+			for i := range co {
+				if math.Abs(float64(co[i]-gof[i])) > 2e-5*math.Max(1, math.Abs(float64(co[i]))) {
+					t.Fatalf("out[%d]: gpu %v vs cpu %v", i, gof[i], co[i])
+				}
+			}
+			for i := range cgx {
+				if math.Abs(float64(cgx[i]-ggx[i])) > 2e-5*math.Max(1, math.Abs(float64(cgx[i]))) {
+					t.Fatalf("x grad[%d]: gpu %v vs cpu %v", i, ggx[i], cgx[i])
+				}
+			}
+			for i := range cgy {
+				if math.Abs(float64(cgy[i]-ggy[i])) > 2e-5*math.Max(1, math.Abs(float64(cgy[i]))) {
+					t.Fatalf("y grad[%d]: gpu %v vs cpu %v", i, ggy[i], cgy[i])
+				}
+			}
+		})
+	}
+}
+
+func numelOf(shape []int) int {
+	n := 1
+	for _, d := range shape {
+		n *= d
+	}
+	return n
+}

@@ -412,6 +412,25 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 		}
 	}
 	xs0, ys0 := x.Impl.Sizes, y.Impl.Sizes
+	// rank-mismatch 首维广播（两侧 rank 差 1，如 [2,64,4]+[1,2,64,4]）：
+	// 短的一侧 Unsqueeze(0) 对齐 rank（torch 对齐规则：左补 1）后交既有
+	// bcast0（块重复）/same-shape 路径——梯度分别经 view squeeze 与跨块
+	// 行归约落回原形，对所有二元算子成立。goyolo v10/v26 训练链 e2e 验收
+	// 发现（父提交已复现，宿主路径本就支持）。
+	if len(xs0)+1 == len(ys0) {
+		xe, xerr := x.Unsqueeze(0)
+		if xerr != nil {
+			return nil, true, xerr
+		}
+		return dispatchBinary(name, xe, y)
+	}
+	if len(ys0)+1 == len(xs0) {
+		ye, yerr := y.Unsqueeze(0)
+		if yerr != nil {
+			return nil, true, yerr
+		}
+		return dispatchBinary(name, x, ye)
+	}
 	xR, err := stage(x, "Binary x")
 	if err != nil {
 		return nil, true, err
@@ -687,6 +706,8 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 	var fwdProg func(b *igpu.Builder, a, c uint8) uint8
 	switch name {
+	case "add":
+		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpAdd, a, c); return r }
 	case "mul":
 		fwdProg = func(b *igpu.Builder, a, c uint8) uint8 { r, _ := b.Emit(igpu.OpMul, a, c); return r }
 	case "sub":
