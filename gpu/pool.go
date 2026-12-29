@@ -20,6 +20,14 @@ func dispatchPool2D(x *gotorch.Tensor[float32], kh, kw, sh, sw, ph, pw int, isma
 	if len(xs) != 4 || !x.Impl.Contig {
 		return nil, true, fmt.Errorf("%w: pool needs contiguous 4D NCHW, got %v", ErrUnsupported, xs)
 	}
+	// Contiguous offset 视图先物化：reduce_window 从缓冲基址读全段（红线类）
+	if x.Impl.Offset != 0 {
+		var err error
+		x, err = stage(x, "pool x")
+		if err != nil {
+			return nil, true, err
+		}
+	}
 	b, c, ih, iw := xs[0], xs[1], xs[2], xs[3]
 	oh := (ih+2*ph-kh)/sh + 1
 	ow := (iw+2*pw-kw)/sw + 1

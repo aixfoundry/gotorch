@@ -19,6 +19,14 @@ func dispatchIndexSelect(x *gotorch.Tensor[float32], dim int, idx *gotorch.Tenso
 	if dim != 0 || !x.Impl.Contig || len(idx.Impl.Sizes) != 1 || !idx.Impl.Contig || len(x.Impl.Sizes) == 0 {
 		return nil, true, fmt.Errorf("%w: gpu IndexSelect needs dim=0 contiguous x + 1D contiguous indices", ErrUnsupported)
 	}
+	// Contiguous offset 视图先物化：gather 从缓冲基址读全段（红线类）
+	if x.Impl.Offset != 0 {
+		var err error
+		x, err = stage(x, "IndexSelect x")
+		if err != nil {
+			return nil, true, err
+		}
+	}
 	rows := x.Impl.Sizes[0]
 	inner := x.Impl.Numel / rows
 	k := idx.Impl.Sizes[0]

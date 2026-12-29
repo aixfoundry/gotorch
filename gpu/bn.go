@@ -71,6 +71,13 @@ func dispatchBNForward(x, w, b, rm, rv *gotorch.Tensor[float32], training bool, 
 	if x.Impl.Dev == nil && (w == nil || w.Impl.Dev == nil) {
 		return nil, nil, nil, nil, false, nil
 	}
+	// Contiguous offset 视图先物化：统计/归一化内核从缓冲基址读全段（红线类）
+	if x.Impl.Offset != 0 {
+		x, err = stage(x, "bn x")
+		if err != nil {
+			return nil, nil, nil, nil, true, err
+		}
+	}
 	if x.Impl.Dev == nil {
 		xt, err2 := Resident(x)
 		if err2 != nil {

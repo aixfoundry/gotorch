@@ -26,6 +26,15 @@ func dispatchConv2DBNSiluForward(x, w, scale, shift *gotorch.Tensor[float32], b,
 	if !x.Impl.Contig || !w.Impl.Contig || !scale.Impl.Contig || !shift.Impl.Contig {
 		return nil, true, fmt.Errorf("%w: conv fused x/w/scale/shift must be contiguous", ErrUnsupported)
 	}
+	// Contiguous offset 视图（Narrow/Chunk 段）先物化：内核从缓冲基址读
+	// 全段，裸读无视 Offset 会静默读错区段（红线类）
+	if x.Impl.Offset != 0 {
+		var err error
+		x, err = stage(x, "conv fused x")
+		if err != nil {
+			return nil, true, err
+		}
+	}
 	out, err := newResident(b*cOut*oh*ow, b, cOut, oh, ow)
 	if err != nil {
 		return nil, true, err

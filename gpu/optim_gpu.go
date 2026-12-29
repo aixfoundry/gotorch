@@ -50,6 +50,16 @@ func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, c
 	if !x.Impl.Contig || !w.Impl.Contig {
 		return nil, true, fmt.Errorf("%w: conv x/w must be contiguous", ErrUnsupported)
 	}
+	// Contiguous offset 视图（Narrow/Chunk 段）须先物化：内核从
+	// Dev.Ptr()（缓冲基址）读全段，裸读无视 Offset 会静默读错段
+	//（与 Reduce/unary 的 stage 同类红线）
+	if x.Impl.Offset != 0 {
+		var err error
+		x, err = stage(x, "conv x")
+		if err != nil {
+			return nil, true, err
+		}
+	}
 	if b != nil && b.Impl.Dev == nil {
 		return nil, true, fmt.Errorf("%w: conv bias must be device-resident with resident input", ErrUnsupported)
 	}

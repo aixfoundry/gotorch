@@ -25,6 +25,15 @@ type ConvGeometry struct {
 // Conv2DForward 前向内核组合，返回驻留 out。x/w 须驻留连续；
 // b 可为 nil 或驻留 (COut)。
 func Conv2DForward(x, w, b *gotorch.Tensor[float32], geo ConvGeometry) (*gotorch.Tensor[float32], error) {
+	// Contiguous offset 视图（Narrow/Chunk 段）先物化：im2col 从缓冲基址
+	// 读全段，裸读无视 Offset 会静默错区（红线类）
+	if x.Impl.Offset != 0 {
+		var err error
+		x, err = stage(x, "conv x")
+		if err != nil {
+			return nil, err
+		}
+	}
 	grp := geo.Groups
 	if grp == 0 {
 		grp = 1
