@@ -442,7 +442,10 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	n := xR.Impl.Numel
 
 	// ---- scalar y (numel 1 or 0-dim): ModeScalar broadcast ----
-	if y.Impl.Numel == 1 {
+	// 仅实现 add/sub/mul/div：min/max 等其余算子若走此拦截，scalarProg 会
+	// 以未初始化 opcode 出图——静默垃圾值（红线）。不支持的名显式落到
+	// 同形检查的 unsupported 错误
+	if y.Impl.Numel == 1 && scalarYOps[name] {
 		out, err := gotorch.Record("gpu.Binary:scalar:"+name, []*gotorch.Tensor[float32]{x, y},
 			func() (*gotorch.Tensor[float32], error) {
 				o, serr := newResident(n, xR.Impl.Sizes...)
@@ -516,6 +519,7 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 	if ysLast > 0 && y.Impl.Numel == ysLast && y.Impl.Numel != xR.Impl.Numel &&
 		xR.Impl.Numel%ysLast == 0 &&
+		scalarYOps[name] && // modProg 仅实现 add/sub/mul/div（红线同 scalar 拦截）
 		fmt.Sprint(xR.Impl.Sizes[len(xR.Impl.Sizes)-1:]) == fmt.Sprint([]int{ysLast}) {
 		out, err := gotorch.Record("gpu.Binary:mod:"+name, []*gotorch.Tensor[float32]{x, y},
 			func() (*gotorch.Tensor[float32], error) {
@@ -596,7 +600,10 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			bcastDiv = x.Impl.Numel / ys0[0]
 		}
 	}
-	if bcastDiv > 0 {
+	// bcastDiv==1 即同形（[N,1]·[N,1]）：无须广播，走同形路径——广播路径
+	// 的 dy 按 rows=b、inner=bcastDiv 行归约，inner=1 时 ColReduce 塌缩成
+	// [Σ,0…0]（v8 CIoU pow2 反向逐元素错、训练链梯度毒化的根因）
+	if bcastDiv > 1 {
 		return mulBcastDiv(x, y, xR, yR, bcastDiv, outShapeOf(x))
 	}
 
@@ -607,7 +614,8 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	// 梯度必须显式算，直传/nil 都是静默错值。
 	if len(xs0) == len(ys0) && len(xs0) >= 2 && (ys0[0] == 1 || xs0[0] == 1) &&
 		xs0[0] != ys0[0] {
-		same := true
+		bcastOK := scalarYOps[name] || name == "max" // bcast0Prog 无 min（min 落同形检查的显式错误）
+		same := bcastOK
 		for j := 1; j < len(xs0); j++ {
 			if xs0[j] != ys0[j] {
 				same = false
@@ -1301,6 +1309,11 @@ func dispatchScalarXSub(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32]
 
 // scalarProg / scalarBwdProg: static per-op programs with a ModeScalar
 // y slot (y broadcasts over every output element).
+// scalarYOps 是 scalar/mod/bcast0 拦截路径的程序表实际覆盖的二元算子名
+// （scalarProg/modProg 仅 add/sub/mul/div，bcast0Prog 另含 max）。表外
+// 名（min、pow…）不得走这些拦截——程序会以未初始化 opcode 出图。
+var scalarYOps = map[string]bool{"add": true, "sub": true, "mul": true, "div": true}
+
 func scalarProg(name string) *igpu.Program {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
