@@ -107,6 +107,14 @@ func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, 
 		}
 		x = xt
 	}
+	// 与 dispatchConv2DForward 同规：contiguous-offset（Chunk/Narrow 段）与
+	// strided 视图先物化——im2col/depthwise 内核从缓冲基址读全段，裸用
+	// Offset 视图会静默错区（dW 错值；879d246 只修了前向，反向同红线）。
+	xR, err := stage(x, "conv backward x")
+	if err != nil {
+		return nil, nil, nil, true, err
+	}
+	x = xR
 	if !g.Impl.Contig {
 		return nil, nil, nil, true, fmt.Errorf("%w: conv backward g must be contiguous", ErrUnsupported)
 	}
@@ -207,6 +215,12 @@ func dispatchConvTranspose2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, 
 		}
 		x = xt
 	}
+	// 同 conv2d 反向：offset/strided x 视图先物化（dW 基址红线）
+	xR, err := stage(x, "conv_transpose2d backward x")
+	if err != nil {
+		return nil, nil, nil, true, err
+	}
+	x = xR
 	if !g.Impl.Contig {
 		return nil, nil, nil, true, fmt.Errorf("%w: conv_transpose2d backward g must be contiguous", ErrUnsupported)
 	}
