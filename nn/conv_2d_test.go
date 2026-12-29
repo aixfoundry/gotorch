@@ -189,3 +189,31 @@ func equalShape(a, b []int) bool {
 	}
 	return true
 }
+
+// TestConv2dKernelLargerThanInput pins the k>in window case (7×7 pad3 conv on
+// a 2×2 map — v10 RepVGGDW at 64² smoke shapes): taps falling fully into the
+// zero pad contribute nothing; im2col used to slice out of range (jLo>jHi).
+func TestConv2dKernelLargerThanInput(t *testing.T) {
+	c, err := NewConv2d[float32](1, 1, [2]int{7, 7}, [2]int{1, 1}, [2]int{3, 3}, [2]int{1, 1}, true, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range c.weight.Data() {
+		c.weight.Data()[i] = 1
+	}
+	c.bias.Data()[0] = 0.25
+	x, _ := gotorch.New([]float32{1, 2, 3, 4}, 1, 1, 2, 2) // ow = oh = (2+6-7)+1 = 2
+	out, err := c.Forward(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalShape(out.Shape(), []int{1, 1, 2, 2}) {
+		t.Fatalf("shape %v", out.Shape())
+	}
+	// every 7×7 window covers all 4 in-image samples → sum 10 + bias
+	for i, want := range []float32{10.25, 10.25, 10.25, 10.25} {
+		if v, _ := out.Index(0, 0, i/2, i%2); absF32(v, want) > 1e-5 {
+			t.Fatalf("conv[%d] %v want %v", i, v, want)
+		}
+	}
+}

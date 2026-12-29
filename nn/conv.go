@@ -514,6 +514,11 @@ func im2col[T gotorch.DType](x *gotorch.Tensor[T], c *Conv2d[T]) *gotorch.Tensor
 								if lim := (rem + sW - 1) / sW; lim < jHi {
 									jHi = lim
 								}
+								if jLo >= jHi {
+									// k > in：该 tap 整窗落在零填充区（如 7×7
+									// pad3 conv 遇 2×2 图），无有效采样
+									continue
+								}
 								dst := cols[rowBase+kwI*n*colsPerSample:]
 								if sW == 1 {
 									// xIn+j 单调连续：整段 memmove（零填充段
