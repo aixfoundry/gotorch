@@ -41,6 +41,7 @@ func TestElementwiseGPUVsCPU(t *testing.T) {
 	}{
 		{"sigmoid", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Sigmoid() }},
 		{"tanh", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Tanh() }},
+		{"silu", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.SiLU() }},
 		{"softplus", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Softplus() }},
 		{"leakyrelu", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.LeakyRelu(0.1) }},
 		{"mish", func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return x.Mish() }},

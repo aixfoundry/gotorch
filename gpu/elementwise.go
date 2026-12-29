@@ -65,7 +65,8 @@ func elemPrograms() map[string]struct {
 				s := sig(b, x)
 				u, _ := b.Emit(igpu.OpSub, one(b), s)
 				v, _ := b.Emit(igpu.OpMul, x, u)
-				w, _ := b.Emit(igpu.OpAdd, s, v)
+				v2, _ := b.Emit(igpu.OpMul, s, v) // σ·x·(1−σ)：导数第二项带 σ 因子
+				w, _ := b.Emit(igpu.OpAdd, s, v2)
 				r, _ := b.Emit(igpu.OpMul, g, w)
 				b.Store(0, r)
 			}),
