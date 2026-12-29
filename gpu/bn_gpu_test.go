@@ -105,3 +105,99 @@ func TestBatchNormGPUVsCPU(t *testing.T) {
 	checkSlice(t, "dγ", gdg, cdg)
 	checkSlice(t, "dβ", gdb, cdb)
 }
+
+// TestBatchNormBackwardMixedResidency 混合驻留 BN 反向：x/g 任一驻留即走
+// GPU 分发、宿主侧自动 stage（gpu 二元算子 stage(g) 同约定）。双向
+// （驻留 x + 宿主 g；宿主 x + 驻留 g）× train/eval 四象限，对拍纯 CPU
+// 路径（fp32 2e-5）。v10 训练链断点：驻留 x + 宿主 g 旧版落宿主路径
+// x.Data() panic。
+func TestBatchNormBackwardMixedResidency(t *testing.T) {
+	requireGPU(t)
+	const b, c, h, w = 2, 3, 2, 2
+	rng := rand.New(rand.NewSource(7))
+	xs := randnF32(rng, b*c*h*w)
+	gs := randnF32(rng, b*c*h*w)
+
+	// xhost-gres：宿主 x 不可带 grad 轨（驻留参数前向按设计拒绝
+	// grad-tracked 宿主输入）——真实可达形态是无轨宿主输入（驻留模型
+	// 推理段），dx 无处落地，对拍 dγ/dβ。
+	run := func(device, resX, resG, training bool) (dx, dg, db []float32) {
+		gotorch.ManualSeed(1)
+		initx.SetSeed(1)
+		bn, err := nn.NewBatchNorm2d[float32](c, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device {
+			// 参数驻留先行（SwapParamsResident 同规；running 留宿主）
+			seq, err := nn.NewSequential(bn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ToDevice(&seq.Module); err != nil {
+				t.Fatal(err)
+			}
+		}
+		xt, err := gotorch.New(xs, b, c, h, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resX {
+			if xt, err = Resident(xt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !resG || resX {
+			if err := xt.SetRequiresGrad(true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bn.Training = training
+		out, err := bn.Forward(xt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed, err := gotorch.New(gs, out.Shape()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resG {
+			if seed, err = Resident(seed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := out.Backward(seed); err != nil {
+			t.Fatal(err)
+		}
+		if xt.Grad() != nil {
+			dx = fetchLocal(t, xt.Grad())
+		}
+		// eval GPU 反向 dγ/dβ 为 nil（affine 常量语义）
+		if bn.Weight().Grad() != nil {
+			dg = fetchLocal(t, bn.Weight().Grad())
+		}
+		if bn.Bias().Grad() != nil {
+			db = fetchLocal(t, bn.Bias().Grad())
+		}
+		return
+	}
+	for _, training := range []bool{true, false} {
+		mode := "train"
+		if !training {
+			mode = "eval"
+		}
+		cdx, cdg, cdb := run(false, false, false, training)
+		gdx, gdg, gdb := run(true, true, false, training) // 驻留 x + 宿主 g
+		checkSliceTol(t, "dx "+mode+" xres-ghost", gdx, cdx, 2e-5)
+		// eval GPU 反向按内核语义不产 dγ/dβ（affine 视为常量）——仅 train 对拍
+		if training {
+			checkSliceTol(t, "dγ "+mode+" xres-ghost", gdg, cdg, 2e-5)
+			checkSliceTol(t, "dβ "+mode+" xres-ghost", gdb, cdb, 2e-5)
+		}
+		_, gdg, gdb = run(true, false, true, training) // 宿主 x + 驻留 g
+		if training {
+			checkSliceTol(t, "dγ "+mode+" xhost-gres", gdg, cdg, 2e-5)
+			checkSliceTol(t, "dβ "+mode+" xhost-gres", gdb, cdb, 2e-5)
+		}
+	}
+}

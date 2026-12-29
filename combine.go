@@ -210,9 +210,27 @@ func (t *Tensor[T]) Narrow(dim, start, length int) (*Tensor[T], error) {
 	return record("Narrow", []*Tensor[T]{t},
 		func() (*Tensor[T], error) { return narrowView(t, d, st, length), nil },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
-			out, err := Zeros[T](src...)
-			if err != nil {
-				return nil, err
+			// 驻留 g/源保持梯度驻留（Cat 正向同款：驻留 Zeros +
+			// copyRegion D2D 段拷）；宿主路径逐位不变。
+			var out *Tensor[T]
+			if g.Impl.Dev != nil || t.Impl.Dev != nil {
+				if GPUHook == nil || GPUHook.ZerosResident == nil {
+					return nil, fmt.Errorf("gotorch: resident Narrow backward requires the gotorch/gpu package")
+				}
+				zf, err := GPUHook.ZerosResident(src)
+				if err != nil {
+					return nil, err
+				}
+				o, ok := any(zf).(*Tensor[T])
+				if !ok {
+					return nil, fmt.Errorf("gotorch: resident Narrow backward only supported for float32")
+				}
+				out = o
+			} else {
+				var err error
+				if out, err = Zeros[T](src...); err != nil {
+					return nil, err
+				}
 			}
 			copyRegion(out, g, d, st)
 			return []*Tensor[T]{out}, nil

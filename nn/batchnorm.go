@@ -322,8 +322,11 @@ func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name stri
 			return gotorch.New(out, shape...)
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
-			// 设备驻留梯度走 GPU 分发
-			if g.Impl.Dev != nil {
+			// 驻留感知：x/g 任一驻留即走 GPU 分发（宿主侧由内核 stage
+			// H2D——gpu.Binary 标量反向 stage(g) 同约定）。混合驻留
+			// （下游节点回传宿主 g 撞驻留 x）不再落宿主路径撞驻留
+			// Data() panic。
+			if g.Impl.Dev != nil || x.Impl.Dev != nil {
 				gf, ok := any(g).(*gotorch.Tensor[float32])
 				xf, okX := any(x).(*gotorch.Tensor[float32])
 				if !ok || !okX {

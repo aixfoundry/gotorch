@@ -141,12 +141,28 @@ func dispatchBNForward(x, w, b, rm, rv *gotorch.Tensor[float32], training bool, 
 }
 
 // dispatchBNBackward 反向内核组合：返回 (dx, dγ, dβ)，dγ/dβ 按有参裁剪。
+// 混合驻留：g/x 任一驻留即分发，宿主侧自动 H2D（前向 stage x 同款；
+// 仅梯度/数据张量，参数仍须先行驻留——residentOrConst 守卫）。
 func dispatchBNBackward(x, w, b, g, saved *gotorch.Tensor[float32], eps float64, n, c, inner int, training, hasAffine bool) (dx, dgamma, dbeta *gotorch.Tensor[float32], handled bool, err error) {
-	if g.Impl.Dev == nil {
+	if g.Impl.Dev == nil && x.Impl.Dev == nil {
 		return nil, nil, nil, false, nil
 	}
-	if x.Impl.Dev == nil || saved == nil {
-		return nil, nil, nil, true, fmt.Errorf("%w: bn backward: g resident but x/saved not", ErrUnsupported)
+	if g.Impl.Dev == nil {
+		gt, err2 := Resident(g)
+		if err2 != nil {
+			return nil, nil, nil, true, fmt.Errorf("bn backward stage g: %w", err2)
+		}
+		g = gt
+	}
+	if x.Impl.Dev == nil {
+		xt, err2 := Resident(x)
+		if err2 != nil {
+			return nil, nil, nil, true, fmt.Errorf("bn backward stage x: %w", err2)
+		}
+		x = xt
+	}
+	if saved == nil {
+		return nil, nil, nil, true, fmt.Errorf("%w: bn backward: resident g/x but saved not", ErrUnsupported)
 	}
 	if !g.Impl.Contig {
 		return nil, nil, nil, true, fmt.Errorf("%w: bn backward g must be contiguous", ErrUnsupported)
