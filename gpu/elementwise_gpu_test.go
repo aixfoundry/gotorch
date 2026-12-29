@@ -354,3 +354,91 @@ func TestDropoutGPU(t *testing.T) {
 		}
 	}
 }
+
+// TestScalarBcastYGradGPUVsCPU 标量/广播 y 的二元 backward：dy 在广播维
+// 归约回 y 原形（标量=全量求和）。驻留 MSE loss 链产驻留梯度，GPU vs CPU
+// 逐槽对拍——此前标量 y 槽梯度被静默丢弃（引擎按位映射，缺位即丢）。
+func TestScalarBcastYGradGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(31))
+	cases := []struct {
+		name string
+		xs   []int
+		ys   []int
+		fn   func(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+	}{
+		{"add-scalar-y", []int{2, 3, 4}, []int{1}, (*gotorch.Tensor[float32]).Add},
+		{"sub-scalar-y", []int{2, 3, 4}, []int{1}, (*gotorch.Tensor[float32]).Sub},
+		{"mul-scalar-y", []int{2, 3, 4}, []int{1}, (*gotorch.Tensor[float32]).Mul},
+		{"div-scalar-y", []int{2, 3, 4}, []int{1}, (*gotorch.Tensor[float32]).Div},
+		{"add-trailing-bcast", []int{2, 3, 4}, []int{1, 1, 4}, (*gotorch.Tensor[float32]).Add},
+		{"mul-trailing-bcast", []int{2, 3, 4}, []int{1, 1, 4}, (*gotorch.Tensor[float32]).Mul},
+		{"add-bias", []int{4, 7}, []int{7}, (*gotorch.Tensor[float32]).Add},
+		{"add-suffix", []int{2, 6, 8}, []int{6, 8}, (*gotorch.Tensor[float32]).Add},
+		{"sub-scalar-x", []int{1}, []int{2, 3, 4}, (*gotorch.Tensor[float32]).Sub},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			nx, ny := 1, 1
+			for _, d := range c.xs {
+				nx *= d
+			}
+			for _, d := range c.ys {
+				ny *= d
+			}
+			xd := randnF32(rng, nx)
+			yd := randnF32(rng, ny)
+			// 输出形状 = 广播结果（用例集里即 numel 大的一侧）
+			outShape, on := c.xs, nx
+			if ny > nx {
+				outShape, on = c.ys, ny
+			}
+			td := randnF32(rng, on)
+			run := func(device bool) (gx, gy []float32) {
+				x, _ := gotorch.New(xd, c.xs...)
+				y, _ := gotorch.New(yd, c.ys...)
+				tg, _ := gotorch.New(td, outShape...)
+				if device {
+					var err error
+					if x, err = Resident(x); err != nil {
+						t.Fatal(err)
+					}
+					if y, err = Resident(y); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_ = x.SetRequiresGrad(true)
+				_ = y.SetRequiresGrad(true)
+				o, err := c.fn(x, y)
+				if err != nil {
+					t.Fatal(err)
+				}
+				loss, err := gotorch.MseLoss(o, tg, gotorch.ReduceMean)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := loss.Backward(nil); err != nil {
+					t.Fatal(err)
+				}
+				gx = gradHost(t, x)
+				gy = gradHost(t, y)
+				return
+			}
+			cgx, cgy := run(false)
+			ggx, ggy := run(true)
+			if len(ggy) != len(cgy) {
+				t.Fatalf("y grad len: gpu %d vs cpu %d（nil/缺位=标量/广播侧梯度被静默丢弃）", len(ggy), len(cgy))
+			}
+			for i := range cgx {
+				if math.Abs(float64(cgx[i]-ggx[i])) > 2e-5*math.Max(1, math.Abs(float64(cgx[i]))) {
+					t.Fatalf("x grad[%d]: gpu %v vs cpu %v", i, ggx[i], cgx[i])
+				}
+			}
+			for i := range cgy {
+				if math.Abs(float64(cgy[i]-ggy[i])) > 2e-5*math.Max(1, math.Abs(float64(cgy[i]))) {
+					t.Fatalf("y grad[%d]: gpu %v vs cpu %v", i, ggy[i], cgy[i])
+				}
+			}
+		})
+	}
+}

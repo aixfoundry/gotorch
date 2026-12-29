@@ -416,7 +416,12 @@ func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool,
 			}
 			return out, true, nil
 		}
-		return nil, true, fmt.Errorf("%w: gpu Add supports (m,n)+(n) or same-shape, got %v+%v", ErrUnsupported, xs, ys)
+		// 其余广播形态（标量/尾维 mod）交 dispatchBinary 统一处理
+		// （含 backward 归约）；不支持的形状在其内部显式报错。
+		if out, handled, err := dispatchBinary("add", x, y); handled {
+			return out, handled, err
+		}
+		return nil, true, fmt.Errorf("%w: gpu Add supports (m,n)+(n), same-shape 或标量/尾维广播, got %v+%v", ErrUnsupported, xs, ys)
 	}
 	if !xR.Impl.Contig {
 		return nil, true, fmt.Errorf("%w: gpu Add x must be contiguous", ErrUnsupported)

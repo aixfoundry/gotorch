@@ -422,7 +422,7 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 	n := xR.Impl.Numel
 
-	// ---- scalar y (numel 1 or 0-dim): ModeScalar broadcast, dy = 0 ----
+	// ---- scalar y (numel 1 or 0-dim): ModeScalar broadcast ----
 	if y.Impl.Numel == 1 {
 		out, err := gotorch.Record("gpu.Binary:scalar:"+name, []*gotorch.Tensor[float32]{x, y},
 			func() (*gotorch.Tensor[float32], error) {
@@ -455,7 +455,32 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 				if derr := igpu.LaunchElemVM(scalarBwdProg(name), &ptrs, uint64(n)); derr != nil {
 					return nil, derr
 				}
-				return []*gotorch.Tensor[float32]{dx}, nil
+				// dy = Σv（v per-op：add +g / sub −g / mul g·x / div −g·x/y²）
+				// ——标量即广播维全量求和；常数 y 返回 nil（引擎按位丢弃）。
+				var gy *gotorch.Tensor[float32]
+				if y.Impl.RequiresGrad || y.Impl.GradFn != nil {
+					v, verr := newResident(n, n)
+					if verr != nil {
+						return nil, verr
+					}
+					var vptrs igpu.Ptrs
+					vptrs.InPtrs[0] = uint64(gR.Impl.Dev.Ptr())
+					vptrs.InPtrs[1] = uint64(yR.Impl.Dev.Ptr())
+					vptrs.InPtrs[2] = uint64(xR.Impl.Dev.Ptr())
+					vptrs.OutPtrs[0] = uint64(v.Impl.Dev.Ptr())
+					if verr := igpu.LaunchElemVM(scalarDyProg(name), &vptrs, uint64(n)); verr != nil {
+						return nil, verr
+					}
+					gy, verr = newResident(1, 1)
+					if verr != nil {
+						return nil, verr
+					}
+					if kerr := igpu.FullReduceF32(v.Impl.Dev.Ptr(), gy.Impl.Dev.Ptr(), uint64(n), igpu.ReduceSum); kerr != nil {
+						return nil, kerr
+					}
+					v.Impl.Dev.Free()
+				}
+				return []*gotorch.Tensor[float32]{dx, gy}, nil
 			})
 		if err != nil {
 			return nil, true, err
@@ -489,7 +514,49 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 				return o, nil
 			},
 			func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
-				return nil, fmt.Errorf("%w: gpu mod broadcast %q backward (scatter)", ErrUnsupported, name)
+				// dy 在广播维归约回 y 原形：per-op 梯度式物化全形 dyF
+				// （add 直传 / mul g·x / div −g·x/y²…与同形路径同源），
+				// 再 [outer, ysLast] 行归约。非均匀映射才不可表——本分支
+				// i%ysLast 均匀（numel%ysLast==0 已守卫）。
+				gR, gerr := stage(g, "mod g")
+				if gerr != nil {
+					return nil, gerr
+				}
+				bw, berr := binaryBwdProg(name)
+				if berr != nil {
+					return nil, berr
+				}
+				// per-op 梯度式按全形逐元素求值——y 物化广播（bcast0 同
+				// 模式）；否则 mul 的 dx=g·y 读越界小缓冲（静默错值）。
+				yE, berr := yR.BroadcastTo(xR.Impl.Sizes...)
+				if berr != nil {
+					return nil, berr
+				}
+				yEx, berr := stage(yE, "mod y full")
+				if berr != nil {
+					return nil, berr
+				}
+				dxF, derr := newResident(n, xR.Impl.Sizes...)
+				if derr != nil {
+					return nil, derr
+				}
+				dyF, dyerr := newResident(n, xR.Impl.Sizes...)
+				if dyerr != nil {
+					return nil, dyerr
+				}
+				if lerr := launchBinary2Out(bw, gR.Impl.Dev, xR.Impl.Dev, yEx.Impl.Dev, dxF.Impl.Dev, dyF.Impl.Dev, n); lerr != nil {
+					return nil, lerr
+				}
+				gy, gerr2 := newResident(ysLast, ys0...)
+				if gerr2 != nil {
+					return nil, gerr2
+				}
+				if kerr := igpu.ColReduceF32(dyF.Impl.Dev.Ptr(), gy.Impl.Dev.Ptr(),
+					uint64(n/ysLast), uint64(ysLast), igpu.ReduceSum); kerr != nil {
+					return nil, kerr
+				}
+				dyF.Impl.Dev.Free()
+				return []*gotorch.Tensor[float32]{dxF, gy}, nil
 			})
 		if err != nil {
 			return nil, true, err
@@ -1248,6 +1315,37 @@ func scalarBwdProg(name string) *igpu.Program {
 		r, _ = b.Emit(igpu.OpMul, g, yv)
 	case "div":
 		r, _ = b.Emit(igpu.OpDiv, g, yv)
+	default:
+		r = g
+	}
+	b.Store(0, r)
+	p, _ := b.Program()
+	return p
+}
+
+// scalarDyProg 标量广播 dy 的逐元素项（dy = Σv 全量归约前的 v）：
+// add +g / sub −g / mul g·x / div −g·x/y²。
+func scalarDyProg(name string) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)   // g
+	b.SetInput(1, igpu.DTF32, igpu.ModeScalar, 0, 0) // y
+	b.SetInput(2, igpu.DTF32, igpu.ModeFull, 0, 0)   // x
+	g, _ := b.LoadInput(0)
+	yv, _ := b.LoadInput(1)
+	xv, _ := b.LoadInput(2)
+	var r uint8
+	switch name {
+	case "add":
+		r = g
+	case "sub":
+		r, _ = b.Emit(igpu.OpNeg, g)
+	case "mul":
+		r, _ = b.Emit(igpu.OpMul, g, xv)
+	case "div":
+		yy, _ := b.Emit(igpu.OpMul, yv, yv)
+		q, _ := b.Emit(igpu.OpDiv, xv, yy)
+		nq, _ := b.Emit(igpu.OpNeg, q)
+		r, _ = b.Emit(igpu.OpMul, g, nq)
 	default:
 		r = g
 	}
