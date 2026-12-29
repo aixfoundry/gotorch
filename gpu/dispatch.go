@@ -71,6 +71,7 @@ func init() {
 		LayerNorm:        dispatchLayerNorm,
 		GroupNorm:        dispatchGroupNorm,
 		Embedding:        dispatchEmbedding,
+		IndexSelect:      dispatchIndexSelect,
 		RMSNorm:          dispatchRMSNorm,
 		ElemLoss:         dispatchElemLoss,
 		Reduce:           dispatchReduce,

@@ -70,6 +70,9 @@ type GPUDispatch struct {
 	// Embedding 权重 (V,D) 驻留 gather（indices 宿主或驻留均可）；
 	// 反向 scatter-add 到 dW（驻留）。
 	Embedding func(w *Tensor[float32], idx *Tensor[int64]) (*Tensor[float32], bool, error)
+	// IndexSelect dim0 行聚集（驻留 f32 连续，indices 宿主 1D）：前向
+	// gather 内核；反向确定性 scatter-add（重复索引按索引序累加）。
+	IndexSelect func(x *Tensor[float32], dim int, indices *Tensor[int64]) (*Tensor[float32], bool, error)
 	// RMSNorm 最后一维均方根归一化（无 β）；模式同 LayerNorm。
 	RMSNorm func(x, w *Tensor[float32], eps float64, m, n int) (*Tensor[float32], bool, error)
 	// ElemLoss 逐元素损失族（Mean 归约融合单内核）：name ∈

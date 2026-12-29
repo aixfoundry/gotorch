@@ -32,9 +32,22 @@ func IndexSelect[T DType](x *Tensor[T], dim int, indices *Tensor[int64]) (*Tenso
 	}
 	outSizes := append([]int(nil), x.Impl.Sizes...)
 	outSizes[d] = indices.Impl.Sizes[0]
-	// 驻留 x：宿主 round-trip（fwd+bwd 对称，无专用索引内核）
+	// 驻留 x：设备 gather 内核（fwd gather + 反向确定性 scatter-add）；
+	// hook 缺席时回落宿主 round-trip（fwd+bwd 对称，见 gpu/dispatch.go
+	// 头注释约定）。
 	if x.Impl.Dev != nil {
 		if xf, ok := any(x).(*Tensor[float32]); ok {
+			if GPUHook != nil && GPUHook.IndexSelect != nil {
+				out, handled, err := GPUHook.IndexSelect(xf, d, indices)
+				if handled {
+					if err != nil {
+						return nil, err
+					}
+					if out != nil {
+						return any(out).(*Tensor[T]), nil
+					}
+				}
+			}
 			out, err := indexHostRoundTrip(xf, outSizes,
 				func(hx *Tensor[float32], os []int) *Tensor[float32] {
 					return indexSelectForward(hx, d, indexInts(indices), os)
