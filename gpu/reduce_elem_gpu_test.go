@@ -461,3 +461,107 @@ func TestUnaryBinaryNewGPUVsCPU(t *testing.T) {
 		})
 	}
 }
+
+// TestReduceDegenerateShapesGPUVsCPU 归约退化形状矩阵：中间维 inner<64、
+// 小 dn、dim=0/中间维、小 n 全量——launch 配置边界（曾报 cuLaunchKernel
+// INVALID_VALUE 家族）+ fwd/bwd 全链 vs CPU 对拍（容差 2e-5）。
+func TestReduceDegenerateShapesGPUVsCPU(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(37))
+	var seed []float32
+	cases := []struct {
+		shape []int
+		dim   int
+		mean  bool
+	}{
+		{[]int{2, 3, 5}, 1, false},
+		{[]int{2, 3, 5}, 1, true},
+		{[]int{2, 3, 5}, 0, false},
+		{[]int{3, 2, 7}, 1, false},
+		{[]int{5, 3, 13}, 1, false},
+		{[]int{2, 4, 5, 6}, 2, false},
+		{[]int{2, 4, 5, 6}, 1, false},
+		{[]int{2, 50, 3}, 1, false},
+		{[]int{2, 63, 5}, 1, false},
+		{[]int{2, 64, 5}, 1, false},
+		{[]int{2, 65, 5}, 1, false},
+		{[]int{2, 1, 5}, 1, false},
+		{[]int{2, 5, 1}, 1, false},
+		{[]int{16, 7}, 0, false},
+		{[]int{7, 1}, 1, false},
+	}
+	for _, c := range cases {
+		name := "sum"
+		if c.mean {
+			name = "mean"
+		}
+		t.Run(name, func(t *testing.T) {
+			n := 1
+			for _, d := range c.shape {
+				n *= d
+			}
+			data := randnF32(rng, n)
+			run := func(device bool) (out, dx []float32) {
+				xt, err := gotorch.New(append([]float32(nil), data...), c.shape...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if device {
+					if xt, err = Resident(xt); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := xt.SetRequiresGrad(true); err != nil {
+					t.Fatal(err)
+				}
+				var s *gotorch.Tensor[float32]
+				if c.mean {
+					s, err = xt.Mean(c.dim)
+				} else {
+					s, err = xt.Sum(c.dim)
+				}
+				if err != nil {
+					t.Fatalf("fwd: %v", err)
+				}
+				of, err := Fetch(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+				sd, err := gotorch.New(append([]float32(nil), seed...), of.Impl.Sizes...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Backward(sd); err != nil {
+					t.Fatalf("bwd: %v", err)
+				}
+				dx = gradHost(t, xt)
+				return
+			}
+			// seed 形状 = 输出形状；先于 run 生成（GPU/CPU 两轮共用）
+			pn := n
+			if c.dim >= 0 {
+				pn = n / c.shape[c.dim]
+			}
+			seed = randnF32(rng, pn)
+			cout, cdx := run(false)
+			gout, gdx := run(true)
+			almostEq2e5(t, "fwd", gout, cout)
+			almostEq2e5(t, "dx", gdx, cdx)
+		})
+	}
+}
+
+// almostEq2e5 逐元素 2e-5 容差（相对为主，1e-5 绝对地板防近零抖动）。
+func almostEq2e5(t *testing.T, name string, got, want []float32) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: len %d vs %d", name, len(got), len(want))
+	}
+	for i := range want {
+		d := math.Abs(float64(got[i]) - float64(want[i]))
+		if d > 2e-5*math.Max(1, math.Abs(float64(want[i]))) && d > 1e-5 {
+			t.Fatalf("%s[%d]: gpu %v vs cpu %v", name, i, got[i], want[i])
+		}
+	}
+}

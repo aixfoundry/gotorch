@@ -457,6 +457,13 @@ func GetFunction(mod uintptr, name string) (uintptr, error) {
 var launchSyncOn = os.Getenv("GOTORCH_LAUNCHSYNC") != ""
 
 func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {
+	// 空任务（grid x 维 0 → 0 个输出元素）是合法 no-op：cuLaunchKernel
+	// 对 grid 维 0 返回 INVALID_VALUE，各内核包装按 total=(n+255)/256 计
+	// grid 无法自行避免。本仓全部调用为 {grid,1,1} 一维布局；blockDim 0
+	// 仍由驱动报错（真配置错误）。
+	if gridDim[0] == 0 {
+		return nil
+	}
 	stream := curStream()
 	err := withCtx(func(a *drvAPI) error {
 		var params unsafe.Pointer
