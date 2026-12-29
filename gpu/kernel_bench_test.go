@@ -146,7 +146,7 @@ func benchSGDSetup(b *testing.B) ([][2]*igpu.Buffer, *igpu.Program) {
 	for i := range g {
 		g[i] = 0.5
 	}
-	prog := sgdProgram(0.1)
+	prog := sgdProgram(0.1, 0, 1)
 	pairs := make([][2]*igpu.Buffer, 0, 24)
 	for range 24 {
 		wb, err := igpu.NewBuffer(uint64(cnt) * 4)

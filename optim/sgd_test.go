@@ -1,6 +1,8 @@
 package optim
 
 import (
+	"math"
+
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
@@ -104,5 +106,37 @@ func TestSGDNesterovValidation(t *testing.T) {
 			}()
 			NewSGD([]*gotorch.Tensor[float32]{newParam(t, []float32{1})}, tc.opts...)
 		})
+	}
+}
+
+// TestSGDClipGradNorm pins clip_grad_norm_ semantics: global L2 norm over
+// all grads; no scaling when the norm ≤ max (returns it unchanged), shrink
+// by maxNorm/(norm+1e-6) otherwise, applied in place to every grad.
+func TestSGDClipGradNorm(t *testing.T) {
+	// ‖g‖² = 0.09+0.16 = 0.25 → ‖g‖ = 0.5 per param, global 0.70710678
+	p1 := newParam(t, []float32{1, -2, 3})
+	p2 := newParam(t, []float32{0.5, 1})
+	opt := NewSGDGroups(Hyper{LR: 0.1}, []ParamGroup[float32]{Group([]*gotorch.Tensor[float32]{p1, p2})})
+	setGrad(t, p1, []float32{0.3, -0.4, 0})
+	setGrad(t, p2, []float32{0.3, -0.4})
+
+	const wantNorm = 0.7071067811865476
+	if norm := opt.ClipGradNorm(1.0); math.Abs(norm-wantNorm) > 1e-6 {
+		t.Fatalf("norm %v, want %v", norm, wantNorm)
+	}
+	checkData(t, p1, []float32{1, -2, 3}, 0) // 无缩放：梯度未动
+	checkData(t, p1.Grad(), []float32{0.3, -0.4, 0}, 1e-9)
+
+	if norm := opt.ClipGradNorm(0.25); math.Abs(norm-wantNorm) > 1e-6 {
+		t.Fatalf("norm %v, want %v", norm, wantNorm)
+	}
+	s := 0.25 / (wantNorm + 1e-6)
+	for i, want := range []float32{0.3, -0.4, 0} {
+		if got := p1.Grad().Data()[i]; math.Abs(float64(got)-float64(want)*s) > 1e-7 {
+			t.Fatalf("g1[%d]: got %v want %v", i, got, float32(float64(want)*s))
+		}
+	}
+	if got := p2.Grad().Data()[1]; math.Abs(float64(got)-float64(-0.4)*s) > 1e-7 {
+		t.Fatalf("g2[1]: got %v want %v", got, float32(float64(-0.4)*s))
 	}
 }

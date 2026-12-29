@@ -338,7 +338,8 @@ func copyRegionD2D[T DType](dst, src *Tensor[T], dim, start int) error {
 		dstOff := igpu.DevicePtr(uint64(q*dstD+start) * uint64(inner) * 4)
 		srcOff := igpu.DevicePtr(uint64(q) * runLen * 4)
 		if err := igpu.D2D(dstBase+dstOff, srcBase+srcOff, runLen*4); err != nil {
-			return err
+			return fmt.Errorf("copyRegionD2D dim=%d start=%d preD=%d dstD=%d inner=%d runLen=%d dst=%v src=%v: %w",
+				dim, start, preD, dstD, inner, runLen, dst.Impl.Sizes, src.Impl.Sizes, err)
 		}
 	}
 	return nil

@@ -247,7 +247,7 @@ func TestMLPOneStepInternals(t *testing.T) {
 	w1b2, b1b2, w2b2, b2b2 := upBuf(t, f.w1), upBuf(t, f.b1), upBuf(t, f.w2), upBuf(t, f.b2)
 	gw1b, gb1b := upBuf(t, hostDW1), upBuf(t, hostDB1)
 	gw2b, gb2b := upBuf(t, refDW2), upBuf(t, refDB2)
-	sgd := sgdProgram(0.1)
+	sgd := sgdProgram(0.1, 0, 1)
 	launchSGD(sgd, w1b2, gw1b)
 	launchSGD(sgd, b1b2, gb1b)
 	launchSGD(sgd, w2b2, gw2b)

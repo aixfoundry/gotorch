@@ -130,6 +130,100 @@ for m in v3u v5nu v8n v9t v10n v11n v12n v13n v26n v1 v2 v4 v6 v7; do
 done
 ```
 
+## 训练收敛对比（COCO128 · 50ep · v8n/v10n，首次落地）
+
+> 从单步计时升级为端到端收敛对比：两侧以**相同数据**（COCO128 128 图，
+> train==val 同集）、**相同 epoch/batch/imgsz**（50/16/640）、**同源预训练
+> 权重**（goyolo testdata safetensors 与官方 .pt 键位逐位一致：v8n 355 /
+> v10n 595）、**同超参**（SGD nesterov、lr0=0.01、momentum=0.937、
+> weight_decay=5e-4、fp32 关 AMP）在远端 175 的 3090（GPU 2，空闲）各训
+> 50 epoch，比较训练时长与 mAP50/mAP50-95。日期 2026-12-30。
+
+### 口径逐项
+
+| 项 | torch（ultralytics 8.4.37） | goyolo（gotorch/gpu 内核） |
+|---|---|---|
+| 数据 | COCO128（~/datasets/coco128，绝对路径 yaml） | 同一 128 图（LoadYoloDataset 平铺视图） |
+| 初始化权重 | testdata/yolov8n.pt / yolov10n.pt | 同源 testdata/*.safetensors |
+| epochs / batch / imgsz | 50 / 16 / 640 | 同 |
+| optimizer | SGD(nesterov=True)，3 参数组 bias(wd=0)/bn(wd=0)/weight(wd=5e-4) | 同（train.NewSGD 三组 + GPU SGD wd/nesterov 设备内核） |
+| lr 调度 | LambdaLR 每 epoch 一步，lf=max(1−e/50,0)·(1−0.01)+0.01（epoch 内恒定） | 同（Trainer 复刻） |
+| warmup | 3ep→nb=8 步/epoch，**下限 100 迭代**（torch _get_warmup_iterations），bias 0.1→lr0、其余 0→lr0、momentum 0.8→0.937 线性爬坡 | 同 |
+| 梯度累积 | nbs=64/batch=16 → 每 4 batch 一次 optimizer step（共 100 次） | 同（Trainer nbs 语义，EMA/clip 挂 step） |
+| 梯度裁剪 | clip_grad_norm_ max_norm=10（每 step） | 同（optim.ClipGradNorm + SGD 内核 gs 项） |
+| EMA | 0.9999，ramp d·(1−e^(−x/2000))，最终 val 用 EMA | 同公式，影子宿主逐步 D2H |
+| AMP / 精度 | amp=False（fp32） | 纯 fp32 |
+| **增强** | ultralytics 默认全套：mosaic 1.0（close_mosaic 10）、HSV、translate 0.1、scale 0.5、fliplr 0.5 | **仅 fliplr 0.5** |
+| 种子 | seed=0（dataloader/augment 侧） | shuffle seed=1（各自确定性） |
+
+**公平性差异（如实记录，不硬凑）**：增强两侧不同——torch 全套默认增强
+vs goyolo 仅水平翻转。首轮 batch-0 损失即不可比（torch mosaic 合成画布
+口径下 box/cls/dfl = 1.26/1.64/1.37，goyolo 原图口径 4.27/7.07/3.40），
+绝对损失值不跨侧比较，只看各自轨迹与最终 mAP。mosaic 数据多样性通常
+带来更好的泛化，torch 侧该优势未抵消。
+
+### 结果
+
+| 版本 | 方 | 总时长 | 每 epoch（均值） | 末 epoch 训练损失 box/cls/dfl | mAP50 | mAP50-95 |
+|---|---|---:|---:|---|---:|---:|
+| v8n | torch cuda | 116.4s | 2.01s | 0.811 / 0.647 / 1.003 | 0.897 | 0.734 |
+| v8n | goyolo gpu | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ |
+| v10n | torch cuda | 134.1s | 2.37s | 1.075 / 0.824 / 1.007 | 0.879 | 0.719 |
+| v10n | goyolo gpu | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ |
+
+（torch mAP 为训练器 final val：EMA 权重 + rect batch；追加的 rect=False
+方形 letterbox 轮——与 goyolo cmd/eval 同口径——v8n 0.893/0.740、v10n
+0.875/0.702。）
+
+### 评估器等价性（交叉验证）
+
+goyolo cmd/eval -labels 按 ultralytics 8.4 引擎逐位转写评估链
+（validator.match_predictions 每 IoU 阈值贪心一对一匹配 →
+ap_per_class 置信度排序累计 TP/FP → compute_ap 哨兵补边 + 包络 +
+101 点 trapezoid 积分），单测以远端 8.4.37 参考实现钉值
+（合成场景 mAP50 0.496667 / mAP50-95 0.397500，±1e-4）。
+
+交叉验证矩阵（同一权重换侧评估，mAP 差值即评估器差值）：
+
+| 权重 | 评估器 | mAP50 | mAP50-95 |
+|---|---|---:|---:|
+| goyolo v8n last_ema | goyolo cmd/eval -labels | ⟨待补⟩ | ⟨待补⟩ |
+| goyolo v8n last_ema | ultralytics val（rect=False，tools/import_goyolo_weights.py 装回） | ⟨待补⟩ | ⟨待补⟩ |
+| torch v8n last.pt | goyolo cmd/eval -labels（tools/export_weights.py 转 safetensors） | ⟨待补⟩ | ⟨待补⟩ |
+| torch v8n last.pt | ultralytics val（rect=False） | 0.893 | 0.740 |
+
+### 工程与改动
+
+- gotorch：GPU SGD 设备内核补齐 wd 缩放 / nesterov 修正 / 梯度预缩放
+  （gs 项，clip_grad_norm_ 等价）；ElemVM 程序寄存器超限显式报错
+  （此前 gs≠1+wd≠0+nesterov 组合超 16 寄存器被静默丢弃产出错值）；
+  Buffer.Free 改流序释放（cuMemFreeAsync）——修复异步内核仍引用待释放
+  显存导致的间歇 INVALID_VALUE/段错误；optim.ClipGradNorm（含驻留梯度
+  D2H 取范数）。
+- goyolo：cmd/train -device gpu（参数/缓冲驻留 + 逐步 H2D + 驻留链
+  backward/SGD/EMA 影子）；Trainer 对齐 ultralytics 训练循环（三参数组、
+  warmup 100 迭代下限、nbs 梯度累积、每 epoch lr 阶跃、clip、EMA 挂
+  step）；cmd/eval -labels 直接算 ultralytics 口径 mAP；checkpoint/EMA
+  落盘支持驻留张量。
+- 遗留：增强差异对 mAP 的影响未抵消（goyolo 侧补 mosaic 为后续工作）；
+  goyolo 侧绝对损失比 torch 侧高 ~3.4×（增强口径所致，不跨侧比较）。
+
+### 采集命令（可复现）
+
+```bash
+# torch 侧（175）
+cd /media/pana/workspaces/github.com/aixfoundry/goyolo
+CUDA_VISIBLE_DEVICES=2 python3 tools/train_bench_torch.py \
+  -model testdata/yolov8n.pt -data ~/datasets/coco128_train.yaml -out runs/bench_train/torch_v8n
+# goyolo 侧（175）
+go build -o /tmp/goyolo-train ./cmd/train && go build -o /tmp/goyolo-eval ./cmd/eval
+CUDA_VISIBLE_DEVICES=2 /tmp/goyolo-train -model v8n -data ~/datasets/coco128_goyolo \
+  -epochs 50 -batch 16 -imgsz 640 -device gpu -out runs/bench_train/goyolo_v8n
+/tmp/goyolo-eval -model v8n -weights runs/bench_train/goyolo_v8n/last_ema.safetensors \
+  -images ~/datasets/coco128/images/train2017 -labels ~/datasets/coco128/labels/train2017 \
+  -out runs/bench_train/goyolo_v8n/go_dets_ema.json
+```
+
 ### 单格示例（原始输出格式）
 
 ```

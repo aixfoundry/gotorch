@@ -25,9 +25,12 @@ type GPUDispatch struct {
 	// meanStat/varStat 为宿主批量统计（training 时供 nn 更新 running）。
 	BNForward  func(x, w, b, rm, rv *Tensor[float32], training bool, eps float64, n, c, inner int) (out, saved *Tensor[float32], meanStat, varStat []float32, handled bool, err error)
 	BNBackward func(x, w, b, g, saved *Tensor[float32], eps float64, n, c, inner int, training, hasAffine bool) (dx, dgamma, dbeta *Tensor[float32], handled bool, err error)
-	// SGDStep 单参数原地更新：buf=nil 为 vanilla（p -= lr·g）；buf 非 nil
-	// 为 momentum 路径（buf' = μ·buf + g，p -= lr·buf'，dampening=0）。
-	SGDStep func(p, buf *Tensor[float32], lr, momentum float64) (bool, error)
+	// SGDStep 单参数原地更新：buf=nil 为 vanilla（p -= lr·(gs·g+wd·p)）；
+	// buf 非 nil 为 momentum 路径（d=gs·g+wd·p，buf'=μ·buf+d，p -= lr·buf'；
+	// nesterov 时 p -= lr·(buf'+μ·buf')）。gs 为梯度预缩放系数（torch
+	// clip_grad_norm_ 先缩 .grad 再 SGD；1 = 不缩）。dampening=0 语义
+	//（torch sgd.py dampening≠0 的中间衰减不内建）。
+	SGDStep func(p, buf *Tensor[float32], lr, momentum, weightDecay float64, nesterov bool, gradScale float64) (bool, error)
 	// AdamStep 单参数原地更新（vanilla 或 AdamW decoupled weight decay，
 	// weightDecay>0 时先 p·(1-lr·wd)）；不支持 coupled L2/amsgrad/maximize。
 	AdamStep func(p, m, v *Tensor[float32], lr, beta1, beta2, eps, weightDecay float64, step int64) (bool, error)

@@ -276,7 +276,7 @@ func TrainMLP32(x, y []float32, m, inDim, hidden, outDim, steps int, lr float32,
 	progRelu := unaryProgram(igpu.OpRelu)
 	progReluBwd := reluBwdProgram()
 	progMSE := mseGradProgram(2 / float32(m*outDim))
-	progSGD := sgdProgram(lr)
+	progSGD := sgdProgram(lr, 0, 1)
 
 	readF32 := func(b *igpu.Buffer, n int) ([]float32, error) {
 		out := make([]float32, n)
@@ -486,14 +486,24 @@ func mseDyProgram(scale float32) *igpu.Program {
 	return p
 }
 
-func sgdProgram(lr float32) *igpu.Program {
+func sgdProgram(lr, wd, gs float32) *igpu.Program {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
 	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
 	rw, _ := b.LoadInput(0)
 	rg, _ := b.LoadInput(1)
 	rl, _ := b.LoadConstF32(lr)
-	rgl, _ := b.Emit(igpu.OpMul, rg, rl)
+	d := rg
+	if gs != 1 { // clip_grad_norm_ 的 .grad 预缩放
+		cgs, _ := b.LoadConstF32(gs)
+		d, _ = b.Emit(igpu.OpMul, rg, cgs)
+	}
+	if wd != 0 { // d = g + wd·p（torch sgd.py:350）
+		cwd, _ := b.LoadConstF32(wd)
+		wp, _ := b.Emit(igpu.OpMul, rw, cwd)
+		d, _ = b.Emit(igpu.OpAdd, d, wp)
+	}
+	rgl, _ := b.Emit(igpu.OpMul, d, rl)
 	rr, _ := b.Emit(igpu.OpSub, rw, rgl)
 	b.Store(0, rr)
 	p, _ := b.Program()

@@ -44,6 +44,7 @@ type drvAPI struct {
 	cuCtxSynchronize         func() int32
 	cuMemAlloc               func(dptr *uint64, byteSize uint64) int32
 	cuMemFree                func(dptr uint64) int32
+	cuMemFreeAsync           func(dptr uint64, stream uintptr) int32
 	cuMemsetD8Async          func(dst uint64, uc byte, count uint64, stream uintptr) int32
 	cuMemcpyHtoDAsync        func(dst uint64, src unsafe.Pointer, byteSize uint64, stream uintptr) int32
 	cuMemcpyDtoDAsync        func(dst, src uint64, byteSize uint64, stream uintptr) int32
@@ -105,6 +106,7 @@ func loadDriver() (*drvAPI, error) {
 		// Go 传 uint64 会损坏参数（表现为 CUDA_ERROR_INVALID_CONTEXT）。
 		{&a.cuMemAlloc, "cuMemAlloc_v2"},
 		{&a.cuMemFree, "cuMemFree_v2"},
+		{&a.cuMemFreeAsync, "cuMemFreeAsync"},   // CUDA 11.2+，流序释放
 		{&a.cuMemsetD8Async, "cuMemsetD8Async"}, // 现代符号，无 legacy 分叉
 		{&a.cuMemcpyHtoDAsync, "cuMemcpyHtoDAsync_v2"},
 		{&a.cuMemcpyDtoDAsync, "cuMemcpyDtoDAsync_v2"},
@@ -300,12 +302,22 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 
 // Free 释放显存。arena 拥有的指针（捕获图驻留内存）不真正释放——
 // 图回放引用这些地址，生命周期归 GraphExec.Free。
+//
+// 普通指针走流序释放（cuMemFreeAsync on 默认流）：逐算子路径的内核
+// launch 不同步，仍可能引用待释放块；立即 cuMemFree 是 use-after-free
+// （复现为间歇 cuMemcpyDtoDAsync INVALID_VALUE / 段错误）。驱动不支持
+// FreeAsync 时退回立即释放（旧行为）。
 func Free(p DevicePtr) error {
 	allocTrace("free", p, 0)
 	if arenaOwned(p) {
 		return nil
 	}
 	return withCtx(func(a *drvAPI) error {
+		if a.cuMemFreeAsync != nil {
+			if code := a.cuMemFreeAsync(uint64(p), 0); code == 0 {
+				return nil
+			}
+		}
 		if code := a.cuMemFree(uint64(p)); code != 0 {
 			return cudaErr("cuMemFree", code)
 		}
@@ -452,8 +464,7 @@ func GetFunction(mod uintptr, name string) (uintptr, error) {
 //
 // 不做每 op 同步：内核排 stream 0 队列按序执行，同步点收敛到数据搬运
 // （H2D/D2H 阻塞拷贝）。基准（RTX 3090）显示每 op sync 的 launch 开销
-// ~15µs，SGD 24×1M 逐参数路径 924µs 里大半是它。cuMemFree 对在用显存
-// 延迟回收，无 use-after-free 风险。
+// ~15µs，SGD 24×1M 逐参数路径 924µs 里大半是它。释放侧的流序化见 Free。
 var launchSyncOn = os.Getenv("GOTORCH_LAUNCHSYNC") != ""
 
 func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {

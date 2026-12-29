@@ -199,7 +199,7 @@ func SGDStep(lr float32, params ...*gotorch.Tensor[float32]) error {
 	if len(params) == 0 || len(params) > igpu.ElemVMMultiMaxItems {
 		return fmt.Errorf("%w: SGDStep needs 1-%d params", ErrUnsupported, igpu.ElemVMMultiMaxItems)
 	}
-	prog := sgdProgram(lr)
+	prog := sgdProgram(lr, 0, 1)
 	pairs := make([][2]*igpu.Buffer, 0, len(params))
 	for i, p := range params {
 		if err := resident(p, fmt.Sprintf("param %d", i)); err != nil {

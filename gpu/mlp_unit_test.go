@@ -78,7 +78,7 @@ func TestReluBwdProgram(t *testing.T) {
 
 func TestSGDProgram(t *testing.T) {
 	requireGPU(t)
-	prog := sgdProgram(0.1)
+	prog := sgdProgram(0.1, 0, 1)
 	w := []float32{1, 2, 3}
 	g := []float32{10, 20, 30}
 	wb, _ := igpu.NewBuffer(12)
@@ -100,7 +100,7 @@ func TestSGDProgram(t *testing.T) {
 // 及宿主参考对比。
 func TestSGDMultiProgram(t *testing.T) {
 	requireGPU(t)
-	prog := sgdProgram(0.1)
+	prog := sgdProgram(0.1, 0, 1)
 	sizes := []int{1, 63, 256, 257, 1024, 4096}
 	lr := float32(0.1)
 	type pair struct {
@@ -141,6 +141,129 @@ func TestSGDMultiProgram(t *testing.T) {
 			if got[j] != want {
 				t.Fatalf("item %d (n=%d) [%d]: got %v want %v", i, len(p.w), j, got[j], want)
 			}
+		}
+	}
+}
+
+// TestSGDProgramWd 验证 vanilla+wd：p' = p − lr·(g + wd·p)（torch
+// _single_tensor_sgd sgd.py:350 decoupled decay 逐位序）。
+func TestSGDProgramWd(t *testing.T) {
+	requireGPU(t)
+	const lr, wd = 0.1, 0.02
+	prog := sgdProgram(lr, wd, 1)
+	w := []float32{1, -2, 3.5}
+	g := []float32{10, -0.25, 30}
+	wb, _ := igpu.NewBuffer(12)
+	gb, _ := igpu.NewBuffer(12)
+	wb.Write(igpu.F32Bytes(w))
+	gb.Write(igpu.F32Bytes(g))
+	if err := launchSGD(prog, wb, gb); err != nil {
+		t.Fatal(err)
+	}
+	got := igpu.BytesF32(readBuf(t, wb, 12))
+	for i := range w {
+		want := w[i] - lr*(g[i]+wd*w[i])
+		if got[i] != want {
+			t.Fatalf("[%d]: got %v want %v", i, got[i], want)
+		}
+	}
+}
+
+// TestSGDMomentumWdNesterov 验证 momentum+wd（含 nesterov 修正）：
+// d=g+wd·p，buf'=μ·buf+d，nesterov 时 p'=p−lr·(buf'+μ·buf')；首步零 buf
+// 退化为 torch buf=d_p 语义。p 与 buf 两个输出都验。
+func TestSGDMomentumWdNesterov(t *testing.T) {
+	requireGPU(t)
+	const lr, mu, wd = 0.05, 0.9, 0.01
+	run := func(nesterov bool, buf0 []float32) (pOut, bOut []float32) {
+		prog, err := momentumSGDProgram(lr, mu, wd, 1, nesterov)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := []float32{1, -2, 3.5}
+		g := []float32{10, -0.25, 30}
+		wb, _ := igpu.NewBuffer(12)
+		gb, _ := igpu.NewBuffer(12)
+		bb, _ := igpu.NewBuffer(12)
+		wb.Write(igpu.F32Bytes(w))
+		gb.Write(igpu.F32Bytes(g))
+		bb.Write(igpu.F32Bytes(buf0))
+		var ptrs igpu.Ptrs
+		ptrs.InPtrs[0] = uint64(wb.Ptr())
+		ptrs.InPtrs[1] = uint64(gb.Ptr())
+		ptrs.InPtrs[2] = uint64(bb.Ptr())
+		ptrs.OutPtrs[0] = uint64(wb.Ptr())
+		ptrs.OutPtrs[1] = uint64(bb.Ptr())
+		if err := igpu.LaunchElemVM(prog, &ptrs, 3); err != nil {
+			t.Fatal(err)
+		}
+		return igpu.BytesF32(readBuf(t, wb, 12)), igpu.BytesF32(readBuf(t, bb, 12))
+	}
+	for _, nesterov := range []bool{false, true} {
+		for _, buf0 := range [][]float32{{0, 0, 0}, {0.5, -1, 2}} { // 首步 + 常规步
+			gotP, gotB := run(nesterov, buf0)
+			for i := range buf0 {
+				d := g0(i) + wd*w0(i)
+				bg := mu*buf0[i] + d
+				// wd≠0 走扩展组合（折算常量 step = lr·(1+μ)·bg）
+				step := lr * bg
+				if nesterov {
+					step = lr * (1 + mu) * bg
+				}
+				if want := w0(i) - step; gotP[i] != want {
+					t.Fatalf("nesterov=%v buf0=%v p[%d]: got %v want %v", nesterov, buf0, i, gotP[i], want)
+				}
+				if gotB[i] != bg {
+					t.Fatalf("nesterov=%v buf0=%v buf[%d]: got %v want %v", nesterov, buf0, i, gotB[i], bg)
+				}
+			}
+		}
+	}
+}
+
+// w0/g0 与 TestSGDMomentumWdNesterov 的参数保持单一来源。
+func w0(i int) float32 { return [3]float32{1, -2, 3.5}[i] }
+func g0(i int) float32 { return [3]float32{10, -0.25, 30}[i] }
+
+// TestSGDMomentumGradScale 验证 gs 缩放项：d = gs·g + wd·p（clip_grad_norm_
+// 的 .grad 预缩放等价于缩 SGD 的 g 项，wd 项不缩）。同时覆盖扩展组合的
+// 寄存器预算路径（此前 gs≠1+wd≠0+nesterov 超 16 寄存器被静默丢弃）。
+func TestSGDMomentumGradScale(t *testing.T) {
+	requireGPU(t)
+	const lr, mu, wd, gs = 0.05, 0.9, 0.01, 0.5
+	prog, err := momentumSGDProgram(lr, mu, wd, gs, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := []float32{1, -2, 3.5}
+	g := []float32{10, -0.25, 30}
+	buf := []float32{0, 0, 0} // 首步
+	wb, _ := igpu.NewBuffer(12)
+	gb, _ := igpu.NewBuffer(12)
+	bb, _ := igpu.NewBuffer(12)
+	wb.Write(igpu.F32Bytes(w))
+	gb.Write(igpu.F32Bytes(g))
+	bb.Write(igpu.F32Bytes(buf))
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(wb.Ptr())
+	ptrs.InPtrs[1] = uint64(gb.Ptr())
+	ptrs.InPtrs[2] = uint64(bb.Ptr())
+	ptrs.OutPtrs[0] = uint64(wb.Ptr())
+	ptrs.OutPtrs[1] = uint64(bb.Ptr())
+	if err := igpu.LaunchElemVM(prog, &ptrs, 3); err != nil {
+		t.Fatal(err)
+	}
+	gotP := igpu.BytesF32(readBuf(t, wb, 12))
+	gotB := igpu.BytesF32(readBuf(t, bb, 12))
+	for i := range w {
+		d := gs*g0(i) + wd*w0(i) // wd 项不参与 gs 缩放
+		bg := mu*buf[i] + d
+		// 扩展组合走折算常量：step = lr·(1+μ)·bg
+		if step := lr * (1 + mu) * bg; gotP[i] != w[i]-step {
+			t.Fatalf("p[%d]: got %v want %v", i, gotP[i], w[i]-step)
+		}
+		if gotB[i] != bg {
+			t.Fatalf("buf[%d]: got %v want %v", i, gotB[i], bg)
 		}
 	}
 }

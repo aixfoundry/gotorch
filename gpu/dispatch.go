@@ -483,8 +483,10 @@ func dispatchMSE(input, target *gotorch.Tensor[float32]) (*gotorch.Tensor[float3
 }
 
 // dispatchSGD 单参数原地更新：buf=nil 为 vanilla；buf 非 nil 为 momentum
-// 路径（dampening=0 语义，torch sgd.py:366）。
-func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum float64) (bool, error) {
+// 路径（dampening=0 语义，torch sgd.py:366），wd 缩放与 nesterov 修正均
+// 为一般逐元素规则（d=gs·g+wd·p；nesterov 时 d'=d+μ·buf'）。gs 为梯度
+// 预缩放（clip_grad_norm_ 先缩 .grad 再 SGD，等价于缩 g 项）。
+func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum, wd float64, nesterov bool, gs float64) (bool, error) {
 	if p.Impl.Dev == nil {
 		return false, nil
 	}
@@ -496,7 +498,7 @@ func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum float64) (bool, e
 		return true, fmt.Errorf("%w: sgd grad must be device-resident", ErrUnsupported)
 	}
 	if buf == nil {
-		prog := sgdProgram(float32(lr))
+		prog := sgdProgram(float32(lr), float32(wd), float32(gs))
 		if err := launchSGDMulti(prog, [2]*igpu.Buffer{p.Impl.Dev, g.Impl.Dev}); err != nil {
 			return true, err
 		}
@@ -505,7 +507,10 @@ func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum float64) (bool, e
 	if buf.Impl.Dev == nil {
 		return true, fmt.Errorf("%w: sgd momentum buffer must be device-resident", ErrUnsupported)
 	}
-	prog := momentumSGDProgram(float32(lr), float32(momentum))
+	prog, err := momentumSGDProgram(float32(lr), float32(momentum), float32(wd), float32(gs), nesterov)
+	if err != nil {
+		return true, err
+	}
 	var ptrs igpu.Ptrs
 	ptrs.InPtrs[0] = uint64(p.Impl.Dev.Ptr())
 	ptrs.InPtrs[1] = uint64(g.Impl.Dev.Ptr())
@@ -515,9 +520,13 @@ func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum float64) (bool, e
 	return true, igpu.LaunchElemVM(prog, &ptrs, uint64(p.Impl.Numel))
 }
 
-// momentumSGDProgram buf' = μ·buf + g；p' = p - lr·buf'（原地）。
-// 首步 buf=g 的语义由调用方在 step==1 时以 vanilla 代跑并写 buf。
-func momentumSGDProgram(lr, mu float32) *igpu.Program {
+// momentumSGDProgram d=gs·g+wd·p；buf'=μ·buf+d；p'=p−lr·d'，d'=buf'+μ·buf'
+// （nesterov，常量折算 lr·(1+μ)；torch 的 bg+μ·bg 两步式仅在寄存器预算内
+// 且 gs==1&&wd==0 的既有验证形态保留）。首步 buf=g 的语义由零初始化 buf
+// 代跑（μ·0+d=d，torch 首步 buf=d_p 逐位一致）。
+// ElemVM 预算（16 寄存器/12 常量/48 指令）内构建，超限显式报错——
+// 此前忽略 builder 错误会在寄存器耗尽时静默产出错值程序。
+func momentumSGDProgram(lr, mu, wd, gs float32, nesterov bool) (*igpu.Program, error) {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0) // p
 	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0) // g
@@ -527,13 +536,99 @@ func momentumSGDProgram(lr, mu float32) *igpu.Program {
 	rg, _ := b.LoadInput(1)
 	rb, _ := b.LoadInput(2)
 	cmu, _ := b.LoadConstF32(mu)
-	clr, _ := b.LoadConstF32(lr)
-	nb, _ := b.Emit(igpu.OpMul, rb, cmu)      // μ·buf
-	bg, _ := b.Emit(igpu.OpAdd, nb, rg)       // μ·buf + g（damp=0）
-	stepped, _ := b.Emit(igpu.OpMul, bg, clr) // lr·buf'
-	pd, _ := b.Emit(igpu.OpSub, rp, stepped)
-	b.Store(0, pd)
-	b.Store(1, bg)
-	p, _ := b.Program()
-	return p
+	build := func() (*igpu.Program, error) {
+		// 既有验证形态（gs==1 && wd==0）：torch bg+μ·bg 两步式 nesterov，
+		// 逐位保留
+		if gs == 1 && wd == 0 {
+			clr, err := b.LoadConstF32(lr)
+			if err != nil {
+				return nil, err
+			}
+			nb, err := b.Emit(igpu.OpMul, rb, cmu)
+			if err != nil {
+				return nil, err
+			}
+			bg, err := b.Emit(igpu.OpAdd, nb, rg)
+			if err != nil {
+				return nil, err
+			}
+			stepped, err := b.Emit(igpu.OpMul, bg, clr)
+			if err != nil {
+				return nil, err
+			}
+			if nesterov {
+				mb, err := b.Emit(igpu.OpMul, bg, cmu)
+				if err != nil {
+					return nil, err
+				}
+				nd, err := b.Emit(igpu.OpAdd, bg, mb)
+				if err != nil {
+					return nil, err
+				}
+				if stepped, err = b.Emit(igpu.OpMul, nd, clr); err != nil {
+					return nil, err
+				}
+			}
+			pd, err := b.Emit(igpu.OpSub, rp, stepped)
+			if err != nil {
+				return nil, err
+			}
+			b.Store(0, pd)
+			b.Store(1, bg)
+			return b.Program()
+		}
+		// 扩展组合：寄存器预算内用折算常量（nesterov: lr·(1+μ)）
+		cstep, err := b.LoadConstF32(lr)
+		if err != nil {
+			return nil, err
+		}
+		if nesterov {
+			if cstep, err = b.LoadConstF32(lr * (1 + mu)); err != nil {
+				return nil, err
+			}
+		}
+		d := rg
+		if gs != 1 {
+			cgs, err := b.LoadConstF32(gs)
+			if err != nil {
+				return nil, err
+			}
+			if d, err = b.Emit(igpu.OpMul, rg, cgs); err != nil {
+				return nil, err
+			}
+		}
+		if wd != 0 {
+			cwd, err := b.LoadConstF32(wd)
+			if err != nil {
+				return nil, err
+			}
+			wp, err := b.Emit(igpu.OpMul, rp, cwd)
+			if err != nil {
+				return nil, err
+			}
+			if d, err = b.Emit(igpu.OpAdd, d, wp); err != nil {
+				return nil, err
+			}
+		}
+		nb, err := b.Emit(igpu.OpMul, rb, cmu)
+		if err != nil {
+			return nil, err
+		}
+		bg, err := b.Emit(igpu.OpAdd, nb, d)
+		if err != nil {
+			return nil, err
+		}
+		step, err := b.Emit(igpu.OpMul, bg, cstep)
+		if err != nil {
+			return nil, err
+		}
+		pd, err := b.Emit(igpu.OpSub, rp, step)
+		if err != nil {
+			return nil, err
+		}
+		b.Store(0, pd)
+		b.Store(1, bg)
+		return b.Program()
+	}
+	return build()
 }
