@@ -60,6 +60,30 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 			return tensorFrom(data, []int{n, c, oH, oW})
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
+			// 驻留 f32：设备侧确定性 gather 内核（每源元素升序累加映射到
+			// 它的输出梯度，与宿主 scatter-add 同序可位级一致）——替代
+			// D2H→宿主 scatter→H2D round-trip（大特征图上 PCIe+宿主循环
+			// 是驻留训练链的吞吐瓶颈）。
+			if gf, ok := any(g).(*Tensor[float32]); ok && gf.Impl.Dev != nil && x.Impl.Dev != nil {
+				if x32, ok2 := any(x).(*Tensor[float32]); ok2 && len(x32.Impl.Sizes) == 4 && x32.Impl.Contig && gf.Impl.Contig {
+					b, err := igpu.NewBuffer(uint64(n*c*h*w) * 4)
+					if err != nil {
+						return nil, err
+					}
+					if err := igpu.UpsampleNearest2DBackwardF32(
+						gf.Impl.Dev.Ptr()+igpu.DevicePtr(gf.Impl.Offset*4), b.Ptr(),
+						int32(n), int32(c), int32(h), int32(w), int32(oH), int32(oW)); err != nil {
+						b.Free()
+						return nil, err
+					}
+					ni := &TensorImpl[float32]{Dev: b}
+					if err := ni.SetSizesAndStrides([]int{n, c, h, w}, nil); err != nil {
+						b.Free()
+						return nil, err
+					}
+					return []*Tensor[T]{any(&Tensor[float32]{Impl: ni}).(*Tensor[T])}, nil
+				}
+			}
 			// 驻留 g：Fetch 回宿主计算（round-trip 反向对称），x 驻留时
 			// gx 回传设备——训练链上游 loss 产驻留梯度，不能读宿主数据
 			if g.Impl.Dev != nil {

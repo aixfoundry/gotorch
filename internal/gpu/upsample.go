@@ -52,3 +52,24 @@ func UpsampleNearest2DF32(x, out DevicePtr, n, c, ih, iw, oh, ow int32) error {
 	}
 	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
 }
+
+// UpsampleNearest2DBackwardF32 确定性反向（gather 形）：dx(N,C,ih,iw) 全量
+// 覆写，每源元素按升序累加映射到它的 g(N,C,oh,ow) 梯度——与宿主
+// nearestBackwardHost 的 out 升序 scatter-add 同序（可位级一致）。
+func UpsampleNearest2DBackwardF32(g, dx DevicePtr, n, c, ih, iw, oh, ow int32) error {
+	if err := ensureUpsampleModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(upMod, "upsample_nearest2d_backward_f32")
+	if err != nil {
+		return err
+	}
+	total := int64(n) * int64(c) * int64(ih) * int64(iw)
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&g), unsafe.Pointer(&dx),
+		unsafe.Pointer(&n), unsafe.Pointer(&c),
+		unsafe.Pointer(&ih), unsafe.Pointer(&iw),
+		unsafe.Pointer(&oh), unsafe.Pointer(&ow),
+	}
+	return Launch(fn, [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}, [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}

@@ -19,3 +19,32 @@ extern "C" __global__ void upsample_nearest2d_f32(
     int sx = (int)((long long)owi * iw / ow);
     out[i] = x[((long long)ni * c + ci) * ih * iw + (long long)sy * iw + sx];
 }
+
+// 反向（gather 形，确定性无 atomic）：每源元素累加映射到它的输出梯度
+// （贡献 outy ∈ [ceil(sy·oh/ih), ceil((sy+1)·oh/ih))，与宿主
+// nearestMaps floor(oy·in/out) 互逆；ky/kx 升序求和 = 宿主按 out 升序
+// scatter-add 的同序，可位级一致）。dx 全量覆写无须预清零。
+extern "C" __global__ void upsample_nearest2d_backward_f32(
+    const float* __restrict__ g, float* __restrict__ dx,
+    int n, int c, int ih, int iw, int oh, int ow)
+{
+    long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)n * c * ih * iw;
+    if (i >= total) return;
+    int sx = (int)(i % iw);
+    long long tmp = i / iw;
+    int sy = (int)(tmp % ih);
+    tmp /= ih;
+    int nc = (int)tmp;
+    int y0 = (int)(((long long)sy * oh + ih - 1) / ih);
+    int y1 = (int)(((long long)(sy + 1) * oh + ih - 1) / ih);
+    int x0 = (int)(((long long)sx * ow + iw - 1) / iw);
+    int x1 = (int)(((long long)(sx + 1) * ow + iw - 1) / iw);
+    float acc = 0.0f;
+    for (int oy = y0; oy < y1; ++oy) {
+        for (int ox = x0; ox < x1; ++ox) {
+            acc += g[((long long)nc * oh + oy) * ow + ox];
+        }
+    }
+    dx[i] = acc;
+}
