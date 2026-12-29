@@ -159,6 +159,11 @@ func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) 
 		run *= sz[k]
 		last = k
 	}
+	// 最内维 stride≠1（如 transpose 视图）：逐 run 行走会退化为只取首
+	// 元素（dd<last 恒真短路）——设备侧 gather 物化后整块 D2H。
+	if last == r {
+		return Fetch(&gotorch.Tensor[float32]{Impl: x.CloneImpl()})
+	}
 	// sibling host stride for dim dd: the element count of the inner dims
 	// (dd+1 … r-1) — one index step in dim dd advances lin by this much
 	sib := func(dd int) int {

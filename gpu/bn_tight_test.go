@@ -83,3 +83,33 @@ func TestBNTightGPUvsCPU(t *testing.T) {
 		t.Errorf("bn backward gpu-vs-cpu drift: dx %.3g dgamma %.3g", dxM, dgM)
 	}
 }
+
+// TestFetchTransposedView 锚定 Fetch 对最内维 stride≠1 视图（transpose）
+// 的整块正确性：fetchStrided 曾退化为只取首元素。
+func TestFetchTransposedView(t *testing.T) {
+	requireGPU(t)
+	v := make([]float32, 24)
+	for i := range v {
+		v[i] = float32(i + 1)
+	}
+	h, _ := gotorch.New(v, 4, 6)
+	r, err := Resident(h)
+	if err != nil {
+		t.Skipf("no gpu: %v", err)
+	}
+	tv, err := r.Transpose(0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Fetch(tv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 24 {
+		r2, c2 := i/4, i%4 // transposed [6,4]
+		want := v[c2*6+r2] // original [4,6] row stride 6
+		if got := f.Data()[i]; got != want {
+			t.Fatalf("fetch transposed [%d]: got %v want %v", i, got, want)
+		}
+	}
+}
