@@ -116,7 +116,7 @@ func (b *BatchNorm2d[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], erro
 			gotorch.TraceAttrs("eps", b.eps, "rm", rmID, "rv", rvID)
 		}
 	}
-	out, err := m.forward(x, shape, "nn.BatchNorm2d")
+	out, err := (&m).forward(x, shape, "nn.BatchNorm2d")
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ type perChannelStats[T gotorch.DType] struct {
 // batch mean and biased variance per channel (running buffers updated with
 // the exponential mix), eval normalizes with the running statistics; one
 // Custom node carries x/γ/β gradients.
-func (s perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name string) (*gotorch.Tensor[T], error) {
+func (s *perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name string) (*gotorch.Tensor[T], error) {
 	per, c := s.per, s.c
 	saved := struct {
 		mean, invstd []float64

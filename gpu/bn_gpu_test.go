@@ -201,3 +201,52 @@ func TestBatchNormBackwardMixedResidency(t *testing.T) {
 		}
 	}
 }
+
+// TestBNRunningStatsRegistry 驻留训练链回归：BN running 统计必须落到模块
+// 注册表（checkpoint/save 路径读取的就是它）。回归背景：perChannelStats
+// .forward 曾用值接收者——闭包对 running 的更新写进副本，Forward 的字段/
+// 注册表同步永不触发，长训练链 checkpoint 携带冻结的初始统计（推理输出
+// 全废）。CPU 路径同函数断言不回归。
+func TestBNRunningStatsRegistry(t *testing.T) {
+	bn, err := nn.NewBatchNorm2d[float32](4, 0.1, 1e-5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nn.NewSequential(bn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]float32(nil), bn.RunningMean().Data()...)
+	if err := ToDevice(&model.Module); err != nil {
+		t.Skipf("no GPU: %v", err)
+	}
+	model.Train(true)
+	for i := 0; i < 2; i++ {
+		x, _ := gotorch.New([]float32{
+			1, 2, 3, 4,
+			-1, 5, -3, 2,
+		}, 2, 4, 1, 1)
+		xr, err := Resident(x)
+		if err != nil {
+			t.Skipf("no GPU: %v", err)
+		}
+		if _, err = bn.Forward(xr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hm, err := Fetch(bn.RunningMean())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := hm.Data()
+	same := true
+	for i := range before {
+		if got[i] != before[i] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Fatalf("registry running_mean unchanged after training forwards: %v", got)
+	}
+}
