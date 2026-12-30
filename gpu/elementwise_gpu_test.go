@@ -533,3 +533,85 @@ func numelOf(shape []int) int {
 	}
 	return n
 }
+
+// TestBcast0NonCommutative x 广播侧 sub/div 前向+梯度钉：旧 bcast0 实现
+// 交换操作数后仍喂 In0-op-In1 程序，sub/div 语义翻转（x−y 算成 y−x，
+// v8 640² b>1 解码 anchors−lt 全错的根因；b=1 走同形路径，小探针不覆
+// 盖）。对拍 CPU 双向（swap 两向）前向与两侧梯度。
+func TestBcast0NonCommutative(t *testing.T) {
+	requireGPU(t)
+	rng := rand.New(rand.NewSource(31))
+	full := randnF32(rng, 2*6*8)
+	bcast := randnF32(rng, 6*8)
+	rs := randnF32(rng, 2*6*8)
+	run := func(name string, swap, device bool) (out, gx, gy []float32) {
+		x, _ := gotorch.New(full, 2, 6, 8)
+		y, _ := gotorch.New(bcast, 1, 6, 8)
+		if swap {
+			x, y = y, x
+		}
+		if device {
+			xr, err := Resident(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			yr, err := Resident(y)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x, y = xr, yr
+		}
+		_ = x.SetRequiresGrad(true)
+		_ = y.SetRequiresGrad(true)
+		var o *gotorch.Tensor[float32]
+		var err error
+		if name == "sub" {
+			o, err = x.Sub(y)
+		} else {
+			o, err = x.Div(y)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _ := gotorch.New(rs, 2, 6, 8)
+		if err := o.Backward(r); err != nil {
+			t.Fatal(err)
+		}
+		of, ferr := Fetch(o)
+		if ferr != nil {
+			t.Fatal(ferr)
+		}
+		out = of.Impl.Data[of.Impl.Offset : of.Impl.Offset+of.Impl.Numel]
+		gx = gradHost(t, x)
+		gy = gradHost(t, y)
+		return
+	}
+	for _, name := range []string{"sub", "div"} {
+		for _, swap := range []bool{false, true} {
+			co, cgx, cgy := run(name, swap, false)
+			go_, ggx, ggy := run(name, swap, true)
+			for i := range co {
+				if math.Abs(float64(co[i]-go_[i])) > 2e-5*maxf(1, math.Abs(float64(co[i]))) {
+					t.Fatalf("%s swap=%v out[%d]: gpu %v vs cpu %v", name, swap, i, go_[i], co[i])
+				}
+			}
+			for i := range cgx {
+				if math.Abs(float64(cgx[i]-ggx[i])) > 2e-5*maxf(1, math.Abs(float64(cgx[i]))) {
+					t.Fatalf("%s swap=%v dx[%d]: gpu %v vs cpu %v", name, swap, i, ggx[i], cgx[i])
+				}
+			}
+			for i := range cgy {
+				if math.Abs(float64(cgy[i]-ggy[i])) > 2e-5*maxf(1, math.Abs(float64(cgy[i]))) {
+					t.Fatalf("%s swap=%v dy[%d]: gpu %v vs cpu %v", name, swap, i, ggy[i], cgy[i])
+				}
+			}
+		}
+	}
+}
+
+func maxf(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}

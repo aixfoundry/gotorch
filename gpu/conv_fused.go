@@ -23,6 +23,12 @@ func dispatchConv2DBNSiluForward(x, w, scale, shift *gotorch.Tensor[float32], b,
 			return nil, true, fmt.Errorf("%w: conv fused arg %d must be device-resident", ErrUnsupported, i)
 		}
 	}
+	// x 为 Narrow/Chunk 段视图时先物化：视图区间可能交错于基缓冲
+	//（通道切片 batch>1 跨 n 交错），内核从段基址读会静默拿错——与
+	// conv2dForward 的 Contiguous 前置同类红线；参数侧仍硬性要求连续。
+	if !x.Impl.Contig {
+		x = &gotorch.Tensor[float32]{Impl: x.CloneImpl()}
+	}
 	if !x.Impl.Contig || !w.Impl.Contig || !scale.Impl.Contig || !shift.Impl.Contig {
 		return nil, true, fmt.Errorf("%w: conv fused x/w/scale/shift must be contiguous", ErrUnsupported)
 	}

@@ -623,12 +623,89 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			}
 		}
 		if same {
-			xb, yb := x, y
-			yS := xs0                      // 全形侧（xb）的形状 = 输出形状
-			if xs0[0] == 1 && ys0[0] > 1 { // x 是广播侧 → xb 取 y
-				xb, yb = y, x
-				yS = ys0
+			if xs0[0] == 1 && ys0[0] > 1 {
+				// x 是广播侧：保持语义序 x op y——内核 In0=ModeMod(x 全形
+				// 物化)、In1=ModeFull(y)。旧实现交换操作数后仍喂 In0-op-In1
+				// 程序，sub/div 语义翻转（v8 640² b>1 解码 anchors−lt 翻成
+				// lt−anchors：box 行全错的根因；b=1 走同形路径故探针全绿）。
+				// 反向同绑定：dIn0→x 跨块求和、dIn1→y 直传。
+				blk := x.Impl.Numel
+				xR2, err := stage(x, "Binary bcast0 x")
+				if err != nil {
+					return nil, true, err
+				}
+				yR2, err := stage(y, "Binary bcast0 y")
+				if err != nil {
+					return nil, true, err
+				}
+				out, err := gotorch.Record("gpu.Binary:bcast0:"+name, []*gotorch.Tensor[float32]{x, y},
+					func() (*gotorch.Tensor[float32], error) {
+						nOut := 1
+						for _, d := range ys0 {
+							nOut *= d
+						}
+						o, serr := newResident(nOut, ys0...)
+						if serr != nil {
+							return nil, serr
+						}
+						var ptrs igpu.Ptrs
+						ptrs.InPtrs[0] = uint64(xR2.Impl.Dev.Ptr())
+						ptrs.InPtrs[1] = uint64(yR2.Impl.Dev.Ptr())
+						ptrs.OutPtrs[0] = uint64(o.Impl.Dev.Ptr())
+						if serr := igpu.LaunchElemVM(bcast0ModProg(name, blk), &ptrs, uint64(nOut)); serr != nil {
+							return nil, serr
+						}
+						return o, nil
+					},
+					func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+						gR, gerr := stage(g, "bcast0 g")
+						if gerr != nil {
+							return nil, gerr
+						}
+						bw, berr := binaryBwdProg(name)
+						if berr != nil {
+							return nil, berr
+						}
+						// 广播侧按全形物化（反向程序以全长度索引两输入——
+						// 裸传 blk 缓冲会越界读零段）
+						xE, berr := xR2.BroadcastTo(ys0...)
+						if berr != nil {
+							return nil, berr
+						}
+						xEx, berr := stage(xE, "bcast0 x full")
+						if berr != nil {
+							return nil, berr
+						}
+						dxF, berr := newResident(g.Impl.Numel, ys0...)
+						if berr != nil {
+							return nil, berr
+						}
+						dyF, berr := newResident(g.Impl.Numel, ys0...)
+						if berr != nil {
+							return nil, berr
+						}
+						if lerr := launchBinary2Out(bw, gR.Impl.Dev, xEx.Impl.Dev, yR2.Impl.Dev, dxF.Impl.Dev, dyF.Impl.Dev, g.Impl.Numel); lerr != nil {
+							return nil, lerr
+						}
+						gb, berr := newResident(blk, ys0[1:]...)
+						if berr != nil {
+							return nil, berr
+						}
+						if kerr := igpu.ColReduceF32(dxF.Impl.Dev.Ptr(), gb.Impl.Dev.Ptr(),
+							uint64(g.Impl.Numel/blk), uint64(blk), igpu.ReduceSum); kerr != nil {
+							return nil, kerr
+						}
+						return []*gotorch.Tensor[float32]{gb, dyF}, nil
+					})
+				if err != nil {
+					return nil, true, err
+				}
+				return out, true, nil
 			}
+			// 剩余情形：y 是广播侧（ys0[0]==1, xs0[0]>1）——In0=xb 全形、
+			// In1=yb 广播，输出取全形 xs0；add/mul 可交换无碍，sub/div 不会
+			// 走到此（上方 x 广播分支已接手两种非交换情形）。
+			xb, yb, yS := x, y, xs0
 			blk := yb.Impl.Numel // 广播侧块大小（idx % blk 索引广播输入）
 			xR2, err := stage(xb, "Binary bcast0 x")
 			if err != nil {
@@ -1409,6 +1486,32 @@ func bcast0Prog(name string, blk int) *igpu.Program {
 		r, _ = b.Emit(igpu.OpSub, a, yv)
 	case "max":
 		r, _ = b.Emit(igpu.OpMax, a, yv)
+	}
+	b.Store(0, r)
+	p, _ := b.Program()
+	return p
+}
+
+// bcast0ModProg x 是广播侧的变体：out[i] = x[i%blk] op y[i]——In0 绑定
+// ModeMod 广播侧、In1 全形，sub/div 保持语义操作数序（x−y 而非 y−x）。
+func bcast0ModProg(name string, blk int) *igpu.Program {
+	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	b.SetInput(0, igpu.DTF32, igpu.ModeMod, uint32(blk), 0)
+	b.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	xv, _ := b.LoadInput(0)
+	a, _ := b.LoadInput(1)
+	var r uint8
+	switch name {
+	case "mul":
+		r, _ = b.Emit(igpu.OpMul, xv, a)
+	case "div":
+		r, _ = b.Emit(igpu.OpDiv, xv, a)
+	case "add":
+		r, _ = b.Emit(igpu.OpAdd, xv, a)
+	case "sub":
+		r, _ = b.Emit(igpu.OpSub, xv, a)
+	case "max":
+		r, _ = b.Emit(igpu.OpMax, xv, a)
 	}
 	b.Store(0, r)
 	p, _ := b.Program()

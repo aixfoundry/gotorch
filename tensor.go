@@ -363,6 +363,13 @@ func gpuCloneResident[T DType](impl *TensorImpl[T]) (*TensorImpl[T], error) {
 // fetchHostImpl 驻留 impl → 宿主连续 impl（Cat/narrow 反向组合等
 // 逐元素遍历的宿主中转）。
 func fetchHostImpl[T DType](impl *TensorImpl[T]) *TensorImpl[T] {
+	if impl.Offset != 0 || !impl.Contig {
+		// 视图（Narrow/Chunk 段）的区间可能交错于基缓冲：通道切片在
+		// batch>1 时按 n 交错，裸读基址 + Numel 会拿错整段——v8 640²
+		// b>1 驻留 Cat 逐段被打乱（64²/b=1 探针因视图恰为连续前缀而
+		// 全绿）。先设备侧物化连续（D2D gather，无 PCIe 往返）再读回。
+		impl = (&Tensor[T]{Impl: impl}).CloneImpl()
+	}
 	b := make([]byte, impl.Numel*4)
 	if err := impl.Dev.Read(b); err != nil {
 		panic(err)

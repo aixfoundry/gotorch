@@ -164,18 +164,18 @@ func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) 
 	if last == r {
 		return Fetch(&gotorch.Tensor[float32]{Impl: x.CloneImpl()})
 	}
-	// sibling host stride for dim dd: the element count of the inner dims
-	// (dd+1 … r-1) — one index step in dim dd advances lin by this much
+	// sibling host stride for dim dd: one index step in dim dd advances
+	// lin by the compact stride of dim dd = run·product(sizes[dd+1..last-1])
 	sib := func(dd int) int {
-		p := 1
-		for k := dd + 1; k < r; k++ {
+		p := run
+		for k := dd + 1; k < last; k++ {
 			p *= sz[k]
 		}
 		return p
 	}
 	var walk func(dd, off, lin int) error
 	walk = func(dd, off, lin int) error {
-		if dd < last {
+		if dd < 0 {
 			if debugFetch {
 				fmt.Println("FETCH run", run, "lin", lin, "off", off, "ptr", uint64(x.Impl.Offset*4)+uint64(off)*4)
 			}
@@ -189,7 +189,7 @@ func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) 
 		}
 		return nil
 	}
-	if err := walk(r-1, 0, 0); err != nil {
+	if err := walk(last-1, 0, 0); err != nil {
 		return nil, err
 	}
 	return gotorch.New(out, sz...)

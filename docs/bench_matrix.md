@@ -185,11 +185,30 @@ letterbox 追加轮：v8n 0.753/0.582、v10n 0.766/0.596——与 goyolo cmd/eva
 宿主前向严重偏离（4 图 640² 批：box maxd≈19.1、cls maxd≈33.5，逐元素
 0 位完全一致），损失被放大约 4.7×（宿主链 1.07/2.45/1.31 vs 驻留链
 2.55/6.75/2.72），等价超参下有效步长失配 → 训练 mAP 反而低于初始化
-（v8n 初始化权重 0.529/0.413）。**这是 gotorch GPU 内核在真实 640²
-几何下的数值 bug**（64² probe 几何的 GradParity 锚点未覆盖），与
-goyolo 训练循环、损失语义（宿主前向+损失与 torch 同量级）、增强口径
-均无关。复现与逐层定位工具：goyolo cmd/bnprobe（本轮诊断探针，
-已清理，重放方式见提交记录）。
+（v8n 初始化权重 0.529/0.413）。~~这是 gotorch GPU 内核在真实 640²
+几何下的数值 bug~~（64² probe 几何的 GradParity 锚点未覆盖）。
+
+**已修复（本轮逐层二分定位，三个真实内核缺陷叠加）**：
+1. **`fetchHostImpl` 裸读基址**（tensor.go）：驻留视图（Chunk/Narrow
+   段）的区间按 batch 交错于基缓冲，宿主中转 D2H 读 `Dev[0:Numel]`
+   拿错整段——b>1 时 C2f 的 cat 通道半段被打乱（b=1 视图恰为连续
+   前缀，64²/单图探针全绿漏放）；修为视图先设备侧物化连续再读回。
+2. **bcast0 广播 sub/div 操作数翻转**（gpu/elementwise.go）：x 广播侧
+   首维广播路径交换操作数后仍喂 In0-op-In1 内核，`x−y` 实算 `y−x`
+   ——v8 解码 `anchors−lt` 全错（box 行 ~50% 元素带负号错位；add/mul
+   可交换故未暴露）；修为 ModeMod(x) op ModeFull(y) 的 bcast0ModProg，
+   反向广播侧全形物化后跨块求和。
+3. **融合 conv+BN+SiLU 对切片视图硬拒**（gpu/conv_fused.go）：b>1 的
+   chunk 视图直接报 "must be contiguous" 使 640² b4 推理在 layer 2
+   即断；修为设备侧物化，数值与逐层链一致。
+附带修正 `fetchStrided` 逐 run 行走的入口维/sib 步长（r≥3 视图 D2H
+错位）。回归钉：`TestCatChunkView640`（b=1/2/4 × 160² chunk→Cat 逐位
+）、`TestConvBNSiluChunkInput`、`TestFetchStridedView`、
+`TestBcast0NonCommutative`（sub/div 双向 前向+双侧梯度 对拍 CPU）。
+修复后 640² v8n b4 驻留前向逐层 parity：layer 0–21 全部 maxd ≤1.1e-4
+、raw box 3.5e-4 / raw cls 5.5e-4（相对 ~3e-5）；`cmd/probe` v8n/v10n
+推理 finite、v8n/v10n 驻留训练链 3 步 loss 有限且与宿主同量级。goyolo
+侧 10ep 重测待跑，本节数字随之更新。
 
 （torch mAP 为训练器 final val：EMA 权重 + rect batch；另有 rect=False
 方形 letterbox 追加轮——与 goyolo cmd/eval 同口径——数字见
@@ -233,10 +252,10 @@ stride-32 倍数 vs ultralytics rect=False 方形 640）+ resize 内核差
   warmup 100 迭代下限、nbs 梯度累积、每 epoch lr 阶跃、clip、EMA 挂
   step）；cmd/eval -labels 直接算 ultralytics 口径 mAP；checkpoint/EMA
   落盘支持驻留张量。
-- **遗留（阻塞重测）**：gotorch GPU 驻留前向在真实 640² v8 几何下激活
-  偏离宿主（见上†），需逐层 host/device parity 定位内核（怀疑 conv 融合
-  / 归约类内核在 80×80 大特征图上的边界处理；64² probe 与 32 目标以内
-  fixture 门禁均未覆盖）。修复后 goyolo 侧 10ep 重测，本节数字随之更新。
+- ~~**遗留（阻塞重测）**：gotorch GPU 驻留前向在真实 640² v8 几何下激活
+  偏离宿主（见上†）~~ **已修复**（见上†修复清单：fetchHostImpl 视图物化
+  / bcast0 sub-div 操作数序 / 融合 conv 视图物化，均带 640² 真实几何
+  回归钉）；修复后 goyolo 侧 10ep 重测，本节数字随之更新。
 - 增强差异对 mAP 的影响未抵消（goyolo 侧补 mosaic 为后续工作）；修复
   GPU 前向 bug 前，增强差异的独立影响无法量化。
 - v26n 未进本轮（压缩口径后裁剪）。
