@@ -73,6 +73,12 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
   不算数，真实训练链会 panic（见 gpu/dispatch.go 头注释约定）。
 - 数值参考可对照真实 PyTorch（本地私有环境，配置细节不入库；版本以当时安装为准）。
 - 期望值优先用该 torch 生成，再写死进测试并注明来源。
+- **差分对拍 golden parity**（goyolo `tools/parity_gen.py` 产出，格式见其
+  `tools/parity_schema.md`）：`go test -run TestParityGolden` 跑 probe 快档
+  （<64²，golden 默认取 `../goyolo/parity_golden/`，可用 `PARITY_GOLDEN`
+  重定向；缺失即 skip 不算失败）；`PARITY_FULL=1` 跑全量含 640² real 档。
+  golden 不入库（约 9.3 GB）。640² 驻留逐层门禁：`go test ./gpu -run
+  TestLayerParity640`（宿主 vs 设备逐层对拍，需 GPU）。
 - 每个 PR 至少通过：`gofmt -l .`（空）、`go vet ./...`、`go test ./...`。
 
 ## 目录
