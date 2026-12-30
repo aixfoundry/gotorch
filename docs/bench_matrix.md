@@ -10,10 +10,10 @@
 | 方 | 硬件 | 软件 | 日期 |
 |---|---|---|---|
 | gotorch cpu / simd | AMD Ryzen 9 7950X（16C/32T，AVX-512） | go1.27.5 linux/amd64，CGO_ENABLED=0 纯 Go；simd = `GOEXPERIMENT=simd` | 2026-12-25 |
-| gotorch gpu | NVIDIA RTX 3090 @ 175（driver 580.178.04；GPU 0/1 被 llama-server 占，infer 采 2 号卡、train 采 3 号卡，另有 ~2.5G 常驻显存与 11-13% util 背景） | go1.27.5 + gotorch 纯 Go CUDA driver（无 CGO） | 2026-12-25 |
-| torch cpu / cuda | 同 175：Intel Xeon E5-2680 v4 ×2（56 线程）/ RTX 3090 | Python 3.12.3，torch 2.11.0+cu130，ultralytics 8.4.37 | 2026-12-25 |
+| gotorch gpu | NVIDIA RTX 3090（测试机，driver 580.178.04；GPU 0/1 被 llama-server 占，infer 采 2 号卡、train 采 3 号卡，另有 ~2.5G 常驻显存与 11-13% util 背景） | go1.27.5 + gotorch 纯 Go CUDA driver（无 CGO） | 2026-12-25 |
+| torch cpu / cuda | 测试机：Intel Xeon E5-2680 v4 ×2（56 线程）/ RTX 3090 | Python 3.12.3，torch 2.11.0+cu130，ultralytics 8.4.37 | 2026-12-25 |
 
-torch cuda 采单卡固定（CUDA_VISIBLE_DEVICES=3）；175 为共享机，绝对值受
+torch cuda 采单卡固定（CUDA_VISIBLE_DEVICES=3）；测试机为共享机，绝对值受
 负载波动影响（参见 docs/benchmarks.md 头注），相对结论稳定。
 
 ## 矩阵（秒/iter）
@@ -65,7 +65,7 @@ darknet v1/v2/v4、v6、v7 与 E2E 双头 v10n/v26n）跑通。
   best 口径更能反映差距。
 - **推理**（mean 口径，gotorch gpu / torch cuda）：小模型（v2/v1/v6）1.9–5.7×
   （gotorch 更快），v8 系 8–13×，v4/v7/v13 等大核 6–18×。gotorch GPU 的
-  decode 段（chunk/sub/add/dist2bbox）尚未融合，且 175 背景 llama-server
+  decode 段（chunk/sub/add/dist2bbox）尚未融合，且 测试机背景任务
   占 2 卡 + 12% util，绝对值偏高。
 - **CPU**：gotorch cpu/simd vs torch cpu（56 核 oneDNN）为 8–28× 差距，
   与 gotorch docs/benchmarks.md 的位级红线结论一致（MULPS/ADDPS 分离、
@@ -112,15 +112,15 @@ GOEXPERIMENT=simd go build -o /tmp/bench_simd ./cmd/bench
 ./tools/bench_matrix.sh /tmp/bench_cpu  /tmp/matrix_cpu.log
 ./tools/bench_matrix.sh /tmp/bench_simd /tmp/matrix_simd.log
 
-# ── torch cpu / cuda（远端 175，56 核 + 3090）─────────────────────
-ssh pana@192.168.1.175
-cd /media/pana/workspaces/github.com/aixfoundry/goyolo
+# ── torch cpu / cuda（多核 GPU 测试机，环境私有不入库）──────────
+# （在测试机上）
+cd <goyolo 工作树>
 # tools/bench_matrix_torch.sh <log>：14 版本 × {infer,train} × {cpu,cuda}，
 #   -batch 2 -imgsz 0 -iters 3，train warmup=0（见口径说明）；
 #   cuda 固定 CUDA_VISIBLE_DEVICES=3（0/1 被 llama-server 占）
 ./tools/bench_matrix_torch.sh /tmp/matrix_torch.log
 
-# ── gotorch gpu（远端 175，3090）──────────────────────────────────
+# ── gotorch gpu（多核 GPU 测试机，3090）──────────────────────────────────
 export PATH=/usr/local/go/bin:$PATH GOPROXY=off
 go build -o /tmp/gpubench ./cmd/gpubench
 for m in v3u v5nu v8n v9t v10n v11n v12n v13n v26n v1 v2 v4 v6 v7; do
@@ -130,14 +130,20 @@ for m in v3u v5nu v8n v9t v10n v11n v12n v13n v26n v1 v2 v4 v6 v7; do
 done
 ```
 
-## 训练收敛对比（COCO128 · 50ep · v8n/v10n，首次落地）
+## 训练收敛对比（COCO128 · 10ep · v8n/v10n，首次落地）
 
 > 从单步计时升级为端到端收敛对比：两侧以**相同数据**（COCO128 128 图，
-> train==val 同集）、**相同 epoch/batch/imgsz**（50/16/640）、**同源预训练
+> train==val 同集）、**相同 epoch/batch/imgsz**（10/16/640）、**同源预训练
 > 权重**（goyolo testdata safetensors 与官方 .pt 键位逐位一致：v8n 355 /
 > v10n 595）、**同超参**（SGD nesterov、lr0=0.01、momentum=0.937、
-> weight_decay=5e-4、fp32 关 AMP）在远端 175 的 3090（GPU 2，空闲）各训
-> 50 epoch，比较训练时长与 mAP50/mAP50-95。日期 2026-12-30。
+> weight_decay=5e-4、fp32 关 AMP）在远端 175 的 4×3090 上**每作业独占
+> 一卡**并行训练（torch v8n/v10n → GPU0/1，goyolo v8n/v10n → GPU2/3），
+> 比较训练时长与 mAP50/mAP50-95。日期 2026-12-30。
+>
+> **epochs=10 为用户裁决压缩时长**（原计划 50ep）：mAP 绝对值相应降低，
+> 但两侧 epoch 数相同、口径一致，横向可比。注：10ep×8 步/ep=80 batch，
+> 均在 torch warmup 下限 100 迭代内——两侧 lr 全程处于 warmup 爬坡段
+>（0→0.008），同 semantics 同等影响。
 
 ### 口径逐项
 
@@ -166,14 +172,28 @@ vs goyolo 仅水平翻转。首轮 batch-0 损失即不可比（torch mosaic 合
 
 | 版本 | 方 | 总时长 | 每 epoch（均值） | 末 epoch 训练损失 box/cls/dfl | mAP50 | mAP50-95 |
 |---|---|---:|---:|---|---:|---:|
-| v8n | torch cuda | 116.4s | 2.01s | 0.811 / 0.647 / 1.003 | 0.897 | 0.734 |
-| v8n | goyolo gpu | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ |
-| v10n | torch cuda | 134.1s | 2.37s | 1.075 / 0.824 / 1.007 | 0.879 | 0.719 |
-| v10n | goyolo gpu | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ | ⟨待补⟩ |
+| v8n | torch cuda | 38.0s | 2.25s | 1.011 / 0.964 / 1.085 | 0.759 | 0.573 |
+| v8n | goyolo gpu | 1071.9s | 107.2s | 3.111 / 3.492 / 3.397 | 0.0047† | 0.0027† |
+| v10n | torch cuda | 43.6s | 2.65s | 1.317 / 1.177 / 1.092 | 0.787 | 0.596 |
+| v10n | goyolo gpu | 1833.8s | 183.4s | 6.246 / 7.536 / 6.480 | 0.0047† | 0.0027† |
 
-（torch mAP 为训练器 final val：EMA 权重 + rect batch；追加的 rect=False
-方形 letterbox 轮——与 goyolo cmd/eval 同口径——v8n 0.893/0.740、v10n
-0.875/0.702。）
+（torch mAP 为训练器 final val：EMA 权重 + rect batch；rect=False 方形
+letterbox 追加轮：v8n 0.753/0.582、v10n 0.766/0.596——与 goyolo cmd/eval
+口径对齐的轮次。goyolo 侧末 epoch 训练损失 v8n 9.999 / v10n 20.26。）
+
+**† goyolo mAP 数字失效**：同权重同输入下 GPU 驻留前向的原始头输出与
+宿主前向严重偏离（4 图 640² 批：box maxd≈19.1、cls maxd≈33.5，逐元素
+0 位完全一致），损失被放大约 4.7×（宿主链 1.07/2.45/1.31 vs 驻留链
+2.55/6.75/2.72），等价超参下有效步长失配 → 训练 mAP 反而低于初始化
+（v8n 初始化权重 0.529/0.413）。**这是 gotorch GPU 内核在真实 640²
+几何下的数值 bug**（64² probe 几何的 GradParity 锚点未覆盖），与
+goyolo 训练循环、损失语义（宿主前向+损失与 torch 同量级）、增强口径
+均无关。复现与逐层定位工具：goyolo cmd/bnprobe（本轮诊断探针，
+已清理，重放方式见提交记录）。
+
+（torch mAP 为训练器 final val：EMA 权重 + rect batch；另有 rect=False
+方形 letterbox 追加轮——与 goyolo cmd/eval 同口径——数字见
+runs/bench_train/torch_*/summary.json。）
 
 ### 评估器等价性（交叉验证）
 
@@ -187,10 +207,18 @@ ap_per_class 置信度排序累计 TP/FP → compute_ap 哨兵补边 + 包络 +
 
 | 权重 | 评估器 | mAP50 | mAP50-95 |
 |---|---|---:|---:|
-| goyolo v8n last_ema | goyolo cmd/eval -labels | ⟨待补⟩ | ⟨待补⟩ |
-| goyolo v8n last_ema | ultralytics val（rect=False，tools/import_goyolo_weights.py 装回） | ⟨待补⟩ | ⟨待补⟩ |
-| torch v8n last.pt | goyolo cmd/eval -labels（tools/export_weights.py 转 safetensors） | ⟨待补⟩ | ⟨待补⟩ |
-| torch v8n last.pt | ultralytics val（rect=False） | 0.893 | 0.740 |
+| goyolo v8n last_ema | goyolo cmd/eval -labels | 0.0047 | 0.0027 |
+| goyolo v8n last_ema | ultralytics val（rect=False，tools/import_goyolo_weights.py 装回） | 0.0045 | 0.0014 |
+| goyolo v8n last | goyolo cmd/eval -labels | 0.0233 | 0.0155 |
+| goyolo v8n last | ultralytics val（rect=False） | 0.0236 | 0.0101 |
+| torch v8n last.pt | goyolo cmd/eval -labels（tools/export_weights.py 转 safetensors） | 0.702 | 0.567 |
+| torch v8n last.pt | ultralytics val（rect=False） | 0.753 | 0.582 |
+
+等价性结论：失效权重（mAP≈0）上两评估器 mAP50 差 <0.0003、序完全一致；
+健康权重（torch 训出）上 goyolo 评估器 0.702/0.567 vs ultralytics
+0.753/0.582——残差主要来自输入几何口径差（goyolo letterbox auto-pad 至
+stride-32 倍数 vs ultralytics rect=False 方形 640）+ resize 内核差
+（ApproxBiLinear vs cv2 INTER_LINEAR）+ NMS 实现差，量级与方向可信。
 
 ### 工程与改动
 
@@ -205,14 +233,26 @@ ap_per_class 置信度排序累计 TP/FP → compute_ap 哨兵补边 + 包络 +
   warmup 100 迭代下限、nbs 梯度累积、每 epoch lr 阶跃、clip、EMA 挂
   step）；cmd/eval -labels 直接算 ultralytics 口径 mAP；checkpoint/EMA
   落盘支持驻留张量。
-- 遗留：增强差异对 mAP 的影响未抵消（goyolo 侧补 mosaic 为后续工作）；
-  goyolo 侧绝对损失比 torch 侧高 ~3.4×（增强口径所致，不跨侧比较）。
+- **遗留（阻塞重测）**：gotorch GPU 驻留前向在真实 640² v8 几何下激活
+  偏离宿主（见上†），需逐层 host/device parity 定位内核（怀疑 conv 融合
+  / 归约类内核在 80×80 大特征图上的边界处理；64² probe 与 32 目标以内
+  fixture 门禁均未覆盖）。修复后 goyolo 侧 10ep 重测，本节数字随之更新。
+- 增强差异对 mAP 的影响未抵消（goyolo 侧补 mosaic 为后续工作）；修复
+  GPU 前向 bug 前，增强差异的独立影响无法量化。
+- v26n 未进本轮（压缩口径后裁剪）。
+- 本轮共修复三处真实缺陷后才得到可用基线：BN running 统计值接收者
+  吞更新（gotorch 51e6ecb）、GPU Buffer 立即释放 use-after-free
+  （gotorch 4fecfcd，长训练链间歇崩溃）、GPU SGD 缺 wd/nesterov 设备
+  路径（gotorch 4fecfcd）。
+- 并行口径：4×3090 每作业独占一卡（torch→GPU0/1、goyolo→GPU2/3），
+  评估与交叉验证按卡分摊（torch val 用 GPU0/1）；全程 0/1/2/3 无外部
+  共卡，计时无拼卡噪声。
 
 ### 采集命令（可复现）
 
 ```bash
 # torch 侧（175）
-cd /media/pana/workspaces/github.com/aixfoundry/goyolo
+cd <goyolo 工作树>
 CUDA_VISIBLE_DEVICES=2 python3 tools/train_bench_torch.py \
   -model testdata/yolov8n.pt -data ~/datasets/coco128_train.yaml -out runs/bench_train/torch_v8n
 # goyolo 侧（175）
