@@ -40,7 +40,7 @@ package gotorch
 //     parallel→simd→scalar。调用点写显式 if !fast1 && !fast2 { slow() }，
 //     禁止注册表/动态派发——链是编译期事实，协商只发生在调用点，一眼可读。
 //
-//  6. 裁决——bool vs ErrFastPathUnavailable 哨兵：维持 bool。哨兵错误的价
+//  6. bool 而非 ErrFastPathUnavailable 哨兵：哨兵错误的价
 //     值在跨边界携带「为什么拒绝」：gomlx 面对编译期不可知的任意 Op 联盟，
 //     必须(不)用错误类型让 fused caller 通用化并区分回退原因；本仓库快慢档
 //     同包同进程、链在调用点静态可见，bool 即完整信息且零分配零包装。引入

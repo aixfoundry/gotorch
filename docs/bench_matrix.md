@@ -140,7 +140,7 @@ done
 > 一卡**并行训练（torch v8n/v10n → GPU0/1，goyolo v8n/v10n → GPU2/3），
 > 比较训练时长与 mAP50/mAP50-95。日期 2026-12-30。
 >
-> **epochs=10 为用户裁决压缩时长**（原计划 50ep）：mAP 绝对值相应降低，
+> **epochs=10 为压缩时长口径**（原计划 50ep）：mAP 绝对值相应降低，
 > 但两侧 epoch 数相同、口径一致，横向可比。注：10ep×8 步/ep=80 batch，
 > 均在 torch warmup 下限 100 迭代内——两侧 lr 全程处于 warmup 爬坡段
 >（0→0.008），同 semantics 同等影响。

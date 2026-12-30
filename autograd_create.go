@@ -370,7 +370,7 @@ func GradMany[T DType](outs []*Tensor[T], inputs []*Tensor[T], opts ...GradOpts[
 			seeds = []*Tensor[T]{o.Seeds[k]}
 		}
 		// 部分输出未用某输入不算错：逐轮放行（AllowUnused=true），未使用
-		// 策略在累加后统一裁决。
+		// 策略在累加后统一处理。
 		gk, err := Grad(out, inputs, GradOpts[T]{
 			Seeds:       seeds,
 			CreateGraph: o.CreateGraph,

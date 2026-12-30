@@ -1,12 +1,12 @@
 package nn
 
 // LinearCrossEntropyLoss —— linear+CE 融合语义（torch 2.12.1 探针确认：
-// torch.nn 无此公开符号，属任务书指定的组合语义实现）：loss =
+// torch.nn 无此公开符号，在本仓表达为组合语义）：loss =
 // CrossEntropyLoss(Linear(x), target)。数值分两步组合——logits = x@Wᵀ+b 走
 // 既有 Linear 计算路径（MatMul+Add 图），CE 走根包等价的
 // nn.CrossEntropyLoss（fused Custom 节点，backward 散射
 // (softmax−onehot)/N），组合图自然把梯度送达 weight/bias/input，无需
-// inplace 直写（任务书允许组合语义；torch 的内存优化直写版不在本仓范围）。
+// inplace 直写（组合语义已满足；torch 的内存优化直写版不在本仓范围）。
 
 import (
 	"fmt"
