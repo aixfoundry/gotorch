@@ -74,7 +74,7 @@ func TestBinaryMinMaxShapes(t *testing.T) {
 
 // TestMulBackwardAliasedInputs mul 同节点双输入（x·x）的反向：dx=g·y、
 // dy=g·x 由 launchBinary2Out 单次产出，输入槽 1/2 指向同一 buffer。
-// 回归：v8 CIoU 的 pow2（x·x）反向 GPU 逐元素错（dx[0] 读到 x[n-1]）。
+// 回归：CIoU 的 pow2（x·x）反向 GPU 逐元素错（dx[0] 读到 x[n-1]）。
 func TestMulBackwardAliasedInputs(t *testing.T) {
 	requireGPU(t)
 	v := []float32{0.5, 1.0, -2.0, 3.0}
@@ -179,11 +179,11 @@ func TestConvDWBackwardTiny(t *testing.T) {
 		{"k1@2x2", 128, 128, 2, 1, 0, 1},
 		{"k3p1@4x4", 64, 128, 4, 3, 1, 1},
 		{"dw k3p1@2x2", 64, 64, 2, 3, 1, 64},
-		{"v8n L0 k3s2 3to16@64", 3, 16, 64, 3, 2, 1},
-		{"v8n L1 k3s2 16to32@32", 16, 32, 32, 3, 2, 1},
+		{"stem k3s2 3to16@64", 3, 16, 64, 3, 2, 1},
+		{"stem k3s2 16to32@32", 16, 32, 32, 3, 2, 1},
 		{"v10 head k3 128to128@2", 128, 128, 2, 3, 1, 1},
-		{"v8n cv3 k1 64to80@8", 64, 80, 8, 1, 0, 1},
-		{"v8n cv3 k3 64to64@8", 64, 64, 8, 3, 1, 1},
+		{"head cv3 k1 64to80@8", 64, 80, 8, 1, 0, 1},
+		{"head cv3 k3 64to64@8", 64, 64, 8, 3, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := 1 * tc.ic * tc.hw * tc.hw
@@ -532,7 +532,7 @@ func TestBCEBackwardTiny(t *testing.T) {
 }
 
 // TestCatBackwardSlices Cat 反向的 dim-2 narrow CloneImpl（[1,80,84] →
-// [64:80] 级切片）：v8 head cls 分支的级梯度分割。
+// [64:80] 级切片）：检测 head cls 分支的级梯度分割。
 func TestCatBackwardSlices(t *testing.T) {
 	requireGPU(t)
 	rng := rand.New(rand.NewSource(23))

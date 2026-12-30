@@ -1,11 +1,11 @@
 package gpu
 
-// layer640_test.go：640² 逐层 parity 常驻门禁（车道 A 固化）——v8n 前段
-// 真实几何层链（stem conv k3s2 → conv k3s2 → depthwise+pointwise 段、
+// layer640_test.go：640² 逐层 parity 常驻门禁——典型检测主干前段真实几何
+// 层链（stem conv k3s2 → conv k3s2 → depthwise+pointwise 段、
 // C2f chunk-half 消费、SPPF maxpool 链、上采样 + 跨层 cat）在宿主与设备
 // 驻留两条链上同权重同输入逐层对拍。背景：64² probe 几何曾全绿而 640²
-// b4 驻留链三处真实内核缺陷叠加偏离（见 docs/bench_matrix.md「已修复」
-// 节）；本测试把「640² 逐层二分定位」固化为可重复命令：
+// b4 驻留链三处真实内核缺陷叠加偏离（见 docs/benchmarks.md）；本测试把
+// 「640² 逐层二分定位」固化为可重复命令：
 //
 //	CUDA_VISIBLE_DEVICES=<gpu> go test ./gpu -run TestLayerParity640 -v
 //
@@ -94,7 +94,7 @@ func fetchT640(t *testing.T, x *gotorch.Tensor[float32]) []float32 {
 	return h.Impl.Data
 }
 
-// convBNsiluStage builds the ultralytics Conv block as a raw chain
+// convBNsiluStage builds the detection-style Conv block as a raw chain
 // (conv→bn(eval)→SiLU) with k/s geometry.
 func convBNsiluStage(name string, cin, cout, k, s int, tol float64) layerStage {
 	return layerStage{name: name, tol: tol,
@@ -141,13 +141,14 @@ func convBNsiluStage(name string, cin, cout, k, s int, tol float64) layerStage {
 		}}
 }
 
-// TestLayerParity640 pins the v8n stem real geometry (640² b4) host-vs-device
-// chain layer by layer: stem → downsample → chunk-half conv (C2f cv1
+// TestLayerParity640 pins typical detection-backbone stem real geometry
+// (640² b4) host-vs-device
+// chain layer by layer: stem → downsample → chunk-half conv (C2f
 // shape) → maxpool SPPF chain → upsample + cross cat. Each stage compares
 // the resident chain against the host chain under the same weights/inputs.
 func TestLayerParity640(t *testing.T) {
 	requireGPU(t)
-	const b = 4 // v8n real batch
+	const b = 4 // real batch
 	rng := rand.New(rand.NewSource(640))
 	x0 := make([]float32, b*3*640*640)
 	for i := range x0 {
@@ -163,7 +164,7 @@ func TestLayerParity640(t *testing.T) {
 	}
 	w := &stageWeights{seed: 100}
 
-	// stage 1/2: v8n stem conv(3→16, k3 s2) + conv(16→32, k3 s2) — P1/2, P2/4
+	// stage 1/2: stem conv(3→16, k3 s2) + conv(16→32, k3 s2)（stride 1/2、1/4）
 	stages := []struct {
 		name string
 		st   layerStage
@@ -183,8 +184,8 @@ func TestLayerParity640(t *testing.T) {
 			t.Logf("layer %s: ok maxd=%g", st.name, maxd)
 		}
 	}
-	// stage 3: C2f cv1 shape — chunk-half view consumption at 160² b4
-	// (channel 32 split halves feeding two 1×1 convs = C2f cv1/ccf paths).
+	// stage 3: C2f 式 cv1 shape — chunk-half view consumption at 160² b4
+	// (channel 32 split halves feeding two 1×1 convs = C2f-style cv1/ccf paths).
 	hh, err := h.Chunk(2, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +250,7 @@ func TestLayerParity640(t *testing.T) {
 	}
 	// 跨层 cat（lane A 的 cat 场景）：cat 的非拼接维须全等——上采样
 	// 输出 320² 与池化 160² 的 H/W 不同不能直接拼（43cb518 初版误把
-	// 两者拼到一起）；这里把池化段上采样到同 320² 再通道拼接（v8 颈
+	// 两者拼到一起）；这里把池化段上采样到同 320² 再通道拼接（检测颈
 	// skip 语义：up 与 skip 同分辨率）。
 	hpu, err := hp.UpsampleNearest2d(320, 320)
 	if err != nil {

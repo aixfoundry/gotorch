@@ -11,7 +11,7 @@ import (
 // TestGPUOffsetViewConsumers 驻留 contiguous-offset 视图（Chunk/Narrow 段）
 // 喂给内核基址寻址的 GPU 分发（conv / 融合 convBN / BN / pool /
 // indexSelect）须先物化：裸读 Dev.Ptr() 会从缓冲基址读错区段。
-// 回归：v8n C2f 首块 GPU 前向逐元素错 O(1)（chunk part 直入 3×3 conv）。
+// 回归：C2f 式首块 GPU 前向逐元素错 O(1)（chunk part 直入 3×3 conv）。
 func TestGPUOffsetViewConsumers(t *testing.T) {
 	requireGPU(t)
 	rng := rand.New(rand.NewSource(3))

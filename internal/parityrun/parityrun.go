@@ -1,12 +1,12 @@
 package parityrun
 
-// Package parityrun：goyolo tools/parity_gen.py 产出的差分对拍 golden 的
-// gotorch 侧 runner（格式与 op→API 映射见 goyolo tools/parity_schema.md）。
+// Package parityrun：配套差分参考生成器（私有工作区）产出的差分对拍
+// golden 的 gotorch 侧 runner（格式与 op→API 映射见生成器的 schema 文档）。
 // 独立内部包：gotorch 根测试（CPU 路径）与 gpu 包测试（GPU 驻留路径）
 // 共享同一套解析/分派/对拍逻辑——gpu 不可被根包 import（反向依赖），
 // 故 runner 落 internal 并以函数钩子注入 H2D/D2H。
 //
-// golden 布局：PARITY_GOLDEN（默认 ../goyolo/parity_golden，不入库）下
+// golden 布局：PARITY_GOLDEN 环境变量指定的根目录（golden 不入库）下
 // 每 family 一个 JSON 索引 + 一个 fp32/i64 二进制 blob。逐 case：按
 // inputs 重建 base 叶子 → 套视图 recipe → 调 gotorch 算子 → 前向对拍
 // output/aux、Backward（全 1 种子）对拍各叶子梯度，容差按 tol.class 分级。
@@ -34,19 +34,16 @@ import (
 	"github.com/aixfoundry/gotorch/nn"
 )
 
-// GoldenDir resolves the golden root: PARITY_GOLDEN override, else the
-// goyolo sibling tree (golden lives there per the parity contract).
+// GoldenDir resolves the golden root from PARITY_GOLDEN (the only source —
+// no hardcoded sibling default). Skips when unset or unavailable.
 func GoldenDir(t *testing.T) string {
 	t.Helper()
-	if d := os.Getenv("PARITY_GOLDEN"); d != "" {
-		if _, err := os.Stat(d); err != nil {
-			t.Skipf("PARITY_GOLDEN=%s unavailable: %v", d, err)
-		}
-		return d
+	d := os.Getenv("PARITY_GOLDEN")
+	if d == "" {
+		t.Skip("golden not configured (PARITY_GOLDEN); skipping differential sweep")
 	}
-	d := filepath.Join("..", "goyolo", "parity_golden")
 	if _, err := os.Stat(d); err != nil {
-		t.Skipf("golden missing (%v); goyolo tools/parity_gen.py generates it", err)
+		t.Skipf("golden not configured (PARITY_GOLDEN=%s unavailable: %v); skipping differential sweep", d, err)
 	}
 	return d
 }

@@ -88,10 +88,10 @@ func TestCatChunkView640(t *testing.T) {
 
 // TestConvBNSiluChunkInput 融合 conv+BN+SiLU 推理路径吃切片视图的钉：
 // b>1 时 chunk 半为 strided 视图，融合分发曾硬报 "must be contiguous"
-// （640² v8n b4 推理在 layer 2 即断）；修为设备侧物化，数值与逐层链一致。
+// （640² b4 前向在 chunk-cat 层曾断，回归）；修为设备侧物化，数值与逐层链一致。
 func TestConvBNSiluChunkInput(t *testing.T) {
 	requireGPU(t)
-	const b, cin, cout, s = 4, 16, 32, 160 // v8n C2f chunk 半视图的真实几何（cv1 消费 16 通道半段）
+	const b, cin, cout, s = 4, 16, 32, 160 // C2f 式 chunk 半视图的真实几何（cv1 消费 16 通道半段）
 	rng := rand.New(rand.NewSource(7))
 	rand2 := func(n int) []float32 {
 		v := make([]float32, n)
@@ -217,7 +217,7 @@ func TestConvBNSiluChunkInput(t *testing.T) {
 
 // TestFetchStridedView strided 驻留视图 Fetch 钉：fetchStrided 的逐 run
 // 行走曾以 run 维当循环维（入口 dd=r-1 落在 run 区内、sib 用 run 后空积）
-// ——r≥3 视图 D2H 整体错位（v8 head DFL transpose 视图复现）。
+// ——r≥3 视图 D2H 整体错位（检测 head DFL transpose 视图复现）。
 func TestFetchStridedView(t *testing.T) {
 	requireGPU(t)
 	for _, shape := range [][]int{{4, 4, 8400}, {3, 5, 7}, {2, 3, 4, 5}} {

@@ -416,7 +416,7 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	// rank-mismatch 首维广播（两侧 rank 差 1，如 [2,64,4]+[1,2,64,4]）：
 	// 短的一侧 Unsqueeze(0) 对齐 rank（torch 对齐规则：左补 1）后交既有
 	// bcast0（块重复）/same-shape 路径——梯度分别经 view squeeze 与跨块
-	// 行归约落回原形，对所有二元算子成立。goyolo v10/v26 训练链 e2e 验收
+	// 行归约落回原形，对所有二元算子成立。真实下游训练链 e2e 验收
 	// 发现（父提交已复现，宿主路径本就支持）。
 	if len(xs0)+1 == len(ys0) {
 		xe, xerr := x.Unsqueeze(0)
@@ -603,7 +603,7 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 	}
 	// bcastDiv==1 即同形（[N,1]·[N,1]）：无须广播，走同形路径——广播路径
 	// 的 dy 按 rows=b、inner=bcastDiv 行归约，inner=1 时 ColReduce 塌缩成
-	// [Σ,0…0]（v8 CIoU pow2 反向逐元素错、训练链梯度毒化的根因）
+	// [Σ,0…0]（CIoU pow2 反向逐元素错、训练链梯度毒化的根因）
 	if bcastDiv > 1 {
 		return mulBcastDiv(x, y, xR, yR, bcastDiv, outShapeOf(x))
 	}
@@ -626,7 +626,7 @@ func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor
 			if xs0[0] == 1 && ys0[0] > 1 {
 				// x 是广播侧：保持语义序 x op y——内核 In0=ModeMod(x 全形
 				// 物化)、In1=ModeFull(y)。旧实现交换操作数后仍喂 In0-op-In1
-				// 程序，sub/div 语义翻转（v8 640² b>1 解码 anchors−lt 翻成
+				// 程序，sub/div 语义翻转（640² b>1 解码 anchors−lt 翻成
 				// lt−anchors：box 行全错的根因；b=1 走同形路径故探针全绿）。
 				// 反向同绑定：dIn0→x 跨块求和、dIn1→y 直传。
 				blk := x.Impl.Numel

@@ -196,7 +196,7 @@ func TestMMBatchedABcastGPUVsCPU(t *testing.T) {
 // TestMMBatchedLeadingOneBatchGradGPUVsCPU 前导 1 批维 batched MM 反向：
 // 梯度形状须跟随操作数形状（宿主 matmulGrad→sumShapeG 语义，含 leading-1）。
 // GPU 侧曾把 [1,2,m,k] 的 ga 物化成 [batch,m,k]（扁平 batch），下游
-// Transpose 节点形状校验失败（v10n/v26n 训练链断点）。驻留 loss→MM→
+// Transpose 节点形状校验失败（真实训练链断点）。驻留 loss→MM→
 // Backward 链路（真实训练梯度形态）+ 宿主对拍。
 func TestMMBatchedLeadingOneBatchGradGPUVsCPU(t *testing.T) {
 	requireGPU(t)

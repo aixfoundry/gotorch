@@ -263,7 +263,7 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			}
 		}
 		// 梯度形状跟随操作数形状（宿主 sumShapeG 语义，含前导 1 批维）：
-		// 扁平 [batch,am,k] 会让下游节点形状校验失败（v10n/v26n 训练链）
+		// 扁平 [batch,am,k] 会让下游节点形状校验失败（真实训练链）
 		var ga *gotorch.Tensor[float32]
 		if !aBcast {
 			ga, err = newResident(a.Impl.Numel, a.Impl.Sizes...)

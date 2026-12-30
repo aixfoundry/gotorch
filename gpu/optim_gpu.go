@@ -68,7 +68,7 @@ func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, c
 	geo.OW = (wDim+2*pW-kW)/sW + 1
 	// depthwise（groups==cIn==cOut）专用：直连前向内核替代
 	// gather→per-group [1,k²]×[k²,1] 小 GEMM 链（DW 最差形态，
-	// v10n RepVGGDW 7×7 实靶）。conv+bias 语义；BN+SiLU 链由
+	// 7×7 k512 实靶）。conv+bias 语义；BN+SiLU 链由
 	// Conv2DBNSiluForward 融合入口覆盖。
 	if groups == cIn && groups == cOut && geo.KDH == 1 && geo.KDW == 1 {
 		var bias igpu.DevicePtr

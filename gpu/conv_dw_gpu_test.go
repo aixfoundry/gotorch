@@ -11,7 +11,7 @@ import (
 
 // TestDWConvFwdBwdGPUVsCPU depthwise 专用内核链路对拍（fwd 融合内核
 // scale=1/shift=bias、bwd dx/dW 直连内核）：k3/k5/k7 × stride1/2 ×
-// {带,无} bias × {infer, train}。v10n RepVGGDW 7×7 实靶覆盖。
+// {带,无} bias × {infer, train}。7×7 k512 DW 实靶覆盖。
 func TestDWConvFwdBwdGPUVsCPU(t *testing.T) {
 	requireGPU(t)
 	rng := rand.New(rand.NewSource(151))
@@ -26,7 +26,7 @@ func TestDWConvFwdBwdGPUVsCPU(t *testing.T) {
 		{"k3s2_b", 2, 8, 10, 10, 3, 2, 1, true, false},
 		{"k5s1_nob", 1, 6, 8, 8, 5, 1, 2, false, false},
 		{"k7s1_b", 2, 16, 7, 7, 7, 1, 3, true, false},
-		{"k7s2_nob", 1, 512, 6, 6, 7, 2, 3, false, false}, // v10n RepVGGDW 形状
+		{"k7s2_nob", 1, 512, 6, 6, 7, 2, 3, false, false}, // 7×7 k512 DW 形状
 		{"k3s1_train", 2, 8, 9, 9, 3, 1, 1, true, true},
 		{"k7s1_train", 1, 12, 7, 7, 7, 1, 3, true, true},
 		{"k3s2_train", 2, 8, 10, 10, 3, 2, 1, false, true},

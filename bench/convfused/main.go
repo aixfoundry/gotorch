@@ -1,5 +1,5 @@
 // conv+BN+SiLU 融合微基准：逐层链（conv GPU→BN eval→SiLU）vs
-// nn.ConvBNSiluForward 融合单内核。v8 主干典型形状。
+// nn.ConvBNSiluForward 融合单内核。检测主干典型形状。
 package main
 
 import (

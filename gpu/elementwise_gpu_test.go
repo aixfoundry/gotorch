@@ -445,8 +445,8 @@ func TestScalarBcastYGradGPUVsCPU(t *testing.T) {
 }
 
 // TestBinaryRankMismatchGPUVsCPU rank-mismatch 首维广播二元（低秩侧与高秩
-// 侧 rank 差 1）：GPU 驻留前向+梯度 vs CPU 同输入对拍。v10/v26 训练链
-// e2e 验收（goyolo probe -mode train，父提交 1bb978c 已复现）发现 GPU
+// 侧 rank 差 1）：GPU 驻留前向+梯度 vs CPU 同输入对拍。真实训练链
+// e2e 验收（驻留训练链，父提交已复现）发现 GPU
 // dispatchAdd/dispatchBinary 不支持该形态而宿主路径支持。
 func TestBinaryRankMismatchGPUVsCPU(t *testing.T) {
 	requireGPU(t)
@@ -536,7 +536,7 @@ func numelOf(shape []int) int {
 
 // TestBcast0NonCommutative x 广播侧 sub/div 前向+梯度钉：旧 bcast0 实现
 // 交换操作数后仍喂 In0-op-In1 程序，sub/div 语义翻转（x−y 算成 y−x，
-// v8 640² b>1 解码 anchors−lt 全错的根因；b=1 走同形路径，小探针不覆
+// 640² b>1 解码 anchors−lt 全错的根因；b=1 走同形路径，小探针不覆
 // 盖）。对拍 CPU 双向（swap 两向）前向与两侧梯度。
 func TestBcast0NonCommutative(t *testing.T) {
 	requireGPU(t)

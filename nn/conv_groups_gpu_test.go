@@ -2,7 +2,7 @@ package nn
 
 // 回归测试：nn.Conv2d GPU 分发的 groups 参数必须透传 c.Groups（曾硬编码
 // 1——DW conv 走 groups=1 GEMM 读穿权重缓冲，ILLEGAL_ADDRESS 污染
-// context：goyolo v10n RepVGGDW 7×7 k512 即触发形状）。
+// context：7×7 k512 DW conv 即触发形状）。
 // fwd 对拍 nn 路径 GPU vs CPU；bwd 经 grad 对拍。
 import (
 	"fmt"
@@ -21,7 +21,7 @@ func TestConv2dGroupsGPUVsCPU(t *testing.T) {
 		name                       string
 		cIn, cOut, k, s, p, groups int
 	}{
-		{"dw7-512", 512, 512, 7, 1, 3, 512}, // v10n RepVGGDW 触发形状
+		{"dw7-512", 512, 512, 7, 1, 3, 512}, // 7×7 k512 DW 触发形状
 		{"dw3-128", 128, 128, 3, 1, 1, 128},
 		{"g4", 8, 12, 3, 1, 1, 4},
 	} {

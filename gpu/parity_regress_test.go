@@ -2,7 +2,7 @@ package gpu
 
 // parity_regress_test.go：parity sweep 拦下的 GPU 驻留缺陷回归钉。
 // TestReluOffsetView：驻留 offset 视图（narrow batch 段，Contig=true 但
-// Offset>0）进 Relu——gpu.Relu 曾裸读 Dev.Ptr() 物理区拿错整段（v8 640²
+// Offset>0）进 Relu——gpu.Relu 曾裸读 Dev.Ptr() 物理区拿错整段（640²
 // fetchHostImpl 同族缺陷，parity sweep unary narrow_b 拦下），修为 forward
 // 与 backward 掩码统一走 stage 物化。
 
