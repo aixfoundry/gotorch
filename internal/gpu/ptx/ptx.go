@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_upsample_nearest2d.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_strided_scatter.ptx gen_upsample_nearest2d.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -63,6 +63,10 @@ const (
 	// ModuleStridedGather 自有内核（ptx/src/strided_gather.cu，MIT）：通用
 	// strided → contiguous f32 拷贝（驻留视图物化，替代宿主 round-trip）。
 	ModuleStridedGather = "strided_gather"
+	// ModuleStridedScatter 自有内核（ptx/src/strided_scatter.cu，MIT）：
+	// contiguous → strided f32 散布（gather 的写入镜像；驻留 Cat 段写入
+	// 单内核 D2D，替代宿主中转整缓冲往返）。
+	ModuleStridedScatter = "strided_scatter"
 	// ModuleUpsampleNearest 自有内核（ptx/src/upsample_nearest2d.cu，MIT）：
 	// nearest 2D 上采样（floor(dst·in/out)，与宿主 nearestMaps 逐位一致）。
 	ModuleUpsampleNearest = "upsample_nearest"
@@ -85,6 +89,7 @@ var moduleFiles = map[string]string{
 	ModulePoolGrad:        "gen_pool_grad.ptx",
 	ModuleEmbedding:       "gen_embedding.ptx",
 	ModuleStridedGather:   "gen_strided_gather.ptx",
+	ModuleStridedScatter:  "gen_strided_scatter.ptx",
 	ModuleUpsampleNearest: "gen_upsample_nearest2d.ptx",
 	ModuleShape:           "gen_shape.ptx",
 	ModuleUnary:           "gen_unary.ptx",

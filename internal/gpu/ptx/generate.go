@@ -16,6 +16,7 @@ package ptx
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/pool_input_grad.cu -o gen_pool_grad.ptx"
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/embedding.cu -o gen_embedding.ptx"
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/strided_gather.cu -o gen_strided_gather.ptx"
+//go:generate sh -c "nvcc -arch=compute_75 -ptx src/strided_scatter.cu -o gen_strided_scatter.ptx"
 //go:generate sh -c "nvcc -arch=compute_75 -ptx src/upsample_nearest2d.cu -o gen_upsample_nearest2d.ptx"
 
 // ---- 快照内核（Apache-2.0，src/ 逐字 vendor）----
