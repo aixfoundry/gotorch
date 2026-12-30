@@ -17,6 +17,14 @@ package parityrun
 //   - 双路径：CPU 常扫；GPU 驻留路径在有 GPU 时扫（输入/种子驻留，
 //     叶子梯度 Fetch 回宿主对拍）——gpu 包 init 注册 hook 后透明分发。
 //
+// 容差边界注意（工程实例）：容差内 ≠ 训练等价。梯度对拍容差吸收的是
+// 单算子浮点误差；改变浮点加法顺序的优化（如批量归约替代逐批 β 累加）
+// 单步数值落在容差内，但经训练链多 epoch 的混沌放大可产生可测的训练
+// 轨迹分叉（2026-12-30 实例：b 2D 广播 mm 的 gb 归约版 10ep mAP 轨迹
+// 偏移，见 goyolo docs/bench_matrix.md）。故共享代码路径上改变梯度累
+// 加顺序须以端到端训练对拍（同种子 10ep loss/mAP 序列）复核，不可仅
+// 以 sweep 全绿放行。
+//
 // 失败输出：case id（family:op:tier:view:序号）+ 张量名 + maxdiff 定位。
 
 import (
