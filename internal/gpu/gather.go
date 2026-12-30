@@ -84,6 +84,79 @@ func StridedScatterF32(dst, src DevicePtr, offset uint64, sizes, strides []int64
 	return stridedCopy("strided_scatter_f32", src, dst, offset, sizes, strides, total)
 }
 
+// DFLGatherF32 out[n] = wl[i]·logp[i·R+tl[i]] + wr[i]·logp[i·R+tr[i]]
+// （DFL 两桶 gather，索引数组驻留；CaptureGraph 训练链专用）。
+func DFLGatherF32(logp, tl, tr, wl, wr, out DevicePtr, n, rBins int) error {
+	mod, err := ensureStridedCopyModuleForDFL()
+	if err != nil {
+		return err
+	}
+	fn, err := GetFunction(mod, "dfl_gather_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&logp), unsafe.Pointer(&tl), unsafe.Pointer(&tr),
+		unsafe.Pointer(&wl), unsafe.Pointer(&wr), unsafe.Pointer(&out),
+		unsafe.Pointer(&n), unsafe.Pointer(&rBins),
+	}
+	return Launch(fn, gridOf(uint64(n)), [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// DFLGatherBwdF32 dlogp[j] = (b==tl)·wl·g + (b==tr)·wr·g（tr==tl+1 无冲突，
+// 逐元素写，与 CPU 累加同值）。dlogp 全量覆写（非累加）。
+func DFLGatherBwdF32(g, tl, tr, wl, wr, dlogp DevicePtr, n, rBins int) error {
+	mod, err := ensureStridedCopyModuleForDFL()
+	if err != nil {
+		return err
+	}
+	fn, err := GetFunction(mod, "dfl_gather_bwd_f32")
+	if err != nil {
+		return err
+	}
+	total := int64(n) * int64(rBins)
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&g), unsafe.Pointer(&tl), unsafe.Pointer(&tr),
+		unsafe.Pointer(&wl), unsafe.Pointer(&wr), unsafe.Pointer(&dlogp),
+		unsafe.Pointer(&total), unsafe.Pointer(&rBins),
+	}
+	return Launch(fn, gridOf(uint64(total)), [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+func ensureStridedCopyModuleForDFL() (uintptr, error) {
+	if err := ensureDFLGatherModule(); err != nil {
+		return 0, err
+	}
+	return dflMod, nil
+}
+
+func gridOf(total uint64) [3]uint32 {
+	return [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}
+}
+
+var (
+	dflMod  uintptr
+	dflErr  error
+	dflOnce sync.Once
+)
+
+func ensureDFLGatherModule() error {
+	dflOnce.Do(func() {
+		image, err := ptx.Get(ptx.ModuleDFLGather)
+		if err != nil {
+			dflErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			dflErr = err
+			return
+		}
+		dflMod = mod
+	})
+	return dflErr
+}
+
 // stridedCopy gather/scatter 共用启动器（同一参数布局，内核名区分方向）。
 func stridedCopy(fnName string, src, dst DevicePtr, offset uint64, sizes, strides []int64, total int64) error {
 	if len(sizes) > 8 || len(strides) > 8 || len(sizes) != len(strides) {
