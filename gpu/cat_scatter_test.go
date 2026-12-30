@@ -102,6 +102,11 @@ func TestStridedScatterKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dstBuf.Free()
+	// cuMemAlloc 不清零：显式 memset 才能钉「段外零触碰」断言
+	//（复用脏显存会伪失败）。
+	if err := igpu.Memset8(dstBuf.Ptr(), 0, 4*4*5*4); err != nil {
+		t.Fatal(err)
+	}
 	sizes := []int64{2, 4, 5}
 	// dst 逻辑序：段基 = 1×4×5（dim0 段 1），连续 strides
 	strides := []int64{20, 5, 1}
