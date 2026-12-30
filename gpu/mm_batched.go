@@ -210,13 +210,22 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		op := ma
 		// strided-batch 快路径：两操作数均批量且布局均匀（batchStride
 		// 可直接作 GEMM 批步长）——单次 cuBLAS strided-batch 消 launch×batch。
-		// non-uniform / a 广播 / b 2D 仍走逐批循环。
-		if !aBcast && mb != nil && batch > 1 && batch <= math.MaxInt32 &&
-			int64(op.batchStride) <= math.MaxInt64 && int64(mb.batchStride) <= math.MaxInt64 {
+		// b 2D 广播同样适用（strideB=0：B 单矩阵全批复用）；non-uniform
+		// 布局 / a 广播仍走逐批循环。
+		if !aBcast && batch > 1 && batch <= math.MaxInt32 &&
+			int64(op.batchStride) <= math.MaxInt64 &&
+			(mb == nil || int64(mb.batchStride) <= math.MaxInt64) {
+			strideB := int64(0)
+			bp := bR.Impl.Dev.Ptr()
+			if mb != nil {
+				strideB = int64(mb.batchStride)
+				bp = mb.t.Impl.Dev.Ptr()
+			}
+			tb := tB || (mb != nil && mb.transposed)
 			if err := igpu.GemmStridedBatchedF32(
-				op.t.Impl.Dev.Ptr(), mb.t.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(),
-				int32(am), int32(n), int32(k), ma.transposed, mb.transposed,
-				int64(op.batchStride), int64(mb.batchStride), int64(am*n),
+				op.t.Impl.Dev.Ptr(), bp, out.Impl.Dev.Ptr(),
+				int32(am), int32(n), int32(k), ma.transposed, tb,
+				int64(op.batchStride), strideB, int64(am*n),
 				int32(batch)); err != nil {
 				return nil, fmt.Errorf("gpu MM strided-batch fwd (m=%d,n=%d,k=%d,batch=%d): %w", am, n, k, batch, err)
 			}
@@ -272,27 +281,50 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			}
 		}
 		op := ma
-		for ib := 0; ib < batch; ib++ {
-			gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
-			var bp igpu.DevicePtr
+		// ga strided-batch 快路径：g 布局均匀（batch·am·n 连续）且非 a
+		// 广播时单次 cuBLAS（b 2D 广播 strideB=0；b 批量 strideB 批步长）。
+		if !aBcast && batch > 1 && batch <= math.MaxInt32 &&
+			int64(op.batchStride) <= math.MaxInt64 &&
+			(mb == nil || int64(mb.batchStride) <= math.MaxInt64) {
+			strideB := int64(0)
+			bp := bR.Impl.Dev.Ptr()
 			if mb != nil {
-				bp = mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
-			} else {
-				bp = bR.Impl.Dev.Ptr()
+				strideB = int64(mb.batchStride)
+				bp = mb.t.Impl.Dev.Ptr()
 			}
-			beta := float32(0)
-			if aBcast && ib > 0 {
-				beta = 1 // a 批维 1 广播：跨批累加回单矩阵
+			// dA_b = g_b·opB：B 转置视图时物理直接乘（transB=false），
+			// 连续 B 需转置（transB=true）——与下方逐批 igemmAcc 同映射。
+			tb := (mb == nil && tB) || (mb != nil && mb.transposed)
+			if err := igpu.GemmStridedBatchedF32(
+				gR.Impl.Dev.Ptr(), bp, ga.Impl.Dev.Ptr(),
+				int32(am), int32(k), int32(n), false, !tb,
+				int64(am*n), strideB, int64(op.batchStride),
+				int32(batch)); err != nil {
+				return nil, fmt.Errorf("gpu MM strided-batch bwd ga (m=%d,n=%d,k=%d,batch=%d): %w", am, k, n, batch, err)
 			}
-			var apOut igpu.DevicePtr
-			if aBcast {
-				apOut = gaAcc.Impl.Dev.Ptr()
-			} else {
-				apOut = ga.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
-			}
-			// dA_b = g_b·opB：B 转置视图时物理直接乘，否则 transB
-			if err := igemmAcc(gp, bp, apOut, am, k, n, false, !(mb != nil && mb.transposed) && !(mb == nil && tB), beta); err != nil {
-				return nil, err
+		} else {
+			for ib := 0; ib < batch; ib++ {
+				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
+				var bp igpu.DevicePtr
+				if mb != nil {
+					bp = mb.t.Impl.Dev.Ptr() + igpu.DevicePtr(ib*mb.batchStride*4)
+				} else {
+					bp = bR.Impl.Dev.Ptr()
+				}
+				beta := float32(0)
+				if aBcast && ib > 0 {
+					beta = 1 // a 批维 1 广播：跨批累加回单矩阵
+				}
+				var apOut igpu.DevicePtr
+				if aBcast {
+					apOut = gaAcc.Impl.Dev.Ptr()
+				} else {
+					apOut = ga.Impl.Dev.Ptr() + igpu.DevicePtr(ib*op.batchStride*4)
+				}
+				// dA_b = g_b·opB：B 转置视图时物理直接乘，否则 transB
+				if err := igemmAcc(gp, bp, apOut, am, k, n, false, !(mb != nil && mb.transposed) && !(mb == nil && tB), beta); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if aBcast {
@@ -305,22 +337,51 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 			if err != nil {
 				return nil, err
 			}
-			for ib := 0; ib < batch; ib++ {
-				gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
-				aOff := ib * op.batchStride * 4
+			// dB strided-batch 快路径：dB = Σ_b A_bᵀ·g_b 拆为「逐批
+			// A_bᵀ·g_b 写 [batch,k,n] + 跨批列归约」两步设备侧完成（单
+			// cuBLAS + 单归约内核，消 launch×batch；aBcast 时 strideA=0
+			// 复用单矩阵）。归约求和与逐批 β 累加的差异仅浮点加法顺序
+			//（梯度侧，parity 容差内）。batch==1 退逐批（同一次 GEMM）。
+			if batch > 1 && batch <= math.MaxInt32 &&
+				int64(op.batchStride) <= math.MaxInt64 {
+				gbs, gerr := newResident(batch*k*n, batch, k, n)
+				if gerr != nil {
+					return nil, gerr
+				}
+				strideA := int64(op.batchStride)
 				if aBcast {
-					aOff = 0 // a 广播：单矩阵参与每批
+					strideA = 0
 				}
-				ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(aOff)
-				beta := float32(0)
-				if ib > 0 {
-					beta = 1
+				if err := igpu.GemmStridedBatchedF32(
+					op.t.Impl.Dev.Ptr(), gR.Impl.Dev.Ptr(), gbs.Impl.Dev.Ptr(),
+					int32(k), int32(n), int32(am), !ma.transposed, false,
+					strideA, int64(am*n), int64(k*n), int32(batch)); err != nil {
+					return nil, fmt.Errorf("gpu MM strided-batch bwd gb (k=%d,n=%d,am=%d,batch=%d): %w", k, n, am, batch, err)
 				}
-				// dB = Σ Aᵀ·g_b：C(k,n) = A(k,am)ᵀ·g(am,n)——transA 取
-				// ma 物理布局的反（连续 A 需 transA；T 布局直读）
-				//（fce842d 同族；109 bcast 探针钉）。
-				if err := igemmAcc(ap, gp, gb.Impl.Dev.Ptr(), k, n, am, !ma.transposed, false, beta); err != nil {
+				if err := igpu.ColReduceF32(gbs.Impl.Dev.Ptr(), gb.Impl.Dev.Ptr(), uint64(batch), uint64(k*n), igpu.ReduceSum); err != nil {
 					return nil, err
+				}
+				if ferr := gbs.Impl.Dev.Free(); ferr != nil {
+					return nil, ferr
+				}
+			} else {
+				for ib := 0; ib < batch; ib++ {
+					gp := gR.Impl.Dev.Ptr() + igpu.DevicePtr(ib*am*n*4)
+					aOff := ib * op.batchStride * 4
+					if aBcast {
+						aOff = 0 // a 广播：单矩阵参与每批
+					}
+					ap := op.t.Impl.Dev.Ptr() + igpu.DevicePtr(aOff)
+					beta := float32(0)
+					if ib > 0 {
+						beta = 1
+					}
+					// dB = Σ Aᵀ·g_b：C(k,n) = A(k,am)ᵀ·g(am,n)——transA 取
+					// ma 物理布局的反（连续 A 需 transA；T 布局直读）
+					//（fce842d 同族；109 bcast 探针钉）。
+					if err := igemmAcc(ap, gp, gb.Impl.Dev.Ptr(), k, n, am, !ma.transposed, false, beta); err != nil {
+						return nil, err
+					}
 				}
 			}
 		} else if mb.transposed {
