@@ -7,6 +7,7 @@ package gpu
 // 与 backward 掩码统一走 stage 物化。
 
 import (
+	"math"
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
@@ -161,20 +162,51 @@ func TestSoftmaxMidDimResidentGrad(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// softmax dΣout/dx 每列 = 0（Σp=1）；seed=ones 时 dx_i =
-		// p_i(1−Σp_k)，解析 0、数值 ~1e-8 噪声（Σp 舍入）。
-		nbad := 0
-		for _, v := range gh.Impl.Data {
-			abs := v
-			if abs < 0 {
-				abs = -abs
+		if !logMode {
+			// softmax dΣout/dx 每列 = 0（Σp=1）；seed=ones 时 dx_i =
+			// p_i(1−Σp_k)，解析 0、数值 ~1e-8 噪声（Σp 舍入）。
+			nbad := 0
+			for _, v := range gh.Impl.Data {
+				abs := v
+				if abs < 0 {
+					abs = -abs
+				}
+				if abs > 1e-5 {
+					nbad++
+				}
 			}
-			if abs > 1e-5 {
-				nbad++
+			if nbad != 0 {
+				t.Fatalf("logMode=%v: %d/%d grads beyond 1e-5 noise floor", logMode, nbad, gh.Impl.Numel)
+			}
+			continue
+		}
+		// log_softmax 语义下 dx 解析非零：dx_j = g_j − p_j·Σg（torch
+		// _log_softmax_backward_data），seed=ones 时 = 1 − dn·p_j（曾误套
+		// softmax 的解析零断言）。对拍宿主 f64 重算的解析期望（容差显式
+		// 1e-4：out 为 f32，exp 放大 ~2 ulp；非噪声阈）。
+		bh := base.Data()
+		const dn, inner = 2, 8 * 16 * 16
+		const tol = 1e-4
+		nbad := 0
+		for i := range inner {
+			mx := bh[i]
+			for j := 1; j < dn; j++ {
+				mx = max(mx, bh[j*inner+i])
+			}
+			var sum float64
+			for j := range dn {
+				sum += math.Exp(float64(bh[j*inner+i]) - float64(mx))
+			}
+			logZ := float64(mx) + math.Log(sum)
+			for j := range dn {
+				want := 1 - dn*math.Exp(float64(bh[j*inner+i])-logZ)
+				if d := float64(gh.Impl.Data[j*inner+i]) - want; d < -tol || d > tol {
+					nbad++
+				}
 			}
 		}
 		if nbad != 0 {
-			t.Fatalf("logMode=%v: %d/%d grads beyond 1e-5 noise floor", logMode, nbad, gh.Impl.Numel)
+			t.Fatalf("logMode=%v: %d/%d grads beyond %g of analytic 1−dn·p", logMode, nbad, gh.Impl.Numel, tol)
 		}
 	}
 }
