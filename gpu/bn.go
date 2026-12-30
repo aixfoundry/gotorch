@@ -67,7 +67,7 @@ func copyDev(src, dst igpu.DevicePtr, n int) error {
 
 // dispatchBNForward 前向内核组合：meanStat/varStat 为宿主批量统计
 // （D2H，供 nn 层更新 running）。
-func dispatchBNForward(x, w, b, rm, rv *gotorch.Tensor[float32], training bool, eps float64, n, c, inner int) (out, saved *gotorch.Tensor[float32], meanStat, varStat []float32, handled bool, err error) {
+func dispatchBNForward(x, w, b, rm, rv *gotorch.Tensor[float32], training bool, eps, momentum float64, n, c, inner int) (out, saved *gotorch.Tensor[float32], meanStat, varStat []float32, handled bool, err error) {
 	if x.Impl.Dev == nil && (w == nil || w.Impl.Dev == nil) {
 		return nil, nil, nil, nil, false, nil
 	}
@@ -135,6 +135,22 @@ func dispatchBNForward(x, w, b, rm, rv *gotorch.Tensor[float32], training bool, 
 		return nil, nil, nil, nil, true, err
 	}
 	if training {
+		// running 统计驻留时设备侧指数混合（原地 lerp）——消灭逐层
+		// D2H+Fetch+H2D 六连发，CUDA Graph 捕获窗内合法；meanStat/varStat
+		// 返回 nil 告知 nn 层 running 已更新、跳过宿主路径。宿主 running
+		//（CPU 链）维持既有 D2H+宿主更新。
+		if rm != nil && rv != nil && rm.Impl.Dev != nil && rv.Impl.Dev != nil {
+			if !rm.Impl.Contig || !rv.Impl.Contig {
+				return nil, nil, nil, nil, true, fmt.Errorf("%w: bn running stats must be contiguous", ErrUnsupported)
+			}
+			if err := igpu.BatchNormRunningLerpF32(rm.Impl.Dev.Ptr(), meanPtr, momentum, c); err != nil {
+				return nil, nil, nil, nil, true, err
+			}
+			if err := igpu.BatchNormRunningLerpF32(rv.Impl.Dev.Ptr(), varPtr, momentum, c); err != nil {
+				return nil, nil, nil, nil, true, err
+			}
+			return out, saved, nil, nil, true, nil
+		}
 		meanStat = make([]float32, c)
 		varStat = make([]float32, c)
 		if err := igpu.D2H(igpu.F32Bytes(meanStat), meanPtr); err != nil {

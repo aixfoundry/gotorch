@@ -88,3 +88,53 @@ func BatchNormGradInputF32(x, scale, mean, varIn, dy, gradScale, gradOffset, dx 
 	}
 	return Launch(fn, bnGrid(uint64(total)), [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
 }
+
+// BatchNormRunningLerpF32 训练态 running 统计设备侧指数混合（原地）：
+// stat = (1−momentum)·stat + momentum·batchStat。stat 与 batchStat 同长
+// c、stat 原地写（逐元素读后写安全）。全驻留训练链消灭逐层 D2H/Fetch
+// 往返，CUDA Graph 捕获窗内合法。
+func BatchNormRunningLerpF32(stat, batchStat DevicePtr, momentum float64, c int) error {
+	p := NewBuilder(DomainF32, DTF32)
+	p.SetInput(0, DTF32, ModeFull, 0, 0) // stat
+	p.SetInput(1, DTF32, ModeFull, 0, 0) // batchStat
+	r0, err := p.LoadInput(0)
+	if err != nil {
+		return err
+	}
+	r1, err := p.LoadInput(1)
+	if err != nil {
+		return err
+	}
+	bn, err := p.LoadConstF32(float32(1 - momentum))
+	if err != nil {
+		return err
+	}
+	mo, err := p.LoadConstF32(float32(momentum))
+	if err != nil {
+		return err
+	}
+	a, err := p.Emit(OpMul, r0, bn)
+	if err != nil {
+		return err
+	}
+	b, err := p.Emit(OpMul, r1, mo)
+	if err != nil {
+		return err
+	}
+	s, err := p.Emit(OpAdd, a, b)
+	if err != nil {
+		return err
+	}
+	if err := p.Store(0, s); err != nil {
+		return err
+	}
+	prog, err := p.Program()
+	if err != nil {
+		return err
+	}
+	var ptrs Ptrs
+	ptrs.InPtrs[0] = uint64(stat)
+	ptrs.InPtrs[1] = uint64(batchStat)
+	ptrs.OutPtrs[0] = uint64(stat)
+	return LaunchElemVM(prog, &ptrs, uint64(c))
+}

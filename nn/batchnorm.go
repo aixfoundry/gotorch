@@ -195,7 +195,7 @@ func (s *perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name str
 				if s.training && (rmf == nil || rvf == nil) {
 					return nil, fmt.Errorf("nn: batchnorm: training bn with resident input requires the gpu package (running stats uploaded automatically)")
 				}
-				outD, gSavedD, meanStat, varStat, handled, err := gotorch.GPUHook.BNForward(xf, wf, bf, rmf, rvf, s.training, s.eps, n, c, per)
+				outD, gSavedD, meanStat, varStat, handled, err := gotorch.GPUHook.BNForward(xf, wf, bf, rmf, rvf, s.training, s.eps, s.momentum, n, c, per)
 				if err != nil {
 					return nil, err
 				}
@@ -203,7 +203,7 @@ func (s *perChannelStats[T]) forward(x *gotorch.Tensor[T], shape []int, name str
 					return nil, fmt.Errorf("nn: batchnorm: gpu hook did not handle resident input")
 				}
 				gSaved = gSavedD
-				if s.training && s.runningMean != nil {
+				if s.training && s.runningMean != nil && meanStat != nil {
 					// 宿主 running 更新（与 CPU 路径同式：biased var）。
 					// SwapParamsResident 会把 running 统计也换成驻留副本：
 					// Fetch 回宿主更新后回传新驻留副本（s 字段同步，调用方
