@@ -137,19 +137,26 @@ func dispatchBNForward(x, w, b, rm, rv *gotorch.Tensor[float32], training bool, 
 	if training {
 		// running 统计驻留时设备侧指数混合（原地 lerp）——消灭逐层
 		// D2H+Fetch+H2D 六连发，CUDA Graph 捕获窗内合法；meanStat/varStat
-		// 返回 nil 告知 nn 层 running 已更新、跳过宿主路径。宿主 running
-		//（CPU 链）维持既有 D2H+宿主更新。
-		if rm != nil && rv != nil && rm.Impl.Dev != nil && rv.Impl.Dev != nil {
-			if !rm.Impl.Contig || !rv.Impl.Contig {
-				return nil, nil, nil, nil, true, fmt.Errorf("%w: bn running stats must be contiguous", ErrUnsupported)
+		// 返回 nil 告知 nn 层 running 已更新、跳过宿主路径。
+		//
+		// 仅捕获窗（含测量暖机）走设备 lerp：逐算子训练路径维持既有
+		// D2H+宿主 f64 lerp——f32 设备 lerp 与宿主 f64 路径的数值差在
+		// 80 步/ep × 10ep 的训练动力学下系统性放大（v8n 10ep mAP
+		// 0.52→0.06 实测回归），门禁单步对拍不拦（容差内），窗内本就
+		// 无法走宿主路径，二者不冲突。
+		if igpu.Capturing() || igpu.AllocSession() { // 捕获会话（测量暖机+捕获窗）
+			if rm != nil && rv != nil && rm.Impl.Dev != nil && rv.Impl.Dev != nil {
+				if !rm.Impl.Contig || !rv.Impl.Contig {
+					return nil, nil, nil, nil, true, fmt.Errorf("%w: bn running stats must be contiguous", ErrUnsupported)
+				}
+				if err := igpu.BatchNormRunningLerpF32(rm.Impl.Dev.Ptr(), meanPtr, momentum, c); err != nil {
+					return nil, nil, nil, nil, true, err
+				}
+				if err := igpu.BatchNormRunningLerpF32(rv.Impl.Dev.Ptr(), varPtr, momentum, c); err != nil {
+					return nil, nil, nil, nil, true, err
+				}
+				return out, saved, nil, nil, true, nil
 			}
-			if err := igpu.BatchNormRunningLerpF32(rm.Impl.Dev.Ptr(), meanPtr, momentum, c); err != nil {
-				return nil, nil, nil, nil, true, err
-			}
-			if err := igpu.BatchNormRunningLerpF32(rv.Impl.Dev.Ptr(), varPtr, momentum, c); err != nil {
-				return nil, nil, nil, nil, true, err
-			}
-			return out, saved, nil, nil, true, nil
 		}
 		meanStat = make([]float32, c)
 		varStat = make([]float32, c)
