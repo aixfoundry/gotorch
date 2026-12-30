@@ -113,7 +113,13 @@ func MaxPool2dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, 
 			if len(stride) > 0 {
 				sh, sw = stride[0], stride[1]
 			}
-			if out, handled, err := GPUHook.Pool2D(xf, kh, kw, sh, sw, padding, padding, true, false); handled {
+			// hook 无 dilation 参数（固定 1）：d>1 的驻留输入不走 GPU
+			//（形状/值错），驻留时显式报错、宿主输入回退 CPU 内核。
+			if dilation != 1 {
+				if xf.Impl.Dev != nil {
+					return nil, nil, fmt.Errorf("gotorch: gpu pool has no dilation support (got %d); use host tensors", dilation)
+				}
+			} else if out, handled, err := GPUHook.Pool2D(xf, kh, kw, sh, sw, padding, padding, true, false); handled {
 				if err != nil {
 					return nil, nil, err
 				}
@@ -319,7 +325,12 @@ func AvgPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation in
 			if len(stride) > 0 {
 				sh, sw = stride[0], stride[1]
 			}
-			if out, handled, err := GPUHook.Pool2D(xf, kh, kw, sh, sw, padding, padding, false, countIncludePad); handled {
+			// hook 无 dilation（固定 1）；d≠1 驻留显式报错、宿主回退 CPU。
+			if dilation != 1 {
+				if xf.Impl.Dev != nil {
+					return nil, fmt.Errorf("gotorch: gpu avg pool has no dilation support (got %d)", dilation)
+				}
+			} else if out, handled, err := GPUHook.Pool2D(xf, kh, kw, sh, sw, padding, padding, false, countIncludePad); handled {
 				return any(out).(*Tensor[T]), err
 			}
 		}
@@ -437,6 +448,10 @@ func AdaptiveAvgPool2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	}
 	if oH <= 0 || oW <= 0 {
 		return nil, fmt.Errorf("%w: adaptive_avg_pool2d output %dx%d", ErrShapeMismatch, oH, oW)
+	}
+	// 驻留输入守卫（convND/unary 同款）：CPU 自适应池化内核读宿主 Data。
+	if x.Impl.Dev != nil {
+		return nil, fmt.Errorf("gotorch: resident tensor in CPU adaptive_avg_pool2d kernel (no GPU hook)")
 	}
 	src := x.Impl.Sizes
 	TraceAttrs("out", []int{oH, oW})

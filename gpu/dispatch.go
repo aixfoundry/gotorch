@@ -263,7 +263,17 @@ func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, 
 	}
 	m, k, n := as[0], as[1], bs[1]
 	tA, tB := la == layTranspose, lb == layTranspose
+	if tA {
+		// a 转置布局（物理 (k,m)）：forward/bwd 的 dB 路径在此布局上有
+		// 未修的数值/指针缺陷（parity sweep mm transpose dB 全元素错钉
+		// 104/106）——诚实拒绝，待内核修复；nn.Linear 路径仅用 tB 不受
+		// 影响（红线：拒绝静默错值）。
+		return nil, true, fmt.Errorf("%w: gpu MM transposed-A layout pending kernel fix (mm transpose dB)", ErrUnsupported)
+	}
 	ig := func(a2, b2, c *gotorch.Tensor[float32], mm, nn, kk int, ta, tb bool) error {
+		if a2.Impl.Dev == nil || b2.Impl.Dev == nil || c.Impl.Dev == nil {
+			return fmt.Errorf("%w: gpu MM operand not resident (a=%v b=%v)", ErrUnsupported, a2.Impl.Dev != nil, b2.Impl.Dev != nil)
+		}
 		return igemm(a2.Impl.Dev.Ptr(), b2.Impl.Dev.Ptr(), c.Impl.Dev.Ptr(), mm, nn, kk, ta, tb)
 	}
 	out, err := gotorch.Record("gpu.MatMul", []*gotorch.Tensor[float32]{a, b},

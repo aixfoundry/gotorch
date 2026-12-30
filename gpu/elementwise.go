@@ -966,6 +966,12 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 	if !x.Impl.Contig || len(xs) < 1 {
 		return nil, true, fmt.Errorf("%w: gpu Softmax needs contiguous (last-dim), got %v", ErrUnsupported, xs)
 	}
+	// Offset>0 的自然 strides 视图（narrow batch 段）物化：内核裸读
+	// Dev.Ptr() 拿错整段（parity sweep softmax narrow_b 钉；Relu 同款）。
+	xR, err := stage(x, "Softmax x view")
+	if err != nil {
+		return nil, true, err
+	}
 	m, n := x.Impl.Numel/xs[len(xs)-1], xs[len(xs)-1]
 	xShape := append([]int(nil), xs...)
 	name := "gpu.Softmax"
@@ -978,7 +984,7 @@ func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[
 			if err != nil {
 				return nil, err
 			}
-			t1, s, err := softmaxPrep(x.Impl.Dev, m, n)
+			t1, s, err := softmaxPrep(xR.Impl.Dev, m, n)
 			if err != nil {
 				return nil, err
 			}

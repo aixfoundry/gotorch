@@ -25,7 +25,9 @@ func dispatchReduce(name string, x *gotorch.Tensor[float32], dim int) (*gotorch.
 	if err != nil {
 		return nil, true, err
 	}
-	out, err := reduceF32(name, xR, dim)
+	// 记录输入用原 x（保图边：视图 GradFn/RequiresGrad 在原张量；staged
+	// 克隆不携图——parity sweep reduce 视图 backward 断链钉）。内核走 xR。
+	out, err := reduceF32(name, x, xR, dim)
 	return out, true, err
 }
 
@@ -63,7 +65,7 @@ func reduceDimF32(x, out *gotorch.Tensor[float32], outer, dn, inner int, op uint
 // bwd 逐元素反广播：dx[i]=g[gidx(i)]·invN，gidx 全量=0（ModeScalar）、
 // 末维=i/n（ModeDiv）、中间维=(i/(dn·inner))·inner+i%inner
 // （ModeOuterInner）；mean 折 invN 常量，输出保持驻留。
-func reduceF32(name string, x *gotorch.Tensor[float32], dim int) (*gotorch.Tensor[float32], error) {
+func reduceF32(name string, x, xR *gotorch.Tensor[float32], dim int) (*gotorch.Tensor[float32], error) {
 	sizes := x.Impl.Sizes
 	rank := len(sizes)
 	lastDim := dim == rank-1
@@ -105,18 +107,18 @@ func reduceF32(name string, x *gotorch.Tensor[float32], dim int) (*gotorch.Tenso
 			}
 			switch {
 			case dim < 0:
-				if err := igpu.FullReduceF32(x.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(), uint64(n), op); err != nil {
+				if err := igpu.FullReduceF32(xR.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(), uint64(n), op); err != nil {
 					return nil, err
 				}
 			case lastDim:
-				if err := igpu.RowReduceF32(x.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(), uint64(m), uint64(n), op); err != nil {
+				if err := igpu.RowReduceF32(xR.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(), uint64(m), uint64(n), op); err != nil {
 					return nil, err
 				}
 			default:
 				dn := sizes[dim]
 				inner := innerMul(dim, sizes)
 				outer := m / inner
-				if err := reduceDimF32(x, out, outer, dn, inner, op); err != nil {
+				if err := reduceDimF32(xR, out, outer, dn, inner, op); err != nil {
 					return nil, err
 				}
 			}

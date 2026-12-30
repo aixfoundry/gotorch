@@ -109,7 +109,14 @@ func Relu(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	if err := resident(x, "Relu x"); err != nil {
 		return nil, err
 	}
-	// 逐元素 op 与秩无关；连续性已由 resident 守卫。
+	// Offset≠0/strided 视图（narrow/chunk 段）物化：内核从 Dev.Ptr() 裸读
+	// 物理区，驻留视图直读拿错整段（parity sweep unary narrow_b 钉；
+	// dispatchUnary 同款守卫）。
+	xR, err := stage(x, "Relu x view")
+	if err != nil {
+		return nil, err
+	}
+	// 逐元素 op 与秩无关；连续性由 stage 物化保证。
 	n := x.Impl.Numel
 	prog := unaryProgram(igpu.OpRelu)
 	bwd := reluBwdProgram()
@@ -119,7 +126,7 @@ func Relu(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 			if err != nil {
 				return nil, err
 			}
-			if err := launchUnary(prog, x.Impl.Dev, out.Impl.Dev, n); err != nil {
+			if err := launchUnary(prog, xR.Impl.Dev, out.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			return out, nil
@@ -133,7 +140,7 @@ func Relu(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 			if err != nil {
 				return nil, err
 			}
-			if err := launchReluBwd(bwd, gR.Impl.Dev, x.Impl.Dev, dx.Impl.Dev, n); err != nil {
+			if err := launchReluBwd(bwd, gR.Impl.Dev, xR.Impl.Dev, dx.Impl.Dev, n); err != nil {
 				return nil, err
 			}
 			return []*gotorch.Tensor[float32]{dx}, nil

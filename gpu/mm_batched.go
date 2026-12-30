@@ -316,10 +316,10 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 				if ib > 0 {
 					beta = 1
 				}
-				// dB = Σ A_bᵀ·g_b：C(k,n) = op(A)(k,am)·g(am,n)——A 连续
-				// 时 transA（a 物理转置布局时直读）；与 mb 批量分支的
-				// igemm(ap,gp,…,true,false) 同构
-				if err := igemmAcc(ap, gp, gb.Impl.Dev.Ptr(), k, n, am, !op.transposed, false, beta); err != nil {
+				// dB = Σ Aᵀ·g_b：C(k,n) = A(k,am)ᵀ·g(am,n)——transA 取
+				// ma 物理布局的反（连续 A 需 transA；T 布局直读）
+				//（fce842d 同族；109 bcast 探针钉）。
+				if err := igemmAcc(ap, gp, gb.Impl.Dev.Ptr(), k, n, am, !ma.transposed, false, beta); err != nil {
 					return nil, err
 				}
 			}
@@ -359,6 +359,9 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		}
 		return []*gotorch.Tensor[float32]{ga, gb}, nil
 	}
+	// 记录输入用原 a/b（保图边——staged/contiguized 克隆不携 GradFn，
+	// 断链后 backward no grad_fn；parity sweep bmm 视图钉）。内核闭包
+	// 已捕获 aR/bR 物化副本。
 	out, err := gotorch.Record("gpu.MatMul", []*gotorch.Tensor[float32]{a, b},
 		func() (*gotorch.Tensor[float32], error) { return fwd() },
 		func(g, _ *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) { return bwd(g, nil) })

@@ -21,12 +21,15 @@ func dispatchPool2D(x *gotorch.Tensor[float32], kh, kw, sh, sw, ph, pw int, isma
 		return nil, true, fmt.Errorf("%w: pool needs contiguous 4D NCHW, got %v", ErrUnsupported, xs)
 	}
 	// Contiguous offset 视图先物化：reduce_window 从缓冲基址读全段（红线类）
+	var xR *gotorch.Tensor[float32]
 	if x.Impl.Offset != 0 {
 		var err error
-		x, err = stage(x, "pool x")
+		xR, err = stage(x, "pool x")
 		if err != nil {
 			return nil, true, err
 		}
+	} else {
+		xR = x
 	}
 	b, c, ih, iw := xs[0], xs[1], xs[2], xs[3]
 	oh := (ih+2*ph-kh)/sh + 1
@@ -49,7 +52,7 @@ func dispatchPool2D(x *gotorch.Tensor[float32], kh, kw, sh, sw, ph, pw int, isma
 	if err != nil {
 		return nil, true, err
 	}
-	if err := igpu.PoolReduceWindow2DNCHWF32(x.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(),
+	if err := igpu.PoolReduceWindow2DNCHWF32(xR.Impl.Dev.Ptr(), out.Impl.Dev.Ptr(),
 		b*c, ih, iw, oh, ow, kh, kw, sh, sw, ph, pw, op, scale); err != nil {
 		return nil, true, err
 	}
@@ -63,7 +66,7 @@ func dispatchPool2D(x *gotorch.Tensor[float32], kh, kw, sh, sw, ph, pw int, isma
 			if err := igpu.Memset8(dx.Impl.Dev.Ptr(), 0, uint64(dx.Impl.Numel)*4); err != nil {
 				return nil, err
 			}
-			if err := igpu.PoolInputGradF32(g.Impl.Dev.Ptr(), x.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(),
+			if err := igpu.PoolInputGradF32(g.Impl.Dev.Ptr(), xR.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(),
 				b, c, oh, ow, ih, iw, kh, kw, sh, sw, ph, pw, ismax, countIncludePad); err != nil {
 				return nil, err
 			}

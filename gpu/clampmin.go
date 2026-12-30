@@ -6,7 +6,8 @@ import (
 )
 
 // dispatchClampMin GPUHook.ClampMin 实现：OpMax(x, min) 融合前向，
-// 反向 x>min 掩码（严格大于，与宿主 gtAny 语义一致）。
+// 反向 x>=min 掩码（torch 2.11 闭区间——parity sweep clamp_min 边界钉，
+// 与宿主 golden 对拍一致；Host 侧 ops.go ClampMin 同款）。
 func dispatchClampMin(x *gotorch.Tensor[float32], min float64) (*gotorch.Tensor[float32], bool, error) {
 	if x.Impl.Dev == nil {
 		return nil, false, nil
@@ -30,7 +31,7 @@ func dispatchClampMin(x *gotorch.Tensor[float32], min float64) (*gotorch.Tensor[
 		g, _ := b.LoadInput(0)
 		x, _ := b.LoadInput(1)
 		rc, _ := b.LoadConstF32(float32(min))
-		cond, _ := b.Emit(igpu.OpGt, x, rc)
+		cond, _ := b.Emit(igpu.OpGe, x, rc)
 		r, _ := b.EmitTernary(igpu.OpWhere, cond, g, must(b, 0))
 		b.Store(0, r)
 	})
