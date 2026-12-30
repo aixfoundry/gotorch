@@ -14,10 +14,13 @@ func UpsampleNearest2d[T DType](x *Tensor[T], oH, oW int) (*Tensor[T], error) {
 	if err := checkUpsampleShape(x, oH, oW); err != nil {
 		return nil, err
 	}
-	// 驻留输入守卫（convND/unary 同款）：驻留 round-trip 由 gpu 包测试
-	// 路径接线（resident.go 的 H2D/D2H 中转），函数形对裸驻留输入拒绝。
+	// 驻留输入守卫（convND/unary 同款）：无设备内核路径的驻留形态拒绝
+	//（f32 连续驻留走下方设备内核；其余形态属裸读空 Data，红线：拒绝
+	// 静默错值/panic）。
 	if x.Impl.Dev != nil {
-		return nil, fmt.Errorf("gotorch: resident tensor in CPU upsample kernel (no GPU hook)")
+		if _, ok := any(x).(*Tensor[float32]); !ok || !x.Impl.Contig {
+			return nil, fmt.Errorf("gotorch: resident tensor in CPU upsample kernel (no GPU hook)")
+		}
 	}
 	n, c, h, w := x.Impl.Sizes[0], x.Impl.Sizes[1], x.Impl.Sizes[2], x.Impl.Sizes[3]
 	src := append([]int(nil), x.Impl.Sizes...)

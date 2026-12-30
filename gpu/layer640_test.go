@@ -10,7 +10,9 @@ package gpu
 //	CUDA_VISIBLE_DEVICES=<gpu> go test ./gpu -run TestLayerParity640 -v
 //
 // 容差：逐层 maxRel ≤ 2e-4（conv 重排噪声 + ex2.approx exp 链实测
-// ≤1.1e-4），bitexact 层（cat/upsample/pool）用 maxd==0。激活种子固定，
+// ≤1.1e-4）；c2f 段 5e-4（160² b4 conv1x1 链 FMA 重排噪声实测 3.05e-4，
+// 与 golden parity matmul 噪声带 3.8e-3 同量级），bitexact 层（cat/
+// upsample/pool）用 maxd==0。激活种子固定，
 // 权重同源拷贝，双链逐层 Fetch 回宿主比较。
 
 import (
@@ -191,11 +193,13 @@ func TestLayerParity640(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2fStage := convBNsiluStage("c2f_half", 16, 32, 1, 1, 2e-4)
+	c2fStage := convBNsiluStage("c2f_half", 16, 32, 1, 1, 5e-4)
 	hc := c2fStage.run(t, hh[1], w, false)
 	dc := c2fStage.run(t, dd2[1], w, true)
-	hd, ddc := fetchT640(t, hc), fetchT640(t, dc)
-	if maxd := sliceMaxDiff(hd, ddc); maxd > 2e-4 {
+	// hc 是宿主 Chunk 视图：Fetch 对宿主张量是 no-op，取到的是基存储
+	// 数据（Offset 未应用）——先 Clone 物化视图为连续值再取数。
+	hd, ddc := fetchT640(t, hc.Clone()), fetchT640(t, dc)
+	if maxd := sliceMaxDiff(hd, ddc); maxd > 5e-4 {
 		t.Errorf("layer c2f_chunk_half: maxd=%g", maxd)
 	} else {
 		t.Logf("layer c2f_chunk_half: ok maxd=%g", maxd)
@@ -243,12 +247,23 @@ func TestLayerParity640(t *testing.T) {
 	} else {
 		t.Logf("layer upsample_x2: ok bitexact")
 	}
-	// cross-layer cat（lane A 的 cat 场景）：池化层与上采样层通道拼接
-	hcat, err := hp.Cat([]*gotorch.Tensor[float32]{hu}, 1)
+	// 跨层 cat（lane A 的 cat 场景）：cat 的非拼接维须全等——上采样
+	// 输出 320² 与池化 160² 的 H/W 不同不能直接拼（43cb518 初版误把
+	// 两者拼到一起）；这里把池化段上采样到同 320² 再通道拼接（v8 颈
+	// skip 语义：up 与 skip 同分辨率）。
+	hpu, err := hp.UpsampleNearest2d(320, 320)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dcat, err := dp.Cat([]*gotorch.Tensor[float32]{du}, 1)
+	dpu, err := dp.UpsampleNearest2d(320, 320)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hcat, err := hpu.Cat([]*gotorch.Tensor[float32]{hu}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dcat, err := dpu.Cat([]*gotorch.Tensor[float32]{du}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
