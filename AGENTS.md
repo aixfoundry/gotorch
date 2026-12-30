@@ -62,6 +62,10 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 
 ## 测试与验证
 
+- **不要在本机跑全量 CPU 测试套**（`go test ./...`、大范围包测试）：会把本机开发卡死。
+  本机只做 `go build ./...`、`go vet ./...` 与单个包的定点测试；全量测试一律在远端
+  56 核机跑（`sshpass -p pana ssh -o StrictHostKeyChecking=no pana@192.168.1.175`，
+  树 `/media/pana/workspaces/github.com/aixfoundry/gotorch`，rsync 后执行）。
 - 表驱动测试（table-driven）为默认风格。
 - 数值结果与参考实现（PyTorch）对比时，容差显式写在用例里。
 - GPU 驻留算子：前向与 backward 都须过 hook，backward 必须显式处理
