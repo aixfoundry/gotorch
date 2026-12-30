@@ -265,17 +265,17 @@ func sliceCopy[T DType](t *Tensor[T], dim, start, length int) *Tensor[T] {
 // other dim must already align.
 func copyRegion[T DType](dst, src *Tensor[T], dim, start int) {
 	if src.Impl.Dev != nil || dst.Impl.Dev != nil {
-		// 驻留参与：双驻留连续时按段直拷（D2D，捕获窗内为图 memcpy
-		// 节点；逐算子路径同样免宿主中转往返）；否则宿主中转后整缓冲
-		// 写回（Cat/narrow 反向组合的旧驻留路径）
+		// 驻留参与：双驻留 f32 走设备侧 scatter 内核（strided_scatter：
+		// dst 视图 strides + dim 段 offset，单 launch 完成整段写入，无
+		// 宿主中转往返，捕获窗内为图内核节点）；单侧驻留（宿主镜像）
+		// 保持宿主中转回写。rank>8 或非 f32 退回逐段 D2D/宿主路径。
 		if !dst.Impl.Contig || dst.Impl.Offset != 0 {
 			panic("copyRegion: resident dst must be full contiguous")
 		}
-		if src.Impl.Dev != nil && dst.Impl.Dev != nil && src.Impl.Contig {
-			if err := copyRegionD2D(dst, src, dim, start); err != nil {
-				panic(err)
+		if src.Impl.Dev != nil && dst.Impl.Dev != nil {
+			if copyRegionDev[T](dst, src, dim, start) {
+				return
 			}
-			return
 		}
 		sh, dh := src, dst
 		if src.Impl.Dev != nil {
@@ -343,6 +343,68 @@ func copyRegionD2D[T DType](dst, src *Tensor[T], dim, start int) error {
 		}
 	}
 	return nil
+}
+
+// copyRegionDev 双驻留段拷的设备路径：strided_scatter 内核把连续 src 整段
+// 散布进 dst 的 dim 段（dst strides 表达段间/段内布局，dim 段写入基址
+// 折进 offset）。strided src 先 gather 成连续段再散布（两次内核，无
+// PCIe 往返）。返回 false = 内核不覆盖（非 f32 / rank>8 / 零元素），
+// 调用方退回宿主中转。位级契约：纯内存搬运（无运算），与逐段 D2D
+// 同序同值，全形状一致。
+func copyRegionDev[T DType](dst, src *Tensor[T], dim, start int) bool {
+	if _, f32 := any(float32(0)).(T); !f32 {
+		return false
+	}
+	r := len(src.Impl.Sizes)
+	if r > 8 || len(dst.Impl.Sizes) != r || src.Impl.Numel == 0 {
+		return false
+	}
+	sizes := make([]int64, r)
+	for k := range r {
+		sizes[k] = int64(src.Impl.Sizes[k])
+	}
+	// dst 逻辑序 strides：src 的形状按 dst 的 strides 读出写入位置
+	//（段内 k>dim 各维、段间 k<dim 各维全枚举；dim 维的段基 = start）。
+	dstr := make([]int64, r)
+	copy(dstr, ints64(dst.Impl.Strides))
+	offset := uint64(start) * uint64(dst.Impl.Strides[dim])
+	// dst 内层连续性守卫：k>dim 各维 stride 须与 sizes 展开一致（dim 内
+	// 段拼接的行主语义；k=dim 本身的段内步长 dstr[dim+1]×… 由循环覆盖）。
+	for k := r - 2; k > dim; k-- {
+		if dstr[k] != dstr[k+1]*sizes[k] {
+			return false
+		}
+	}
+	srcBase := src.Impl.Dev.Ptr() + igpu.DevicePtr(src.Impl.Offset*4)
+	dstBase := dst.Impl.Dev.Ptr() + igpu.DevicePtr(dst.Impl.Offset*4)
+	read := srcBase
+	if !(src.Impl.Contig && src.Impl.Offset == 0) {
+		b, err := igpu.NewBuffer(uint64(src.Impl.Numel) * 4)
+		if err != nil {
+			panic(err)
+		}
+		sstr := make([]int64, r)
+		copy(sstr, ints64(src.Impl.Strides))
+		if err := igpu.StridedGatherF32(srcBase, b.Ptr(), 0, sizes, sstr, int64(src.Impl.Numel)); err != nil {
+			b.Free()
+			panic(err)
+		}
+		defer b.Free() //nolint:errcheck — Free 幂等
+		read = b.Ptr()
+	}
+	if err := igpu.StridedScatterF32(dstBase, read, offset, sizes, dstr, int64(src.Impl.Numel)); err != nil {
+		panic(err)
+	}
+	return true
+}
+
+// ints64 []int → []int64（内核参数辅助）。
+func ints64(xs []int) []int64 {
+	out := make([]int64, len(xs))
+	for i, v := range xs {
+		out[i] = int64(v)
+	}
+	return out
 }
 
 // Split splits t along dim into contiguous chunks with the given sizes
