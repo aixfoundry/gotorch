@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"unsafe"
 
@@ -82,6 +83,9 @@ var (
 	devInfo Info
 	ctx     uintptr
 )
+
+// cudaErrCodeOOM cuMemAlloc 的 OOM 错误码（CUDA_ERROR_OUT_OF_MEMORY）。
+const cudaErrCodeOOM = 2
 
 func loadDriver() (*drvAPI, error) {
 	lib, err := purego.Dlopen("libcuda.so.1", purego.RTLD_NOW)
@@ -266,13 +270,39 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 	var p uint64
 	err := withCtx(func(a *drvAPI) error {
 		if code := a.cuMemAlloc(&p, bytes); code != 0 {
+			if code == cudaErrCodeOOM {
+				return cudaErrOOM{}
+			}
 			return cudaErr("cuMemAlloc", code)
 		}
 		return nil
 	})
+	var oom cudaErrOOM
+	if errors.As(err, &oom) {
+		if allocTraceOn {
+			fmt.Fprintf(os.Stderr, "ALLOCTRACE oom-retry bytes=%d\n", bytes)
+		}
+		// OOM 重试：训练链大量小 Buffer 经 finalizer 回收，高速执行
+		// 下 GC 滞后会显著抬高在途显存峰值（16s/step 时代 GC 有充分
+		// 时间消化；~1s/step 后 v10n b16 首次触顶）。强制回收后重试
+		// 一次；真容量不足仍如实报错。
+		runtime.GC()
+		debug.FreeOSMemory()
+		err = withCtx(func(a *drvAPI) error {
+			if code := a.cuMemAlloc(&p, bytes); code != 0 {
+				return cudaErr("cuMemAlloc", code)
+			}
+			return nil
+		})
+	}
 	allocTrace("alloc", DevicePtr(p), bytes)
 	return DevicePtr(p), err
 }
+
+// cudaErrOOM Alloc 的 OOM 标记错误（内部触发 GC+FreeOSMemory 重试）。
+type cudaErrOOM struct{}
+
+func (cudaErrOOM) Error() string { return "gpu: cuMemAlloc failed: out of memory" }
 
 // allocTrace env 门控的分配/释放追踪（GOTORCH_ALLOCTRACE=1）：定位显存块
 // 生命周期竞态用，默认零开销。
