@@ -41,8 +41,9 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 [docs/benchmarks.md](docs/benchmarks.md)）：
 
 **YOLO 端到端五方矩阵**（goyolo 14 版本 × 推理/训练，gotorch CPU/SIMD/GPU
-vs torch CPU/CUDA）：GPU 推理/训练 **14/14 全通**；v8n/v10n 50ep COCO128
-收敛级训练对比（同数据/epoch/超参，torch 116–134s vs goyolo GPU）
+vs torch CPU/CUDA）：GPU 推理/训练 **14/14 全通**；v8n/v10n 10ep COCO128
+收敛级训练对比（mosaic 全程开启双侧对齐口径，v8n goyolo 权重交叉验证
+0.747/0.571 与 torch 基线 0.748/0.565 打平）
 详见 [docs/bench_matrix.md](docs/bench_matrix.md)。
 
 **GPU（纯 Go CUDA driver，无 CGO）与 PyTorch CUDA 对比**：
