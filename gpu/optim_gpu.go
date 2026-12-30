@@ -3,6 +3,7 @@ package gpu
 import (
 	"fmt"
 	"math"
+	"os"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -32,7 +33,14 @@ func init() {
 }
 
 // dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。
+func captureTrace(what string) {
+	if os.Getenv("GOTORCH_CAPTURETRACE") != "" {
+		fmt.Fprintln(os.Stderr, "capture:", what)
+	}
+}
+
 func dispatchConv2DForward(x, w, b *gotorch.Tensor[float32], bN, cIn, h, wDim, cOut, kH, kW, sH, sW, pH, pW, kdh, kdw, groups int) (*gotorch.Tensor[float32], bool, error) {
+	captureTrace(fmt.Sprintf("conv fwd b%d c%d-%d %dx%d", bN, cIn, cOut, h, wDim))
 	if x.Impl.Dev == nil && w.Impl.Dev == nil {
 		return nil, false, nil
 	}

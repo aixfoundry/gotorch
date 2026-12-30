@@ -3,6 +3,7 @@ package gpu
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 )
 
@@ -23,20 +24,52 @@ import (
 // captureMu 串行化捕获会话（图与 arena 是进程级单实例资源）。
 var captureMu sync.Mutex
 
-// CU_STREAM_CAPTURE_MODE_GLOBAL（最严：进程内任何非法调用即捕获失效）。
-const captureModeGlobal = 0
+// 流捕获模式：captureModeGlobal（=0，最严：进程内任何非法调用即捕获
+// 失效）与 captureModeThreadLocal（=1：潜在非法调用只在捕获流自身失效）。
+// 训练链测量遍产物量大（GB 级），其 Buffer finalizer 的 cuMemFreeAsync
+// （默认流）若与开窗重叠，GLOBAL 会把无关流的回收判定为捕获失效
+// （bwd 窗 layer0 STREAM_CAPTURE_INVALIDATED 实测）——训练双窗用
+// ThreadLocal；推理图窗短、无大测量遗留，保持 GLOBAL。
+const (
+	captureModeGlobal      = 0
+	captureModeThreadLocal = 1
+)
+
+// captureTrace GOTORCH_CAPTURETRACE=1 时打印捕获阶段轨迹（默认零开销）。
+func captureTrace(what string) {
+	if os.Getenv("GOTORCH_CAPTURETRACE") != "" {
+		fmt.Fprintf(os.Stderr, "capture: %s\n", what)
+	}
+}
+
+// captureRelaxed 当前会话用 ThreadLocal 开窗（CaptureShared 置位）。
+var captureRelaxed bool
 
 // GraphExec 一张已实例化的执行图及其配套流/arena。
 type GraphExec struct {
-	exec   uintptr
-	stream uintptr
-	arena  *Arena
+	exec      uintptr
+	stream    uintptr
+	arena     *Arena
+	ownsArena bool // false = 共享外部 arena（Free 时不释放）
 }
 
 // Capture 录制 record()（一次真前向）为执行图。arenaBytes 为捕获期
 // bump arena 容量（由 MeasureAlloc 量出的前向峰值 + 余量）。
 // record 失败或捕获非法时清理现场并显式报错。
 func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
+	return CaptureShared(arenaBytes, nil, record)
+}
+
+// CaptureShared = Capture，但共享外部传入的 arena（训练链 fwd+bwd 双窗
+// 共用一个 bump arena：两窗产物互相引用且梯度缓冲巨大，独立 arena 翻倍
+// 显存会 OOM）。arena 非 nil 时不新建、不随本图 Free（所有权归首图）。
+// 共享会话开窗用 ThreadLocal 模式（测量遗留 finalizer 的跨流回收不判失效）。
+func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*GraphExec, error) {
+	relaxed := shared != nil
+	if relaxed {
+		captureRelaxed = true
+		defer func() { captureRelaxed = false }()
+	}
 	if err := Init(); err != nil {
 		return nil, err
 	}
@@ -49,6 +82,7 @@ func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
 		return nil, errors.New("gpu: nested graph capture")
 	}
 	var stream uintptr
+	var err error
 	if err := withCtx(func(a *drvAPI) error {
 		if code := a.cuStreamCreate(&stream, 0); code != 0 {
 			return cudaErr("cuStreamCreate", code)
@@ -57,21 +91,33 @@ func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
 	}); err != nil {
 		return nil, err
 	}
-	arena, err := newArena(arenaBytes)
-	if err != nil {
-		destroyStream(stream)
-		return nil, fmt.Errorf("gpu: capture arena: %w", err)
+	var arena *Arena
+	if shared != nil {
+		arena = shared
+	} else {
+		arena, err = newArena(arenaBytes)
+		if err != nil {
+			destroyStream(stream)
+			return nil, fmt.Errorf("gpu: capture arena: %w", err)
+		}
 	}
-	g := &GraphExec{stream: stream, arena: arena}
+	g := &GraphExec{stream: stream, arena: arena, ownsArena: shared == nil}
+	captureTrace("arena installed")
 	installArena(arena)
 	captureStream.Store(stream)
+	captureTrace("stream marked")
 	if err := cublasBindStream(stream); err != nil {
 		captureFail(g, 0, err)
 		return nil, err
 	}
 	var graph uintptr
 	err = withCtx(func(a *drvAPI) error {
-		if code := a.cuStreamBeginCapture(stream, captureModeGlobal); code != 0 {
+		mode := uint32(captureModeGlobal)
+		if captureRelaxed {
+			mode = uint32(captureModeThreadLocal)
+		}
+		captureTrace("begin capture")
+		if code := a.cuStreamBeginCapture(stream, mode); code != 0 {
 			return cudaErr("cuStreamBeginCapture", code)
 		}
 		return nil
@@ -80,6 +126,7 @@ func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
 		// 录制窗：record 内任何错误（含 arena 耗尽/守卫拒绝，或驻留
 		// 路径既有 panic——CloneImpl 物化失败等）都使捕获流失效，
 		// EndCapture 收尾并把 panic 转显式错误（回退决策归调用方）。
+		captureTrace("record window")
 		err = func() (e error) {
 			defer func() {
 				if r := recover(); r != nil {
@@ -88,6 +135,9 @@ func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
 			}()
 			return record()
 		}()
+		if os.Getenv("GOTORCH_CAPTURETRACE") != "" {
+			fmt.Fprintf(os.Stderr, "capture: record returned, ending capture\n")
+		}
 		var g uintptr
 		eerr := withCtx(func(a *drvAPI) error {
 			if code := a.cuStreamEndCapture(stream, &g); code != 0 {
@@ -122,8 +172,8 @@ func Capture(arenaBytes uint64, record func() error) (*GraphExec, error) {
 	return g, nil
 }
 
-// captureFail 捕获失败清理：销毁图与配套流/arena（arena 可能仍被半截
-// 捕获的指针引用，但图已作废，整块释放安全）。
+// captureFail 捕获失败清理：销毁图与配套流（共享 arena 归属首图，不在此
+// 释放——首图的 Free/release 兜底；半截指针随图作废，整块释放安全）。
 func captureFail(g *GraphExec, graph uintptr, cause error) {
 	if graph != 0 {
 		destroyGraph(graph)
@@ -132,7 +182,9 @@ func captureFail(g *GraphExec, graph uintptr, cause error) {
 		if g.exec != 0 {
 			_ = withCtx(func(a *drvAPI) error { a.cuGraphExecDestroy(g.exec); return nil })
 		}
-		_ = g.arena.release()
+		if g.ownsArena && g.arena != nil {
+			_ = g.arena.release()
+		}
 		destroyStream(g.stream)
 	}
 	_ = cause
@@ -182,7 +234,8 @@ func (g *GraphExec) D2DAsync(dst, src DevicePtr, byteSize uint64) error {
 	})
 }
 
-// Free 销毁执行图、捕获流与 arena。此后图输出张量（arena 指针）失效。
+// Free 销毁执行图、捕获流与 arena（共享 arena 归属首图，仅当 owns）。
+// 此后图输出张量（arena 指针）失效。
 func (g *GraphExec) Free() error {
 	if g.exec != 0 {
 		if err := withCtx(func(a *drvAPI) error {
@@ -193,7 +246,7 @@ func (g *GraphExec) Free() error {
 		}
 		g.exec = 0
 	}
-	if g.arena != nil {
+	if g.arena != nil && g.ownsArena {
 		if err := g.arena.release(); err != nil {
 			return err
 		}

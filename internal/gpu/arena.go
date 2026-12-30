@@ -29,43 +29,139 @@ func Capturing() bool { return captureStream.Load() != 0 }
 // curStream 当前内核应排队的流（0 = 默认流）。
 func curStream() uintptr { return captureStream.Load() }
 
-// Arena 顺序分配的显存块（bump allocator）。
+// Arena 顺序分配的显存块（bump allocator）。capture 训练链 fwd+bwd 的
+// 单窗容量可达 10-20GB：单块 cuMemAlloc 受驱动碎片化约束（连续大块分配
+// 失败），Arena 按 chunk 链式补块——bump 满当前块时申请新块续接，逻辑
+// 上仍是单一顺序地址序列（每 chunk 内偏移；跨 chunk 语义由 owns/遍历保）。
 type Arena struct {
-	base DevicePtr
-	size uint64
-	used uint64
+	base    DevicePtr // 首 chunk 基址（owns 快路径与日志用）
+	chunks  []DevicePtr
+	chunkSz uint64
+	size    uint64 // chunks[0] 容量（日志/兼容）
+	used    uint64 // 逻辑总用量（跨 chunk 累计）
+	cur     int    // 当前 chunk 下标
+	curOff  uint64 // 当前 chunk 内偏移
 }
 
 const arenaAlign = 256 // 内核参数/向量加载的自然对齐
 
+// arenaChunkSize 单 chunk 容量：足够少分配调用（GB 级链 72 个 chunk），
+// 又避开驱动对超大连续块的分配失败。
+const arenaChunkSize = 1 << 30 // 1 GiB
+
 func newArena(bytes uint64) (*Arena, error) {
-	p, err := Alloc(bytes) // 经 allocHook 非捕获态 → 真实 cuMemAlloc
-	if err != nil {
-		return nil, err
+	a := &Arena{chunkSz: arenaChunkSize}
+	if bytes <= arenaChunkSize {
+		// 小 arena 保持单块（推理图语义与容量如实）
+		p, err := Alloc(bytes)
+		if err != nil {
+			return nil, err
+		}
+		a.chunks = []DevicePtr{p}
+		a.base, a.size, a.curOff = p, bytes, 0
+		arenaMu.Lock()
+		arenas = append(arenas, a)
+		arenaMu.Unlock()
+		return a, nil
 	}
-	a := &Arena{base: p, size: bytes}
+	// 大 arena：按 chunk 链式分配（总容量按调用方测量值一次性到位——
+	// 捕获窗内 bump 续块会走 arena 接管的 Alloc 递归，非法）。
+	n := (bytes + arenaChunkSize - 1) / arenaChunkSize
+	for range n {
+		if err := a.appendChunk(); err != nil {
+			_ = a.release()
+			return nil, err
+		}
+	}
+	a.base = a.chunks[0]
 	arenaMu.Lock()
 	arenas = append(arenas, a)
 	arenaMu.Unlock()
 	return a, nil
 }
 
-// bump 顺序分配 bytes 字节；耗尽显式报错。
-func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
-	off := (a.used + arenaAlign - 1) &^ (arenaAlign - 1)
-	if off+bytes > a.size {
-		return 0, fmt.Errorf("%w: need %d bytes at offset %d of %d", ErrArenaExhausted, bytes, off, a.size)
+// appendChunk 申请新 chunk 并切换当前块。绕过分配 hook 直呼真实路径：
+// 捕获窗内 bump 续块若走 Alloc 会被 hook 再路由回 bump——无限递归
+// （fwd 捕获窗首次续块即挂死，GOTORCH_TRAINGRAPH_TRACE 实证）。
+// 续块是真实 cuMemAlloc：捕获窗内它不经流、图节点不引用分配调用本身，
+// 合法（被捕获的只有内核/memcpy 节点）。
+func (a *Arena) appendChunk() error {
+	h := allocHookLoad()
+	if h != nil {
+		h.mu.Lock()
+		savedArena := h.arena
+		h.arena = nil
+		h.mu.Unlock()
+		p, err := Alloc(a.chunkSz)
+		h.mu.Lock()
+		h.arena = savedArena
+		h.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		a.chunks = append(a.chunks, p)
+		a.cur = len(a.chunks) - 1
+		a.curOff = 0
+		return nil
 	}
-	a.used = off + bytes
-	return a.base + DevicePtr(off), nil
+	p, err := Alloc(a.chunkSz)
+	if err != nil {
+		return err
+	}
+	a.chunks = append(a.chunks, p)
+	a.cur = len(a.chunks) - 1
+	a.curOff = 0
+	return nil
+}
+
+// NewArenaForCapture 预建捕获 arena（训练链 fwd+bwd 双窗共享；CaptureShared
+// attach）。显式 Release 释放——首图 Free 不再持有所有权。
+func NewArenaForCapture(bytes uint64) (*Arena, error) { return newArena(bytes) }
+
+// Release 释放 NewArenaForCapture 预建的 arena。
+func (a *Arena) Release() error { return a.release() }
+
+// bump 顺序分配 bytes 字节；耗尽显式报错（大 arena 自动续块）。
+func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
+	if len(a.chunks) == 1 && a.size > 0 {
+		// 单块路径（推理图）：原语义不变。
+		off := (a.used + arenaAlign - 1) &^ (arenaAlign - 1)
+		if off+bytes > a.size {
+			return 0, fmt.Errorf("%w: need %d bytes at offset %d of %d", ErrArenaExhausted, bytes, off, a.size)
+		}
+		a.used = off + bytes
+		return a.base + DevicePtr(off), nil
+	}
+	// 多块路径：当前块放不下则续块（对齐后整块跳过——分配不超过 chunk）。
+	if bytes > a.chunkSz {
+		return 0, fmt.Errorf("%w: %d bytes > chunk %d", ErrArenaExhausted, bytes, a.chunkSz)
+	}
+	off := (a.curOff + arenaAlign - 1) &^ (arenaAlign - 1)
+	if off+bytes > a.chunkSz {
+		if err := a.appendChunk(); err != nil {
+			return 0, fmt.Errorf("%w: chunk %d alloc: %v", ErrArenaExhausted, len(a.chunks), err)
+		}
+		off = 0
+	}
+	a.curOff = off + bytes
+	a.used += bytes
+	return a.chunks[a.cur] + DevicePtr(off), nil
 }
 
 // owns 报告 p 是否落在 arena 范围内（Free 时跳过 cuMemFree）。
 func (a *Arena) owns(p DevicePtr) bool {
-	return p >= a.base && p < a.base+DevicePtr(a.size)
+	if len(a.chunks) <= 1 {
+		return p >= a.base && p < a.base+DevicePtr(a.size)
+	}
+	for _, c := range a.chunks {
+		if p >= c && p < c+DevicePtr(a.chunkSz) {
+			return true
+		}
+	}
+	return false
 }
 
-// release 释放整块 arena 显存并注销所有权。
+// release 释放整块 arena 显存并注销所有权（多块逐一）。
 func (a *Arena) release() error {
 	arenaMu.Lock()
 	for i, x := range arenas {
@@ -75,7 +171,13 @@ func (a *Arena) release() error {
 		}
 	}
 	arenaMu.Unlock()
-	return Free(a.base)
+	var first error
+	for _, c := range a.chunks {
+		if err := Free(c); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // arenaMu 保护 arenas 注册表与 allocHook 指针本身。

@@ -156,8 +156,25 @@ func Conv2DBackward(x, w, g *gotorch.Tensor[float32], geo ConvGeometry, withBias
 			if bi > 0 {
 				beta = 1
 			}
-			if err := igpu.GemmF32(gp, cp, dw.Impl.Dev.Ptr(), int32(geo.COut), int32(kg), int32(ohw), false, true, 1, beta); err != nil {
-				return nil, nil, nil, err
+			// k 长分块（通用启发式：k > 4096 切 ≤4096 的 β 链段）——
+			// 长归约维触发 cuBLAS splitK 内核族，其捕获窗首调在
+			// CUDA Graph 流捕获下 cublas status 13（EXECUTION_FAILED，
+			// 3090 实测：k=19200 失败、切 4096 段全绿）；测量遍同形状
+			// 正常，仅窗内首调用失败。数值语义不变：分块按列段 β 累加，
+			// 与单 GEMM 的求和顺序差异在 f32 容差内（训练链容差口径）。
+			const kCap = 4096
+			ks := (ohw + kCap - 1) / kCap
+			for ki := range ks {
+				kSeg := min(kCap, ohw-ki*kCap)
+				gSeg := gp + igpu.DevicePtr(ki*kCap*4)
+				cSeg := cp + igpu.DevicePtr(ki*kCap*4)
+				segBeta := beta
+				if ki > 0 {
+					segBeta = 1
+				}
+				if err := igpu.GemmF32(gSeg, cSeg, dw.Impl.Dev.Ptr(), int32(geo.COut), int32(kg), int32(kSeg), false, true, 1, segBeta); err != nil {
+					return nil, nil, nil, err
+				}
 			}
 		}
 		if err := igpu.ConvInputGradF32(g.Impl.Dev.Ptr(), w.Impl.Dev.Ptr(), dx.Impl.Dev.Ptr(),

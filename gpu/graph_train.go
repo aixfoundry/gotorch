@@ -1,0 +1,237 @@
+package gpu
+
+// 训练链 CUDA Graph（fwd 图 + bwd 图，每步两次 graphLaunch）：
+//
+//	fwd 图   x(驻留) → 若干驻留输出（ForwardTrain 的 box/cls）
+//	宿主段   assigner 按设计在窗外（D2H 读输出、算 target、H2D 回传——
+//	         目标写进调用方持有的驻留缓冲，同指针逐 iter 覆盖）
+//	bwd 图   box/cls + 驻留 targets → loss 链 + total.Backward → 叶子梯度
+//	         （AccumulateGrad 捕获遍以 Grad=nil 录得赋值内核 + arena 常驻
+//	          梯度指针；每步重放覆写——图路径梯度不跨步累积，训练循环
+//          须每步 Step，等价 acc=1）
+//
+// 与推理 CaptureGraph 同约定：暖机测量遍（H2D 合法、stageCache 计容）→
+// arena 捕获遍（指针稳定、同步禁忌）。失败显式报错，回退归调用方。
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+
+	"github.com/aixfoundry/gotorch"
+	igpu "github.com/aixfoundry/gotorch/internal/gpu"
+)
+
+// TrainGraph 一对已实例化的训练链执行图（fwd + bwd）及其 arena 输出。
+type TrainGraph struct {
+	fwd     *igpu.GraphExec
+	bwd     *igpu.GraphExec
+	in      *igpu.Buffer // x 的捕获缓冲
+	inBytes uint64
+	outs    []*gotorch.Tensor[float32] // fwd 图输出（arena 常驻，回放原地刷新）
+	total   *gotorch.Tensor[float32]   // bwd 图 total（arena 常驻，回放原地刷新）
+}
+
+// CaptureTrainGraph 捕获训练链两段图。forward(x) 返回驻留中间输出；
+// bwdSeg 在捕获窗内以驻留 outs + 驻留 targets 跑 loss 链并 total.Backward
+// （seed nil = 标量 ones）。caller 契约：
+//   - bwdSeg 内除 outs 外的全部常量输入必须是调用方预建驻留缓冲
+//     （同指针逐 iter 覆盖，窗外 H2D）；
+//   - Backward 前所有叶子 Grad 为 nil（零累积；图路径每步 Step）。
+//
+// 返回 total 为 bwd 图 arena 常驻标量（StepBwd 后读取）。
+func CaptureTrainGraph(x *gotorch.Tensor[float32],
+	forward func(*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error),
+	bwdSeg func(outs []*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)) (*TrainGraph, error) {
+	if err := igpu.Init(); err != nil {
+		return nil, err
+	}
+	if x == nil || x.Impl.Dev == nil || !x.Impl.Contig || x.Impl.Offset != 0 {
+		return nil, fmt.Errorf("%w: train graph input must be contiguous device-resident f32", ErrUnsupported)
+	}
+	stageCacheReset()
+	// ---- 测量遍：fwd + bwd 全链真实跑一遍（真实 Backward 逐算子消化
+	// 梯度缓冲/cublas workspace/模块懒加载），两段各计容。
+	var outs []*gotorch.Tensor[float32]
+	fwdBytes, err := igpu.MeasureAlloc(func() error {
+		var e error
+		outs, e = forward(x)
+		return e
+	})
+	if err != nil {
+		return nil, fmt.Errorf("train graph fwd warmup: %w", err)
+	}
+	if err := checkResidents("fwd warmup", outs); err != nil {
+		return nil, err
+	}
+	if err := igpu.Sync(); err != nil {
+		return nil, err
+	}
+	// fwd 测量遍产物仅作 bwd 测量遍的输入：跑完同步后立刻断引用 +
+	// 强制回收（两轮测量分配都走真实路径，不丢弃会与 18GB arena 叠加
+	// OOM）。捕获遍的产物才是常驻集。
+	bwdBytes, err := func() (uint64, error) {
+		b, e := igpu.MeasureAlloc(func() error {
+			_, e := bwdSeg(outs)
+			return e
+		})
+		if e != nil {
+			return 0, fmt.Errorf("train graph bwd warmup: %w", e)
+		}
+		if e := igpu.Sync(); e != nil {
+			return 0, e
+		}
+		return b, nil
+	}()
+	outs = nil
+	runtime.GC()
+	// ---- 捕获遍：fwd + bwd 双窗共享一个 bump arena（两窗产物互相引用、
+	// 梯度缓冲大——独立 arena 翻倍显存 OOM）。arena 容量 = 两段测量之和。
+	totalBytes := fwdBytes + bwdBytes
+	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
+		fmt.Fprintf(os.Stderr, "traingraph: fwd %.1f MiB + bwd %.1f MiB = %.1f MiB\n",
+			float64(fwdBytes)/(1<<20), float64(bwdBytes)/(1<<20), float64(totalBytes)/(1<<20))
+	}
+	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
+		fmt.Fprintf(os.Stderr, "traingraph: allocating arena %.1f MiB\n", float64(totalBytes+arenaSlack)/(1<<20))
+	}
+	arena, err := igpu.NewArenaForCapture(totalBytes + arenaSlack)
+	if err != nil {
+		return nil, err
+	}
+	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
+		fmt.Fprintf(os.Stderr, "traingraph: arena ok, capturing fwd\n")
+	}
+	if os.Getenv("GOTORCH_TRAINGRAPH_SPLIT") != "" {
+		// 诊断：两窗独立 arena（各按测量值）。
+		if err := arena.Release(); err != nil {
+			return nil, err
+		}
+		ge, err := igpu.Capture(fwdBytes+arenaSlack, func() error {
+			var e error
+			outs, e = forward(x)
+			return e
+		})
+		if err != nil {
+			return nil, err
+		}
+		var total *gotorch.Tensor[float32]
+		gb, err := igpu.Capture(bwdBytes+arenaSlack, func() error {
+			var e error
+			total, e = bwdSeg(outs)
+			return e
+		})
+		if err != nil {
+			e := ge.Free()
+			return nil, fmt.Errorf("bwd capture split: %w (fwd freed %v)", err, e)
+		}
+		if total == nil || total.Impl.Dev == nil {
+			return nil, fmt.Errorf("%w: split bwd total not resident", ErrUnsupported)
+		}
+		return &TrainGraph{fwd: ge, bwd: gb,
+			in: x.Impl.Dev, inBytes: uint64(x.Impl.Numel) * 4, outs: outs, total: total}, nil
+	}
+	ge, err := igpu.CaptureShared(0, arena, func() error {
+		var e error
+		outs, e = forward(x)
+		return e
+	})
+	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
+		fmt.Fprintf(os.Stderr, "traingraph: fwd capture done\n")
+	}
+	if err != nil {
+		_ = arena.Release()
+		return nil, err
+	}
+	if err := checkResidents("fwd capture", outs); err != nil {
+		e := ge.Free()
+		_ = arena.Release()
+		return nil, fmt.Errorf("%w (fwd freed: %v)", err, e)
+	}
+	// 窗间强制回收：测量遍产物此刻可被收集，其 Buffer finalizer 的
+	// cuMemFreeAsync（默认流）会以 GLOBAL 捕获模式使任何开着的窗失效
+	//（bwd 窗 layer0 STREAM_CAPTURE_INVALIDATED 实测）——必须在窗关闭
+	// 间隙排空 finalizer。FreeOSMemory 的同步 finalizer 遍历会与驱动
+	// 上下文死锁（finalizer 线程 cuMemFreeAsync），只用 runtime.GC。
+	runtime.GC()
+	// ---- 捕获遍（bwd 图）：独立窗口录 loss 链 + 反向（共享 arena）。
+	var total *gotorch.Tensor[float32]
+	gb, err := igpu.CaptureShared(0, arena, func() error {
+		var e error
+		total, e = bwdSeg(outs)
+		return e
+	})
+	if err != nil {
+		e := ge.Free()
+		_ = arena.Release()
+		return nil, fmt.Errorf("train graph bwd capture: %w (fwd freed: %v)", err, e)
+	}
+	if total == nil || total.Impl.Dev == nil {
+		e1, e2 := ge.Free(), gb.Free()
+		_ = arena.Release()
+		return nil, fmt.Errorf("%w: train graph bwd total not resident (free: %v/%v)", ErrUnsupported, e1, e2)
+	}
+	return &TrainGraph{fwd: ge, bwd: gb,
+		in: x.Impl.Dev, inBytes: uint64(x.Impl.Numel) * 4, outs: outs, total: total}, nil
+}
+
+// checkResidents 全部输出驻留（图输出的指针契约）。
+func checkResidents(what string, ts []*gotorch.Tensor[float32]) error {
+	for i, o := range ts {
+		if o == nil || o.Impl.Dev == nil {
+			return fmt.Errorf("%w: train graph %s output %d not device-resident", ErrUnsupported, what, i)
+		}
+	}
+	return nil
+}
+
+// StepFwd 更新输入缓冲（同指针）并回放 fwd 图，返回 arena 常驻输出
+// （每次回放原地刷新——跨 iter 持有旧输出会被覆盖）。
+func (tg *TrainGraph) StepFwd(input *gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error) {
+	if err := tg.updateIn(input); err != nil {
+		return nil, err
+	}
+	if err := tg.fwd.Launch(); err != nil {
+		return nil, err
+	}
+	return tg.outs, nil
+}
+
+// StepBwd 回放 bwd 图（targets 已由调用方窗外 H2D 进驻留缓冲）。
+func (tg *TrainGraph) StepBwd() error {
+	return tg.bwd.Launch()
+}
+
+// Total 返回 bwd 图的 total 标量（arena 常驻，StepBwd 后读取；
+// 每次回放原地刷新）。
+func (tg *TrainGraph) Total() *gotorch.Tensor[float32] { return tg.total }
+
+func (tg *TrainGraph) updateIn(input *gotorch.Tensor[float32]) error {
+	if input == nil {
+		return fmt.Errorf("%w: replay input nil", ErrUnsupported)
+	}
+	if uint64(input.Impl.Numel)*4 != tg.inBytes {
+		return fmt.Errorf("%w: replay input numel %d ≠ captured %d", ErrUnsupported, input.Impl.Numel, tg.inBytes/4)
+	}
+	if input.Impl.Dev != nil {
+		if !input.Impl.Contig {
+			return fmt.Errorf("%w: replay resident input must be contiguous", ErrUnsupported)
+		}
+		src := input.Impl.Dev.Ptr() + igpu.DevicePtr(input.Impl.Offset*4)
+		return tg.fwd.D2DAsync(tg.in.Ptr(), src, tg.inBytes)
+	}
+	if !input.Impl.Contig || input.Impl.Offset != 0 {
+		return fmt.Errorf("%w: replay host input must be contiguous", ErrUnsupported)
+	}
+	return tg.fwd.H2DAsync(tg.in.Ptr(), igpu.F32Bytes(input.Impl.Data[input.Impl.Offset:input.Impl.Offset+input.Impl.Numel]))
+}
+
+// Free 销毁两图及 arena。此后 outs 与梯度 arena 槽失效。
+func (tg *TrainGraph) Free() error {
+	e1 := tg.fwd.Free()
+	e2 := tg.bwd.Free()
+	if e1 != nil {
+		return e1
+	}
+	return e2
+}

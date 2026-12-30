@@ -37,7 +37,9 @@ func PackIndexIdx(idxv []int64) (*IndexIdx, error) {
 		idxBuf.Free()
 		return nil, err
 	}
-	packedBuf, err := igpu.NewBuffer(uint64(len(packedBytes)))
+	// CSR 字节数随索引内容浮动（出现行数不同）：容量上浮一倍对冲——
+	// Update 时同 k 但行分布不同可增长，超界即拒绝（红线上移到容量）。
+	packedBuf, err := igpu.NewBuffer(uint64(len(packedBytes)) * 2)
 	if err != nil {
 		idxBuf.Free()
 		return nil, err
