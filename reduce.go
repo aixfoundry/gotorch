@@ -425,17 +425,9 @@ func amaxRoundTrip(t *Tensor[float32], dims []int, keepDims, wantMax bool) (*Ten
 					return nil, err
 				}
 			}
-			data := make([]float32, t.Impl.Numel)
-			i := 0
-			idx := make([]int, len(sizes))
-			for v := range hf.IterSeq() {
-				if eqAny(any(v), any(flatValue(extKeep, outIndex(idx, sizes, drop)))) {
-					data[i] = flatValue(gExp, i)
-				}
-				increment(idx, sizes)
-				i++
-			}
-			ga, err := tensorFrom(data, sizes)
+			// 平局均分（torch 2.11 实测；amaxBackwardHost 与 CPU record
+			// 共享一套语义）。
+			ga, err := amaxBackwardHost(gExp, hf, extKeep, sizes, drop)
 			if err != nil {
 				return nil, err
 			}
@@ -639,11 +631,12 @@ func reduceKeepAdd[T DType](t *Tensor[T], dims []int, keep bool) (*Tensor[T], er
 		outNumel := product(sizes)
 		data := make([]T, outNumel)
 		src := t.Impl.Data[t.Impl.Offset : t.Impl.Offset+t.Impl.Numel]
-		// 加法按 T 域直接内联（addRed 的 any-switch 收敛到这里；f32/f64
-		// 是原生 IEEE +，half 经 tAdd 域链逐位一致）。
+		// f32 块归约 f64 累加末端编码：槽内元素可达 1e5+，f32 顺序累加
+		// 与 torch 成对求和在大抵消场景差超 reduce 容差（parity sweep
+		// 钉 sum 131k 全量）。f64 分支原生精度不动；half 不走此路。
 		switch aa := any(src).(type) {
 		case []float32:
-			foldAddContig(any(data).([]float32), aa, outNumel)
+			foldAddContigF64(any(data).([]float32), aa, outNumel)
 		case []float64:
 			foldAddContig(any(data).([]float64), aa, outNumel)
 		default:
@@ -676,6 +669,35 @@ func reduceKeepAdd[T DType](t *Tensor[T], dims []int, keep bool) (*Tensor[T], er
 
 // foldAddContig runs the contiguous block-folded add-reduction on native
 // float slices (outNumel ≥ 1; same seeding/order as the generic fold).
+// foldAddContigF64 是 foldAddContig 的 f32 归约分支：f64 累加、末端单次
+// 编码（归约累加精度 ≥ 元素精度；torch 2.11 成对求和对拍钉——131k 元素
+// 大抵消场景 f32 顺序累加差超 reduce 容差，parity sweep 拦下）。输出仍
+// f32（张量元素类型不变，只改累加域）。
+func foldAddContigF64(data, src []float32, outNumel int) {
+	if outNumel == 1 {
+		acc := float64(src[0])
+		for _, v := range src[1:] {
+			acc += float64(v)
+		}
+		data[0] = float32(acc)
+		return
+	}
+	accs := make([]float64, outNumel)
+	copy(data, src[:outNumel])
+	for i := range outNumel {
+		accs[i] = float64(src[i])
+	}
+	for i := outNumel; i < len(src); i += outNumel {
+		blk := src[i : i+outNumel]
+		for of := range outNumel {
+			accs[of] += float64(blk[of])
+		}
+	}
+	for of := range outNumel {
+		data[of] = float32(accs[of])
+	}
+}
+
 func foldAddContig[F float32 | float64](data, src []F, outNumel int) {
 	if outNumel == 1 {
 		acc := src[0]
@@ -1554,8 +1576,8 @@ func amaxForward[T DType](t *Tensor[T], drop []bool, keep, wantMax bool) (*Tenso
 }
 
 // Amax returns the maximum over dims with dims dropped (or kept as size 1
-// with keepDims) (aten::amax). Backward scatters the gradient to every
-// position equal to the maximum — torch amax ties all receive gradient.
+// with keepDims) (aten::amax). Backward splits the gradient evenly across
+// ties (torch 2.11 probe: 2 ties → 0.5 each).
 func (t *Tensor[T]) Amax(dims []int, keepDims bool) (*Tensor[T], error) {
 	return amaxRecord(t, dims, keepDims, true)
 }
@@ -1577,6 +1599,35 @@ func Amin[T DType](t *Tensor[T], dims []int, keepDims bool) (*Tensor[T], error) 
 
 // amaxRecord wires the shared forward/backward for Amax/Amin. The fold
 // returns one of the input values unchanged, so extremum equality is exact.
+// amaxBackwardHost computes the tie-split backward on host tensors
+// (torch 2.11 probe: 2 ties → 0.5 each). Shared by the CPU record and the
+// GPU round-trip so both paths keep one semantics.
+func amaxBackwardHost[T DType](gExp, hf, extKeep *Tensor[T], sizes []int, drop []bool) (*Tensor[T], error) {
+	ties := make([]int, gExp.Impl.Numel)
+	idx := make([]int, len(sizes))
+	i := 0
+	for v := range hf.IterSeq() {
+		of := outIndex(idx, sizes, drop)
+		if eqAny(any(v), any(flatValue(extKeep, of))) {
+			ties[of]++
+		}
+		increment(idx, sizes)
+		i++
+	}
+	data := make([]T, hf.Impl.Numel)
+	i = 0
+	idx = make([]int, len(sizes))
+	for v := range hf.IterSeq() {
+		of := outIndex(idx, sizes, drop)
+		if eqAny(any(v), any(flatValue(extKeep, of))) {
+			data[i] = fromFloat64[T](asFloat64(flatValue(gExp, i)) / float64(ties[of]))
+		}
+		increment(idx, sizes)
+		i++
+	}
+	return tensorFrom(data, sizes)
+}
+
 func amaxRecord[T DType](t *Tensor[T], dims []int, keepDims, wantMax bool) (*Tensor[T], error) {
 	sizes := t.Impl.Sizes
 	if t.Impl.Dev != nil {
@@ -1604,17 +1655,9 @@ func amaxRecord[T DType](t *Tensor[T], dims []int, keepDims, wantMax bool) (*Ten
 					return nil, err
 				}
 			}
-			data := make([]T, t.Impl.Numel)
-			i := 0
-			idx := make([]int, len(sizes))
-			for v := range t.IterSeq() {
-				if eqAny(any(v), any(flatValue(extKeep, outIndex(idx, sizes, drop)))) {
-					data[i] = flatValue(gExp, i)
-				}
-				increment(idx, sizes)
-				i++
-			}
-			ga, err := tensorFrom(data, sizes)
+			// torch 2.11 实测（探针钉 2/3 平局 → 各 1/N）：平局均分梯度
+			// （旧钉「平局各收全量」不符 2.11；jvp 分支同款均分）。
+			ga, err := amaxBackwardHost(gExp, t, extKeep, sizes, drop)
 			return []*Tensor[T]{ga}, err
 		},
 		// jvp：slot 内极值位置的切线均值（torch amax 探针钉：平局

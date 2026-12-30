@@ -76,6 +76,13 @@ func (e *Embedding[T]) Weight() *gotorch.Tensor[T] { return e.weight }
 func (e *Embedding[T]) Forward(indices *gotorch.Tensor[int64]) (*gotorch.Tensor[T], error) {
 	w := e.weight
 	rows, dim := e.NumEmbeddings, e.EmbeddingDim
+	// 驻留链（gpu hook 接线）：root Embedding 内部分发 gpu gather/scatter
+	// 并自带 gpu 级图——宿主 Custom 的 Data() 散射会裸读驻留梯度 panic
+	//（parity sweep embedding pad 钉）。pad 行梯度冻结由 gpu 路径的
+	// scatter 语义承担（paddingIdx 概念仅在宿主路径）。
+	if w.Impl.Dev != nil {
+		return gotorch.Embedding(w, indices)
+	}
 	// ONNX 导出：Gather 需要索引张量进图（int64 输入）——索引在此注册为
 	// trace 输入并把 ID 经 TraceAttrs 侧信道交给映射表；本体内部组合的
 	// 根 Embedding record 暂停（scatter 实现细节），defer 在本体闭包内
@@ -91,8 +98,25 @@ func (e *Embedding[T]) Forward(indices *gotorch.Tensor[int64]) (*gotorch.Tensor[
 			return gotorch.Embedding(w, indices)
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
-			// scatter-add g rows onto w rows, then zero the padding row
-			gd := g.Data()
+			// scatter-add g rows onto w rows, then zero the padding row.
+			// 驻留梯度（混合图：上游驻留算子回传）先 D2H——裸读 Data 会
+			// panic（parity sweep embedding pad 钉）。
+			gHost := g
+			if g.Impl.Dev != nil {
+				if gotorch.GPUHook == nil || gotorch.GPUHook.FetchToHost == nil {
+					return nil, fmt.Errorf("nn: embedding backward got resident grad without gpu hook")
+				}
+				gf, ok := any(g).(*gotorch.Tensor[float32])
+				if !ok {
+					return nil, fmt.Errorf("nn: embedding resident-grad round trip is f32-only")
+				}
+				h, err := gotorch.GPUHook.FetchToHost(gf)
+				if err != nil {
+					return nil, err
+				}
+				gHost = any(h).(*gotorch.Tensor[T])
+			}
+			gd := gHost.Data()
 			idx := indices.Data()
 			gw := make([]T, rows*dim)
 			for r, v := range idx {

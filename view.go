@@ -373,8 +373,12 @@ func (t *Tensor[T]) Contiguous() *Tensor[T] {
 func Contiguous[T DType](t *Tensor[T]) *Tensor[T] { return t.Contiguous() }
 
 // contiguousInto is the P1 contiguous body, extracted for the record closure.
+// Offset>0 的自然 strides 视图（narrow batch 段）对裸读 Impl.Data 的消费方
+// 是错段（c10 连续性判据不含 offset，torch 消费方带 storage_offset 而
+// gotorch 大量 raw Data 读取不带）——物化到 Offset 0（convTranspose2d
+// narrow_b 对拍钉：forward 整段读错）。数值恒等重排。
 func (t *Tensor[T]) ContiguousInto() *Tensor[T] {
-	if t.Impl.Contig {
+	if t.Impl.Contig && t.Impl.Offset == 0 {
 		return t
 	}
 	return &Tensor[T]{Impl: t.CloneImpl()}

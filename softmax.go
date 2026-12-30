@@ -127,28 +127,19 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil {
 			// 设备侧路径：strided 物化（StridedGatherF32）+ 末维内核，
 			// 无 PCIe 往返且捕获窗合法；不支持形态回退宿主 round-trip。
-			if sm, ok2 := gpuMidDimSoftmax(tf, d, false); ok2 {
+			if sm, ok2 := gpuMidDimSoftmax(tf, d, false); ok2 && !tf.Impl.RequiresGrad && tf.Impl.GradFn == nil {
 				return any(sm).(*Tensor[T]), nil
 			}
 			// GPU kernel is last-dim only: round-trip through the host
-			// for middle-dim softmax（小张量宿主路径开销可接受）.
-			h, err := GPUHook.FetchToHost(tf)
+			// for middle-dim softmax（小张量宿主路径开销可接受）。
+			// grad 追踪张量走 Custom 节点：forward 宿主往返；backward 把
+			// 驻留 g 取回宿主过同款宿主 softmax 反向再驻留（parity sweep
+			// softmax mid-dim 断链钉——裸往返丢图，backward no grad_fn）。
+			rt, err := softmaxRoundTrip(tf, d, false)
 			if err != nil {
 				return nil, err
 			}
-			sm, err := h.Softmax(dim)
-			if err != nil {
-				return nil, err
-			}
-			rf, err := GPUHook.ResidentFromHost(sm)
-			if err != nil {
-				return nil, err
-			}
-			ro, ok2 := any(rf).(*Tensor[T])
-			if !ok2 {
-				return nil, fmt.Errorf("gpu: softmax round trip is f32-only")
-			}
-			return ro, nil
+			return any(rt).(*Tensor[T]), nil
 		}
 	}
 	if t.Impl.Numel == 0 {
@@ -299,6 +290,102 @@ func (t *Tensor[T]) Softmax(dim int) (*Tensor[T], error) {
 // Softmax is the function form of (*Tensor[T]).Softmax.
 func Softmax[T DType](t *Tensor[T], dim int) (*Tensor[T], error) { return t.Softmax(dim) }
 
+// softmaxRoundTrip 驻留 f32 中间维 softmax/log_softmax 的可微宿主往返
+// （Custom 节点：forward 取回宿主过宿主核、结果驻留回传；backward 取回
+// 驻留 g，按 torch 语义在宿主算 dx 再驻留——裸往返丢图，parity sweep
+// softmax mid-dim 断链钉）。非 f32 调用方不可达（f32 分支守卫）。
+func softmaxRoundTrip(t *Tensor[float32], d int, logMode bool) (*Tensor[float32], error) {
+	var fwd func(*Tensor[float32]) (*Tensor[float32], error)
+	if logMode {
+		fwd = func(h *Tensor[float32]) (*Tensor[float32], error) { return h.LogSoftmax(d) }
+	} else {
+		fwd = func(h *Tensor[float32]) (*Tensor[float32], error) { return h.Softmax(d) }
+	}
+	softmaxBwd := func(g, out *Tensor[float32]) (*Tensor[float32], error) {
+		gf := logicalFloats(g)
+		of := logicalFloats(out)
+		sizes := t.Impl.Sizes
+		dn := sizes[d]
+		outer := product(sizes[:d])
+		inner := product(sizes[d+1:])
+		gx := make([]float64, len(gf))
+		if logMode {
+			// dx = g − exp(out)·Σg per slice（torch
+			// _log_softmax_backward_data）
+			for o := range outer {
+				for i := range inner {
+					base := (o*dn)*inner + i
+					var dot float64
+					for j := range dn {
+						p := base + j*inner
+						dot += gf[p]
+					}
+					for j := range dn {
+						p := base + j*inner
+						gx[p] = gf[p] - math.Exp(of[p])*dot
+					}
+				}
+			}
+		} else {
+			// dx = p·(g − Σ p·g per slice)
+			for o := range outer {
+				for i := range inner {
+					base := (o*dn)*inner + i
+					var dot float64
+					for j := range dn {
+						p := base + j*inner
+						dot += of[p] * gf[p]
+					}
+					for j := range dn {
+						p := base + j*inner
+						gx[p] = of[p] * (gf[p] - dot)
+					}
+				}
+			}
+		}
+		gxt, err := tensorFrom(floatsAsT[float32](gx), sizes)
+		if err != nil {
+			return nil, err
+		}
+		return gxt, nil
+	}
+	return Custom("softmaxRT", []*Tensor[float32]{t},
+		func() (*Tensor[float32], error) {
+			h, err := GPUHook.FetchToHost(t)
+			if err != nil {
+				return nil, err
+			}
+			sm, err := fwd(h)
+			if err != nil {
+				return nil, err
+			}
+			r, err := GPUHook.ResidentFromHost(sm)
+			if err != nil {
+				return nil, err
+			}
+			return r, nil
+		},
+		func(g, out *Tensor[float32]) ([]*Tensor[float32], error) {
+			gh, err := GPUHook.FetchToHost(g)
+			if err != nil {
+				return nil, err
+			}
+			oh, err := GPUHook.FetchToHost(out)
+			if err != nil {
+				return nil, err
+			}
+			dx, err := softmaxBwd(gh, oh)
+			if err != nil {
+				return nil, err
+			}
+			r, err := GPUHook.ResidentFromHost(dx)
+			if err != nil {
+				return nil, err
+			}
+			return []*Tensor[float32]{r}, nil
+		})
+}
+
 // LogSoftmax computes x − max − log Σ exp(x − max) along dim
 // (aten::log_softmax, stable form). Backward per derivatives.yaml
 // _log_softmax_backward_data: dx = g − softmax(x)·Σ g per slice.
@@ -316,28 +403,17 @@ func (t *Tensor[T]) LogSoftmax(dim int) (*Tensor[T], error) {
 			}
 		} else if tf, ok := any(t).(*Tensor[float32]); ok && tf.Impl.Dev != nil {
 			// 设备侧路径同 Softmax（logMode）。
-			if sm, ok2 := gpuMidDimSoftmax(tf, d, true); ok2 {
+			if sm, ok2 := gpuMidDimSoftmax(tf, d, true); ok2 && !tf.Impl.RequiresGrad && tf.Impl.GradFn == nil {
 				return any(sm).(*Tensor[T]), nil
 			}
 			// GPU kernel is last-dim only: round-trip through the host
-			// (log_softmax over a middle dim; tensors are small).
-			h, err := GPUHook.FetchToHost(tf)
+			// (log_softmax over a middle dim; tensors are small)——
+			// grad 追踪走 softmaxRoundTrip 可微往返（同 Softmax）。
+			rt, err := softmaxRoundTrip(tf, d, true)
 			if err != nil {
 				return nil, err
 			}
-			sm, err := h.LogSoftmax(dim)
-			if err != nil {
-				return nil, err
-			}
-			rf, err := GPUHook.ResidentFromHost(sm)
-			if err != nil {
-				return nil, err
-			}
-			ro, ok2 := any(rf).(*Tensor[T])
-			if !ok2 {
-				return nil, fmt.Errorf("gpu: log_softmax round trip is f32-only")
-			}
-			return ro, nil
+			return any(rt).(*Tensor[T]), nil
 		}
 	}
 	if t.Impl.Numel == 0 {

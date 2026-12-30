@@ -293,6 +293,11 @@ func DivTo[T DType](dst, a, b *Tensor[T]) (*Tensor[T], error) {
 
 // binaryOp runs f over broadcast inputs into dst (allocated when nil).
 func BinaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error) {
+	// 驻留输入守卫（unary 同款）：未接 hook 的算子回落此处会裸读空
+	// Data panic/静默错值——显式报错，调用方按 round-trip 惯例物化。
+	if a.Impl.Dev != nil || b.Impl.Dev != nil {
+		return nil, fmt.Errorf("gotorch: resident tensor in CPU binary kernel (no GPU hook; materialize first)")
+	}
 	shape, err := broadcastShapes(a.Impl.Sizes, b.Impl.Sizes)
 	if err != nil {
 		return nil, err
@@ -560,6 +565,12 @@ func Relu[T DType](t *Tensor[T]) (*Tensor[T], error) { return t.Relu() }
 
 // unary applies f elementwise into a fresh contiguous tensor.
 func unary[T DType](t *Tensor[T], f func(T) T) (*Tensor[T], error) {
+	// 驻留输入守卫：未接 GPU hook 的算子回落此处会裸读空 Data（红线：
+	// 拒绝静默错值/panic）——显式 ErrUnsupported，调用方按 round-trip
+	// 惯例自行物化（gpu/dispatch.go 头注释）。
+	if t.Impl.Dev != nil {
+		return nil, fmt.Errorf("gotorch: resident tensor in CPU unary kernel (no GPU hook; materialize first)")
+	}
 	n := t.Impl.Numel
 	data := make([]T, n)
 	if t.Impl.Contig && parallelWorkerCount() >= 2 && n >= elementwiseParallelThreshold {
@@ -853,6 +864,8 @@ func (t *Tensor[T]) Clamp(min, max T) (*Tensor[T], error) {
 				})
 			}
 			ga, err := binaryOp(nil, g, t, func(a, x T) T {
+				// torch clamp 闭区间掩码：x==min/max 过梯度（clamp_min
+				// golden 对拍钉 x=−0.5 → 1.0，探针 2.11）。
 				if !gtAny(any(min), any(x)) && !gtAny(any(x), any(max)) {
 					return a
 				}
@@ -1363,19 +1376,39 @@ func fnFmod[T DType](a, b T) T {
 }
 
 // Fmod returns the elementwise truncated remainder with broadcasting
-// (aten::fmod.Tensor). Backward: only the dividend gets g; the divisor is
-// treated as non-differentiable, like PyTorch fmod (which leaves other's grad
-// unset).
-//
-// shortcut: d/db is mathematically -trunc(a/b) but PyTorch zeroes it; we
-// return nil to match. Use Remainder when the divisor gradient is needed.
+// (aten::fmod.Tensor). Backward: da = g, db = -trunc(a/b)·g (torch 2.11
+// golden parity钉；旧探针"divisor 非 可微"不成立于 2.11。Remainder 用
+// floor 变体)。
 func (t *Tensor[T]) Fmod(b *Tensor[T]) (*Tensor[T], error) {
 	as := t.Impl.Sizes
+	bs := b.Impl.Sizes
 	return record("Fmod", []*Tensor[T]{t, b},
 		func() (*Tensor[T], error) { return binaryOp(nil, t, b, fnFmod[T]) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			ga, err := sumToShape(g, as)
-			return []*Tensor[T]{ga, nil}, err
+			if err != nil {
+				return nil, err
+			}
+			// torch fmod backward: db = -trunc(a/b)·g（golden 对拍钉：
+			// floor 变体在负数半区 50% 不符，trunc 全量一致）。
+			q, err := binaryOp(nil, t, b, func(x, y T) T {
+				return fromFloat64[T](math.Trunc(asFloat64(x) / asFloat64(y)))
+			})
+			if err != nil {
+				return nil, err
+			}
+			gb, err := binaryOp(nil, g, q, arith[T]().mul)
+			if err != nil {
+				return nil, err
+			}
+			gb, err = unary(gb, fnNeg[T])
+			if err != nil {
+				return nil, err
+			}
+			if gb, err = sumToShape(gb, bs); err != nil {
+				return nil, err
+			}
+			return []*Tensor[T]{ga, gb}, err
 		})
 }
 
@@ -1544,10 +1577,10 @@ func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
-				// 二阶：maskGrad（同 Clamp；严格 x>min 掩码，二阶 = 0）。
+				// 二阶：maskGrad（同 Clamp；闭区间 x>=min 掩码，二阶 = 0）。
 				return maskGrad("ClampMinGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
 					return binaryOp(nil, gg, xx, func(a, x T) T {
-						if gtAny(any(x), any(min)) {
+						if gtAny(any(x), any(min)) || eqAny(any(x), any(min)) {
 							return a
 						}
 						return zeroTyped[T]()
@@ -1555,7 +1588,9 @@ func (t *Tensor[T]) ClampMin(min T) (*Tensor[T], error) {
 				})
 			}
 			ga, err := binaryOp(nil, g, t, func(a, x T) T {
-				if gtAny(any(x), any(min)) {
+				// torch hardtanh_backward 闭区间：x==min 过梯度（clamp_min
+				// golden 对拍钉 x=−0.5 → 1.0）。
+				if gtAny(any(x), any(min)) || eqAny(any(x), any(min)) {
 					return a
 				}
 				return zeroTyped[T]()
@@ -1584,10 +1619,10 @@ func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			if graphingBackward() {
-				// 二阶：maskGrad（同 Clamp；严格 x<max 掩码，二阶 = 0）。
+				// 二阶：maskGrad（同 Clamp；闭区间 x<=max 掩码，二阶 = 0）。
 				return maskGrad("ClampMaxGradM", g, t, func(gg, xx *Tensor[T]) (*Tensor[T], error) {
 					return binaryOp(nil, gg, xx, func(a, x T) T {
-						if ltAny(any(x), any(max)) {
+						if ltAny(any(x), any(max)) || eqAny(any(x), any(max)) {
 							return a
 						}
 						return zeroTyped[T]()
@@ -1595,7 +1630,8 @@ func (t *Tensor[T]) ClampMax(max T) (*Tensor[T], error) {
 				})
 			}
 			ga, err := binaryOp(nil, g, t, func(a, x T) T {
-				if ltAny(any(x), any(max)) {
+				// torch hardtanh_backward 闭区间：x==max 过梯度（Clamp 同款）。
+				if ltAny(any(x), any(max)) || eqAny(any(x), any(max)) {
 					return a
 				}
 				return zeroTyped[T]()

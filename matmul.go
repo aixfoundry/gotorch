@@ -711,6 +711,13 @@ func Bmm[T DType](a, b *Tensor[T]) (*Tensor[T], error) {
 	if a.Impl.Sizes[0] != b.Impl.Sizes[0] || a.Impl.Sizes[2] != b.Impl.Sizes[1] {
 		return nil, fmt.Errorf("%w: expected size for first two dimensions of batch2 tensor to be: [%d, %d] but got: [%d, %d]", ErrShapeMismatch, a.Impl.Sizes[0], a.Impl.Sizes[2], b.Impl.Sizes[0], b.Impl.Sizes[1])
 	}
+	// GPU 驻留分发（MatMul 同款钩子；批量路径在 dispatchMMBatched）——
+	// 无分发时 CPU 内核裸读 Data，驻留输入 panic（parity sweep bmm 钉）。
+	if GPUHook != nil && GPUHook.MatMul != nil {
+		if out, handled, err := gpuDispatch2(a, b, GPUHook.MatMul); handled {
+			return out, err
+		}
+	}
 	return record("Bmm", []*Tensor[T]{a, b},
 		func() (*Tensor[T], error) { return matmulND(a, b) },
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) { return matmulGrad(g, a, b) })

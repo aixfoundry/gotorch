@@ -207,6 +207,12 @@ func ppOf(gm *convGeom) int { return product(gm.out) }
 // bias [outC] or nil; single Custom node, forward im2col+matmulND per group,
 // backward gw/gx/gb per group. Error texts mirror torch's conv shape checks.
 func convND[T DType](name string, x, w, b *Tensor[T], groups int, k, s, p, d []int) (*Tensor[T], error) {
+	// 驻留输入守卫（unary/binary/batch_norm 同款）：函数形 conv 内核读
+	// 宿主 Data——驻留链走 nn.Conv2d/ConvTranspose2d 模块形（gpu conv
+	// hook 接线），红线拒绝静默错值。
+	if x.Impl.Dev != nil || w.Impl.Dev != nil {
+		return nil, fmt.Errorf("gotorch: resident tensor in CPU %s kernel (no GPU hook; use nn module or materialize first)", name)
+	}
 	xs := x.Impl.Sizes
 	ws := w.Impl.Sizes
 	rank := len(k)
@@ -773,6 +779,10 @@ func (x *Tensor[T]) ConvDepthwise3d(w, b *Tensor[T], strides, paddings, dilation
 // 先例：显式 gather 循环，nn 模块态持随机初始化权重、out= 语义需要
 // 显式权重入参）。Backward 三向（gather 转置，output_padding 边带不进 tap）。
 func ConvTranspose2d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddings, dilations []int, groups int) (*Tensor[T], error) {
+	// 驻留输入守卫（convND 同款）：函数形转置 conv 内核读宿主 Data。
+	if x.Impl.Dev != nil || w.Impl.Dev != nil {
+		return nil, fmt.Errorf("gotorch: resident tensor in CPU conv_transpose2d kernel (no GPU hook; use nn module or materialize first)")
+	}
 	xs, ws := x.Impl.Sizes, w.Impl.Sizes
 	if len(xs) != 4 || len(ws) != 4 {
 		return nil, fmt.Errorf("%w: conv_transpose2d expects 4-D input and weight, got %v and %v", ErrShapeMismatch, xs, ws)

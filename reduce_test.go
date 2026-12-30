@@ -127,7 +127,8 @@ func TestReduce(t *testing.T) {
 		}
 	})
 	t.Run("amax tie scatter", func(t *testing.T) {
-		// 两个相等最大值（5）都必须收到完整梯度。
+		// torch 2.11.0+cu130 实测（parity_gen 同版本）：平局均分梯度——
+		// 2 平局各 0.5（×2 种子 → 1）；旧钉「平局各收全量」不符 2.11。
 		a := fdLeafT([]float64{1, 5, 3, 5}, 4)
 		m, err := a.Amax(nil, false)
 		if err != nil {
@@ -138,11 +139,12 @@ func TestReduce(t *testing.T) {
 			t.Fatal(err)
 		}
 		g := a.Grad().Data()
-		if !approxF(g, []float64{0, 2, 0, 2}, 0) {
-			t.Fatalf("amax tie grad %v want [0 2 0 2]", g)
+		if !approxF(g, []float64{0, 1, 0, 1}, 0) {
+			t.Fatalf("amax tie grad %v want [0 1 0 1]", g)
 		}
 	})
 	t.Run("amin tie scatter", func(t *testing.T) {
+		// 同 amax：torch 2.11 平局均分（2 平局各 0.5）。
 		a := fdLeafT([]float64{3, -1, 2, -1}, 4)
 		m, err := a.Amin(nil, false)
 		if err != nil {
@@ -151,7 +153,7 @@ func TestReduce(t *testing.T) {
 		if err := m.Backward(nil); err != nil {
 			t.Fatal(err)
 		}
-		if !approxF(a.Grad().Data(), []float64{0, 1, 0, 1}, 0) {
+		if !approxF(a.Grad().Data(), []float64{0, 0.5, 0, 0.5}, 0) {
 			t.Fatalf("amin tie grad %v", a.Grad().Data())
 		}
 	})

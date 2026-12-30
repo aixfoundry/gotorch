@@ -198,6 +198,19 @@ func TestContiguous(t *testing.T) {
 			t.Fatal("contiguous must return same handle")
 		}
 	})
+	t.Run("offset view materializes", func(t *testing.T) {
+		// Contig 且 Offset>0 的自然 strides 视图（narrow batch 段）：裸读
+		// Impl.Data 的消费方（convTranspose2d 等 130 处 ContiguousInto
+		// 调用）需逻辑连续段——物化（parity sweep convt narrow_b 钉）。
+		sub, _ := x.Narrow(0, 1, 1)
+		c := sub.ContiguousInto()
+		if c.Impl.Offset != 0 || !c.Impl.Contig {
+			t.Fatalf("offset view ContiguousInto must materialize, off=%d", c.Impl.Offset)
+		}
+		if c.Impl.Data[0] != 3 {
+			t.Fatalf("materialized data[0]=%v want 3", c.Impl.Data[0])
+		}
+	})
 	t.Run("view of view with offset", func(t *testing.T) {
 		// 行切片式：offset view（手造 1x3 offset=3）。
 		sub := &Tensor[float32]{Impl: &TensorImpl[float32]{Data: x.Data(), Offset: 3}}

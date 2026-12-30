@@ -617,6 +617,11 @@ func (x *Tensor[T]) RmsNorm(normalizedShape []int, weight *Tensor[T], eps *float
 // x/γ/β 梯度（train 闭式公式，eval gx = g·γ·invstd），saveMean/saveInvstd
 // 与 NativeBatchNormBackward 同口径。
 func BatchNorm[T DType](input, runningMean, runningVar, weight, bias *Tensor[T], training bool, momentum, eps float64) (*Tensor[T], error) {
+	// 驻留输入守卫（unary/binary 同款）：函数形 BN 内核读宿主 Data——
+	// 驻留链走 nn.BatchNorm2d 模块形（gpu BNForward hook 接线）。
+	if input.Impl.Dev != nil {
+		return nil, fmt.Errorf("gotorch: resident tensor in CPU batch_norm kernel (no GPU hook; use nn.BatchNorm2d or materialize first)")
+	}
 	is := input.Impl.Sizes
 	if len(is) < 2 {
 		return nil, fmt.Errorf("%w: batch_norm expects rank ≥ 2 [N,C,*], got %v", ErrShapeMismatch, is)

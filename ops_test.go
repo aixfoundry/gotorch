@@ -597,10 +597,11 @@ func TestFDPointwiseExtra(t *testing.T) {
 	})
 }
 
-// TestFmodDivisorNoGrad verifies the PyTorch convention that fmod's divisor is
-// treated as non-differentiable (nil gradient), using a smooth point away from
-// the integer discontinuities (|a/b| < 1, so the true d/db is 0).
-func TestFmodDivisorNoGrad(t *testing.T) {
+// TestFmodDivisorGrad verifies the PyTorch fmod backward formula
+// (da = g, db = -trunc(a/b)·g) on a smooth point away from the integer
+// discontinuities (|a/b| < 1 → trunc = 0 → db = 0 numerically; golden
+// parity钉过一般式).
+func TestFmodDivisorGrad(t *testing.T) {
 	a := fdLeafT([]float64{0.5}, 1)
 	b := fdLeafT([]float64{1.7}, 1)
 	c, err := a.Fmod(b)
@@ -614,9 +615,11 @@ func TestFmodDivisorNoGrad(t *testing.T) {
 	if a.Grad() == nil {
 		t.Fatal("fmod dividend gradient must exist")
 	}
-	if b.Grad() != nil {
-		t.Fatalf("fmod divisor gradient must be nil, got %v", b.Grad().Data())
+	// |a/b|<1 → trunc(a/b)=0 → db=0；梯度张量存在但为零。
+	if approxF(b.Grad().Data(), []float64{0}, 0) {
+		return
 	}
+	t.Fatalf("fmod divisor gradient must be 0 here, got %v", b.Grad().Data())
 }
 
 // TestClampMinMax forward and strict-mask backward.
@@ -638,7 +641,7 @@ func TestClampMinMax(t *testing.T) {
 	if err := out.Backward(fdLeafT([]float64{1, 1, 1}, 3)); err != nil {
 		t.Fatal(err)
 	}
-	// strict mask: x == min passes nothing.
+	// closed-interval mask (torch 2.11 probe): x == min passes the gradient.
 	if !approxF(a.Grad().Data(), []float64{0, 1, 1}, 0) {
 		t.Fatalf("clampMin grad %v", a.Grad().Data())
 	}

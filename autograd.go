@@ -408,6 +408,16 @@ func fireGradHooks[T DType](entries []*gradHookEntry[T], g *Tensor[T]) *Tensor[T
 // raised the grad rank above the input's). Handles: extra leading dims
 // summed out, size-1 dims accumulated, missing leading dims broadcast.
 func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
+	// GPU 驻留梯度漏进宿主折算（混合图：驻留算子梯度回传到 CPU 广播
+	// 反向，如驻留 Relu → Expand）——先 D2H（round-trip fallback 惯例，
+	// gpu/dispatch.go 头注释）。f32-only 与 gradToHost 同限。
+	if g.Impl.Dev != nil {
+		if gf, ok := any(g).(*Tensor[float32]); ok {
+			if h, err := GPUHook.FetchToHost(gf); err == nil {
+				g = any(h).(*Tensor[T])
+			}
+		}
+	}
 	if slices.Equal(g.Impl.Sizes, sizes) {
 		return g, nil
 	}
@@ -437,7 +447,11 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 	if gn >= n {
 		// g 秩不低于目标：枚举 g 每个逻辑位置，右对齐映射到输出槽位
 		//（目标 size-1 与缺失维折 0），逐位置累加——广播展开的逆。
+		// f64 累加、末端单次编码：槽内元素可达 1e5+，f32 顺序累加与
+		// torch 成对求和的差在近零槽值上超 elemwise 容差（mul 广播
+		// backward 对拍钉）。
 		idx := make([]int, gn)
+		accs := make([]float64, out.Impl.Numel)
 		for v := range g.IterSeq() {
 			off := 0
 			mul := 1
@@ -450,7 +464,7 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 				off += d * mul
 				mul *= sizes[i]
 			}
-			out.Impl.Data[off] = acc(out.Impl.Data[off], v)
+			accs[off] += asFloat64(v)
 			for i := gn - 1; i >= 0; i-- {
 				idx[i]++
 				if idx[i] < g.Impl.Sizes[i] {
@@ -458,6 +472,9 @@ func sumToShape[T DType](g *Tensor[T], sizes []int) (*Tensor[T], error) {
 				}
 				idx[i] = 0
 			}
+		}
+		for p := range out.Impl.Numel {
+			out.Impl.Data[p] = fromFloat64[T](accs[p])
 		}
 		return out, nil
 	}
