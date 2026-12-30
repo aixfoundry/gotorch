@@ -59,6 +59,48 @@ func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	return gotorch.New(out, x.Impl.Sizes...)
 }
 
+// ResidentI64 uploads int64 data (gather indices etc.) as a contiguous
+// resident tensor. Device buffers carry no dtype — the logical int64 view
+// rides on the same bytes the i64 consumers read.
+func ResidentI64(data []int64, shape []int) (*gotorch.Tensor[int64], error) {
+	b, err := igpu.NewBuffer(uint64(len(data)) * 8)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Write(igpu.I64Bytes(data)); err != nil {
+		b.Free()
+		return nil, err
+	}
+	impl := &gotorch.TensorImpl[int64]{Dev: b}
+	// 尺寸复制自合法张量，不会失败。
+	_ = impl.SetSizesAndStrides(shape, nil)
+	return &gotorch.Tensor[int64]{Impl: impl}, nil
+}
+
+// WriteF32 overwrites a resident f32 buffer in place (same pointer —
+// CUDA Graph target-buffer update, capture window 外调用).
+func WriteF32(x *gotorch.Tensor[float32], data []float32) error {
+	if x.Impl.Dev == nil {
+		return fmt.Errorf("%w: WriteF32 target must be device-resident", ErrUnsupported)
+	}
+	if x.Impl.Offset != 0 || len(data) != x.Impl.Numel {
+		return fmt.Errorf("%w: WriteF32 numel %d ≠ buffer %d (offset %d)", ErrUnsupported, len(data), x.Impl.Numel, x.Impl.Offset)
+	}
+	return x.Impl.Dev.Write(igpu.F32Bytes(data))
+}
+
+// WriteI64 overwrites a resident int64 buffer in place (same pointer —
+// CUDA Graph target-buffer update, capture window 外调用).
+func WriteI64(x *gotorch.Tensor[int64], data []int64) error {
+	if x.Impl.Dev == nil {
+		return fmt.Errorf("%w: WriteI64 target must be device-resident", ErrUnsupported)
+	}
+	if len(data) != x.Impl.Numel {
+		return fmt.Errorf("%w: WriteI64 numel %d ≠ buffer %d", ErrUnsupported, len(data), x.Impl.Numel)
+	}
+	return x.Impl.Dev.Write(igpu.I64Bytes(data))
+}
+
 // NewLeafParam 创建驻留叶子参数（RequiresGrad）：设备训练循环的权重入口。
 // 调用方持有返回张量；SGDStep 按 (Dev, Grad.Dev) 原地更新。
 func NewLeafParam(data []float32, shape ...int) (*gotorch.Tensor[float32], error) {
