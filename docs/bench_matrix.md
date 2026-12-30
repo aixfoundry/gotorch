@@ -136,7 +136,7 @@ done
 > train==val 同集）、**相同 epoch/batch/imgsz**（10/16/640）、**同源预训练
 > 权重**（goyolo testdata safetensors 与官方 .pt 键位逐位一致：v8n 355 /
 > v10n 595）、**同超参**（SGD nesterov、lr0=0.01、momentum=0.937、
-> weight_decay=5e-4、fp32 关 AMP）在远端 175 的 4×3090 上**每作业独占
+> weight_decay=5e-4、fp32 关 AMP）在测试机的 4×3090 上**每作业独占
 > 一卡**并行训练（torch v8n/v10n → GPU0/1，goyolo v8n/v10n → GPU2/3），
 > 比较训练时长与 mAP50/mAP50-95。日期 2026-12-30。
 >
@@ -251,11 +251,11 @@ stride-32 倍数 vs ultralytics rect=False 方形 640）+ resize 内核差
 ### 采集命令（可复现）
 
 ```bash
-# torch 侧（175）
+# torch 侧（测试机）
 cd <goyolo 工作树>
 CUDA_VISIBLE_DEVICES=2 python3 tools/train_bench_torch.py \
   -model testdata/yolov8n.pt -data ~/datasets/coco128_train.yaml -out runs/bench_train/torch_v8n
-# goyolo 侧（175）
+# goyolo 侧（测试机）
 go build -o /tmp/goyolo-train ./cmd/train && go build -o /tmp/goyolo-eval ./cmd/eval
 CUDA_VISIBLE_DEVICES=2 /tmp/goyolo-train -model v8n -data ~/datasets/coco128_goyolo \
   -epochs 50 -batch 16 -imgsz 640 -device gpu -out runs/bench_train/goyolo_v8n
