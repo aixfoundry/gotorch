@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"time"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -85,13 +86,25 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	}()
 	outs = nil
 	runtime.GC()
+	// finalizer 排空窗口：GC 标记的测量遍 Buffer 的 cuMemFreeAsync 在
+	// finalizer goroutine 异步执行——与捕获窗重叠会挂驱动（stderr trace
+	// 的毫秒级延迟实证可解，同等排空用 Sync+sleep 显式化）。GC 只标记
+	// 不运行 finalizer；多轮 Gosched+短睡让它们跑完，Sync 保证驱动侧
+	// 回收调用全部返回。
+	for range 20 {
+		runtime.Gosched()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e := igpu.Sync(); e != nil {
+		return nil, e
+	}
+	// 驱动侧窗前沉降：finalizer 的 cuMemFreeAsync 即使 Sync 后仍可能与
+	// 开窗竞态（record window 内内核 launch 挂死，trace 打印的毫秒延迟
+	// 实证掩盖竞态）——200ms 静默窗让驱动回收路径彻底退出。
+	time.Sleep(200 * time.Millisecond)
 	// ---- 捕获遍：fwd + bwd 双窗共享一个 bump arena（两窗产物互相引用、
 	// 梯度缓冲大——独立 arena 翻倍显存 OOM）。arena 容量 = 两段测量之和。
 	totalBytes := fwdBytes + bwdBytes
-	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
-		fmt.Fprintf(os.Stderr, "traingraph: fwd %.1f MiB + bwd %.1f MiB = %.1f MiB\n",
-			float64(fwdBytes)/(1<<20), float64(bwdBytes)/(1<<20), float64(totalBytes)/(1<<20))
-	}
 	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
 		fmt.Fprintf(os.Stderr, "traingraph: allocating arena %.1f MiB\n", float64(totalBytes+arenaSlack)/(1<<20))
 	}
@@ -101,35 +114,6 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	}
 	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
 		fmt.Fprintf(os.Stderr, "traingraph: arena ok, capturing fwd\n")
-	}
-	if os.Getenv("GOTORCH_TRAINGRAPH_SPLIT") != "" {
-		// 诊断：两窗独立 arena（各按测量值）。
-		if err := arena.Release(); err != nil {
-			return nil, err
-		}
-		ge, err := igpu.Capture(fwdBytes+arenaSlack, func() error {
-			var e error
-			outs, e = forward(x)
-			return e
-		})
-		if err != nil {
-			return nil, err
-		}
-		var total *gotorch.Tensor[float32]
-		gb, err := igpu.Capture(bwdBytes+arenaSlack, func() error {
-			var e error
-			total, e = bwdSeg(outs)
-			return e
-		})
-		if err != nil {
-			e := ge.Free()
-			return nil, fmt.Errorf("bwd capture split: %w (fwd freed %v)", err, e)
-		}
-		if total == nil || total.Impl.Dev == nil {
-			return nil, fmt.Errorf("%w: split bwd total not resident", ErrUnsupported)
-		}
-		return &TrainGraph{fwd: ge, bwd: gb,
-			in: x.Impl.Dev, inBytes: uint64(x.Impl.Numel) * 4, outs: outs, total: total}, nil
 	}
 	ge, err := igpu.CaptureShared(0, arena, func() error {
 		var e error

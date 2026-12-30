@@ -73,6 +73,8 @@ func newArena(bytes uint64) (*Arena, error) {
 			return nil, err
 		}
 	}
+	a.cur = 0 // 预分配从头填：cur 停在末块会让 bump 立即续块（窗内
+	// cuMemAlloc 非法 → 驱动挂死；且 0..n-2 块闲置）
 	a.base = a.chunks[0]
 	arenaMu.Lock()
 	arenas = append(arenas, a)
