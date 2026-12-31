@@ -10,7 +10,6 @@ import (
 // 自有 f32 GEMM（ModuleGemmOwn）：cublas 非法形状族（流捕获窗内核执行
 // 挂死/ILLEGAL，legacy 与 cublasLt 双路径同病）的替代执行路径。
 // gemm() 按形状分派：白名单形状走自有内核，其余维持 Lt/legacy 顺序；
-// GOTORCH_OWN_GEMM=1 全量自有模式（测试对拍用）。
 //
 // 逻辑域与 cublas gemm() 一致：C(m,n) = opA(A)·opB(B)，row-major，
 // lda/ldb 为物理行长（!trans=逻辑列数、trans=内维 k，见 gemm() 归一化）。
@@ -105,12 +104,17 @@ func GemmOwnF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb 
 	return Launch(fn, grid, blockDim, 0, args)
 }
 
-// ownGemm gemm() 分派钩子：handled=false 回落 cublas 常规路径。
-// m*n 上限 1<<31（grid.x 上限 2^31-1，朴素版每线程一输出）。
+// ownGemm gemm() 白名单分派钩子：handled=false 回落 cublas 常规路径。
 func ownGemm(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb int32, alpha, beta float64) bool {
 	if !gemmOwnDispatch(m, n, k, transA, transB) {
 		return false
 	}
+	return ownGemmRun(a, b, c, m, n, k, transA, transB, lda, ldb, alpha, beta)
+}
+
+// ownGemmRun 无门直呼（Lt 无解兜底路径走此入口——任何合法形状）。
+// m*n 上限 1<<31（grid.x 上限 2^31-1，朴素版每线程一输出）。
+func ownGemmRun(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb int32, alpha, beta float64) bool {
 	if uint64(m)*uint64(n) > 1<<31 {
 		return false
 	}
