@@ -337,7 +337,9 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 		if owner := n.hookOwner(); owner != nil && len(owner.Impl.gradHooks) > 0 {
 			g = fireGradHooks(owner.Impl.gradHooks, g)
 		}
+		engineObserve("pre", n.Name, g)
 		inGrads, err := n.Apply(g)
+		engineObserve("post", n.Name, g)
 		if err != nil {
 			return err
 		}
@@ -386,6 +388,21 @@ func (n *Node[T]) hookOwner() *Tensor[T] {
 		return n.Leaf
 	}
 	return n.Out
+}
+
+// EngineObserver 引擎执行观察者：Backward 就绪队列每个节点 Apply 前后
+// 调用（ev="pre"/"post"，name=算子名，g=流入该节点的梯度）。驻留张量
+// 的 Dev buffer 指针即事件关联键——arena liveness 分析（capture 准备
+// 遍）据此得出每个中间张量的 alloc→last-read 区间。nil（默认）=
+// 单次函数指针比较，逐算子路径零开销。
+var engineObserver func(ev, name string, g any)
+
+func SetEngineObserver(fn func(ev, name string, g any)) { engineObserver = fn }
+
+func engineObserve(ev, name string, g any) {
+	if engineObserver != nil {
+		engineObserver(ev, name, g)
+	}
 }
 
 // fireGradHooks chains the tensor's hooks over g in registration order; a

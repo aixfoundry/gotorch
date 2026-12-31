@@ -33,14 +33,18 @@ func curStream() uintptr { return captureStream.Load() }
 // 单窗容量可达 10-20GB：单块 cuMemAlloc 受驱动碎片化约束（连续大块分配
 // 失败），Arena 按 chunk 链式补块——bump 满当前块时申请新块续接，逻辑
 // 上仍是单一顺序地址序列（每 chunk 内偏移；跨 chunk 语义由 owns/遍历保）。
+// liveness 复用模式（offsets 非 nil）：bump 改为查表——第 n 次分配落到
+// 布局器的压缩 offset（容量 = peak 而非 sum）；序列由测量遍保证一致。
 type Arena struct {
 	base    DevicePtr // 首 chunk 基址（owns 快路径与日志用）
 	chunks  []DevicePtr
 	chunkSz uint64
-	size    uint64 // chunks[0] 容量（日志/兼容）
-	used    uint64 // 逻辑总用量（跨 chunk 累计）
-	cur     int    // 当前 chunk 下标
-	curOff  uint64 // 当前 chunk 内偏移
+	size    uint64   // chunks[0] 容量（日志/兼容）
+	used    uint64   // 逻辑总用量（跨 chunk 累计）
+	cur     int      // 当前 chunk 下标
+	curOff  uint64   // 当前 chunk 内偏移
+	offsets []uint64 // liveness 布局查表（nil = 纯 bump）；元素 ^0 = 独占段 bump 位
+	seq     int      // 查表模式下已服务的分配序号
 }
 
 const arenaAlign = 256 // 内核参数/向量加载的自然对齐
@@ -120,11 +124,32 @@ func (a *Arena) appendChunk() error {
 // attach）。显式 Release 释放——首图 Free 不再持有所有权。
 func NewArenaForCapture(bytes uint64) (*Arena, error) { return newArena(bytes) }
 
+// SetLivenessOffsets 挂 liveness 压缩布局表（查表 bump；表序 = 测量遍
+// 分配序，两遍序列一致由捕获契约保证）。
+func (a *Arena) SetLivenessOffsets(offsets []uint64) {
+	a.offsets = offsets
+	a.seq = 0
+}
+
 // Release 释放 NewArenaForCapture 预建的 arena。
 func (a *Arena) Release() error { return a.release() }
 
 // bump 顺序分配 bytes 字节；耗尽显式报错（大 arena 自动续块）。
+// liveness 查表模式：第 seq 次分配落布局 offset（跨 chunk 布局要求
+// 单 chunk 覆盖——peak ≤ chunkSz 时单块成立；表内 ^0 = 独占段用 bump 位）。
 func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
+	if a.offsets != nil {
+		if a.seq >= len(a.offsets) {
+			return 0, fmt.Errorf("%w: liveness table exhausted (alloc %d > %d)", ErrArenaExhausted, a.seq, len(a.offsets))
+		}
+		off := a.offsets[a.seq]
+		a.seq++
+		a.used += bytes
+		if off == ^uint64(0) { // 独占段：顺序 bump 水位（布局器已含其位）
+			return 0, fmt.Errorf("%w: liveness pinned segment %d (layout must inline it)", ErrArenaExhausted, a.seq-1)
+		}
+		return a.base + DevicePtr(off), nil
+	}
 	if len(a.chunks) == 1 && a.size > 0 {
 		// 单块路径（推理图）：原语义不变。
 		off := (a.used + arenaAlign - 1) &^ (arenaAlign - 1)

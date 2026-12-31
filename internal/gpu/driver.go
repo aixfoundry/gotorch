@@ -254,9 +254,24 @@ func Sync() error {
 	})
 }
 
+// livenessNoteAlloc 测量会话逐分配回调（ptr=真实指针、bytes=对齐后
+// size）；gpu 包的 arena liveness 布局器注入（事件序号 = 调用序）。
+// nil = 零开销。
+var livenessNoteAlloc func(ptr DevicePtr, bytes uint64)
+
+// livenessNoteUse 生命周期终点回调（Free 打点；键 = 测量遍真实指针）。
+var livenessNoteUse func(ptr DevicePtr)
+
+// SetLivenessNoteAlloc 注入分配事件回调（CaptureTrainGraph 测量遍）。
+func SetLivenessNoteAlloc(fn func(ptr DevicePtr, bytes uint64)) { livenessNoteAlloc = fn }
+
+// SetLivenessNoteUse 注入生命周期终点回调。
+func SetLivenessNoteUse(fn func(ptr DevicePtr)) { livenessNoteUse = fn }
+
 // Alloc 分配显存并返回设备指针。捕获会话期间走 bump arena（回放间
 // 指针必须稳定）；测量会话只计数不接管。
 func Alloc(bytes uint64) (DevicePtr, error) {
+	var measAlign uint64
 	if h := allocHookLoad(); h != nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -265,7 +280,8 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 		}
 		// 测量口径与 arena bump 同一 256B 对齐——按原始字节计容会在
 		// 千级分配下少算对齐膨胀，捕获期必然 ErrArenaExhausted。
-		h.measure += (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
+		measAlign = (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
+		h.measure += measAlign
 	}
 	var p uint64
 	err := withCtx(func(a *drvAPI) error {
@@ -296,6 +312,9 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 		})
 	}
 	allocTrace("alloc", DevicePtr(p), bytes)
+	if measAlign != 0 && err == nil && livenessNoteAlloc != nil {
+		livenessNoteAlloc(DevicePtr(p), measAlign)
+	}
 	return DevicePtr(p), err
 }
 
@@ -339,6 +358,9 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 // FreeAsync 时退回立即释放（旧行为）。
 func Free(p DevicePtr) error {
 	allocTrace("free", p, 0)
+	if livenessNoteUse != nil && p != 0 {
+		livenessNoteUse(p)
+	}
 	if arenaOwned(p) {
 		return nil
 	}

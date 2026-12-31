@@ -51,8 +51,15 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		return nil, fmt.Errorf("%w: train graph input must be contiguous device-resident f32", ErrUnsupported)
 	}
 	stageCacheReset()
+	liveReset()
 	// ---- 测量遍：fwd + bwd 全链真实跑一遍（真实 Backward 逐算子消化
-	// 梯度缓冲/cublas workspace/模块懒加载），两段各计容。
+	// 梯度缓冲/cublas workspace/模块懒加载），两段各计容。liveness 模式
+	// （GOTORCH_LIVENESS=1）逐分配登记 (size,序)——Free 打点回填 death，
+	// 布局器给出压缩 offset（表模式 arena 的容量 = 峰值而非总和）。
+	igpu.SetLivenessNoteAlloc(liveNoteAlloc)
+	igpu.SetLivenessNoteUse(liveNoteUse)
+	defer igpu.SetLivenessNoteAlloc(nil)
+	defer igpu.SetLivenessNoteUse(nil)
 	var outs []*gotorch.Tensor[float32]
 	fwdBytes, err := igpu.MeasureAlloc(func() error {
 		var e error
@@ -103,14 +110,26 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// 实证掩盖竞态）——200ms 静默窗让驱动回收路径彻底退出。
 	time.Sleep(200 * time.Millisecond)
 	// ---- 捕获遍：fwd + bwd 双窗共享一个 bump arena（两窗产物互相引用、
-	// 梯度缓冲大——独立 arena 翻倍显存 OOM）。arena 容量 = 两段测量之和。
+	// 梯度缓冲大——独立 arena 翻倍显存 OOM）。arena 容量 = 两段测量之和；
+	// liveness 模式 = 布局器压缩峰值（sum→peak），offset 表挂到 arena。
 	totalBytes := fwdBytes + bwdBytes
+	res := liveLayout()
+	if liveTrackingEnabled() {
+		fmt.Fprintf(os.Stderr, "traingraph: %s\n", liveReport(res))
+	}
+	if liveTrackingEnabled() && res != nil && res.pinned == 0 {
+		// 全观测：查表 arena（容量 = 压缩峰值；两窗事件合并为单一序列）
+		totalBytes = res.peak
+	}
 	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
 		fmt.Fprintf(os.Stderr, "traingraph: allocating arena %.1f MiB\n", float64(totalBytes+arenaSlack)/(1<<20))
 	}
 	arena, err := igpu.NewArenaForCapture(totalBytes + arenaSlack)
 	if err != nil {
 		return nil, err
+	}
+	if liveTrackingEnabled() && res != nil && res.pinned == 0 {
+		arena.SetLivenessOffsets(res.offsets)
 	}
 	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
 		fmt.Fprintf(os.Stderr, "traingraph: arena ok, capturing fwd\n")
