@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"sync"
@@ -25,6 +26,8 @@ func init() {
 	// debug 面镜像：gotorch.SetTrace 写下的区域掩码同步到 internal/gpu
 	//（后者不得反向 import gotorch 包——import cycle；单点注册）。
 	gotorch.SetTracePropagator(func(a gotorch.TraceArea) { igpu.SetTraceAreas(igpu.TraceArea(a)) })
+	// 诊断 sink 镜像：internal/gpu 的聚合/生命周期行走 gotorch 统一 sink。
+	igpu.SetSinkGetter(func() io.Writer { return gotorch.DebugSink() })
 	gotorch.RegisterGPUHook(wrapHookForDebug(&gotorch.GPUDispatch{
 		ResidentFromHost: Resident,
 		FetchToHost:      Fetch,

@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 )
@@ -45,7 +46,8 @@ var (
 func SetAllocSummary(on bool) { allocSummary = on }
 
 // AllocStepBoundary 输出当前步的聚合行并清零（trainer step 边界接线；
-// 聚合模式关闭时 no-op）。
+// 聚合模式关闭时 no-op）。行落诊断 sink（SetSinkGetter 注册；internal/gpu
+// 不得 import gotorch——init 由 gotorch/gpu 反向接线）。
 func AllocStepBoundary(step int) {
 	if !allocSummary {
 		return
@@ -54,10 +56,18 @@ func AllocStepBoundary(step int) {
 	if top == "" {
 		top = "-"
 	}
-	fmt.Fprintf(os.Stderr, "INFO alloc_summary step=%d allocs=%d bytes=%d frees=%d live_delta=%+d top=%s\n",
+	fmt.Fprintf(sinkOf(), "INFO alloc_summary step=%d allocs=%d bytes=%d frees=%d live_delta=%+d top=%s\n",
 		step, aggAllocs, aggBytes, aggFrees, int64(aggLive), top)
 	aggAllocs, aggFrees, aggBytes, aggLive, aggTop, aggTopN = 0, 0, 0, 0, "", 0
 }
+
+// sinkGetter 诊断 sink getter（默认 stderr；gotorch/gpu init 注册）。
+var sinkGetter func() io.Writer = func() io.Writer { return os.Stderr }
+
+// SetSinkGetter 注册 sink getter（internal 包的 sink 反向接线点）。
+func SetSinkGetter(fn func() io.Writer) { sinkGetter = fn }
+
+func sinkOf() io.Writer { return sinkGetter() }
 
 // SetTraceAreas 写入区域掩码（gotorch.SetTrace 调用）。
 func SetTraceAreas(a TraceArea) { traceAreas = a }
