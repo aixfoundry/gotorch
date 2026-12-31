@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_strided_scatter.ptx gen_upsample_nearest2d.ptx gen_dfl_gather.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_strided_scatter.ptx gen_upsample_nearest2d.ptx gen_dfl_gather.ptx gen_index_scatter.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -45,6 +45,10 @@ const (
 	// ConvTranspose2d 前向与 dx 的 gather 内核（确定性、无 atomic）——
 	// compute-cuda col2im_2d_nchw 的 kh 方向符号与 torch gather 相反，不可用。
 	ModuleConvTranspose = "conv_transpose"
+	// ModuleIndexScatter 自有内核（ptx/src/index_scatter.cu，MIT）：
+	// 索引 gather/scatter_add（驻留 reorg/space-to-depth 前向与
+	// unfold/reorg 反向驻留梯度——重叠窗口原子累加）。
+	ModuleIndexScatter = "index_scatter"
 	// ModuleConvFused 自有内核（ptx/src/conv_bn_silu.cu，MIT）：Conv2D+BN+SiLU
 	// 推理融合（每线程一个输出元素直连 conv，BN 折叠为逐通道 scale/shift，
 	// SiLU 尾段）——替代 im2col→GEMM→BN→SiLU 三连发，消两次 launch 与
@@ -95,6 +99,7 @@ var moduleFiles = map[string]string{
 	ModuleStridedScatter:  "gen_strided_scatter.ptx",
 	ModuleUpsampleNearest: "gen_upsample_nearest2d.ptx",
 	ModuleDFLGather:       "gen_dfl_gather.ptx",
+	ModuleIndexScatter:    "gen_index_scatter.ptx",
 	ModuleShape:           "gen_shape.ptx",
 	ModuleUnary:           "gen_unary.ptx",
 	ModuleBinary:          "gen_binary.ptx",

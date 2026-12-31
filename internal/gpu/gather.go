@@ -134,6 +134,65 @@ func gridOf(total uint64) [3]uint32 {
 	return [3]uint32{(uint32(total) + elemVMBlockDim - 1) / elemVMBlockDim, 1, 1}
 }
 
+// ---- 索引 gather/scatter_add（ModuleIndexScatter）----
+
+var (
+	idxMod  uintptr
+	idxErr  error
+	idxOnce sync.Once
+)
+
+func ensureIndexScatterModule() error {
+	idxOnce.Do(func() {
+		image, err := ptx.Get(ptx.ModuleIndexScatter)
+		if err != nil {
+			idxErr = err
+			return
+		}
+		mod, err := LoadModule(image)
+		if err != nil {
+			idxErr = err
+			return
+		}
+		idxMod = mod
+	})
+	return idxErr
+}
+
+// IndexGatherF32 out[i] = src[idx[i]]（索引数组驻留 int64；驻留 reorg/
+// space-to-depth 前向——单内核 D2D 替代宿主 round-trip）。
+func IndexGatherF32(src, out, idx DevicePtr, total int64) error {
+	if err := ensureIndexScatterModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(idxMod, "index_gather_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&src), unsafe.Pointer(&out), unsafe.Pointer(&idx),
+		unsafe.Pointer(&total),
+	}
+	return Launch(fn, gridOf(uint64(total)), [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
+// IndexScatterAddF32 dst[idx[i]] += src[i]（原子累加；重叠窗口 unfold
+// 反向的重叠累加必需。dst 须预先 Memset 清零——累加语义）。
+func IndexScatterAddF32(src, dst, idx DevicePtr, total int64) error {
+	if err := ensureIndexScatterModule(); err != nil {
+		return err
+	}
+	fn, err := GetFunction(idxMod, "index_scatter_add_f32")
+	if err != nil {
+		return err
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&src), unsafe.Pointer(&dst), unsafe.Pointer(&idx),
+		unsafe.Pointer(&total),
+	}
+	return Launch(fn, gridOf(uint64(total)), [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+}
+
 var (
 	dflMod  uintptr
 	dflErr  error

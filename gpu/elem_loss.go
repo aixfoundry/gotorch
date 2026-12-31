@@ -344,9 +344,18 @@ func elemLossF32(name, red string, input, target *gotorch.Tensor[float32], param
 				}
 				return []*gotorch.Tensor[float32]{dx, nil}, nil
 			}
-			// Mean/Sum 归约：seed 标量在宿主（引擎 Backward(nil) 产 Ones）；
-			// kl_div 的标度含归约尺度（param）
-			seed := g.Impl.Data[g.Impl.Offset]
+			// Mean/Sum 归约：seed 标量（宿主引擎产 Ones；驻留链上游产
+			// 驻留标量——D2H 单标量回读取 seed）
+			seed := float32(1)
+			if g.Impl.Dev != nil {
+				sb := make([]byte, 4)
+				if err := igpu.D2H(sb, g.Impl.Dev.Ptr()+igpu.DevicePtr(g.Impl.Offset*4)); err != nil {
+					return nil, err
+				}
+				seed = igpu.BytesF32(sb)[0]
+			} else {
+				seed = g.Impl.Data[g.Impl.Offset]
+			}
 			scale := seed / float32(n)
 			if name == lossNameKLDiv {
 				scale = seed * float32(param)

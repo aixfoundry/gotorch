@@ -20,6 +20,14 @@ func init() {
 	}
 	gotorch.GPUHook.AdamStep = dispatchAdamW
 	gotorch.GPUHook.ZerosResident = zerosResident
+	gotorch.GPUHook.IndexScatterAdd = func(g *gotorch.Tensor[float32], idx []int64, outShape []int) (*gotorch.Tensor[float32], bool, error) {
+		o, err := IndexScatterAddResident(g, idx, outShape)
+		return o, o != nil, err
+	}
+	gotorch.GPUHook.IndexGather = func(src *gotorch.Tensor[float32], idx []int64, outShape []int) (*gotorch.Tensor[float32], bool, error) {
+		o, err := IndexGatherResident(src, idx, outShape)
+		return o, o != nil, err
+	}
 	gotorch.GPUHook.Conv2DForward = dispatchConv2DForward
 	gotorch.GPUHook.Conv2DBackward = dispatchConv2DBackward
 	gotorch.GPUHook.Conv2DBNSiluForward = dispatchConv2DBNSiluForward

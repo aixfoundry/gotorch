@@ -37,10 +37,35 @@ func (t *Tensor[T]) Unfold(dim, size, step int) (*Tensor[T], error) {
 		},
 		func(g, _ *Tensor[T]) ([]*Tensor[T], error) {
 			// g 的末维 k 对应源位置 (i*step+k)；重叠窗口沿 d 逐位累加。
-			gn := n + 1
+			if g.Impl.Dev != nil {
+				// 驻留梯度：索引散布累加内核（单 D2D，无宿主 round-trip；
+				// 重叠窗口原子累加）。宿主索引表逐元素构建（小常数，
+				// capture 准备遍一次；索引仅依赖形状）。
+				if GPUHook == nil || GPUHook.ZerosResident == nil || GPUHook.IndexScatterAdd == nil {
+					return nil, fmt.Errorf("gotorch: resident unfold backward requires the gotorch/gpu package")
+				}
+				if _, f32 := any(float32(0)).(T); !f32 {
+					return nil, fmt.Errorf("gotorch: resident unfold backward is f32-only")
+				}
+				gc := g.ContiguousInto()
+				gf, ok := any(gc).(*Tensor[float32])
+				if !ok {
+					return nil, fmt.Errorf("gotorch: resident unfold backward is f32-only")
+				}
+				idx := unfoldIndices(src, gc.Impl.Sizes, d, step)
+				of, handled, err := GPUHook.IndexScatterAdd(gf, idx, src)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					return nil, fmt.Errorf("gotorch: resident unfold backward: hook did not handle")
+				}
+				return []*Tensor[T]{any(of).(*Tensor[T])}, nil
+			}
 			out := &Tensor[T]{Impl: contigImpl(make([]T, product(src)), src)}
 			gc := g.ContiguousInto()
 			add := arith[T]().add
+			gn := n + 1
 			idx := make([]int, gn)
 			for v := range gc.IterSeq() {
 				off := 0
@@ -72,4 +97,38 @@ func (t *Tensor[T]) Unfold(dim, size, step int) (*Tensor[T], error) {
 // Unfold is the function form of (*Tensor[T]).Unfold.
 func Unfold[T DType](t *Tensor[T], dim, size, step int) (*Tensor[T], error) {
 	return t.Unfold(dim, size, step)
+}
+
+// unfoldIndices 驻留 unfold 反向的索引表：g（连续，形状 outSizes）逐元素
+// 在源中的线性位置（行主序）。窗口 d 维 (i*step+k)，其余维直通。
+func unfoldIndices(src, outSizes []int, d, step int) []int64 {
+	gn := len(src) + 1
+	total := 1
+	for _, s := range outSizes {
+		total *= s
+	}
+	idx := make([]int64, total)
+	pos := make([]int, gn)
+	for o := range idx {
+		off := 0
+		mul := 1
+		for i := len(src) - 1; i >= 0; i-- {
+			di := pos[i]
+			if i == d {
+				di = pos[i]*step + pos[gn-1] // 窗口起点 + 窗内偏移
+			}
+			off += di * mul
+			mul *= src[i]
+		}
+		idx[o] = int64(off)
+		// 行主序进位
+		for k := gn - 1; k >= 0; k-- {
+			pos[k]++
+			if pos[k] < outSizes[k] {
+				break
+			}
+			pos[k] = 0
+		}
+	}
+	return idx
 }

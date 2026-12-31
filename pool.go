@@ -106,6 +106,9 @@ func (x *Tensor[T]) MaxPool2d(kernel, stride []int, padding, dilation int) (*Ten
 // within each [n,c] plane (in [0,H*W)), first-seen on ties, and are plain
 // data — torch's indices output carries no gradient.
 func MaxPool2dWithIndices[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int) (*Tensor[T], *Tensor[int64], error) {
+	if dilation == 0 {
+		dilation = 1 // aten 默认 1；调用点 0 = 未填
+	}
 	if GPUHook != nil && GPUHook.Pool2D != nil {
 		if xf, ok := any(x).(*Tensor[float32]); ok {
 			kh, kw := kernel[0], kernel[1]
@@ -318,6 +321,9 @@ func scatterPoolGrad[T DType](arg, src []int, g *Tensor[T]) *Tensor[T] {
 // countIncludePad divides by the full kernel area (padding counted as zero);
 // otherwise it divides by the number of in-bounds positions.
 func AvgPool2d[T DType](x *Tensor[T], kernel, stride []int, padding, dilation int, countIncludePad bool) (*Tensor[T], error) {
+	if dilation == 0 {
+		dilation = 1 // aten 默认 1；调用点 0 = 未填
+	}
 	if GPUHook != nil && GPUHook.Pool2D != nil {
 		if xf, ok := any(x).(*Tensor[float32]); ok {
 			kh, kw := kernel[0], kernel[1]

@@ -42,6 +42,13 @@ type GPUDispatch struct {
 	FetchToHost func(*Tensor[float32]) (*Tensor[float32], error)
 	// ZerosResident 创建全零驻留张量（优化器设备状态初始化）。
 	ZerosResident func(shape []int) (*Tensor[float32], error)
+	// IndexScatterAdd 索引散布累加（驻留 f32 连续 g → [outShape] 驻留
+	// dst，dst[idx[i]] += g[i]；idx 宿主 int64 线性索引）。驻留 unfold/
+	// reorg 反向（驻留梯度路径）——重叠窗口原子累加，dst 预清零语义。
+	IndexScatterAdd func(g *Tensor[float32], idx []int64, outShape []int) (*Tensor[float32], bool, error)
+	// IndexGather 索引聚集（驻留 f32 连续 src → out[i]=src[idx[i]]，
+	// [outShape] 驻留）。驻留 reorg/space-to-depth 前向（无宿主往返）。
+	IndexGather func(src *Tensor[float32], idx []int64, outShape []int) (*Tensor[float32], bool, error)
 	// Conv2DForward/Conv2DBackward NCHW f32 conv（groups=1）。
 	// 前向由 nn.Conv2d 的 Custom 前向体调用（NoGrad 内，直接出内核结果）；
 	// 反向由 Custom 反向闭包调用（g 为 (B,cOut,oH,oW) 驻留梯度），返回
