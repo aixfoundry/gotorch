@@ -28,6 +28,36 @@ const (
 var traceAreas TraceArea
 var launchSync bool
 var scribble, allocDiag bool
+var allocSummary bool
+
+// allocAgg 聚合模式当前步累计（SetAllocSummary(true) 时 allocTrace 改
+// 步边界聚合一行；单 goroutine 设计——引擎跑调用方 goroutine）。
+var (
+	aggAllocs, aggFrees int
+	aggBytes, aggLive   uint64
+	aggTop              string
+	aggTopN             int
+)
+
+// SetAllocSummary 开关 alloc 事件聚合模式：开启时 Alloc/Free 不逐事件打
+// 行，由 AllocStepBoundary 汇成一行
+// `alloc_summary step=N allocs=… bytes=… frees=… live_delta=… top=…`。
+func SetAllocSummary(on bool) { allocSummary = on }
+
+// AllocStepBoundary 输出当前步的聚合行并清零（trainer step 边界接线；
+// 聚合模式关闭时 no-op）。
+func AllocStepBoundary(step int) {
+	if !allocSummary {
+		return
+	}
+	top := aggTop
+	if top == "" {
+		top = "-"
+	}
+	fmt.Fprintf(os.Stderr, "INFO alloc_summary step=%d allocs=%d bytes=%d frees=%d live_delta=%+d top=%s\n",
+		step, aggAllocs, aggBytes, aggFrees, int64(aggLive), top)
+	aggAllocs, aggFrees, aggBytes, aggLive, aggTop, aggTopN = 0, 0, 0, 0, "", 0
+}
 
 // SetTraceAreas 写入区域掩码（gotorch.SetTrace 调用）。
 func SetTraceAreas(a TraceArea) { traceAreas = a }

@@ -1,8 +1,10 @@
 package gotorch
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"runtime"
@@ -70,6 +72,14 @@ var (
 	traceAreas  TraceArea
 	anomalyMode bool
 	debugSink   io.Writer = os.Stderr
+	// debugSteps/[debugFirst,debugLast) 窗口与 debugSample 采样：step
+	// 计数接 AdvanceDebugStep（trainer/Fit 每 step 调一次；无 step 语境
+	// 的推理调用恒在窗口内——debugStepCount<0）。窗口外 level 视为 Off，
+	// sink 与区域 trace filter 不受影响。
+	debugFirst, debugLast int = 0, maxInt
+	debugSample               = 1
+	debugStepCount            = -1
+	debugInWindow             = true
 	// traceChanged propagates the trace mask into internal/gpu (set once
 	// by gotorch/gpu's init via SetTracePropagator; nil-safe no-op before).
 	traceChanged = func() {}
@@ -78,6 +88,55 @@ var (
 	// re-enters debugRecordLine (infinite recursion).
 	debugInside bool
 )
+
+// maxInt is the open-right window bound (no max-int literal in the
+// language; arithmetic overflow unreachable at step counts).
+const maxInt = int(^uint(0) >> 1)
+
+// SetDebugSteps restricts the level gate to [first, last) steps (torch
+// profiler schedule 先例): outside the window debugActive reads Off, the
+// sink and trace-area filters stay live. last<=first disables the level
+// gate entirely. Inference callers without a step context are always
+// inside (AdvanceDebugStep not called).
+func SetDebugSteps(first, last int) {
+	debugFirst, debugLast = first, last
+	recalcDebugWindow()
+}
+
+// SetDebugSample admits one full step every n (n<=1 = every step; torch
+// profiler schedule repeat 先例). Combines with SetDebugSteps: sample hits
+// outside the window stay silent.
+func SetDebugSample(n int) {
+	debugSample = n
+	recalcDebugWindow()
+}
+
+// AdvanceDebugStep advances the trainer step counter (Fit/Trainer step
+// 序各调一次；推理链不调——恒在窗口内).
+func AdvanceDebugStep() {
+	if debugStepCount < 0 {
+		debugStepCount = 0
+	} else {
+		debugStepCount++
+	}
+	recalcDebugWindow()
+}
+
+// recalcDebugWindow folds first/last/sample into the one hot-path bool.
+// Steps never advanced (debugStepCount<0) ride the window gate too, but
+// with the default open window (first=0,last=maxInt) they are always in —
+// the inference-with-no-step-context case.
+func recalcDebugWindow() {
+	if debugStepCount < 0 {
+		debugInWindow = 0 < debugLast && debugFirst <= 0
+		return
+	}
+	in := debugStepCount >= debugFirst && debugStepCount < debugLast
+	if debugSample > 1 {
+		in = in && debugStepCount%debugSample == 0
+	}
+	debugInWindow = in
+}
 
 // SetTracePropagator registers the internal/gpu mirror callback (called
 // from gotorch/gpu init, which imports internal/gpu — gotorch itself must
@@ -93,22 +152,105 @@ func init() {
 	}
 }
 
-// SetDebug sets the per-op verbosity tier.
+// ---- slog 桥 ----
+//
+// severity 主轴：Trace=逐 op 流量行、Debug=值摘要、Info=生命周期、
+// Warn=降级/可疑、Error=已吞但值得留痕。自定义 LevelTrace=-8 在 slog
+// 官方 Level 语义内（LevelDebug-4 之下）。桥接 Handler 把 slog 记录渲染
+// 成统一 `<LEVEL> <op> key=value…` 行写 debugSink——TextHandler 兼容
+// key=value 渲染，包一层级前缀。单 goroutine 无锁假设沿 profiler 先例
+// （引擎跑调用方 goroutine）；并发使用者自行包同步（与 SetSink 同约）。
+
+// LevelTrace is the per-op flow-line severity (slog custom level, -8).
+const LevelTrace = slog.Level(-8)
+
+// Handler adapts slog to the unified debug sink: renders `LEVEL op k=v…`.
+// Level names print via the standard Label mapping plus Trace.
+type Handler struct{ inner *slog.TextHandler }
+
+// NewDebugHandler wraps debugSink as a slog handler.
+func NewDebugHandler() slog.Handler {
+	return &Handler{inner: slog.NewTextHandler(debugSink, &slog.HandlerOptions{
+		Level: slog.LevelDebug - 4, // admit LevelTrace
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey && len(groups) == 0 {
+				return slog.Attr{} // drop time — the unified line is LEVEL op k=v
+			}
+			if a.Key == slog.LevelKey && len(groups) == 0 {
+				if lv, ok := a.Value.Any().(slog.Level); ok {
+					name := "TRACE"
+					switch {
+					case lv >= slog.LevelError:
+						name = "ERROR"
+					case lv >= slog.LevelWarn:
+						name = "WARN"
+					case lv >= slog.LevelInfo:
+						name = "INFO"
+					case lv >= slog.LevelDebug:
+						name = "DEBUG"
+					}
+					return slog.String(slog.LevelKey, name)
+				}
+			}
+			return a
+		},
+	})}
+}
+
+// Handle renders one record through the TextHandler (the level prefix and
+// key=value shape come from ReplaceAttr + TextHandler itself).
+func (h *Handler) Handle(ctx context.Context, r slog.Record) error { return h.inner.Handle(ctx, r) }
+
+// WithAttrs / WithGroup delegate (stateless adapter).
+func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &Handler{inner: h.inner.WithAttrs(attrs).(*slog.TextHandler)}
+}
+func (h *Handler) WithGroup(name string) slog.Handler {
+	return &Handler{inner: h.inner.WithGroup(name).(*slog.TextHandler)}
+}
+func (h *Handler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.inner.Enabled(ctx, l)
+}
+
+// Slogger returns a *slog.Logger writing the unified format to the
+// current sink. Severity axis: Trace=逐 op 流量、Debug=值摘要、
+// Info=生命周期、Warn=降级、Error=已吞留痕。
+func Slogger() *slog.Logger { return slog.New(NewDebugHandler()) }
+
+// SetDebug shim mapping（slog 化后的兼容面）：Trace→LevelTrace 流量行、
+// Summary→LevelDebug 值摘要、Dump→独立 SetDump（改变输出体量而非事件
+// 重要性）。
 func SetDebug(l DebugLevel) { debugLevel = l }
 
-// GetDebug reports the current verbosity tier.
-func GetDebug() DebugLevel { return debugLevel }
+// SetDump toggles the small-tensor full-payload dump (output volume, not
+// event severity).
+func SetDump(on bool) {
+	if on {
+		debugLevel = DebugDump
+	} else if debugLevel == DebugDump {
+		debugLevel = DebugSummary
+	}
+}
 
-// SetTrace selects the active trace regions (replaces the former set of
-// per-region *_TRACE env vars; 0 disables all).
+// SetTrace semantics: an optional second-level filter on the trace-area
+// mask (default all-on via TraceAll; SetLevel gates independently — the
+// debugger does not need to know module names). Passing 0 disables all
+// areas.
 func SetTrace(areas TraceArea) {
 	traceAreas = areas
 	traceChanged()
 }
 
+// GetDebug reports the current verbosity tier.
+func GetDebug() DebugLevel { return debugLevel }
+
 // TraceOn reports whether a region is enabled (hot-path guard for other
 // packages).
 func TraceOn(a TraceArea) bool { return traceAreas&a != 0 }
+
+// TraceAreas returns the full active mask (composition for multi-package
+// trace flags sharing the same bitmask).
+func TraceAreas() TraceArea { return traceAreas }
 
 // SetAnomaly toggles anomaly detection: every record stores its call stack
 // on the graph node (bounded cost — one runtime.Callers per op), and a
@@ -129,8 +271,9 @@ func SetSink(w io.Writer) {
 // gpu-layer taps that live outside this package's reach).
 func DebugSink() io.Writer { return debugSink }
 
-// debugActive reports whether the per-op tier is on (hot-path guard).
-func debugActive() bool { return debugLevel != DebugOff }
+// debugActive reports whether the per-op tier is on (hot-path guard: one
+// bool + level check; the window fold lives in recalcDebugWindow).
+func debugActive() bool { return debugLevel != DebugOff && debugInWindow }
 
 // dbgLock serializes writes across debug sinks (output only; the state
 // flags stay single-goroutine by design).

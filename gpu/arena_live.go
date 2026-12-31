@@ -163,6 +163,13 @@ func CensusResident() (liveBytes uint64, liveCount int) {
 	return igpu.CensusLiveBytes()
 }
 
+// SetAllocSummary 开关 alloc 事件聚合（SetAllocSummary(true) 后 Alloc/Free
+// 不逐事件打行，AllocStepBoundary 每 step 汇一行）。
+func SetAllocSummary(on bool) { igpu.SetAllocSummary(on) }
+
+// AllocStepBoundary 输出当前步聚合行并清零（聚合模式关闭时 no-op）。
+func AllocStepBoundary(step int) { igpu.AllocStepBoundary(step) }
+
 // CensusPeak 当前段存活驻留峰值（ResetCensusPeak 后单调；显存对比
 // 矩阵口径 = 段峰值）。
 func CensusPeak() (peak uint64, resets int) {

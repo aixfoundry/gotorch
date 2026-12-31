@@ -2,6 +2,7 @@ package gotorch
 
 import (
 	"bytes"
+	"context"
 	"math"
 	"strings"
 	"testing"
@@ -183,4 +184,89 @@ func TestWarnInitSink(t *testing.T) {
 	if got := buf.String(); !strings.HasPrefix(got, "WARN trunc_normal_ msg=") {
 		t.Errorf("sink=%q", got)
 	}
+}
+
+func TestDebugWindowSample(t *testing.T) {
+	run := func() string {
+		var buf bytes.Buffer
+		SetSink(&buf)
+		SetDebug(DebugSummary)
+		defer func() { SetDebug(DebugOff); SetSink(nil) }()
+		w, _ := New([]float32{1}, 1, 1)
+		x, _ := New([]float32{1}, 1, 1)
+		_, _ = Mul(x, w)
+		return buf.String()
+	}
+	// 无 step 语境（推理）：恒在窗口
+	SetDebugSteps(0, 0) // last<=first：窗口关闭
+	if out := run(); out != "" {
+		t.Errorf("closed window emitted: %s", out)
+	}
+	SetDebugSteps(0, maxInt)
+	if out := run(); !strings.Contains(out, "DEBUG") {
+		t.Errorf("open window silent: %s", out)
+	}
+	// 窗口 [2,4)：step 0/1 静默，step 2/3 全量
+	SetDebugSteps(2, 4)
+	debugStepCount, debugInWindow = 0, false
+	if out := run(); out != "" {
+		t.Errorf("step0 outside window emitted: %s", out)
+	}
+	debugStepCount, debugInWindow = 2, true
+	if out := run(); !strings.Contains(out, "DEBUG") {
+		t.Errorf("step2 inside window silent: %s", out)
+	}
+	// 采样 n=2：step1 静默（1%2!=0），step2 放行
+	SetDebugSample(2)
+	debugStepCount, debugInWindow = 1, false
+	if out := run(); out != "" {
+		t.Errorf("sample miss emitted: %s", out)
+	}
+	debugStepCount, debugInWindow = 2, true
+	if out := run(); !strings.Contains(out, "DEBUG") {
+		t.Errorf("sample hit silent: %s", out)
+	}
+	SetDebugSample(1)
+	SetDebugSteps(0, maxInt)
+	debugStepCount, debugInWindow = -1, true
+	AdvanceDebugStep()
+	if debugStepCount != 0 {
+		t.Errorf("first advance = %d want 0", debugStepCount)
+	}
+}
+
+// TestSlogBridge pins the slog severity axis: LevelTrace renders TRACE and
+// rides below LevelDebug; kv attrs render key=value.
+func TestSlogBridge(t *testing.T) {
+	var buf bytes.Buffer
+	SetSink(&buf)
+	defer SetSink(nil)
+	log := Slogger()
+	log.Log(context.Background(), LevelTrace, "mm", "in0", "[2,2]@gpu")
+	if out := buf.String(); !strings.Contains(out, "level=TRACE") || !strings.Contains(out, `msg=mm in0=[2,2]@gpu`) {
+		t.Errorf("slog trace line: %q", out)
+	}
+	if strings.Contains(buf.String(), "time=") {
+		t.Errorf("slog line carries time attr (unified line is LEVEL op k=v): %q", buf.String())
+	}
+	buf.Reset()
+	log.Info("capture", "stage", "ok")
+	if out := buf.String(); !strings.Contains(out, "level=INFO") || !strings.Contains(out, "stage=ok") {
+		t.Errorf("slog info line: %q", out)
+	}
+}
+
+// TestDumpSwitch pins SetDump: on→DebugDump, off→DebugSummary (severity
+// tiers untouched).
+func TestDumpSwitch(t *testing.T) {
+	SetDebug(DebugSummary)
+	SetDump(true)
+	if GetDebug() != DebugDump {
+		t.Errorf("SetDump(true) = %d", GetDebug())
+	}
+	SetDump(false)
+	if GetDebug() != DebugSummary {
+		t.Errorf("SetDump(false) = %d", GetDebug())
+	}
+	SetDebug(DebugOff)
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -392,8 +393,41 @@ type cudaErrOOM struct{}
 func (cudaErrOOM) Error() string { return "gpu: cuMemAlloc failed: out of memory" }
 
 // allocTrace 分配/释放追踪行（SetAllocDiagnostics 开关，AreaAlloc 域）：
-// 定位显存块生命周期竞态用，默认零开销。
+// 定位显存块生命周期竞态用，默认零开销。SetAllocSummary(true) 时改累计
+// （AllocStepBoundary 步边界汇一行）。
 func allocTrace(kind string, p DevicePtr, bytes uint64) {
+	if allocSummary {
+		pc, _, _, _ := runtime.Caller(2)
+		fn := runtime.FuncForPC(pc)
+		name := "?"
+		if fn != nil {
+			if i := strings.LastIndexByte(fn.Name(), '/'); i >= 0 {
+				name = fn.Name()[i+1:]
+			} else {
+				name = fn.Name()
+			}
+		}
+		switch kind {
+		case "alloc":
+			aggAllocs++
+			aggBytes += bytes
+			aggLive += bytes
+		case "free":
+			aggFrees++
+			aggLive -= bytes
+		}
+		if name != aggTop {
+			if aggTop == "" {
+				aggTop, aggTopN = name, 1
+			} else if kind == "alloc" {
+				aggTopN++
+				if aggTopN > 4096 { // 简易主频守卫：不无限漂移
+					aggTop, aggTopN = name, 1
+				}
+			}
+		}
+		return
+	}
 	if !allocDiagOn() {
 		return
 	}

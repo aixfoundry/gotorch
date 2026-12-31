@@ -488,7 +488,20 @@ gotorch.SetDebug(gotorch.DebugSummary)  // 0=Off 1=Trace 2=+min/max/mean 3=+小�
 gotorch.SetTrace(gotorch.AreaHook | gotorch.AreaLT) // 区域 trace 位掩码
 gotorch.SetAnomaly(true)                // record 存栈；backward 非有限梯度报定位
 gotorch.SetSink(os.Stdout)              // 默认 stderr
+gotorch.SetDebugSteps(10, 50)           // level 门只在 step ∈ [10,50) 生效
+gotorch.SetDebugSample(4)               // 每 4 step 放行 1 step 全量
+gotorch.SetDump(true)                   // 小张量全量 dump（输出体量开关）
+log := gotorch.Slogger()                // slog 桥：severity 主轴直写统一 sink
 ```
+
+窗口/采样语义：`SetDebugSteps(first, last)` 只影响 level 门（窗口外
+level 视为 Off，sink 与区域 trace filter 不变）；`SetDebugSample(n)` 每
+n step 放行 1 step，与窗口叠加（窗外仍静默）。step 计数由训练循环
+`AdvanceDebugStep()` 推进（Fit/Trainer 内建）；不推进即无 step 语境
+（推理），窗口默认全开。`SetDebug` 三档语义：Trace=逐 op 流量行、
+Summary=值摘要、Dump=输出体量（`SetDump` 独立开关）——severity 主轴
+Trace/Debug/Info/Warn/Error 与 slog 桥（`LevelTrace=-8`，`Slogger()`）
+共用一套 sink。
 
 输出样例：
 
@@ -505,7 +518,10 @@ WARN alloc oom-retry bytes=268435456
 `AreaLT`（cublasLt plan 命中）/ `AreaHook`（GPU 分发入口逐 op）/
 `AreaAlloc`（分配/释放生命周期）/ `AreaFetch`（D2H run 明细）。逐内核
 launch 后同步与缓冲涂 0xAA 由 `internal/gpu.SetLaunchSync` /
-`SetAllocDiagnostics`（GPUHook 注册方接线）。
+`SetAllocDiagnostics`（GPUHook 注册方接线）。分配/释放事件量大的训练链
+用聚合模式：`gpu.SetAllocSummary(true)` 后逐事件行折叠，step 边界汇一行
+`INFO alloc_summary step=N allocs=… bytes=… frees=… live_delta=+… top=…`
+（trainer.Fit 内建接线）。
 
 anomaly 输出形态（backward 梯度非有限时）：
 
