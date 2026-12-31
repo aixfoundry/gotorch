@@ -286,8 +286,25 @@ func CensusLiveBytes() (uint64, int) {
 }
 
 // Alloc 分配显存并返回设备指针。捕获会话期间走 bump arena（回放间
-// 指针必须稳定）；测量会话只计数不接管。
+// 指针必须稳定）；测量会话只计数不接管。常规路径先查缓冲池（Free 归
+// 池的块按 size-class 同流复用——步间死亡的图缓冲在下一次同粒度分配
+// 处复用，显存水位不随步数累积）。
 func Alloc(bytes uint64) (DevicePtr, error) {
+	if curStream() == 0 && poolEnabled() && !Capturing() {
+		if ptr, ok := poolGet(bytes, 0); ok {
+			// 复用安全：归池块的旧内核可能仍在队列——同步后复用
+			//（牺牲流水线，正确性优先；caching allocator 的 event
+			// 精细化复用为后续迭代）
+			if err := Sync(); err != nil {
+				return 0, err
+			}
+			censusMu.Lock()
+			censusLive[ptr] = bytes
+			censusMu.Unlock()
+			allocTrace("pool-get", ptr, bytes)
+			return ptr, nil
+		}
+	}
 	var measAlign uint64
 	if h := allocHookLoad(); h != nil {
 		h.mu.Lock()
@@ -385,9 +402,21 @@ func Free(p DevicePtr) error {
 		livenessNoteUse(p)
 	}
 	censusMu.Lock()
+	freeBytes := censusLive[p]
 	delete(censusLive, p)
 	censusMu.Unlock()
 	if arenaOwned(p) {
+		return nil
+	}
+	// 常规路径归池（同流复用；捕获/测量会话与池旁路时走真实释放）。
+	// 归池块按池粒度记账（Alloc 查表按请求字节取 class）。
+	if poolEnabled() && !Capturing() && freeBytes > 0 {
+		// 归池前同步：块上排队的旧内核完成后再入池复用（finalizer
+		// 线程执行；一次上下文等待换复用安全）
+		if err := Sync(); err != nil {
+			return err
+		}
+		poolPut(p, freeBytes, curStream())
 		return nil
 	}
 	return withCtx(func(a *drvAPI) error {

@@ -1,6 +1,7 @@
 package gotorch
 
 import (
+	"os"
 	"errors"
 	"fmt"
 	"math"
@@ -369,6 +370,15 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 					return err
 				}
 				notReady[fn] = sum
+				// 旧累加缓冲与被并入的分支梯度已死：显式归还（驻留走
+				// 缓冲池——图驻留中间张量不再依赖 GC 时序回收，显存
+				// 水位随步数累积的根源）。同指针无 Reuse 语义，仅池化。
+				if !graphingBackward() && os.Getenv("GOTORCH_ENGINE_RELEASE") != "" {
+					freeGradBuffer(buf)
+					if ig != buf {
+						freeGradBuffer(ig)
+					}
+				}
 			} else {
 				notReady[fn] = ig
 			}
@@ -402,6 +412,17 @@ func SetEngineObserver(fn func(ev, name string, g any)) { engineObserver = fn }
 func engineObserve(ev, name string, g any) {
 	if engineObserver != nil {
 		engineObserver(ev, name, g)
+	}
+}
+
+// freeGradBuffer 引擎内部的死亡梯度缓冲显式归还：驻留 Impl.Dev 直接
+// Free（internal/gpu 归池，同流复用）；宿主张量无驻留可归还。
+// 池化语义 = 缓冲进池等复用，数据不再被引用是调用方契约（引擎在
+// 累加和产出后调用；ig==buf 别名由调用方去重）。
+func freeGradBuffer[T DType](t *Tensor[T]) {
+	if t != nil && t.Impl.Dev != nil {
+		_ = t.Impl.Dev.Free()
+		t.Impl.Dev = nil
 	}
 }
 
