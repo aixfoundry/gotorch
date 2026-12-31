@@ -323,6 +323,16 @@ func BinaryOp[T DType](dst, a, b *Tensor[T], f func(T, T) T) (*Tensor[T], error)
 		ad, bd, dd := ia.Data, ib.Data, dst.Impl.Data
 		switch {
 		case shapeEq(a.Impl.Sizes, shape) && shapeEq(b.Impl.Sizes, shape):
+			// 逐元素 f 无交叉状态：大张量并行分块，每元素计算与串行
+			// 逐位一致
+			if parallelWorkerCount() >= 2 && dst.Impl.Numel >= elementwiseParallelThreshold {
+				parallelFor(dst.Impl.Numel, func(lo, hi int) {
+					for i := lo; i < hi; i++ {
+						dd[i] = f(ad[i], bd[i])
+					}
+				})
+				return dst, nil
+			}
 			for i := range dst.Impl.Numel {
 				dd[i] = f(ad[i], bd[i])
 			}
