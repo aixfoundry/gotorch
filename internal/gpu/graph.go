@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sync"
 )
 
@@ -138,6 +139,12 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 		// 录制窗：record 内任何错误（含 arena 耗尽/守卫拒绝，或驻留
 		// 路径既有 panic——CloneImpl 物化失败等）都使捕获流失效，
 		// EndCapture 收尾并把 panic 转显式错误（回退决策归调用方）。
+		//
+		// 窗内禁 GC：record 自身的临时分配可能触发 GC，finalizer 的
+		// cuMemFreeAsync（默认流）与开窗重叠即捕获失效——GLOBAL 模式
+		// 表现为静默挂死（长窗）或 901 INVALIDATED（短窗）。
+		gcPct := debug.SetGCPercent(-1)
+		defer debug.SetGCPercent(gcPct)
 		captureTrace("record window")
 		err = func() (e error) {
 			defer func() {
