@@ -195,13 +195,20 @@ func (a *anomalyNode) anomalyTrace() string {
 
 // anomalyCheck inspects one node's gradients for non-finite values (CPU
 // Data() walk; resident grads fetch through the existing hook — anomaly
-// mode is a diagnostics tier, the D2H is accepted).
+// mode is a diagnostics tier, the D2H is accepted). Fetch failure is a
+// transport problem, not a numerics verdict: Warn (diagnosis continues on
+// the remaining grads) instead of the non-finite error.
 func anomalyCheck[T DType](n *Node[T], grads []*Tensor[T]) error {
 	for i, g := range grads {
 		if g == nil {
 			continue
 		}
-		if !finiteTensor(g) {
+		ok, ferr := finiteTensor(g)
+		if ferr != nil {
+			warnf("anomaly", "op", n.Name, "slot", i, "fetch_err", ferr)
+			continue
+		}
+		if !ok {
 			loc := ""
 			if n.Anomaly != nil {
 				loc = fmt.Sprintf("forward trace (op '%s' recorded at %s:%d):%s",
@@ -216,30 +223,31 @@ func anomalyCheck[T DType](n *Node[T], grads []*Tensor[T]) error {
 }
 
 // finiteTensor reports whether every element is finite (float flavors; the
-// int/bool dtypes are always finite).
-func finiteTensor[T DType](t *Tensor[T]) bool {
+// int/bool dtypes are always finite). fetchErr distinguishes transport
+// failure (Warn on the caller side) from a genuine non-finite verdict.
+func finiteTensor[T DType](t *Tensor[T]) (ok bool, fetchErr error) {
 	switch xs := any(t).(type) {
 	case *Tensor[float32]:
 		if xs.Impl.Dev != nil && GPUHook != nil && GPUHook.FetchToHost != nil {
 			h, err := GPUHook.FetchToHost(xs.Contiguous())
 			if err != nil {
-				return false
+				return false, err
 			}
 			xs = h
 		}
 		for _, v := range xs.Data() {
 			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-				return false
+				return false, nil
 			}
 		}
 	case *Tensor[float64]:
 		for _, v := range xs.Data() {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
-				return false
+				return false, nil
 			}
 		}
 	}
-	return true
+	return true, nil
 }
 
 // tensorDigest is one DebugSummary value digest: min/max/mean scalars.

@@ -362,9 +362,7 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 	}
 	var oom cudaErrOOM
 	if errors.As(err, &oom) {
-		if allocDiagOn() {
-			fmt.Fprintf(os.Stderr, "WARN alloc oom-retry bytes=%d\n", bytes)
-		}
+		fmt.Fprintf(os.Stderr, "WARN alloc oom-retry bytes=%d\n", bytes)
 		// OOM 重试：训练链大量小 Buffer 经 finalizer 回收，高速执行
 		// 下 GC 滞后会显著抬高在途显存峰值（16s/step 时代 GC 有充分
 		// 时间消化；~1s/step 后 v10n b16 首次触顶）。强制回收后重试
@@ -377,6 +375,9 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 			}
 			return nil
 		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR alloc oom-final bytes=%d err=%v\n", bytes, err)
+		}
 	}
 	allocTrace("alloc", DevicePtr(p), bytes)
 	if measAlign != 0 && err == nil && livenessNoteAlloc != nil {

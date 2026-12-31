@@ -52,6 +52,7 @@ type GraphExec struct {
 	stream    uintptr
 	arena     *Arena
 	ownsArena bool // false = 共享外部 arena（Free 时不释放）
+	replayed  bool // 首次回放 INFO 一次性门
 }
 
 // Capture 录制 record()（一次真前向）为执行图。arenaBytes 为捕获期
@@ -123,6 +124,8 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 	}
 	installArena(arena)
 	captureStream.Store(stream)
+	// 生命周期事件：开窗 Info（windows/arena 口径）
+	captureEvent(g, "INFO", "capture begin")
 	var graph uintptr
 	err = withCtx(func(a *drvAPI) error {
 		mode := uint32(captureModeGlobal)
@@ -174,6 +177,7 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 	uninstallArena()
 	if err != nil {
 		captureFail(g, graph, err)
+		captureEvent(g, "WARN", "capture failed")
 		return nil, err
 	}
 	if err := withCtx(func(a *drvAPI) error {
@@ -183,10 +187,23 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 		return nil
 	}); err != nil {
 		captureFail(g, graph, err)
+		captureEvent(g, "WARN", "capture instantiate failed")
 		return nil, err
 	}
 	destroyGraph(graph)
+	captureEvent(g, "INFO", "capture ok")
 	return g, nil
+}
+
+// captureEvent writes one capture lifecycle line (unified prefix, stage +
+// arena sizing context; stack not attached by default — AreaCapture's
+// reject trace covers the stack case).
+func captureEvent(g *GraphExec, level, what string) {
+	arena := ""
+	if g != nil && g.arena != nil {
+		arena = fmt.Sprintf(" arena_bytes=%d", g.arena.size)
+	}
+	fmt.Fprintf(os.Stderr, "%s capture %s%s\n", level, what, arena)
 }
 
 // captureFail 捕获失败清理：销毁图与配套流（共享 arena 归属首图，不在此
@@ -215,8 +232,13 @@ func destroyStream(stream uintptr) {
 	_ = withCtx(func(a *drvAPI) error { a.cuStreamDestroy(stream); return nil })
 }
 
-// Launch 回放一次图并阻塞至完成（等流即可，不阻断其他流）。
+// Launch 回放一次图并阻塞至完成（等流即可，不阻断其他流）。首次回放打
+// 一条 INFO（生命周期面；一次性 bool，后续零开销）。
 func (g *GraphExec) Launch() error {
+	if !g.replayed {
+		g.replayed = true
+		fmt.Fprintln(os.Stderr, "INFO capture first-replay")
+	}
 	if err := withCtx(func(a *drvAPI) error {
 		if code := a.cuGraphLaunch(g.exec, g.stream); code != 0 {
 			return cudaErr("cuGraphLaunch", code)

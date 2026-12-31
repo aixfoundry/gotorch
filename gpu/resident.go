@@ -40,8 +40,16 @@ func Resident(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		return nil, err
 	}
 	out.Dev = b
+	if residentTraceOn() {
+		fmt.Fprintf(gotorch.DebugSink(), "TRACE resident [%.0f MiB] H2D shape=%v\n",
+			float64(len(src)*4)/(1<<20), x.Impl.Sizes)
+	}
 	return &gotorch.Tensor[float32]{Impl: out}, nil
 }
+
+// residentTraceOn AreaAlloc 守卫（驻留/回迁行走 AreaAlloc 域——同一
+// 显存生命周期视角）。
+func residentTraceOn() bool { return gotorch.TraceOn(gotorch.AreaAlloc) }
 
 // Fetch 把驻留张量拷回宿主（D2H），返回宿主张量；原张量不变。
 func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
@@ -54,6 +62,10 @@ func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	out := make([]float32, x.Impl.Numel)
 	if err := igpu.D2H(igpu.F32Bytes(out), igpu.DevicePtr(uint64(x.Impl.Dev.Ptr())+uint64(x.Impl.Offset*4))); err != nil {
 		return nil, err
+	}
+	if residentTraceOn() {
+		fmt.Fprintf(gotorch.DebugSink(), "TRACE resident [%.0f MiB] D2H shape=%v\n",
+			float64(x.Impl.Numel*4)/(1<<20), x.Impl.Sizes)
 	}
 	return gotorch.New(out, x.Impl.Sizes...)
 }
