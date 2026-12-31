@@ -71,6 +71,13 @@ func GemmOwnF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb 
 		return err
 	}
 	total := uint64(m) * uint64(n)
+	grid := gridOf(total)
+	blockDim := [3]uint32{elemVMBlockDim, 1, 1}
+	if m >= 64 && n >= 64 {
+		// t64：block 16×16 线程，grid 覆盖 64×64 tile
+		grid = [3]uint32{(uint32(n) + 63) / 64, (uint32(m) + 63) / 64, 1}
+		blockDim = [3]uint32{16, 16, 1}
+	}
 	tA, tB := int32(0), int32(0)
 	if transA {
 		tA = 1
@@ -85,7 +92,7 @@ func GemmOwnF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb 
 		unsafe.Pointer(&alpha), unsafe.Pointer(&beta),
 		unsafe.Pointer(&lda), unsafe.Pointer(&ldb),
 	}
-	return Launch(fn, gridOf(total), [3]uint32{elemVMBlockDim, 1, 1}, 0, args)
+	return Launch(fn, grid, blockDim, 0, args)
 }
 
 // ownGemm gemm() 分派钩子：handled=false 回落 cublas 常规路径。
