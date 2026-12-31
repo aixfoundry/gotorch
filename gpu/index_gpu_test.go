@@ -9,7 +9,7 @@ import (
 
 // TestIndexSelectGPUVsCPU dim0 行聚集驻留路径：前向 gather + 反向确定性
 // scatter-add（重复索引）vs CPU 对拍（2e-5）；重复索引下多次建图反向
-// dx 逐位一致（此前走宿主 RT，数值对但每梯度整张量 PCIe 往返）。
+// dx 逐位一致（不走宿主 RT：每梯度整张量 PCIe 往返不必要）。
 func TestIndexSelectGPUVsCPU(t *testing.T) {
 	requireGPU(t)
 	rng := rand.New(rand.NewSource(47))

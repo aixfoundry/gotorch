@@ -116,7 +116,7 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 		return nil, false, nil
 	}
 	// 先物化再判布局：permuted 输入（Q·Kᵀ 等）stage 后 contiguize 安全
-	// 收集，不再早退拒收（裸 classify 在错误布局上是 ILLEGAL_ADDRESS）
+	// 收集（裸 classify 在错误布局上会 ILLEGAL_ADDRESS）
 	aR, err := stage(a, "MM a")
 	if err != nil {
 		return nil, true, err

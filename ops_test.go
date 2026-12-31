@@ -412,9 +412,9 @@ func TestPointwiseExtraForward(t *testing.T) {
 	})
 }
 
-// TestMaximumTie locks the PyTorch tie convention (torch 2.12.1 probe
-// 2026-12): on equal elements BOTH inputs receive half the gradient —
-// 语义修正（此前钉全量双份，与 torch backward 不符，探针为准标红更新）；
+// TestMaximumTie locks the PyTorch tie convention (torch 2.12.1 probe):
+// on equal elements BOTH inputs receive half the gradient —
+// 平局语义以 torch backward 探针为准；
 // fmax 平局则是 a 侧全量单侧分配（TestFmaxFminGrad）。
 func TestMaximumTie(t *testing.T) {
 	a := fdLeafT([]float64{2, 1}, 2)
@@ -435,7 +435,7 @@ func TestMaximumTie(t *testing.T) {
 	}
 }
 
-// TestMaxMinBackwardNaN：torch 探针（2026-12）——NaN 位（任一侧 NaN）
+// TestMaxMinBackwardNaN：torch 探针——NaN 位（任一侧 NaN）
 // 两输入各收全量 g（比较无序位按 tie 全量处理），严格相等平局各半。
 func TestMaxMinBackwardNaN(t *testing.T) {
 	// a=NaN, b=3 → 双份全量 7；a==b → 各半 4.5。
@@ -469,8 +469,8 @@ func TestMaxMinBackwardNaN(t *testing.T) {
 	}
 }
 
-// TestMinimumTie locks torch minimum backward ties (torch 2.12.1 探针
-// 2026-12)：平局两侧各半量 [7,8,4.5]/[0,0,4.5]（语义修正随 Maximum）。
+// TestMinimumTie locks torch minimum backward ties (torch 2.12.1 探针)：
+// 平局两侧各半量 [7,8,4.5]/[0,0,4.5]（与 Maximum 同款探针语义）。
 func TestMinimumTie(t *testing.T) {
 	a := fdLeafT([]float64{1, 2, 2}, 3)
 	b := fdLeafT([]float64{2, 3, 2}, 3)

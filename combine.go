@@ -349,7 +349,7 @@ func copyRegionD2D[T DType](dst, src *Tensor[T], dim, start int) error {
 // 散布进 dst 的 dim 段（dst strides 表达段间/段内布局，dim 段写入基址
 // 折进 offset）。strided src 先 gather 成连续段再散布（两次内核，无
 // PCIe 往返）。返回 false = 内核不覆盖（非 f32 / rank>8 / 零元素），
-// 调用方退回宿主中转。位级契约：纯内存搬运（无运算），与逐段 D2D
+// 调用方退回宿主中转。纯内存搬运（无运算），与逐段 D2D
 // 同序同值，全形状一致。
 func copyRegionDev[T DType](dst, src *Tensor[T], dim, start int) bool {
 	if _, f32 := any(float32(0)).(T); !f32 {

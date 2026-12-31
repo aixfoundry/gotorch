@@ -28,7 +28,7 @@ DispatchKeySet（64-bit 位集）+ TLS + per-backend 功能组合，全部服务
 - schema 校验（shape/dtype 检查）在各 kernel 入口手写，不建 schema 系统。
 - view/inplace 的版本号机制不在本层，归 autograd（03 分册）。
 
-## 决策记录：是否引入 Dispatcher 解耦（不引入，2026-12）
+## 决策记录：是否引入 Dispatcher 解耦（不引入）
 
 **问题**：能否复刻 PyTorch 的 Dispatcher，实现 tensor/autograd/后端解耦？
 
@@ -59,27 +59,17 @@ Dispatcher 的四个存在理由 gotorch 均不存在：多后端（单 CPU）�
 - 后端抽象：`Backend` 接口 / build tag 二选一（SIMD 已是雏形），静态绑定可内联。
 - **重引入条件**：出现第二个真实后端（GPU/Metal）或第三方 op 扩展需求时，改为 `map[OpKey]Kernel`；在此之前不做。
 
-## 决策记录 2：是否建 internal/aten 算子包（不建，2026-12）
+## 决策记录 2：是否建 internal/aten 算子包（不建）
 
 **问题**：仿照 PyTorch 的 ATen，把算子收进独立的 `aten` 包解耦核心？
 
 **结论**：不建。**Go 的方法必须定义在类型所在包**——`t.Add(b)` 这类方法式算子只能住在 `Tensor` 所在的根包；而独立 aten 包的 kernel 必然引用 `*Tensor`（反向 import 根包）→ 循环依赖。可建的前提是把 API 全面改为函数式（`aten.Add(a, b)`），用户将直接接触 aten 包——违背「PyTorch 用户从不接触 ATen」的体验（ATen 在 torch 里是 dispatcher+绑定层之下的纯内部层，Go 没有这层绑定机制）。
 
-**根包增长的吸收手段**：领域文件收敛（W16 已做：batch 后缀清零，136→117 文件）；子包只收「纯消费导出 API」的领域（nn/optim 已拆）；阈值后优先迁移此类领域，内核与算子留在根包。
+**根包增长的吸收手段**：领域文件收敛（batch 后缀清零，117 文件）；子包只收「纯消费导出 API」的领域（nn/optim 已拆）；阈值后优先迁移此类领域，内核与算子留在根包。
 
 **重引入条件**：若未来决定整体切换函数式 API（`aten.Add(a,b)` 风格，如 torch.nn.functional 的 Go 形态），则 aten 包成立——届时按「Tensor 类型下沉独立 core 包 + 全算子函数化」一次性重构。
 
-## 决策记录 2：是否建 internal/aten 算子包（不建，2026-12）
-
-**问题**：仿照 PyTorch 的 ATen，把算子收进独立的 `aten` 包解耦核心？
-
-**结论**：不建。**Go 的方法必须定义在类型所在包**——`t.Add(b)` 这类方法式算子只能住在 `Tensor` 所在的根包；而独立 aten 包的 kernel 必然引用 `*Tensor`（反向 import 根包）→ 循环依赖。可建的前提是把 API 全面改为函数式（`aten.Add(a, b)`），用户将直接接触 aten 包——违背「PyTorch 用户从不接触 ATen」的体验（ATen 在 torch 里是 dispatcher+绑定层之下的纯内部层，Go 没有这层绑定机制）。
-
-**根包增长的吸收手段**：领域文件收敛（W16 已做：batch 后缀清零，136→117 文件）；子包只收「纯消费导出 API」的领域（nn/optim 已拆）；阈值后优先迁移此类领域，内核与算子留在根包。
-
-**重引入条件**：若未来决定整体切换函数式 API（`aten.Add(a,b)` 风格，如 torch.nn.functional 的 Go 形态），则 aten 包成立——届时按「Tensor 类型下沉独立 core 包 + 全算子函数化」一次性重构。
-
-## 决策记录 3：算子双形态（方法 + 包级函数，2026-12）
+## 决策记录 3：算子双形态（方法 + 包级函数）
 
 **对齐目标**：PyTorch 同一算子的多入口（`torch.add(A,B)` / `A.add(B)` / `add_` / out 变体）——一份实现（native_functions.yaml 的 variants 声明）经代码生成产出全部绑定。
 

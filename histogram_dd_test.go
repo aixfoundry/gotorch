@@ -7,8 +7,8 @@ import (
 )
 
 // histogram_dd_test.go：histogramdd 族 + MedianDim / UniqueDim 统计变体
-// torch 钉值来自真 torch 2.12.1 CPU 探针（gotorch-py3 wrapper，
-// 2026-12 钉死）；torch CPU 未实现 histogramdd 反向，weight 梯度
+// torch 钉值来自真 torch 2.12.1 CPU 探针（gotorch-py3 wrapper）；
+// torch CPU 未实现 histogramdd 反向，weight 梯度
 // 用闭式公式的 FD 验证（plain → 每样本 1；density → 1/(sumW·w) −
 // S_b/(sumW²·w)）。梯度/中间 pin 全部写死。
 

@@ -1,6 +1,6 @@
 package nn
 
-// nn.Conv* 模块节点 jvp 探针钉值（torch 2.12.1 torch.func.jvp，2026-12）：
+// nn.Conv* 模块节点 jvp 探针钉值（torch 2.12.1 torch.func.jvp）：
 // 线性算子切线 = 同核作用于切线；torch CPU 侧 conv_transpose
 // 模块探针带 f32 噪底（末位 ~1e-7），钉值容差 1e-6 吸收。
 

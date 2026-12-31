@@ -1074,8 +1074,8 @@ func ConvTranspose3d[T DType](x, w, b *Tensor[T], strides, paddings, outputPaddi
 			// bc 可为 nil（无 bias 合法输入）：acc 路径同样要先判空，
 			// 否则 nil bias 在 half/bf16 快路径 panic（autocast 冒烟钉出）。
 			// 编码不依赖 bias——无 bias 的 half/bf16 前向同样走 halfEncodeFrom
-			//（修复：此前无 bias 时 acc 累计被丢弃、输出恒 0，torch 探针
-			// convt3d f16 无 bias 非零；有 bias 路径逐位不变）。
+			//（无 bias 时 acc 仍须累计写入输出，不可丢弃；torch 探针
+			// convt3d f16 无 bias 输出非零）。
 			if acc != nil {
 				if bc != nil {
 					for ni := range n {

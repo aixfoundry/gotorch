@@ -227,7 +227,8 @@ func g0(i int) float32 { return [3]float32{10, -0.25, 30}[i] }
 
 // TestSGDMomentumGradScale 验证 gs 缩放项：d = gs·g + wd·p（clip_grad_norm_
 // 的 .grad 预缩放等价于缩 SGD 的 g 项，wd 项不缩）。同时覆盖扩展组合的
-// 寄存器预算路径（此前 gs≠1+wd≠0+nesterov 超 16 寄存器被静默丢弃）。
+// 寄存器预算路径（gs≠1+wd≠0+nesterov 超 16 寄存器须显式报错，
+// 静默丢弃会产出错值）。
 func TestSGDMomentumGradScale(t *testing.T) {
 	requireGPU(t)
 	const lr, mu, wd, gs = 0.05, 0.9, 0.01, 0.5

@@ -405,7 +405,7 @@ func registerJVPAll[T DType]() {
 	registerJVP[T](jvpXlog1py[T], "Xlog1py")
 	registerJVP[T](jvpFmod[T], "Fmod")
 	registerJVP[T](jvpRemainder[T], "Remainder")
-	// JVP 小件扩展（torch 探针，2026-12）：
+	// JVP 小件扩展（torch 探针）：
 	// GELUApprox（tanh 近似变体，df = backward 核取 cot=1）+ special 域
 	// torch forward-AD 支持子集（i0/i0e/i1/i1e/ndtri/digamma/trigamma——
 	// bessel/多项式族 torch.func.jvp 静默零切线 → 白名单外零容忍，
@@ -674,7 +674,7 @@ func jvpSoftplus[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T]
 }
 
 func jvpGELU[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
-	// recorded 复合（torch 探针 2026-12：gelu jvp 切线带图且 d(t)/dx =
+	// recorded 复合（torch 探针：gelu jvp 切线带图且 d(t)/dx =
 	// gelu''·v ≠ 0 → df 侧须保留 x 依赖；erf/exp/add/mul 全在 jvp 白名单，
 	// 规则层经 jvpRuleFloor 抑制。值与原 raw geluGrad 核一致，钉值容差
 	// 1e-12 覆盖复合重排的末位舍入）：
@@ -724,7 +724,7 @@ func jvpGELU[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], er
 }
 
 func jvpRelu[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], error) {
-	// f'·t = t·step(out>0)：recorded GradM 形态（torch 探针 2026-12：relu
+	// f'·t = t·step(out>0)：recorded GradM 形态（torch 探针：relu
 	// jvp 切线带图且 d(t)/dx ≡ 0 → tan 槽同核链、x 槽零梯度；值与原 raw
 	// fused 内核逐位一致）。
 	var zero T
@@ -1003,7 +1003,7 @@ func jvpAtan2[T DType](inputs, tans []*Tensor[T], out *Tensor[T]) (*Tensor[T], e
 
 // jvpExtremum2 是 Maximum/Minimum 的切线：胜侧全切线、平局两侧均值
 // （探针钉：tie (ta+tb)/2，与 amax 同款 torch 语义）。NaN 位探针裁定
-// （2026-12 探针）：forward AD 走 where 选择语义——无序对
+// （探针钉）：forward AD 走 where 选择语义——无序对
 // （任一侧 NaN，含 NaN/NaN）不进平局均值分支，a 侧权重恒 0、b 侧恒 1
 // （torch maximum NaN 对 ta-only [0,0,0]、tb-only 全量）；与 backward 的
 // NaN 对双侧全量不同源，两语义各自探针钉。

@@ -1427,7 +1427,7 @@ func jvpCases[T DType]() []jvpCase[T] {
 		}},
 		// conv_tbc（time-major 薄壳）jvp：节点对 out 线性，切线 = 同物化
 		// 作用于切线；torch 探针（conv1d permute 复合 fwd-AD，
-		// conv_tbc 自身无 forward 公式）2026-12 钉值。
+		// conv_tbc 自身无 forward 公式）钉值。
 		{"convtbc_tx_tw_tb", func() ([]*Tensor[T], []*Tensor[T], func() *Tensor[T]) {
 			x := mk([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 2, 2, 3)
 			w := mk([]float64{1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1}, 2, 3, 2)
@@ -1914,7 +1914,7 @@ func TestJvpWhitelistOut(t *testing.T) {
 		}
 	}
 	// special 域 bessel/多项式族：torch.func.jvp 静默零切线（torch 探针
-	// 2026-12：bessel_j0/j1/y0/y1、modified_bessel_k0/k1、
+	// torch 探针：bessel_j0/j1/y0/y1、modified_bessel_k0/k1、
 	// scaled k0/k1、spherical_bessel_j0、airy_ai、chebyshev/shifted/hermite/
 	// laguerre/legendre 全族切线恒 0——forward AD 无公式），gotorch 不注册
 	// 规则（零容忍），切线抵达即 ErrNoJVPRule 列名。
@@ -2123,7 +2123,7 @@ func TestJvpMatmulBroadcastShape(t *testing.T) {
 }
 
 // TestJvpActTangentGraphConnected：relu/gelu/leaky 的 jvp 切线带图且可对
-// Backward 可微（torch 2.12.1 探针 2026-12：三者切线 grad_fn 非
+// Backward 可微（torch 2.12.1 探针：三者切线 grad_fn 非
 // nil；relu/leaky d(t)/dx ≡ 0，gelu d(t)/dx = gelu”·v）。
 func TestJvpActTangentGraphConnected(t *testing.T) {
 	xs := []float64{-2, -1, 0, 1, 2}

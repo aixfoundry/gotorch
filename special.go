@@ -2078,8 +2078,7 @@ func (t *Tensor[T]) LogitInplace() (*Tensor[T], error) { return LogitInplace(t) 
 // eps 形态)：x < eps → eps，x > 1−eps → 1−eps，其余原样（torch 钉语义，
 // 含 eps>0.5 退化分支：x<eps → eps 否则 1−eps；eps=0 时域外饱和 ±Inf，
 // eps=None 才 NaN）。可微：backward = g/(x'·(1−x'))，x' 为钳制后值（torch
-// 钉 eps=.1 梯度 [0,4,0]）。若已有 LogitEps 形态则可并入——本仓库此前只有
-// Logit（无 eps）。
+// 钉 eps=.1 梯度 [0,4,0]）。
 func (t *Tensor[T]) LogitS(eps float64) (*Tensor[T], error) {
 	clamped := make([]T, t.Impl.Numel)
 	i := 0

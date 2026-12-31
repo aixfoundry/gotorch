@@ -167,7 +167,7 @@ func TestBinaryGPUVsCPU(t *testing.T) {
 }
 
 // TestBcast0GradGPUVsCPU 首维广播 backward：广播侧梯度 = 跨块求和
-// （此前 shortcut 返回 nil 是静默错梯度）。
+// （shortcut 返回 nil 即静默错梯度，本测验证非 nil）。
 func TestBcast0GradGPUVsCPU(t *testing.T) {
 	requireGPU(t)
 	rng := rand.New(rand.NewSource(23))
@@ -358,7 +358,7 @@ func TestDropoutGPU(t *testing.T) {
 
 // TestScalarBcastYGradGPUVsCPU 标量/广播 y 的二元 backward：dy 在广播维
 // 归约回 y 原形（标量=全量求和）。驻留 MSE loss 链产驻留梯度，GPU vs CPU
-// 逐槽对拍——此前标量 y 槽梯度被静默丢弃（引擎按位映射，缺位即丢）。
+// 逐槽对拍（引擎按位映射，缺位即静默丢梯度）。
 func TestScalarBcastYGradGPUVsCPU(t *testing.T) {
 	requireGPU(t)
 	rng := rand.New(rand.NewSource(31))

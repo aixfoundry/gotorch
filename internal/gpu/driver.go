@@ -379,8 +379,8 @@ func Free(p DevicePtr) error {
 
 // Memset8 将 dst 起始 count 字节置为 v 并阻塞至完成。
 // 捕获窗内改为 capture stream 上的异步 memset（成为图 memset 节点，
-// 回放每 iter 重放清零——zerosResident/Cat 依赖此语义）；异步化不再
-// 阻塞，宿主随后读取需经 Sync/D2H 的同步点保证可见。
+// 回放每 iter 重放清零——zerosResident/Cat 依赖此语义）；窗内异步
+// memset 不阻塞，宿主随后读取需经 Sync/D2H 的同步点保证可见。
 func Memset8(dst DevicePtr, v byte, count uint64) error {
 	if s := curStream(); s != 0 {
 		return withCtx(func(a *drvAPI) error {

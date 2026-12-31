@@ -122,7 +122,7 @@ func TestSincValues(t *testing.T) {
 }
 
 // TestSpecialGradients: I0/I0e/I1/I1e/Trigamma 梯度链钉值（torch 2.12.1
-// autograd.grad 探针，f64+f32；此前这些算子 forward-only 零梯度，审计
+// autograd.grad 探针，f64+f32；覆盖 special 域全部可微算子，审计
 // 结论落地）。梯度内核：I0→I1、I0e→I1e−sign·I0e、I1→(I0+I2)/2、
 // I1e→(I0e+I2e)/2−sign·I1e、Trigamma→ψ”（polygammaK(2)）。
 func TestSpecialGradients(t *testing.T) {
@@ -453,7 +453,7 @@ func TestTrigammaValues(t *testing.T) {
 		{0.5, math.Pi * math.Pi / 2, 1e-9},
 		// torch 2.12.1 polygamma(1, 10) = 0.1051663356816857
 		{10, 0.1051663356816857, 1e-10},
-		// 大 x 探针钉值（torch 2.12.1 polygamma(1)，2026-12）：
+		// 大 x 探针钉值（torch 2.12.1 polygamma(1)）：
 		// gotorch ATen 同源内核与 torch 逐位一致至 1e-12 级（50/100 处
 		// ≤3.5e-18；前次审计报告的 ~1e-9 前向偏差实为 ATen 内核小 x 固有误差，
 		// torch 自身同量级，内核无需升级）。

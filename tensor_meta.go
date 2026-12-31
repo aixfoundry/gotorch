@@ -601,8 +601,8 @@ func LeInplace[T DType](t, other *Tensor[T]) (*Tensor[T], error) {
 func (t *Tensor[T]) LeInplace(other *Tensor[T]) (*Tensor[T], error) { return LeInplace(t, other) }
 
 // ---------------------------------------------------------------------------
-// in-place 比较族补全（aten::ne_/lt_/gt_.Scalar/greater_equal_…——此前已
-// 提供 eq_/ge_/gt_.Tensor/le_.Tensor，本组补齐剩余重载）。写回 self dtype 的
+// in-place 比较族（aten::ne_/lt_/gt_.Scalar/greater_equal_… 等标量/Tensor
+// 重载；eq_/ge_/le_ 见各自实现）。写回 self dtype 的
 // 0/1（bool self 合法，torch 2.12.1 探针钉），广播缩形报错与图守卫在
 // inplaceWrite。
 // ---------------------------------------------------------------------------

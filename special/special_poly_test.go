@@ -352,8 +352,8 @@ func TestBesselFD(t *testing.T) {
 		})
 	}
 	// trigamma 无 FD 项：ATen 同源内核前向误差 ~4e-10（torch 自身同量级；
-	// 大 x（≥10）与 torch 逐位一致至 1e-12 级——torch 探针 2026-12；前次审计
-	// 报告的「torch 1e-17 级」不成立，内核无需升级），FD 噪声底
+	// 大 x（≥10）与 torch 逐位一致至 1e-12 级——torch 探针（ATen 同源内核
+	// 前向误差 ~4e-10，不存在 1e-17 级参照），FD 噪声底
 	// （~前向误差/2ε ≈ 1e-5）盖过 ψ''；解析链已由 TestSpecialGradients 对
 	// torch polygamma(1) 链 1e-11 钉值覆盖（强于 FD）。
 	// i0e/i1e FD 保守取 x>0 的 0.3/1.2（fnI1e 小 |x| 符号已修复：奇函数

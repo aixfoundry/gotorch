@@ -1554,7 +1554,7 @@ func (t *Tensor[T]) LeakyRelu(negativeSlope float64) (*Tensor[T], error) {
 			return []*Tensor[T]{ga}, err
 		},
 		// jvp：f'·t = t·mask(x<0?slope:1)（recorded GradM 形态——torch 探针
-		// 2026-12：切线带图且 d(t)/dx ≡ 0，tan 槽同核链、x 槽零；值与原
+		// torch 探针：切线带图且 d(t)/dx ≡ 0，tan 槽同核链、x 槽零；值与原
 		// raw 内核逐位一致）。
 		func(ins, tans []*Tensor[T], _ *Tensor[T]) (*Tensor[T], error) {
 			mask, err := unary(t, floatFn1[T](func(x float64) float64 {

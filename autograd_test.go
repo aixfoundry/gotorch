@@ -197,7 +197,7 @@ func TestSumToShapeTable(t *testing.T) {
 		{"rowSumToRank1", []float64{1, 2, 3, 4, 5, 6}, []int{2, 3}, []float64{5, 7, 9}, []int{3}},
 		// 展开支（g 秩更低，右对齐补 1 后逐位复制——torch sum_to_size 只缩
 		// 不展，此向是 gotorch 对低秩梯度的容错约定，与 recorded 侧
-		// sumToShapeG 的 ones 广播 Mul 逐位一致，探针 2026-12 对拍）。
+		// sumToShapeG 的 ones 广播 Mul 逐位一致，探针对拍）。
 		{"expandBackScalar", []float64{7}, []int{1}, []float64{7, 7, 7, 7}, []int{2, 2}},
 		{"expandBackRank1", []float64{7, 9}, []int{2}, []float64{7, 9, 7, 9, 7, 9}, []int{3, 2}},
 	}
@@ -228,7 +228,7 @@ func TestSumToShapeRejectsIncompatible(t *testing.T) {
 
 // TestSumToShapeRawMatchesRecorded：裸核 sumToShape 与 createGraph 侧
 // sumToShapeG 在同形下逐位一致（二阶对拍：[k]→[n,k] 形态 recorded
-// 已验，裸核经探针补验——无 OOB，含 offset-view 输入；2026-12）。
+// 已验，裸核经探针补验——无 OOB，含 offset-view 输入）。
 func TestSumToShapeRawMatchesRecorded(t *testing.T) {
 	cases := []struct {
 		data  []float64

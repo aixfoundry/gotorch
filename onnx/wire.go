@@ -8,7 +8,7 @@ package onnx
 import "math"
 
 // Field numbers fixed against the official onnx.proto3 (onnx 1.18.0
-// DESCRIPTOR dump, 2026-12):
+// DESCRIPTOR dump):
 //
 //	ModelProto:   ir_version=1 producer_name=2 graph=7 opset_import=8 metadata_props=14
 //	GraphProto:   node=1 name=2 initializer=5 input=11 output=12 value_info=13

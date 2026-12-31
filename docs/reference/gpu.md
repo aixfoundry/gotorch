@@ -22,9 +22,8 @@
 - **权威校验 = 驱动 JIT**：`cuModuleLoadData` 失败即语法/版本错误，测试已覆盖
   （TestPTXAssetsPresent + 各内核加载）
 - **离线校验**：`ptxas --gpu-name=sm_75 -c file.ptx -o /dev/null` 可定位行号，
-  但必须用与产出工具链匹配的版本——CUDA 12.9 的 ptxas 只认 `.version 8.0`，
-  会误报（2026-12 实证：远端 /usr/bin/ptxas 对 8.4 资产全报
-  "Unsupported .version"，而驱动 JIT 正常）。离线校验需装 CUDA 13 ptxas
+  但必须用与产出工具链匹配的版本——CUDA 12.9 的 ptxas 只认 `.version 8.0`，对 8.4 资产报
+  "Unsupported .version"（驱动 JIT 正常）。离线校验需装 CUDA 13 ptxas
 - **修正路径**：手改 PTX 不是常规操作；资产问题应回溯到 compute-cuda 上游
   `kernels/gomlx/*.cu` 源码重新编译，或按 ABI 契约重产对应 module
 - PTX ISA 文档（docs.nvidia.com/cuda/parallel-thread-execution/）仅在核对
@@ -91,8 +90,8 @@ gpu_hook.go 的 GPUDispatch 分发，nn/optim 零改动接入（d18c575/748d295/
 - **无操作数驻留 → 回落 CPU**（handled=false），GPU 与 CPU 路径可混跑
 - **任一操作数驻留而不支持 → error**：拒绝静默错值，绝不把驻留张量漏进
   读 Data 的 CPU 内核
-- `Tensor.Data()` 遇驻留张量 panic（Data 为 nil，CPU 侧消费方此前会
-  静默 no-op 循环零次）（748d295）
+- `Tensor.Data()` 遇驻留张量 panic（Data 为 nil，否则 CPU 侧消费方会
+  静默 no-op 循环零次）
 - 仅 f32：内核资产 v1 只覆盖 float32 域；非朴素超参（SGD momentum 之外的
   Adam wd/amsgrad/maximize）显式 panic，不做静默 CPU 回落
 - 宿主操作数自动 H2D 暂存；视图构造传播 Dev 字段（转置视图保持驻留）；
@@ -103,27 +102,25 @@ gpu_hook.go 的 GPUDispatch 分发，nn/optim 零改动接入（d18c575/748d295/
 
 参数初始化用 nn/initx 包内独立 RNG（defaultRNG），与 root 生成器
 （ManualSeed/GetRNGState，torch.manual_seed 语义）是两条独立流：跨 run
-复现确定性须调 `initx.SetSeed`，只 ManualSeed 不钉住初始化（d18c575
-测试实证两处都钉）。DefaultRNG 仅供 initx 分裂前已消费该流的老模块
+复现确定性须调 `initx.SetSeed`，只 ManualSeed 不钉住初始化（测试实证两处都钉）。DefaultRNG 仅供 initx 分裂前已消费该流的老模块
 （如 Dropout mask）续用。
 
-## 异步执行模型（033afbc）
+## 异步执行模型
 
-每 op `cuCtxSynchronize` 已去除：内核与 cuBLAS 全部 stream 0 排队按序
-执行，同步点收敛到 H2D/D2H 阻塞拷贝（Go 切片生命周期天然安全）。
+无每 op `cuCtxSynchronize`：内核与 cuBLAS 全部 stream 0 排队按序执行，
+同步点收敛到 H2D/D2H 阻塞拷贝（Go 切片生命周期天然安全）。
 后果：**内核错误归因点后移**——launch 本身不再同步报错，错误要到下一个
 阻塞拷贝处才显现，调试时勿按 launch 位置归因。cuMemFree 对在用显存
 驱动延迟回收，无 use-after-free。RTX 3090 实测各 op 时延 -26%~-46%。
 
-## 端到端验收结论（08b3037）
+## 端到端验收
 
 TestFitGPUCNN：train.Fit + Sequential(Conv2d 3×3 pad1 → Relu → Flatten →
 Linear) + MseLoss + SGD，60 epochs 全循环 GPU 执行（conv im2col/GEMM/
 bias 前向、scatter/GEMM/双归约反向、逐元素、优化器、loss 读取）。
 RTX 3090 验证：gpu final 3.58982e-05 vs cpu 3.58983e-05（相对差 2.7e-6），
 双侧收敛阈值 <1e-3 全过。Relu 已解除 1D/2D 秩限制（逐元素 op 与秩无关，
-连续性守卫已有）。此前 MLP 级验收（d18c575）：300ep 收敛 1.5e-9，
-gpu/cpu 相对差 8.8e-7。
+连续性守卫已有）。
 
 ## 验证环境
 

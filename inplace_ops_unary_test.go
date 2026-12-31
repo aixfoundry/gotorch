@@ -202,7 +202,7 @@ func TestActivationInplacePinned(t *testing.T) {
 			ipWant(t, x.Data(), tc.want, 1e-12, tc.name)
 		})
 	}
-	// celu_ 内核此前已提供（回归抽查：F.celu(α=1.5,inplace) f64 探针）。
+	// 回归抽查：F.celu(α=1.5,inplace) f64 探针。
 	x := outF64(t, append([]float64(nil), in...), len(in))
 	if _, err := x.CeluInplace(1.5); err != nil {
 		t.Fatalf("celu_: %v", err)

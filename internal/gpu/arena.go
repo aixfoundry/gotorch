@@ -121,7 +121,7 @@ func (a *Arena) appendChunk() error {
 }
 
 // NewArenaForCapture 预建捕获 arena（训练链 fwd+bwd 双窗共享；CaptureShared
-// attach）。显式 Release 释放——首图 Free 不再持有所有权。
+// attach）。须显式 Release 释放。
 func NewArenaForCapture(bytes uint64) (*Arena, error) { return newArena(bytes) }
 
 // SetLivenessOffsets 挂 liveness 压缩布局表（查表 bump；表序 = 测量遍

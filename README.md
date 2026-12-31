@@ -46,7 +46,7 @@ Bluestein 非幂长）/反向公式算子（`*Backward` 系列）/DataLoader/**t
 - MLP 端到端 fwd+bwd 1.5×（1.53 vs 1.01ms）——训练主路径可用
 - 红线：驻留但不支持的算子显式报错，绝不静默回落 CPU 错算
 
-**CPU/SIMD**（vs 串行基线；2026-12-31 起数值契约为容差制，见 AGENTS.md）：
+**CPU/SIMD**（vs 串行基线；数值契约为容差制，见 AGENTS.md）：
 
 - matmul 2048³ 串行 14.1s → 多线程 **156ms（91×）**：64×64 块 +
   向量化 axpy 内核（内嵌 gonum 汇编，BSD-3）

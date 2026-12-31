@@ -68,7 +68,7 @@ func liveNoteUse(p igpu.DevicePtr) {
 	}
 	i, ok := liveTr.ptrs[p]
 	if !ok {
-		return // 非 liveness 会话分配（跨会话遗留），忽略
+		return // 非 liveness 会话的分配，忽略
 	}
 	liveTr.seq++
 	if liveTr.events[i].death < liveTr.seq {

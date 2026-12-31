@@ -14,7 +14,7 @@ func triPin(i int) float32 {
 }
 
 // TestKLDivTorchPin KLDiv 三归约钉值：PyTorch 2.11.0+cu130 生成（175
-// 实测 2026-12-24）。input=tri(i)·0.1，target=|tri(i−5)| 归一化分布。
+// 实测）。input=tri(i)·0.1，target=|tri(i−5)| 归一化分布。
 func TestKLDivTorchPin(t *testing.T) {
 	const n = 32
 	xs := make([]float32, n)
@@ -87,7 +87,7 @@ func abs32(v float32) float32 {
 }
 
 // TestUpsampleBilinear2dTorchPin 双线性上采样 fwd+bwd 钉值（torch 2.11.0
-// interpolate bilinear align_corners=false，175 实测 2026-12-24）。
+// interpolate bilinear align_corners=false，175 实测）。
 func TestUpsampleBilinear2dTorchPin(t *testing.T) {
 	tri8 := func(i int) float32 {
 		i = ((i % 17) + 17) % 17

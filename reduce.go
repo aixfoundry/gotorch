@@ -122,7 +122,7 @@ func meanInto[T DType](t *Tensor[T], dims []int, count int) (*Tensor[T], error) 
 }
 
 // Max returns the maximum over all elements as a 0-dim tensor.
-// torch 探针钉值（2026-12）：NaN 恒胜（结果=最后一个 NaN）、平局保留后值
+// torch 探针钉值：NaN 恒胜（结果=最后一个 NaN）、平局保留后值
 // （±0 取后者）。Backward scatters the gradient onto the extremum position
 // (first occurrence of the winning value — the NaN position when NaN wins).
 func (t *Tensor[T]) Max() (*Tensor[T], error) {
@@ -477,7 +477,7 @@ func amaxRoundTrip(t *Tensor[float32], dims []int, keepDims, wantMax bool) (*Ten
 }
 
 // ArgMax returns the first-index-of-maximum as a 0-dim int64 tensor.
-// torch 探针钉值（2026-12）：值大者胜，tie 与 NaN 取更小索引（NaN 算最大：
+// torch 探针钉值：值大者胜，tie 与 NaN 取更小索引（NaN 算最大：
 // [1,NaN,3] → 1、[NaN,NaN,3] → 0）。
 // Non-differentiable: never recorded (no float input gradient exists;
 // PyTorch marks argmax nondifferentiable).
@@ -738,7 +738,7 @@ func addRed[T DType](a, b T) T {
 
 // maxRed folds with greater-than, first-seen wins ties (NaN 恒败：IEEE 语义，
 // fmax/fmin/Maximum/nanExtreme 依赖). Reduce-extremum forward kernels use
-// maxFoldTorch instead — torch 探针钉值（2026-12，2.4.0+cu121）。
+// maxFoldTorch instead — torch 探针钉值（2.4.0+cu121）。
 func maxRed[T DType](a, b T) T {
 	if gtAny(any(b), any(a)) {
 		return b
@@ -754,7 +754,7 @@ func minRed[T DType](a, b T) T {
 	return a
 }
 
-// --- 归约极值直访内核（torch 探针钉值 2.4.0+cu121，2026-12 实测） ---
+// --- 归约极值直访内核（torch 探针钉值 2.4.0+cu121） ---
 //
 // 钉值：max/min 平局保留后值（±0：max([-0,+0])=+0、max([+0,-0])=-0，标量
 // 与向量化尺寸一致）；NaN 恒胜 → 结果为最后一个 NaN（min 同理）。

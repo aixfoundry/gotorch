@@ -219,7 +219,7 @@ func TestLogSoftmaxBackwardGPUVsCPU(t *testing.T) {
 
 // TestElemLossTorchPin 钉值：数据 x[i]=tri(i)（±30 覆盖溢出分支），y 取
 // {0,1}（bce）/ y2=tri(i-3)·0.5（其余）。期望值由 PyTorch 2.11.0+cu130
-// 生成（175 实测 2026-12-23，mean reduction，backward seed=ones）。
+// 生成（175 实测，mean reduction，backward seed=ones）。
 func TestElemLossTorchPin(t *testing.T) {
 	const n = 32
 	tri := func(i int) float32 {
@@ -296,7 +296,7 @@ func TestElemLossTorchPin(t *testing.T) {
 }
 
 // TestLogSoftmaxBackwardTorchPin 钉值：x[m,n] 数据 x[i][j]=tri(i*8+j)·0.05，
-// seed[i][j]=float32((i*8+j)%5)−2；期望值 torch 2.11.0+cu130（175，2026-12-23）。
+// seed[i][j]=float32((i*8+j)%5)−2；期望值 torch 2.11.0+cu130（175 实测）。
 func TestLogSoftmaxBackwardTorchPin(t *testing.T) {
 	const m, n = 4, 8
 	tri := func(i int) float32 {
@@ -328,7 +328,7 @@ func TestLogSoftmaxBackwardTorchPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dx := xt.Grad().Data()
-	// 期望值：torch 2.11.0+cu130 钉值（175 实测 2026-12-23）
+	// 期望值：torch 2.11.0+cu130 钉值（175 实测）
 	var want [32]float32 = [32]float32{
 		-1.633152, -0.6308517, 0.3714627, 1.373792, 2.376135, -1.621507, -0.6191337, 0.3832542,
 		0.8777173, 1.876951, -2.123821, -1.124597, -0.1253784, 0.8738356, 1.873044, -2.127751,

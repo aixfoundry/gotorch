@@ -996,7 +996,7 @@ func TestFDCumMaxMin(t *testing.T) {
 
 // --- 极值归约直访内核：torch 探针钉值 + 位级并行（reduce_extreme） ---
 
-// TestReduceExtremeTorchPins torch 2.4.0+cu121 探针钉值（2026-12 实测，
+// TestReduceExtremeTorchPins torch 2.4.0+cu121 探针钉值（
 // max/min/argmax/argmin 与 f16/f32/f64/bf16 一致）：
 //   - max/min：NaN 恒胜（结果=最后一个 NaN）、平局保留后值（±0 取后者）；
 //   - argmax/argmin：值大者胜，tie 与 NaN 取更小索引（NaN 算极值）。

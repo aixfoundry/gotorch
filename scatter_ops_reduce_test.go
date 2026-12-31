@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// ScatterReduce 钉值来源：真 torch 2.12.1+cu130 探针（2026-12）。
+// ScatterReduce 钉值来源：真 torch 2.12.1+cu130 探针。
 // forward: inp=[5,6,7], idx=[0,1,2,0], src=[1,2,3,4] 及 2-D/untouched 变体;
 // backward: 同输入 seed=ones 的 autograd 梯度，逐 reduce × includeSelf 钉死。
 

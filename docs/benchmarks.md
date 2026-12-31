@@ -8,7 +8,7 @@
 - CPU：Intel Xeon E5-2680 v4（2×14C/28T，AVX2，无 AVX-512）
 - GPU：NVIDIA GeForce RTX 3090（fp32；torch CUDA 用 CUDA_VISIBLE_DEVICES 固定单卡）
 - 软件：go1.27.5 linux/amd64（CGO_ENABLED=0 纯 Go 构建）；PyTorch 2.11.0+cu130
-- 日期：2026-12-24（llama-server 退场后的空闲机复测，多轮取中位数；v0.5.0 标注数字为高负载快照）
+- 日期：2026-12-24（多轮取中位数；v0.5.0 标注数字为高负载快照）
 - 复现：`bench/perf`（gotorch 三模式）+ `bench/perf_torch.py`（PyTorch 两侧），
   形状/迭代数两侧严格一致，GPU 以末次 Fetch 兜底同步、预热对齐
 

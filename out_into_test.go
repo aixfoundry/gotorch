@@ -8,7 +8,7 @@ import (
 
 // TestOutIntoLogicalOrder: 非连续 src（转置视图）按逻辑序拷入（torch 探针钉：
 // arange(12).view(3,4).t() 经 abs out= 得 [[0,4,8],[1,5,9],[2,6,10],[3,7,11]]
-// bitwise；raw 存储序拷贝会得转置前的存储布局，此前为静默错值）。
+// bitwise；raw 存储序拷贝会得转置前的存储布局，即静默错值）。
 func TestOutIntoLogicalOrder(t *testing.T) {
 	src, err := f64T(t, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 3, 4).T()
 	if err != nil {

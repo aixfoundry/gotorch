@@ -276,7 +276,7 @@ func GemmStridedBatchedF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool
 
 // cublas 固定 workspace：64 MiB 覆盖 sm75–sm90 全部默认档（默认约
 // 4–32 MiB 视架构），进程生命周期持有——cublasSetWorkspace 之后 cublas
-// 不再自行 Alloc/Free workspace（捕获窗内致命）。对逐算子路径无害
+// 之后 cublas 不自行 Alloc/Free workspace（捕获窗内致命）。对逐算子路径无害
 // （等价换一块预分配 scratch），只做一次。
 const cublasWSBytes = 64 << 20
 
@@ -322,11 +322,11 @@ func cublasBindStream(stream uintptr) error {
 
 // ---- cublasLt 路径（CUDA Graph capture-safe GEMM）----
 //
-// 3090/驱动 580.178 实证：legacy cublasSgemm 的部分形状分支在流捕获窗内
+// 3090/驱动 580.178：legacy cublasSgemm 的部分形状分支在流捕获窗内
 // 首调驱动级挂死；窗前形状预热把挂死转为 status 13（EXECUTION_FAILED）
 // ——该形状内核在捕获语义下根本跑不通。torch 的 CUDA Graph 路径用的是
 // cublasLt：algo 由启发式在窗外选好（显式 workspace 预分配），窗内调用
-// 不再触发内部分配/内核搜索——这是文档明示的 capture-safe 路径。
+// 不触发内部分配/内核搜索——这是文档明示的 capture-safe 路径。
 //
 // 布局映射与 legacy gemm() 同一套实证公式（列主序镜像 row-major）：
 //	desc TRANSA=opB、TRANSB=opA；A'=b 缓冲 (n,k) ld=ldb、B'=a 缓冲 (k,m)

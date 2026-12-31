@@ -1046,8 +1046,7 @@ func maskedGrad2[T DType](g, a, b *Tensor[T], keep func(any, any) bool) *Tensor[
 }
 
 // Maximum returns the elementwise maximum of t and b with broadcasting
-// (aten::maximum). Backward: 胜侧全量、平局两侧各 0.5（torch backward 探针
-// 2026-12：tie (g/2, g/2)，语义修正——旧全量双份钉值已更新）。
+// (aten::maximum). Backward: 胜侧全量、平局两侧各 0.5（torch backward 探针：tie (g/2, g/2)）。
 func (t *Tensor[T]) Maximum(b *Tensor[T]) (*Tensor[T], error) {
 	if GPUHook != nil && GPUHook.Binary != nil && fmt.Sprint(t.Impl.Sizes) == fmt.Sprint(b.Impl.Sizes) {
 		if out, handled, err := gpuDispatchNamed2(t, b, "max", GPUHook.Binary); handled {
@@ -1079,7 +1078,7 @@ func gradTieSplit2[T DType](g, a, b *Tensor[T], wantMax, selfIsA bool) *Tensor[T
 	ib := broadcastImpls(shape, b)
 	ig := broadcastImpls(shape, g)
 	wA := func(x, y any) float64 {
-		// NaN 对（任一侧）：两侧全量（torch 探针 2026-12：maximum/
+		// NaN 对（任一侧）：两侧全量（torch 探针：maximum/
 		// minimum backward NaN 位双份全量——比较无序位 torch 按 tie 全量
 		// 处理；NaN≠NaN 排除严格相等位）。
 		if isNaNAny(x) || isNaNAny(y) {

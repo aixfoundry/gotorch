@@ -32,7 +32,7 @@
   （1D/2D/N-D radix-2 快路径 + 慢路径）、复数 DType、反向公式算子
   （*Backward 系列）、DataLoader、GradScaler、泛型 Module[T]/Optimizer[T]、
   可选 SIMD（GOEXPERIMENT=simd）
-- **并发安全**：`go test -race ./...` 全量通过（2026-12-10，零 data race；
+- **并发安全**：`go test -race ./...` 全量通过（零 data race；
   P2 引擎按单 goroutine 设计，测试无并发用例）
 - **近期新增能力**：3D 卷积与池化（Conv3d/ConvTranspose3d/MaxPool3d/
   AvgPool3d/自适应 3d/MaxUnpool3d）、变长序列 PackedSequence（pack/pad +

@@ -637,7 +637,7 @@ func (t *Tensor[T]) FloorDivideInplace(b *Tensor[T]) (*Tensor[T], error) {
 }
 
 // CopysignSInplace replaces t with copysign(t, s) in place
-// (aten::copysign_.Scalar；此前只做了 Tensor 版，标量版缺失——本处补齐).
+// (aten::copysign_.Scalar，标量重载).
 // 探针：copysign_(-2.0) → [-3,-4]，∂/∂s ≡ 0 沿 Copysign。
 func CopysignSInplace[T DType](t *Tensor[T], s T) (*Tensor[T], error) {
 	return inplaceWrite("copysign_", t, func() (*Tensor[T], error) { return t.Copysign(scalarTensor(s)) })
@@ -807,8 +807,7 @@ func DivideTInplace[T DType](t, b *Tensor[T]) (*Tensor[T], error) { return DivIn
 // DivideTInplace is the method form of DivideTInplace.
 func (t *Tensor[T]) DivideTInplace(b *Tensor[T]) (*Tensor[T], error) { return DivideTInplace(t, b) }
 
-// FloorDivideS returns ⌊t/s⌋ (aten::floor_divide.Scalar；此前只做了 Tensor
-// 版). torch 探针钉值：floor_divide(-7, 2) = -4（int/float 同 floor）。
+// FloorDivideS returns ⌊t/s⌋ (aten::floor_divide.Scalar，标量重载). torch 探针钉值：floor_divide(-7, 2) = -4（int/float 同 floor）。
 // **0 除特例（torch 2.12.1 实测）**：float → ±Inf（真除后再 floor，不是 0）；
 // int → ZeroDivisionError。float 沿 Go ±Inf 直落（Floor(±Inf)=±Inf），int64
 // 前置硬校验报 ErrDimInvalid（沿 FloorDivide 约定，写值前失败）。

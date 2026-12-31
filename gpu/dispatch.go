@@ -103,7 +103,7 @@ func devLayout(t *gotorch.Tensor[float32]) (int, error) {
 
 // stageCache 捕获准备期宿主常量的驻留暂存缓存：测量遍（H2D 合法）把
 // 宿主张量上传一次并留存宿主字节副本，捕获遍按内容键命中后 D2D 拷入
-// arena——图回放读取稳定指针，宿主常量不再逐 iter H2D。键 = 形状签名
+// arena——图回放读取稳定指针，宿主常量零逐 iter H2D。键 = 形状签名
 // + 数据 FNV64（MulS 标量等每 iter 新建的张量按内容复用）；捕获遍命中
 // 还须字节逐一对账（防 hash 碰撞错值——错值红线）。仅 AllocSession 期
 // 读写，逐算子/训练路径零影响；每个 CaptureGraph 会话清空重建。
@@ -535,7 +535,7 @@ func dispatchSGD(p, buf *gotorch.Tensor[float32], lr, momentum, wd float64, nest
 // 且 gs==1&&wd==0 的既有验证形态保留）。首步 buf=g 的语义由零初始化 buf
 // 代跑（μ·0+d=d，torch 首步 buf=d_p 逐位一致）。
 // ElemVM 预算（16 寄存器/12 常量/48 指令）内构建，超限显式报错——
-// 此前忽略 builder 错误会在寄存器耗尽时静默产出错值程序。
+// builder 错误不可忽略：寄存器耗尽时会静默产出错值程序。
 func momentumSGDProgram(lr, mu, wd, gs float32, nesterov bool) (*igpu.Program, error) {
 	b := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	b.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0) // p
