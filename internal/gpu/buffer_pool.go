@@ -21,8 +21,11 @@ import (
 // 最低桶（碎片与泄漏兜底）；池高水位随进程运行单调记录。
 
 // 池默认关闭（复用安全性复查中——当前开启会在 v2 训练链前向触发
-// CUDA_ERROR_ILLEGAL_ADDRESS，get/put 双侧 Sync 亦不解除，疑非流序
-// 竞态而是双重入池/映射类问题）；GOTORCH_POOL=1 显式启用供复现。
+// CUDA_ERROR_ILLEGAL_ADDRESS，get/put 双侧 Sync 亦不解除——排除简单
+// 流序竞态；嫌疑「双重入池」（freeGradBuffer 置 Dev=nil 后，同块经
+// 另一引用路径的 finalizer 再 Free → 同块两主）或 VA 映射类问题。
+// 下轮定位起点：put 时打池块指纹/代数，get 时发现同块已有主即报警；
+// 或 Alloc/Free 配对审计断言。GOTORCH_POOL=1 显式启用供复现。
 var noPool = os.Getenv("GOTORCH_POOL") == ""
 
 // poolMaxTotalFactor 池总水位相对池高水位的膨胀上限；超限批量释放。
