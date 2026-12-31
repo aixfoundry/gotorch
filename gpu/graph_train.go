@@ -157,6 +157,15 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// 间隙排空 finalizer。FreeOSMemory 的同步 finalizer 遍历会与驱动
 	// 上下文死锁（finalizer 线程 cuMemFreeAsync），只用 runtime.GC。
 	runtime.GC()
+	// 窗间排空：GC 标记的 finalizer 异步跑 cuMemFreeAsync，开 bwd 窗前
+	// 必须排完（fwd 窗同款处理；901 INVALIDATED 实证）。
+	for range 20 {
+		runtime.Gosched()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e := igpu.Sync(); e != nil {
+		return nil, e
+	}
 	// ---- 捕获遍（bwd 图）：独立窗口录 loss 链 + 反向（共享 arena）。
 	var total *gotorch.Tensor[float32]
 	gb, err := igpu.CaptureShared(0, arena, func() error {
