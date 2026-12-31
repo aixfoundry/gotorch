@@ -327,15 +327,22 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 	}
 	var measAlign uint64
 	if h := allocHookLoad(); h != nil {
+		// bump 在锁外：续块路径 appendChunk 要重入 hook 锁恢复 arena
+		// 快照（Go mutex 不可重入，持锁 bump 在 chunk 满时自死锁——
+		// 窗内静默挂死实证）。捕获会话由 captureMu 串行、record 单
+		// goroutine，bump 无并发者。
 		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.arena != nil {
-			return h.arena.bump(bytes)
+		arena := h.arena
+		if arena == nil {
+			// 测量口径与 arena bump 同一 256B 对齐——按原始字节计容
+			// 会在千级分配下少算对齐膨胀，捕获期必然 ErrArenaExhausted。
+			measAlign = (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
+			h.measure += measAlign
 		}
-		// 测量口径与 arena bump 同一 256B 对齐——按原始字节计容会在
-		// 千级分配下少算对齐膨胀，捕获期必然 ErrArenaExhausted。
-		measAlign = (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
-		h.measure += measAlign
+		h.mu.Unlock()
+		if arena != nil {
+			return arena.bump(bytes)
+		}
 	}
 	var p uint64
 	err := withCtx(func(a *drvAPI) error {
