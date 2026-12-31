@@ -225,7 +225,7 @@ func TestGemmOwnDispatchHook(t *testing.T) {
 	if !gemmOwnDispatch(16, 25600, 144, false, true) {
 		t.Fatal("whitelist shape (16,25600,144,false,true) not dispatched to own kernel")
 	}
-	if gemmOwnDispatch(64, 64, 64, false, false) {
+	if !ownGemmAll() && gemmOwnDispatch(64, 64, 64, false, false) {
 		t.Fatal("plain square wrongly dispatched (must stay on Lt)")
 	}
 	t.Setenv("GOTORCH_OWN_GEMM", "1")
