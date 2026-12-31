@@ -80,11 +80,13 @@ func convGradInput[T gotorch.DType](wd, src []T, n, C, R, inH, inW, oh, ow, kH, 
 		workers := min(gotorch.ParallelWorkers(), n)
 		colElems := C * kk * cols
 		workers = min(workers, max(2<<30/(colElems*4), 1)) // ≤2 GB col buffers
-		if C*R*kk*cols*n < 1<<21 || workers < 2 {
-			// small batch: partition the col-row (ci,tap) space instead —
+		if n == 1 && (C*R*kk*cols*n < 1<<21 || workers < 2) {
+			// single sample: partition the col-row (ci,tap) space instead —
 			// each worker owns one reusable col-row slice and folds r in
 			// ascending order for its own rows (row-disjoint ⇒ bitwise
-			// identical to the serial per-row fold).
+			// identical to the serial per-row fold). n==1 only: the row
+			// partition folds src[0..cols] (batch 0) — multi-batch must
+			// keep the per-sample chunk path.
 			workers = min(gotorch.ParallelWorkers(), C*kk/4)
 			if workers >= 2 {
 				rows := make([]T, C*kk*cols)
