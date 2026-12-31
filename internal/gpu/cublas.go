@@ -143,7 +143,7 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 	// cublasLt 优先（capture-safe：窗内无内核搜索/内部分配）；窗内计划
 	// 未命中或 Lt 不可用回落 legacy Sgemm（预热后其窗内失败为显式
 	// status 13 而非挂死）。仅 f32 走 Lt（f64 形状计划用 f64 域，暂回落）。
-	if elemSize == 4 {
+	if elemSize == 4 && os.Getenv("GOTORCH_NO_LT") == "" {
 		if ok, err := ltMatmul(ltPlanKey{m, n, k, opA, opB, lda, ldb}, a, b, c, alpha, beta); ok {
 			return err
 		}
@@ -598,6 +598,7 @@ func CublasWarmupShapesOnStream(stream uintptr) error {
 	if len(shapes) == 0 {
 		return nil
 	}
+	var bad []gemmShape
 	if err := cublasBindStream(stream); err != nil {
 		return err
 	}
@@ -627,8 +628,20 @@ func CublasWarmupShapesOnStream(stream uintptr) error {
 		_, _ = Free(ab), Free(bb)
 		_ = Free(cb)
 		if err != nil {
+			if os.Getenv("GOTORCH_WARMUP_SCAN") != "" {
+				// 枚举模式：非法形状不中断（内核非法已污染上下文——
+				// 清单打完后由调用方终止进程；窗内 GEMM 一律无合法
+				// 降级路径，此处仅收集路线②立项材料）
+				fmt.Fprintf(os.Stderr, "WARMUP-SCAN ILLEGAL m=%d n=%d k=%d transA=%t transB=%t\n",
+					g.m, g.n, g.k, g.transA, g.transB)
+				bad = append(bad, g)
+				continue
+			}
 			return fmt.Errorf("gpu: cublas shape warmup (%d,%d,%d,t%t,t%t): %w", g.m, g.n, g.k, g.transA, g.transB, err)
 		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("gpu: cublas shape warmup: %d illegal shapes (GOTORCH_WARMUP_SCAN list above)", len(bad))
 	}
 	if err := withCtx(func(a *drvAPI) error {
 		if code := a.cuStreamSynchronize(stream); code != 0 {
