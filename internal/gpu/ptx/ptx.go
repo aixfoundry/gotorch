@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_strided_scatter.ptx gen_upsample_nearest2d.ptx gen_dfl_gather.ptx gen_index_scatter.ptx
+//go:embed gen_bootstrap.ptx gen_convert.ptx gen_unary.ptx gen_binary.ptx gen_shape.ptx gen_reduce.ptx gen_elem_vm.ptx gen_elem_vm_reduce.ptx gen_conv_pool_bn.ptx gen_conv_grad.ptx gen_conv_transpose.ptx gen_conv_fused.ptx gen_conv_dw.ptx gen_pool_grad.ptx gen_embedding.ptx gen_strided_gather.ptx gen_strided_scatter.ptx gen_upsample_nearest2d.ptx gen_dfl_gather.ptx gen_index_scatter.ptx gen_gemm_own.ptx
 var files embed.FS
 
 // Module 名 → PTX 文件名（不含扩展名）。首批只需 elem_vm 家族与 bootstrap。
@@ -77,10 +77,14 @@ const (
 	// ModuleDFLGather 自有内核（ptx/src/dfl_gather.cu，MIT）：DFL 两桶
 	// gather 前向与梯度散布（索引数组驻留，CUDA Graph 训练链专用）。
 	ModuleDFLGather = "dfl_gather"
-	ModuleShape     = "shape"
-	ModuleUnary     = "unary"
-	ModuleBinary    = "binary"
-	ModuleConvert   = "convert"
+	// ModuleGemmOwn 自有内核（ptx/src/gemm_own.cu，MIT）：f32 GEMM
+	//（row-major 逻辑域，opA/opB/lda/ldb 直传）——cublas 非法形状族的
+	// 替代路径（混合策略：非法形状走自有内核，安全形状走 cublasLt）。
+	ModuleGemmOwn = "gemm_own"
+	ModuleShape   = "shape"
+	ModuleUnary   = "unary"
+	ModuleBinary  = "binary"
+	ModuleConvert = "convert"
 )
 
 var moduleFiles = map[string]string{
@@ -99,6 +103,7 @@ var moduleFiles = map[string]string{
 	ModuleStridedScatter:  "gen_strided_scatter.ptx",
 	ModuleUpsampleNearest: "gen_upsample_nearest2d.ptx",
 	ModuleDFLGather:       "gen_dfl_gather.ptx",
+	ModuleGemmOwn:         "gen_gemm_own.ptx",
 	ModuleIndexScatter:    "gen_index_scatter.ptx",
 	ModuleShape:           "gen_shape.ptx",
 	ModuleUnary:           "gen_unary.ptx",
