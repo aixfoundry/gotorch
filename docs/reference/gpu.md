@@ -36,6 +36,8 @@
 - `gen_conv_pool_bn.ptx` — compute-cuda v0.1.10 快照（133 内核，conv/pool/bn 域）
 - `gen_conv_grad.ptx` — 自有 MIT 内核，源码在 `ptx/src/conv_input_grad.cu`
   （标准 conv 输入梯度 scatter，atomicAdd；离线 nvcc 12.0 编译）
+- `gen_gemm_own.ptx` — 自有 MIT 内核，源码在 `ptx/src/gemm_own.cu`
+  （f32 GEMM，cublas 非法形状族替代路径；离线 nvcc 12.0 编译）
 - 其余 gen_*.ptx — compute-cuda 快照（elem_vm / reduce / shape / unary /
   binary / convert / bootstrap）
 

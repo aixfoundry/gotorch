@@ -143,9 +143,16 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 	// cublasLt 优先（capture-safe：窗内无内核搜索/内部分配）；窗内计划
 	// 未命中或 Lt 不可用回落 legacy Sgemm（预热后其窗内失败为显式
 	// status 13 而非挂死）。仅 f32 走 Lt（f64 形状计划用 f64 域，暂回落）。
-	if elemSize == 4 && os.Getenv("GOTORCH_NO_LT") == "" {
-		if ok, err := ltMatmul(ltPlanKey{m, n, k, opA, opB, lda, ldb}, a, b, c, alpha, beta); ok {
-			return err
+	if elemSize == 4 {
+		// 非法形状族白名单（或 GOTORCH_OWN_GEMM=1 全量模式）→ 自有内核；
+		// 自有内核 launch 失败回落 cublas（显式报错，不静默错值）。
+		if ownGemm(a, b, c, m, n, k, transA, transB, lda, ldb, alpha, beta) {
+			return nil
+		}
+		if os.Getenv("GOTORCH_NO_LT") == "" {
+			if ok, err := ltMatmul(ltPlanKey{m, n, k, opA, opB, lda, ldb}, a, b, c, alpha, beta); ok {
+				return err
+			}
 		}
 	}
 	return withCtx(func(_ *drvAPI) error {
