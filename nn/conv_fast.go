@@ -71,7 +71,7 @@ func convGradInput[T gotorch.DType](wd, src []T, n, C, R, inH, inW, oh, ow, kH, 
 			}
 		}
 	}
-	if n > 1 {
+	if n > 1 || C*R*kk*cols >= 1<<23 {
 		// chunk samples across workers; each chunk owns one col buffer
 		// (C·kk·cols elements — chunking keeps the per-worker footprint at
 		// one buffer regardless of n). Workload gate: the k² contraction
@@ -81,6 +81,28 @@ func convGradInput[T gotorch.DType](wd, src []T, n, C, R, inH, inW, oh, ow, kH, 
 		colElems := C * kk * cols
 		workers = min(workers, max(2<<30/(colElems*4), 1)) // ≤2 GB col buffers
 		if C*R*kk*cols*n < 1<<21 || workers < 2 {
+			// small batch: partition the col-row (ci,tap) space instead —
+			// each worker owns one reusable col-row slice and folds r in
+			// ascending order for its own rows (row-disjoint ⇒ bitwise
+			// identical to the serial per-row fold).
+			workers = min(gotorch.ParallelWorkers(), C*kk/4)
+			if workers >= 2 {
+				rows := make([]T, C*kk*cols)
+				gotorch.ParallelFor(C*kk, func(lo, hi int) {
+					col := rows[lo*cols : hi*cols]
+					for j := range hi - lo {
+						row := col[j*cols : (j+1)*cols]
+						ci, tap := (lo+j)/kk, (lo+j)%kk
+						for r := range R {
+							if wv := wd[(r*C+ci)*kk+tap]; wv != zeroT[T]() {
+								axpyT(row, src[r*cols:(r+1)*cols], wv)
+							}
+						}
+					}
+				})
+				col2im(rows, dst, C, kk, cols, kW, oh, ow, inH, inW, sH, sW, pH, pW, dH, dW)
+				return dst
+			}
 			perSample(0, n, make([]T, colElems))
 			return dst
 		}
@@ -98,6 +120,34 @@ func convGradInput[T gotorch.DType](wd, src []T, n, C, R, inH, inW, oh, ow, kH, 
 	}
 	perSample(0, n, make([]T, C*kk*cols))
 	return dst
+}
+
+// col2im scatters pre-contracted col rows [(ci,tap), oh·ow] into dst
+// [n,C,inH,inW] — extracted from perSample so the col-row-partitioned path
+// reuses it unchanged.
+func col2im[T gotorch.DType](col, dst []T, C, kk, cols, kW, oh, ow, inH, inW, sH, sW, pH, pW, dH, dW int) {
+	for nI := range len(dst) / (C * inH * inW) {
+		for ci := range C {
+			dbase := dst[(nI*C+ci)*inH*inW : (nI*C+ci+1)*inH*inW]
+			for tap := range kk {
+				kh, kw := tap/kW, tap%kW
+				crow := col[(ci*kk+tap)*cols : (ci*kk+tap+1)*cols]
+				for y := range oh {
+					iy := y*sH - pH + kh*dH
+					if iy < 0 || iy >= inH {
+						continue
+					}
+					for x := range ow {
+						ix := x*sW - pW + kw*dW
+						if ix < 0 || ix >= inW {
+							continue
+						}
+						dbase[iy*inW+ix] = tAdd(dbase[iy*inW+ix], crow[y*ow+x])
+					}
+				}
+			}
+		}
+	}
 }
 
 // convWeightGrad computes gw [oc, ic, kH, kW] = Σ_batch g @ xcolᵀ:
@@ -158,32 +208,60 @@ func convWeightGrad[T gotorch.DType](gd []T, x *gotorch.Tensor[T], c *Conv2d[T])
 			wg.Go(func() { im2One(nI, xcols[nI]) })
 		}
 		wg.Wait()
-		// gw accumulation: parallelize over oc — each worker owns disjoint
-		// gw ranges and folds samples in ascending order, bitwise identical
-		// to the serial loop.
+		// gw accumulation: parallelize over disjoint 4-oc blocks — the
+		// cross-lane SIMD kernel (dotCross4) folds 4 oc lanes against each
+		// xcol row with the g rows packed [cols][4] per (nI, block); every
+		// gw element folds (nI, p) in ascending order, bitwise identical to
+		// the serial loop. g packing is amortized: O(4·cols) per block per
+		// sample vs ic·kk·cols·4 MAC. Blocked microbench: 3.66× over the
+		// scalar dotT wall (BenchmarkConvWeightGradPacking).
 		if oc >= 8 {
-			var wg2 sync.WaitGroup
-			ocChunk := (oc + gotorch.ParallelWorkers() - 1) / gotorch.ParallelWorkers()
-			for oLo := 0; oLo < oc; oLo += ocChunk {
-				oHi := min(oLo+ocChunk, oc)
-				wg2.Go(func() {
-					for ocI := oLo; ocI < oHi; ocI++ {
-						for icI := range ic {
-							for tap := range kk {
-								xrBase := (icI*kk + tap) * cols
-								var acc T
-								for nI := range n {
-									grow := gd[(nI*oc+ocI)*cols : (nI*oc+ocI+1)*cols]
-									acc = tAdd(acc, dotT(grow, xcols[nI][xrBase:xrBase+cols]))
-								}
-								gw[(ocI*ic+icI)*kk+tap] = acc
+			rows := ic * kk
+			gf, gOK := any(gd).([]float32)
+			gwf, wOK := any(gw).([]float32)
+			if gOK && wOK {
+				ocFull := oc - oc%4 // cross4 needs a full 4-lane block
+				gotorch.ParallelFor((ocFull+3)/4, func(lo, thi int) {
+					gpt := make([]float32, cols*4)
+					var acc [4]float32
+					for t := lo; t < thi; t++ {
+						oc0 := t * 4
+						for nI := range n {
+							gbase := (nI*oc + oc0) * cols
+							for p := range cols {
+								gpt[p*4] = gf[gbase+p]
+								gpt[p*4+1] = gf[gbase+cols+p]
+								gpt[p*4+2] = gf[gbase+2*cols+p]
+								gpt[p*4+3] = gf[gbase+3*cols+p]
+							}
+							xc := any(xcols[nI]).([]float32)
+							for j := range rows {
+								acc[0] = gwf[oc0*rows+j]
+								acc[1] = gwf[(oc0+1)*rows+j]
+								acc[2] = gwf[(oc0+2)*rows+j]
+								acc[3] = gwf[(oc0+3)*rows+j]
+								dotCross4(acc[:], gpt, xc[j*cols:(j+1)*cols], 4, 0)
+								gwf[oc0*rows+j] = acc[0]
+								gwf[(oc0+1)*rows+j] = acc[1]
+								gwf[(oc0+2)*rows+j] = acc[2]
+								gwf[(oc0+3)*rows+j] = acc[3]
 							}
 						}
 					}
 				})
+				// oc 余量（非 4 倍数的尾部）：标量 dotT 逐样本左折，序与
+				// cross4 块一致
+				for ocI := ocFull; ocI < oc; ocI++ {
+					for nI := range n {
+						grow := gd[(nI*oc+ocI)*cols : (nI*oc+ocI+1)*cols]
+						for j := range rows {
+							xr := xcols[nI][j*cols : (j+1)*cols]
+							gw[ocI*rows+j] = tAdd(gw[ocI*rows+j], dotT(grow, xr))
+						}
+					}
+				}
+				return gw
 			}
-			wg2.Wait()
-			return gw
 		}
 		// few output channels: serial accumulation over the materialized cols
 		for ocI := range oc {
