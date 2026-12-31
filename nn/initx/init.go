@@ -444,7 +444,7 @@ func Sparse_[T gotorch.DType](t *gotorch.Tensor[T], sparsity, std float64) error
 func TruncNormal_[T gotorch.DType](t *gotorch.Tensor[T], mean, std, a, b float64) error {
 	normCdf := func(x float64) float64 { return (1 + math.Erf(x/math.Sqrt2)) / 2 }
 	if mean < a-2*std || mean > b+2*std {
-		fmt.Println("nn: trunc_normal_: mean is more than 2 std from [a, b]; distribution may be incorrect")
+		gotorch.WarnInit("trunc_normal_", "mean is more than 2 std from [a, b]; distribution may be incorrect")
 	}
 	d := t.Data()
 	p := normCdf((b-mean)/std) - normCdf((a-mean)/std)

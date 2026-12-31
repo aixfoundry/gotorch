@@ -104,6 +104,18 @@ func (t *Tensor[T]) Map[U any](f func(T) U) *Tensor[U]
 
 - `docs/`：设计与使用文档。
 
+## 环境变量政策
+
+env 只保留三类：
+
+- `GOTORCH_DEBUG`：初始调试分档（debug.go init 读一次；运行时走 API）。
+- `PARITY_GOLDEN` / `PARITY_FULL`：差分对拍 golden 路径与全量档开关（测试面）。
+
+其余诊断/行为开关一律走 API（`SetTrace` / `SetAllocDiagnostics` /
+`SetLaunchSync` 等接线函数），不设 env。功能未稳定的实验开关（POOL /
+ENGINE_RELEASE / LIVENESS / OWN_GEMM / NO_LT / DETACH_LOSS / V2_FREEZE_BN /
+V4_LOSS_GPU）暂以 env 形式存在，稳定后随开关一起删除。
+
 ## Cloned Dependency Source
 
 Read-only dependency source repositories are available under

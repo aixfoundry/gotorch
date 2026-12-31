@@ -43,7 +43,7 @@ func init() {
 // dispatchConv2DForward nn.Conv2d Custom 前向体的 GPU 分发入口。
 func captureTrace(what string) {
 	if gotorch.TraceOn(gotorch.AreaCapture) {
-		fmt.Fprintln(os.Stderr, "capture:", what)
+		fmt.Fprintln(os.Stderr, "TRACE capture stage="+what)
 	}
 }
 

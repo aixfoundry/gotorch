@@ -399,7 +399,7 @@ func dispatchLeakyRelu(x *gotorch.Tensor[float32], slope float64) (*gotorch.Tens
 
 func dispatchBinary(name string, x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
 	if gotorch.TraceOn(gotorch.AreaHook) {
-		fmt.Fprintf(os.Stderr, "HOOK Binary %s %v %v %v %v %v\n", name, x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes, x.Impl.Strides)
+		fmt.Fprintf(os.Stderr, "TRACE %s in0=%s in1=%s shape=%v strides=%v\n", name, tagDev(x), tagDev(y), x.Impl.Sizes, x.Impl.Strides)
 	}
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
@@ -957,7 +957,7 @@ func launchBinary2Out(prog *igpu.Program, g, x, y, dx, dy *igpu.Buffer, n int) e
 
 func dispatchSoftmax(x *gotorch.Tensor[float32], logMode bool) (*gotorch.Tensor[float32], bool, error) {
 	if gotorch.TraceOn(gotorch.AreaHook) {
-		fmt.Fprintf(os.Stderr, "HOOK Softmax %v %v %v\n", x.Impl.Dev != nil, x.Impl.Sizes, x.Impl.Strides)
+		fmt.Fprintf(os.Stderr, "TRACE softmax in0=%s shape=%v strides=%v\n", tagDev(x), x.Impl.Sizes, x.Impl.Strides)
 	}
 	if x.Impl.Dev == nil {
 		return nil, false, nil

@@ -36,7 +36,7 @@ type TrainGraph struct {
 // trainGraphTrace AreaTrainGraph 开启时打印捕获训练链阶段行。
 func trainGraphTrace(format string, args ...any) {
 	if gotorch.TraceOn(gotorch.AreaTrainGraph) {
-		fmt.Fprintf(os.Stderr, "traingraph: "+format+"\n", args...)
+		fmt.Fprintf(os.Stderr, "TRACE traingraph "+format+"\n", args...)
 	}
 }
 
@@ -122,7 +122,7 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	totalBytes := fwdBytes + bwdBytes
 	res := liveLayout()
 	if liveTrackingEnabled() {
-		fmt.Fprintf(os.Stderr, "traingraph: %s\n", liveReport(res))
+		fmt.Fprintf(os.Stderr, "INFO traingraph %s\n", liveReport(res))
 	}
 	if liveTrackingEnabled() && res != nil && res.pinned == 0 {
 		// 全观测：查表 arena（容量 = 压缩峰值；两窗事件合并为单一序列）

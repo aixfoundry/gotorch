@@ -473,24 +473,39 @@ FD harness 用同一原语守护全部 jvp 白名单算子（83/83）。
 
 ## 调试面（DebugLevel / TraceArea / anomaly）
 
-三档 per-op 调试 + 区域 trace + anomaly 定位，API-first（`GOTORCH_DEBUG`
-为唯一保留 env，init 读一次作初始分档；运行时一律走 API）。关闭态
+分级调试：DEBUG（逐 op 值摘要）/ TRACE（逐 op 流量行）/ INFO（生命周期）/
+WARN（降级与可疑）/ ERROR（已吞但值得留痕），加区域 trace 位掩码与 anomaly
+定位。API-first：`GOTORCH_DEBUG` 是唯一 env（init 读一次作初始分档；运行时
+一律走 API）。输出统一为 `<LEVEL> <op> key=value…`，全部经 `SetSink` 落到
+一个 writer（默认 stderr；无任何诊断直写 stdout/stderr）。张量摘要记法
+`in0=[4,16,160,160]@gpu:f32`（shape@dev:dtype，多输入 in0/in1/in2）。关闭态
 record 热路径仅多一次布尔比较。**性能敏感路径勿开**：值摘要走标量归约
 （GPU 为 3 标量 D2H，绝不全量拷回），全量 dump 只对 numel ≤ 4096 的小
 张量。
 
 ```go
-gotorch.SetDebug(gotorch.DebugSummary)  // 0=Off 1=逐op一行 2=+min/max/mean 3=+小张量全量
+gotorch.SetDebug(gotorch.DebugSummary)  // 0=Off 1=Trace 2=+min/max/mean 3=+小张量全量
 gotorch.SetTrace(gotorch.AreaHook | gotorch.AreaLT) // 区域 trace 位掩码
 gotorch.SetAnomaly(true)                // record 存栈；backward 非有限梯度报定位
 gotorch.SetSink(os.Stdout)              // 默认 stderr
 ```
 
-区域位：`AreaCapture`（捕获拒绝栈）/ `AreaTrainGraph`（图化训练链阶段）/
-`AreaLT`（cublasLt plan 命中）/ `AreaGather`（strided D2H run）/
-`AreaHook`（GPU 分发入口逐 op）/ `AreaAlloc`（分配/释放生命周期）/
-`AreaFetch`（D2H run 明细）。逐内核 launch 后同步与缓冲涂 0xAA 由
-`internal/gpu.SetLaunchSync` / `SetAllocDiagnostics`（GPUHook 注册方接线）。
+输出样例：
+
+```
+TRACE MM in0=@gpu in1=@gpu shape=[16,64]·[64,32]
+DEBUG MatMul in0=[2,2]@cpu:f32 in1=[2,2]@cpu:f32 -> out=[2,2]@cpu:f32 min=-3 max=11 mean=3 finite=yes
+INFO traingraph sum=512.0 MiB peak=380.2 MiB ratio=1.35 pinned=0/72
+WARN alloc oom-retry bytes=268435456
+```
+
+值摘要含 `finite=yes|no`（min/max 归约结果判定，零额外遍历）与
+`zero=true`（min==max==0）；norm 只在 dump 档出现。区域位：
+`AreaCapture`（捕获拒绝栈 + 捕获阶段）/ `AreaTrainGraph`（图化训练链阶段）/
+`AreaLT`（cublasLt plan 命中）/ `AreaHook`（GPU 分发入口逐 op）/
+`AreaAlloc`（分配/释放生命周期）/ `AreaFetch`（D2H run 明细）。逐内核
+launch 后同步与缓冲涂 0xAA 由 `internal/gpu.SetLaunchSync` /
+`SetAllocDiagnostics`（GPUHook 注册方接线）。
 
 anomaly 输出形态（backward 梯度非有限时）：
 

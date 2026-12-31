@@ -53,19 +53,20 @@ func init() {
 func hookTraceOn() bool { return gotorch.TraceOn(gotorch.AreaHook) }
 
 // tracefDispatch prints one dispatch trace line to stderr (AreaHook).
-func tracefDispatch(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format, args...)
+func tracefDispatch(op string, kv ...any) {
+	fmt.Fprintf(os.Stderr, "TRACE %s %s\n", op, gotorch.KVLine(kv...))
 }
 
 // wrapHookForDebug wraps dispatch entries with the unified AreaHook trace
-// tap — one registration point replaces the per-site env guards.
+// tap — one registration point replaces the per-site env guards. Residency
+// renders as the `@gpu`/`@cpu` tensor tag, not bare bools.
 func wrapHookForDebug(h *gotorch.GPUDispatch) *gotorch.GPUDispatch {
 	w := *h
 	if h.MatMul != nil {
 		inner := h.MatMul
 		w.MatMul = func(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
 			if hookTraceOn() {
-				tracefDispatch("HOOK MM %v %v %v %v\n", a.Impl.Dev != nil, b.Impl.Dev != nil, a.Impl.Sizes, b.Impl.Sizes)
+				tracefDispatch("MM", "in0", tagDev(a), "in1", tagDev(b), "shape", fmt.Sprintf("%v·%v", a.Impl.Sizes, b.Impl.Sizes))
 			}
 			return inner(a, b)
 		}
@@ -74,12 +75,20 @@ func wrapHookForDebug(h *gotorch.GPUDispatch) *gotorch.GPUDispatch {
 		inner := h.Add
 		w.Add = func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
 			if hookTraceOn() {
-				tracefDispatch("HOOK Add %v %v %v %v\n", x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes)
+				tracefDispatch("Add", "in0", tagDev(x), "in1", tagDev(y), "shape", fmt.Sprintf("%v·%v", x.Impl.Sizes, y.Impl.Sizes))
 			}
 			return inner(x, y)
 		}
 	}
 	return &w
+}
+
+// tagDev is the @gpu|@cpu residency tag for hook trace lines.
+func tagDev(t *gotorch.Tensor[float32]) string {
+	if t.Impl.Dev != nil {
+		return "@gpu"
+	}
+	return "@cpu"
 }
 
 // layout 分类驻留张量的存储布局。

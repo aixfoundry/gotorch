@@ -219,7 +219,8 @@ func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) 
 	walk = func(dd, off, lin int) error {
 		if dd < 0 {
 			if debugFetch() {
-				fmt.Println("FETCH run", run, "lin", lin, "off", off, "ptr", uint64(x.Impl.Offset*4)+uint64(off)*4)
+				fmt.Fprintf(gotorch.DebugSink(), "TRACE fetch-run run=%d lin=%d off=%d ptr=%d\n",
+					run, lin, off, uint64(x.Impl.Offset*4)+uint64(off)*4)
 			}
 			return igpu.D2H(igpu.F32Bytes(out[lin:lin+run]),
 				igpu.DevicePtr(uint64(x.Impl.Dev.Ptr())+uint64(x.Impl.Offset*4)+uint64(off)*4))

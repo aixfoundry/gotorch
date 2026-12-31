@@ -363,7 +363,7 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 	var oom cudaErrOOM
 	if errors.As(err, &oom) {
 		if allocDiagOn() {
-			fmt.Fprintf(os.Stderr, "ALLOCTRACE oom-retry bytes=%d\n", bytes)
+			fmt.Fprintf(os.Stderr, "WARN alloc oom-retry bytes=%d\n", bytes)
 		}
 		// OOM 重试：训练链大量小 Buffer 经 finalizer 回收，高速执行
 		// 下 GC 滞后会显著抬高在途显存峰值（16s/step 时代 GC 有充分
@@ -402,7 +402,7 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 	if fn != nil {
 		name = fn.Name()
 	}
-	fmt.Fprintf(os.Stderr, "ALLOCTRACE %s ptr=%d bytes=%d from=%s\n", kind, uint64(p), bytes, name)
+	fmt.Fprintf(os.Stderr, "TRACE alloc op=%s ptr=%d bytes=%d from=%s\n", kind, uint64(p), bytes, name)
 }
 
 // Free 释放显存。arena 拥有的指针（捕获图驻留内存）不真正释放——

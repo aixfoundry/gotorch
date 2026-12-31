@@ -526,7 +526,7 @@ func ltBuildPlan(key ltPlanKey) (*ltPlan, error) {
 func ltMatmul(key ltPlanKey, a, b, c DevicePtr, alpha, beta float64) (bool, error) {
 	p := ltGetPlan(key)
 	if ltTraceOn() {
-		fmt.Fprintf(os.Stderr, "LTTRACE m=%d n=%d k=%d opA=%d opB=%d plan=%v cap=%v\n",
+		fmt.Fprintf(os.Stderr, "TRACE lt-matmul m=%d n=%d k=%d opA=%d opB=%d plan=%v cap=%v\n",
 			key.m, key.n, key.k, key.opA, key.opB, p != nil, Capturing())
 	}
 	if p == nil {
@@ -592,6 +592,12 @@ func gemmShapeNote(m, n, k int32, transA, transB bool) {
 	}
 }
 
+var warmupScan bool
+
+// SetWarmupScan 开关形状枚举模式：预热遇非法形状不中断（清单打完后由
+// 调用方终止进程；窗内 GEMM 一律无合法降级路径）。
+func SetWarmupScan(on bool) { warmupScan = on }
+
 // CublasWarmupShapesOnStream 把已登记的 GEMM 形状在指定流上逐形状回放
 // （小缓冲 β=0 空跑，仅迫使 cublas 完成该流上的内核选择/加载；输出缓冲
 // 即刻释放）。stream 须已 cublasBindStream——这是本预热的目的所在。
@@ -633,11 +639,11 @@ func CublasWarmupShapesOnStream(stream uintptr) error {
 		_, _ = Free(ab), Free(bb)
 		_ = Free(cb)
 		if err != nil {
-			if os.Getenv("GOTORCH_WARMUP_SCAN") != "" {
+			if warmupScan {
 				// 枚举模式：非法形状不中断（内核非法已污染上下文——
 				// 清单打完后由调用方终止进程；窗内 GEMM 一律无合法
 				// 降级路径，此处仅收集路线②立项材料）
-				fmt.Fprintf(os.Stderr, "WARMUP-SCAN ILLEGAL m=%d n=%d k=%d transA=%t transB=%t\n",
+				fmt.Fprintf(os.Stderr, "WARN warmup illegal m=%d n=%d k=%d transA=%t transB=%t\n",
 					g.m, g.n, g.k, g.transA, g.transB)
 				bad = append(bad, g)
 				continue
@@ -646,7 +652,7 @@ func CublasWarmupShapesOnStream(stream uintptr) error {
 		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("gpu: cublas shape warmup: %d illegal shapes (GOTORCH_WARMUP_SCAN list above)", len(bad))
+		return fmt.Errorf("gpu: cublas shape warmup: %d illegal shapes (SetWarmupScan list above)", len(bad))
 	}
 	if err := withCtx(func(a *drvAPI) error {
 		if code := a.cuStreamSynchronize(stream); code != 0 {

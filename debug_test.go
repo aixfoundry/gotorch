@@ -26,9 +26,9 @@ func TestDebugLevels(t *testing.T) {
 		notWant []string
 	}{
 		{DebugOff, nil, []string{"DEBUG"}},
-		{DebugTrace, []string{"DEBUG MatMul"}, []string{"min ", "DEBUG dump"}},
-		{DebugSummary, []string{"DEBUG MatMul", "min ", "max ", "mean "}, []string{"DEBUG dump"}},
-		{DebugDump, []string{"DEBUG MatMul", "min ", "DEBUG dump MatMul.out"}, nil},
+		{DebugTrace, []string{"DEBUG MatMul", "in0=[1,2]@cpu:f32"}, []string{"min=", "DEBUG dump"}},
+		{DebugSummary, []string{"DEBUG MatMul", "min=", "max=", "mean=", "finite=yes"}, []string{"DEBUG dump"}},
+		{DebugDump, []string{"DEBUG MatMul", "min=", "DEBUG dump MatMul.out"}, nil},
 	}
 	for _, tc := range cases {
 		var buf bytes.Buffer
@@ -58,7 +58,8 @@ func TestDebugLevels(t *testing.T) {
 	}
 }
 
-// TestTraceAreas pins the bitmask gating of TraceOn/SetTrace.
+// TestTraceAreas pins the bitmask gating of TraceOn/SetTrace (AreaGather
+// removed — no production site; the mask stays contiguous).
 func TestTraceAreas(t *testing.T) {
 	cases := []struct {
 		areas TraceArea
@@ -69,7 +70,7 @@ func TestTraceAreas(t *testing.T) {
 		{AreaHook, AreaHook, true},
 		{AreaHook | AreaLT, AreaLT, true},
 		{AreaHook | AreaLT, AreaAlloc, false},
-		{AreaCapture | AreaTrainGraph | AreaLT | AreaGather | AreaHook | AreaAlloc | AreaFetch, AreaFetch, true},
+		{AreaCapture | AreaTrainGraph | AreaLT | AreaHook | AreaAlloc | AreaFetch, AreaFetch, true},
 	}
 	for _, tc := range cases {
 		SetTrace(tc.areas)
@@ -130,5 +131,56 @@ func TestAnomalyReporting(t *testing.T) {
 	}
 	if !strings.Contains(berr.Error(), "forward trace") || !strings.Contains(berr.Error(), "debug_test.go") {
 		t.Fatalf("error %q missing forward-trace location", berr)
+	}
+}
+
+// TestDebugFormatPins pins the unified `<LEVEL> <op> key=value…` surface:
+// the in0/out tensor tag (`shape@dev:dtype`), the digest keys
+// (finite/zero), and the level prefixes sharing one sink.
+func TestDebugFormatPins(t *testing.T) {
+	var buf bytes.Buffer
+	SetSink(&buf)
+	defer SetSink(nil)
+	SetDebug(DebugSummary)
+	w, err := New([]float32{1, -1, 2, 0}, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := New([]float32{1, 2, 3, 4}, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MatMul(x, w); err != nil {
+		t.Fatal(err)
+	}
+	SetDebug(DebugOff)
+	out := buf.String()
+	for _, want := range []string{
+		"DEBUG MatMul in0=[2,2]@cpu:f32 in1=[2,2]@cpu:f32 -> out=[2,2]@cpu:f32",
+		"min=", "max=", "mean=", "finite=yes",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestKVLine pins the key=value renderer (odd pairs rejected by callers'
+// contract; even pairs space-joined).
+func TestKVLine(t *testing.T) {
+	if got := KVLine("a", 1, "b", "x"); got != "a=1 b=x" {
+		t.Errorf("KVLine=%q", got)
+	}
+}
+
+// TestWarnInitSink pins the initx warning escape hatch: WARN level on the
+// configured sink, not stdout.
+func TestWarnInitSink(t *testing.T) {
+	var buf bytes.Buffer
+	SetSink(&buf)
+	defer SetSink(nil)
+	WarnInit("trunc_normal_", "mean outside [a,b]")
+	if got := buf.String(); !strings.HasPrefix(got, "WARN trunc_normal_ msg=") {
+		t.Errorf("sink=%q", got)
 	}
 }

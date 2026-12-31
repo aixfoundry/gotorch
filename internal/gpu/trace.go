@@ -20,7 +20,6 @@ const (
 	AreaCapture    TraceArea = 1 << iota // 捕获拒绝栈 + 捕获阶段
 	AreaTrainGraph                       // CaptureTrainGraph 阶段行
 	AreaLT                               // cublasLt plan 命中/未命中
-	AreaGather                           // strided D2H run-walk
 	AreaHook                             // GPU 分发入口（逐 op 形状/驻留）
 	AreaAlloc                            // 设备分配/释放生命周期
 	AreaFetch                            // D2H run 明细
@@ -69,5 +68,5 @@ func captureRejectTrace(what string) {
 	}
 	buf := make([]byte, 4096)
 	n := runtime.Stack(buf, false)
-	fmt.Fprintf(os.Stderr, "CAPTURE-REJECT %s\n%s", what, buf[:n])
+	fmt.Fprintf(os.Stderr, "TRACE capture reject what=%s\n%s", what, buf[:n])
 }

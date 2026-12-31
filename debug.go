@@ -14,6 +14,11 @@ import (
 // 定位，单 goroutine 设计沿 profiler.go/gradMode 先例（引擎跑调用方
 // goroutine，无锁）。
 //
+// 输出统一为 `<LEVEL> <op> key=value…`：DEBUG/TRACE/INFO/WARN/ERROR 五级
+// 前缀，张量摘要用 `in0=[4,16,160,160]@gpu:f32` 记法（shape@dev:dtype，
+// 多输入 in0/in1/in2）。诊断出口一律 SetSink（默认 stderr）——各包不得
+// 直写 stdout/stderr。
+//
 // 零开销红线：DebugOff 时 record 热路径仅多一次 bool/整数比较（Record
 // 分派器首行判断后直呼实现，profilerOn 同款模式）。值摘要绝不全量
 // D2H——GPU 走现成 Reduce/Max 内核取标量；Dump 只对 numel ≤
@@ -50,7 +55,6 @@ const (
 	AreaCapture    TraceArea = 1 << iota // CUDA graph capture rejects + capture steps
 	AreaTrainGraph                       // CaptureTrainGraph stages (arena alloc, fwd/bwd capture done)
 	AreaLT                               // cublasLt plan hits/misses per GEMM
-	AreaGather                           // strided-fetch gather runs
 	AreaHook                             // GPU dispatch entries (per-op shapes/residency)
 	AreaAlloc                            // device alloc/free lifecycle
 	AreaFetch                            // D2H run-walk details
@@ -120,6 +124,10 @@ func SetSink(w io.Writer) {
 	}
 	debugSink = w
 }
+
+// DebugSink returns the current diagnostic sink (internal escape hatch for
+// gpu-layer taps that live outside this package's reach).
+func DebugSink() io.Writer { return debugSink }
 
 // debugActive reports whether the per-op tier is on (hot-path guard).
 func debugActive() bool { return debugLevel != DebugOff }
@@ -292,7 +300,7 @@ func debugDumpTensor[T DType](name string, t *Tensor[T]) {
 			if hAny, err2 := GPUHook.FetchToHost(hf.Contiguous()); err2 == nil {
 				h = any(hAny).(*Tensor[T])
 			} else {
-				debugf("DEBUG dump %s: fetch %v\n", name, err2)
+				debugf("DEBUG dump %s fetch_err=%v\n", name, err2)
 				return
 			}
 		}
@@ -300,6 +308,38 @@ func debugDumpTensor[T DType](name string, t *Tensor[T]) {
 	d := h.Data()
 	debugf("DEBUG dump %s shape=%v numel=%d data=%v\n", name, h.Impl.Sizes, h.Impl.Numel, debugClip(d, 64))
 }
+
+// tracef writes one `TRACE <op> key=value…` line to the sink (guard at the
+// call site via TraceOn; this helper only formats).
+func tracef(op string, kv ...any) {
+	fmt.Fprintf(debugSink, "TRACE %s %s\n", op, kvLine(kv...))
+}
+
+// infof / warnf / errorf write the lifecycle/diagnostic levels to the sink
+// (unified exit: no gotorch diagnostic prints to stdout/stderr directly).
+func infof(op string, kv ...any)  { fmt.Fprintf(debugSink, "INFO %s %s\n", op, kvLine(kv...)) }
+func warnf(op string, kv ...any)  { fmt.Fprintf(debugSink, "WARN %s %s\n", op, kvLine(kv...)) }
+func errorf(op string, kv ...any) { fmt.Fprintf(debugSink, "ERROR %s %s\n", op, kvLine(kv...)) }
+
+// WarnInit is the subpackage escape hatch (nn/initx etc. cannot reach the
+// unexported warnf): one WARN line on the unified sink.
+func WarnInit(op, msg string) { warnf(op, "msg", msg) }
+
+// kvLine renders key=value pairs (k1,v1,k2,v2,…) with single spaces
+// (debug-only; exported for the gpu-layer trace taps).
+func KVLine(kv ...any) string {
+	var sb strings.Builder
+	for i := 0; i < len(kv); i += 2 {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+		fmt.Fprintf(&sb, "%v=%v", kv[i], kv[i+1])
+	}
+	return sb.String()
+}
+
+// kvLine is the package-internal spelling.
+func kvLine(kv ...any) string { return KVLine(kv...) }
 
 // debugClip renders a numeric slice with head/tail truncation (debug-only;
 // per-element fmt on the float flavors).
@@ -340,26 +380,31 @@ func dtypeNameOf[T DType](t *Tensor[T]) string {
 }
 
 // debugRecordLine is the DebugTrace/DebugSummary/DebugDump per-op line from
-// the record dispatcher.
+// the record dispatcher: `DEBUG <op> in0=[…]@cpu:f32 in1=… -> out=[…]@gpu:f32`
+// plus the value digest at summary tier (`finite=yes|no` from the reduction
+// results, `zero=true` when min==max==0; norm only on the dump tier).
 func debugRecordLine[T DType](opName string, inputs []*Tensor[T], out *Tensor[T]) {
 	if debugInside {
 		return // digest reductions re-entering Record
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "DEBUG %s [", opName)
+	fmt.Fprintf(&sb, "DEBUG %s", opName)
 	for i, in := range inputs {
-		if i > 0 {
-			sb.WriteString(", ")
-		}
-		fmt.Fprintf(&sb, "%v%s", in.Impl.Sizes, residentTag(in))
+		fmt.Fprintf(&sb, " in%d=%s", i, tensorTag(in))
 	}
-	fmt.Fprintf(&sb, "] -> %v%s %s", out.Impl.Sizes, residentTag(out), dtypeNameOf(out))
+	fmt.Fprintf(&sb, " -> out=%s", tensorTag(out))
 	if debugLevel >= DebugSummary {
 		debugInside = true
 		d, derr := digestOf(out)
 		debugInside = false
 		if derr == nil {
-			fmt.Fprintf(&sb, " min %.4g max %.4g mean %.4g", d.min, d.max, d.mean)
+			fmt.Fprintf(&sb, " min=%.4g max=%.4g mean=%.4g finite=%s",
+				d.min, d.max, d.mean, finiteWord(d.min, d.max))
+			if d.min == 0 && d.max == 0 {
+				sb.WriteString(" zero=true")
+			}
+		} else {
+			fmt.Fprintf(&sb, " digest_err=%v", derr)
 		}
 	}
 	debugf("%s\n", sb.String())
@@ -368,12 +413,38 @@ func debugRecordLine[T DType](opName string, inputs []*Tensor[T], out *Tensor[T]
 	}
 }
 
-// residentTag is the CPU|GPU suffix for debug lines.
-func residentTag[T DType](t *Tensor[T]) string {
+// tensorTag renders the `shape@dev:dtype` summary (e.g.
+// `[4,16,160,160]@gpu:f32`; resident tensors tag `@gpu`, host `@cpu`).
+func tensorTag[T DType](t *Tensor[T]) string {
+	dev := "cpu"
 	if t.Impl.Dev != nil {
-		return ":GPU"
+		dev = "gpu"
 	}
-	return ""
+	return fmt.Sprintf("%v@%s:%s", shapeCSV(t.Impl.Sizes), dev, dtypeNameOf(t))
+}
+
+// shapeCSV renders sizes comma-separated (`[4,16,160,160]`; %v gives
+// space-separated — the audit spec pins commas).
+func shapeCSV(sizes []int) string {
+	var sb strings.Builder
+	sb.WriteByte('[')
+	for i, s := range sizes {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, "%d", s)
+	}
+	sb.WriteByte(']')
+	return sb.String()
+}
+
+// finiteWord summarizes finiteness from already-reduced scalars: the
+// min/max pair bounds every element, so both finite ⇒ finite.
+func finiteWord(min, max float64) string {
+	if math.IsNaN(min) || math.IsNaN(max) || math.IsInf(min, 0) || math.IsInf(max, 0) {
+		return "no"
+	}
+	return "yes"
 }
 
 // traceHookChanged propagates the trace/alloc/launch-sync switches into

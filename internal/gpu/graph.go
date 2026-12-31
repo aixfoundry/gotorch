@@ -39,7 +39,7 @@ const (
 // captureTrace AreaCapture 开启时打印捕获阶段轨迹（默认零开销）。
 func captureTrace(what string) {
 	if traceOn(AreaCapture) {
-		fmt.Fprintf(os.Stderr, "capture: %s\n", what)
+		fmt.Fprintf(os.Stderr, "TRACE capture stage=%q\n", what)
 	}
 }
 

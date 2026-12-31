@@ -178,7 +178,7 @@ func liveReport(res *liveResult) string {
 	if peak == 0 {
 		peak = 1
 	}
-	return fmt.Sprintf("liveness: sum=%.1f MiB peak=%.1f MiB ratio=%.2f pinned=%d/%d",
+	return fmt.Sprintf("sum=%.1f MiB peak=%.1f MiB ratio=%.2f pinned=%d/%d",
 		float64(res.sum)/(1<<20), float64(res.peak)/(1<<20),
 		float64(res.sum)/float64(peak), res.pinned, len(res.offsets))
 }
