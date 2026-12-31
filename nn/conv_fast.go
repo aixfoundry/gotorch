@@ -235,16 +235,15 @@ func convWeightGrad[T gotorch.DType](gd []T, x *gotorch.Tensor[T], c *Conv2d[T])
 								gpt[p*4+3] = gf[gbase+3*cols+p]
 							}
 							xc := any(xcols[nI]).([]float32)
+							// 每样本独立段和（acc 从 0 起）后段间相加——
+							// 舍入点与旧 per-sample dotT 逐段累加同构
 							for j := range rows {
-								acc[0] = gwf[oc0*rows+j]
-								acc[1] = gwf[(oc0+1)*rows+j]
-								acc[2] = gwf[(oc0+2)*rows+j]
-								acc[3] = gwf[(oc0+3)*rows+j]
-								dotCross4(acc[:], gpt, xc[j*cols:(j+1)*cols], 4, 0)
-								gwf[oc0*rows+j] = acc[0]
-								gwf[(oc0+1)*rows+j] = acc[1]
-								gwf[(oc0+2)*rows+j] = acc[2]
-								gwf[(oc0+3)*rows+j] = acc[3]
+								acc[0], acc[1], acc[2], acc[3] = 0, 0, 0, 0
+								dotCrossTol(acc[:], gpt, xc[j*cols:(j+1)*cols])
+								gwf[oc0*rows+j] += acc[0]
+								gwf[(oc0+1)*rows+j] += acc[1]
+								gwf[(oc0+2)*rows+j] += acc[2]
+								gwf[(oc0+3)*rows+j] += acc[3]
 							}
 						}
 					}

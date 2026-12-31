@@ -90,11 +90,15 @@ func axpyT[T gotorch.DType](dst, src []T, w T) {
 	}
 }
 
-// dotT returns Σ a[i]·b[i] (float32 accumulates in float32).
+// dotT returns Σ a[i]·b[i]. f32 大段走 dotTol 多累加器向量内核（容差契
+// 约，AGENTS.md 数值契约；不足门槛回退标量左折）。
 func dotT[T gotorch.DType](a, b []T) T {
 	switch aa := any(a).(type) {
 	case []float32:
 		bb := any(b).([]float32)
+		if d, ok := dotTol(aa, bb); ok {
+			return any(d).(T)
+		}
 		var d float32
 		for p := range aa {
 			d += aa[p] * bb[p]

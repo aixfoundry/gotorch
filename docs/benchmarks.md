@@ -70,7 +70,7 @@ mmParallel。
 | 超越函数 poly 基线（simd exp/tanh 族） | 按需重评（容差内可用；收益归 opt-in 少数） |
 | conv 隐式 GEMM | 低 ROI：im2col 仅占 ~15% |
 | goroutine 池 | 不做：门控路径内核 ≥350µs vs spawn µs 级 <2%，带宽墙池无法抬顶 |
-| dotT 跨链 SIMD（每 lane 左折） | 已由多累加器 FMA 内核（nn/dot_fma）替代 |
+| dotT 大段归约 | 多累加器向量内核（nn/dot_tol_*：simd 构建 8×vl-lane 分段，nosimd 4 路标量分段） |
 
 ## 如何复现
 
