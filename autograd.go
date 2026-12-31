@@ -1,10 +1,10 @@
 package gotorch
 
 import (
-	"os"
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"slices"
 	"time"
 )
