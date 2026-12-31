@@ -50,9 +50,6 @@ func liveReset() {
 func liveNoteAlloc(p igpu.DevicePtr, bytes uint64) {
 	liveTr.mu.Lock()
 	defer liveTr.mu.Unlock()
-	if !liveTr.active {
-		return
-	}
 	liveTr.events = append(liveTr.events, liveEvent{size: bytes, birth: liveTr.seq, death: liveTr.seq})
 	liveTr.ptrs[p] = len(liveTr.events) - 1
 	liveTr.seq++
@@ -63,9 +60,6 @@ func liveNoteAlloc(p igpu.DevicePtr, bytes uint64) {
 func liveNoteUse(p igpu.DevicePtr) {
 	liveTr.mu.Lock()
 	defer liveTr.mu.Unlock()
-	if !liveTr.active {
-		return
-	}
 	i, ok := liveTr.ptrs[p]
 	if !ok {
 		return // 非 liveness 会话的分配，忽略
@@ -141,6 +135,19 @@ func liveLayout() *liveResult {
 // liveFreed offset 高水位标记「已空洞化」。
 func liveFreed(res *liveResult, j int) bool { return res.offsets[j] == ^uint64(0) }
 
+// liveCensus 当前存活驻留字节数（alloc 总和 − 已 free 者的总和；Census
+// 前后的差即步间累积）。任何会话期可调（测量/捕获外也可用）。
+func liveCensus() (liveBytes uint64, liveCount int) {
+	liveTr.mu.Lock()
+	defer liveTr.mu.Unlock()
+	for p, i := range liveTr.ptrs {
+		_ = p
+		liveBytes += liveTr.events[i].size
+		liveCount++
+	}
+	return liveBytes, liveCount
+}
+
 // liveHole 空洞表条目。
 type liveHole struct{ off, size uint64 }
 
@@ -148,6 +155,12 @@ func liveRetire(res *liveResult, j int, holes *[]liveHole) {
 	off := res.offsets[j]
 	res.offsets[j] = ^uint64(0)
 	*holes = append(*holes, liveHole{off: off, size: liveTr.events[j].size})
+}
+
+// CensusResident 当前存活驻留字节数与缓冲计数（igpu.CensusLiveBytes 口径
+// 同源；差分即步间累积）。诊断用，常开无 env 门。
+func CensusResident() (liveBytes uint64, liveCount int) {
+	return igpu.CensusLiveBytes()
 }
 
 // liveReport 量化摘要。

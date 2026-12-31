@@ -268,6 +268,23 @@ func SetLivenessNoteAlloc(fn func(ptr DevicePtr, bytes uint64)) { livenessNoteAl
 // SetLivenessNoteUse 注入生命周期终点回调。
 func SetLivenessNoteUse(fn func(ptr DevicePtr)) { livenessNoteUse = fn }
 
+// census 存活驻留字节数口径（Alloc/Free 双打点；诊断常开）。
+var (
+	censusMu   sync.Mutex
+	censusLive = map[DevicePtr]uint64{}
+)
+
+// CensusLiveBytes 当前存活驻留字节与缓冲数（差分 = 步间累积诊断）。
+func CensusLiveBytes() (uint64, int) {
+	censusMu.Lock()
+	defer censusMu.Unlock()
+	var total uint64
+	for _, b := range censusLive {
+		total += b
+	}
+	return total, len(censusLive)
+}
+
 // Alloc 分配显存并返回设备指针。捕获会话期间走 bump arena（回放间
 // 指针必须稳定）；测量会话只计数不接管。
 func Alloc(bytes uint64) (DevicePtr, error) {
@@ -293,6 +310,12 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 		}
 		return nil
 	})
+	// census：存活驻留字节数（诊断口径，常开；差分 = 步间累积）
+	if err == nil {
+		censusMu.Lock()
+		censusLive[DevicePtr(p)] = bytes
+		censusMu.Unlock()
+	}
 	var oom cudaErrOOM
 	if errors.As(err, &oom) {
 		if allocTraceOn {
@@ -361,6 +384,9 @@ func Free(p DevicePtr) error {
 	if livenessNoteUse != nil && p != 0 {
 		livenessNoteUse(p)
 	}
+	censusMu.Lock()
+	delete(censusLive, p)
+	censusMu.Unlock()
 	if arenaOwned(p) {
 		return nil
 	}
