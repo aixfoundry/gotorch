@@ -36,6 +36,9 @@ type Node[T DType] struct {
 	Leaf      *Tensor[T]
 	Out       *Tensor[T] // the tensor this node produced (nil on AccumulateGrad); hook lookup reads its gradHooks
 	Apply     func(grad *Tensor[T]) ([]*Tensor[T], error)
+	// Anomaly carries the record-time call stack (SetAnomaly(true)); read
+	// by the backward engine when a node's gradient turns non-finite.
+	Anomaly *anomalyNode
 }
 
 // Edge points at the node that produced this node's input. InputNr is that
@@ -127,12 +130,25 @@ func RequiresGradOf[T DType](t *Tensor[T]) bool {
 // time.Now around the whole record call (flat table, nested records count
 // their own rows too).
 func Record[T DType](opName string, inputs []*Tensor[T], forward func() (*Tensor[T], error), backward func(grad, out *Tensor[T]) ([]*Tensor[T], error), jvp ...jvpRuleFn[T]) (*Tensor[T], error) {
-	if !profilerOn {
+	probe := profilerOn || debugActive() || anomalyMode
+	if !probe {
 		return recordImpl(opName, inputs, forward, backward, jvp...)
 	}
 	start := time.Now()
+	var stack *anomalyNode
+	if anomalyMode {
+		stack = anomalyCapture()
+	}
 	out, err := recordImpl(opName, inputs, forward, backward, jvp...)
-	profAdd(opName, time.Since(start))
+	if profilerOn {
+		profAdd(opName, time.Since(start))
+	}
+	if debugActive() && err == nil {
+		debugRecordLine(opName, inputs, out)
+	}
+	if anomalyMode && err == nil && out != nil && out.Impl.GradFn != nil {
+		out.Impl.GradFn.Anomaly = stack
+	}
 	return out, err
 }
 
@@ -343,6 +359,11 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 		engineObserve("post", n.Name, g)
 		if err != nil {
 			return err
+		}
+		if anomalyMode {
+			if aerr := anomalyCheck(n, inGrads); aerr != nil {
+				return aerr
+			}
 		}
 		for i, ig := range inGrads {
 			if ig == nil || i >= len(n.NextEdges) {

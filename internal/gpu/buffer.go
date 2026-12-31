@@ -21,7 +21,7 @@ func NewBuffer(bytes uint64) (*Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if scribbleOn {
+	if scribbleOn2() {
 		if err := Memset8(p, 0xAA, bytes); err != nil {
 			return nil, err
 		}

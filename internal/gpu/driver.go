@@ -355,7 +355,7 @@ func Alloc(bytes uint64) (DevicePtr, error) {
 	}
 	var oom cudaErrOOM
 	if errors.As(err, &oom) {
-		if allocTraceOn {
+		if allocDiagOn() {
 			fmt.Fprintf(os.Stderr, "ALLOCTRACE oom-retry bytes=%d\n", bytes)
 		}
 		// OOM 重试：训练链大量小 Buffer 经 finalizer 回收，高速执行
@@ -383,21 +383,10 @@ type cudaErrOOM struct{}
 
 func (cudaErrOOM) Error() string { return "gpu: cuMemAlloc failed: out of memory" }
 
-// allocTrace env 门控的分配/释放追踪（GOTORCH_ALLOCTRACE=1）：定位显存块
-// 生命周期竞态用，默认零开销。
-var allocTraceOn = os.Getenv("GOTORCH_ALLOCTRACE") != ""
-
-// scribbleOn：新缓冲涂 0xAA，区分「产出算子写偏」与「被覆写」。
-var scribbleOn = os.Getenv("GOTORCH_SCRIBBLE") != ""
-
-func init() {
-	if scribbleOn {
-		allocTraceOn = true
-	}
-}
-
+// allocTrace 分配/释放追踪行（SetAllocDiagnostics 开关，AreaAlloc 域）：
+// 定位显存块生命周期竞态用，默认零开销。
 func allocTrace(kind string, p DevicePtr, bytes uint64) {
-	if !allocTraceOn {
+	if !allocDiagOn() {
 		return
 	}
 	pc, _, _, _ := runtime.Caller(2)
@@ -498,16 +487,9 @@ func D2D(dst, src DevicePtr, byteSize uint64) error {
 	})
 }
 
-// captureTraceOn：捕获拒绝时打印调用栈（GOTORCH_CAPTURETRACE=1），
-// 定位不可图段用，默认零开销。
-var captureTraceOn = os.Getenv("GOTORCH_CAPTURETRACE") != ""
-
+// captureReject 捕获拒绝：AreaCapture 开启时附调用栈（定位不可图段）。
 func captureReject(what string) error {
-	if captureTraceOn {
-		buf := make([]byte, 4096)
-		n := runtime.Stack(buf, false)
-		fmt.Fprintf(os.Stderr, "CAPTURE-REJECT %s\n%s", what, buf[:n])
-	}
+	captureRejectTrace(what)
 	return fmt.Errorf("%w: %s", ErrCaptureActive, what)
 }
 
@@ -592,8 +574,6 @@ func GetFunction(mod uintptr, name string) (uintptr, error) {
 // 不做每 op 同步：内核排 stream 0 队列按序执行，同步点收敛到数据搬运
 // （H2D/D2H 阻塞拷贝）。基准（RTX 3090）显示每 op sync 的 launch 开销
 // ~15µs，SGD 24×1M 逐参数路径 924µs 里大半是它。释放侧的流序化见 Free。
-var launchSyncOn = os.Getenv("GOTORCH_LAUNCHSYNC") != ""
-
 func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []unsafe.Pointer) error {
 	// 空任务（grid x 维 0 → 0 个输出元素）是合法 no-op：cuLaunchKernel
 	// 对 grid 维 0 返回 INVALID_VALUE，各内核包装按 total=(n+255)/256 计
@@ -614,7 +594,7 @@ func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []un
 		}
 		return nil
 	})
-	if err == nil && launchSyncOn {
+	if err == nil && launchSyncOn() {
 		// 调试：逐启动同步——异步窗口会把 ILLEGAL_ADDRESS 挪到后面的
 		// 首个同步点，定位坏内核时打开
 		if serr := Sync(); serr != nil {

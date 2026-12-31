@@ -6,7 +6,6 @@ import (
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 	"github.com/aixfoundry/gotorch/nn"
-	"os"
 )
 
 // 设备驻留边界：TensorImpl.Dev 持有显存 buffer，Data 为空。本文件是
@@ -189,7 +188,8 @@ func ToHost(m *nn.Module[float32]) error {
 // fetchStrided D2H's a strided device tensor into its logical host layout:
 // one D2H per contiguous innermost run (stride 1), scalar D2H otherwise.
 // Runs are rare — softpermute outputs keep stride 1 on the inner dim.
-var debugFetch = os.Getenv("GOTORCH_FETCHDEBUG") != ""
+// debugFetch AreaFetch 开关（原 GOTORCH_FETCHDEBUG，走 SetTrace）。
+func debugFetch() bool { return gotorch.TraceOn(gotorch.AreaFetch) }
 
 func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	st, sz := x.Impl.Strides, x.Impl.Sizes
@@ -218,7 +218,7 @@ func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) 
 	var walk func(dd, off, lin int) error
 	walk = func(dd, off, lin int) error {
 		if dd < 0 {
-			if debugFetch {
+			if debugFetch() {
 				fmt.Println("FETCH run", run, "lin", lin, "off", off, "ptr", uint64(x.Impl.Offset*4)+uint64(off)*4)
 			}
 			return igpu.D2H(igpu.F32Bytes(out[lin:lin+run]),

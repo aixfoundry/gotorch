@@ -169,7 +169,7 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 			bp, uint64(c), int32(n)); st != cublasStat {
 			return cbStatus("cublasGemm", st)
 		}
-		if launchSyncOn {
+		if launchSyncOn() {
 			return Sync()
 		}
 		return nil
@@ -274,7 +274,7 @@ func GemmStridedBatchedF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool
 			batch, compute32F, gemmDefAlgo); st != cublasStat {
 			return cbStatus("cublasGemmStridedBatchedEx", st)
 		}
-		if launchSyncOn {
+		if launchSyncOn() {
 			return Sync()
 		}
 		return nil
@@ -523,11 +523,9 @@ func ltBuildPlan(key ltPlanKey) (*ltPlan, error) {
 
 // ltMatmul 窗内/窗外直通 GEMM（列主序归一化参数与 legacy gemm() 同口径）。
 // plan 缺失（窗内未命中）返回 handled=false。
-var ltTraceOn = os.Getenv("GOTORCH_LTTRACE") != ""
-
 func ltMatmul(key ltPlanKey, a, b, c DevicePtr, alpha, beta float64) (bool, error) {
 	p := ltGetPlan(key)
-	if ltTraceOn {
+	if ltTraceOn() {
 		fmt.Fprintf(os.Stderr, "LTTRACE m=%d n=%d k=%d opA=%d opB=%d plan=%v cap=%v\n",
 			key.m, key.n, key.k, key.opA, key.opB, p != nil, Capturing())
 	}
@@ -542,7 +540,7 @@ func ltMatmul(key ltPlanKey, a, b, c DevicePtr, alpha, beta float64) (bool, erro
 			unsafe.Pointer(&p.algo[0]), ltWS, p.wsSize, curStream()); st != cublasStat {
 			return cbStatus("cublasLtMatmul", st)
 		}
-		if launchSyncOn {
+		if launchSyncOn() {
 			return Sync()
 		}
 		return nil

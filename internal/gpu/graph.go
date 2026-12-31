@@ -36,9 +36,9 @@ const (
 	captureModeThreadLocal = 1
 )
 
-// captureTrace GOTORCH_CAPTURETRACE=1 时打印捕获阶段轨迹（默认零开销）。
+// captureTrace AreaCapture 开启时打印捕获阶段轨迹（默认零开销）。
 func captureTrace(what string) {
-	if os.Getenv("GOTORCH_CAPTURETRACE") != "" {
+	if traceOn(AreaCapture) {
 		fmt.Fprintf(os.Stderr, "capture: %s\n", what)
 	}
 }
@@ -154,9 +154,7 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 			}()
 			return record()
 		}()
-		if os.Getenv("GOTORCH_CAPTURETRACE") != "" {
-			fmt.Fprintf(os.Stderr, "capture: record returned, ending capture\n")
-		}
+		captureTrace("record returned, ending capture")
 		var g uintptr
 		eerr := withCtx(func(a *drvAPI) error {
 			if code := a.cuStreamEndCapture(stream, &g); code != 0 {

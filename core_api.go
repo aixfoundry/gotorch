@@ -214,15 +214,13 @@ func MustErr(err error) {
 	}
 }
 
-// DebugSink 调试用驻留张量 dump 钩子（gpu 包 init 注入实现，nil = 无操作）。
-var DebugSink func(name string, t *Tensor[float32])
-
-// DebugDump name 非空时经 DebugSink dump（仅 float32）。
-func DebugDump[T DType](name string, t *Tensor[T]) {
-	if DebugSink == nil || name == "" {
+// DebugDumpTensor name 非空且 DebugDump 档开启时 dump 小张量（debug.go
+// 分级面；仅 float32——诊断面只覆盖 f32 主力 dtype）。
+func DebugDumpTensor[T DType](name string, t *Tensor[T]) {
+	if debugLevel < DebugDump || name == "" {
 		return
 	}
 	if f, ok := any(t).(*Tensor[float32]); ok {
-		DebugSink(name, f)
+		debugDumpTensor(name, f)
 	}
 }

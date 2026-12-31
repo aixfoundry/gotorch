@@ -6,7 +6,6 @@ package gotorch
 import (
 	"errors"
 	"fmt"
-	"os"
 	"unsafe"
 
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -641,5 +640,3 @@ func normDim(dim, n int) int { return NormDim(dim, n) }
 
 // product is the package-internal spelling of Product.
 func product(sizes []int) int { return Product(sizes) }
-
-var gatherTraceOn = os.Getenv("GOTORCH_GATHERTRACE") != ""

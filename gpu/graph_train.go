@@ -33,6 +33,13 @@ type TrainGraph struct {
 	total   *gotorch.Tensor[float32]   // bwd 图 total（arena 常驻，回放原地刷新）
 }
 
+// trainGraphTrace AreaTrainGraph 开启时打印捕获训练链阶段行。
+func trainGraphTrace(format string, args ...any) {
+	if gotorch.TraceOn(gotorch.AreaTrainGraph) {
+		fmt.Fprintf(os.Stderr, "traingraph: "+format+"\n", args...)
+	}
+}
+
 // CaptureTrainGraph 捕获训练链两段图。forward(x) 返回驻留中间输出；
 // bwdSeg 在捕获窗内以驻留 outs + 驻留 targets 跑 loss 链并 total.Backward
 // （seed nil = 标量 ones）。caller 契约：
@@ -121,9 +128,7 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		// 全观测：查表 arena（容量 = 压缩峰值；两窗事件合并为单一序列）
 		totalBytes = res.peak
 	}
-	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
-		fmt.Fprintf(os.Stderr, "traingraph: allocating arena %.1f MiB\n", float64(totalBytes+arenaSlack)/(1<<20))
-	}
+	trainGraphTrace("allocating arena %.1f MiB", float64(totalBytes+arenaSlack)/(1<<20))
 	arena, err := igpu.NewArenaForCapture(totalBytes + arenaSlack)
 	if err != nil {
 		return nil, err
@@ -131,17 +136,13 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	if liveTrackingEnabled() && res != nil && res.pinned == 0 {
 		arena.SetLivenessOffsets(res.offsets)
 	}
-	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
-		fmt.Fprintf(os.Stderr, "traingraph: arena ok, capturing fwd\n")
-	}
+	trainGraphTrace("arena ok, capturing fwd")
 	ge, err := igpu.CaptureShared(0, arena, func() error {
 		var e error
 		outs, e = forward(x)
 		return e
 	})
-	if os.Getenv("GOTORCH_TRAINGRAPH_TRACE") != "" {
-		fmt.Fprintf(os.Stderr, "traingraph: fwd capture done\n")
-	}
+	trainGraphTrace("fwd capture done")
 	if err != nil {
 		_ = arena.Release()
 		return nil, err

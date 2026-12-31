@@ -10,8 +10,6 @@ import (
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
-var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
-
 // GPU 分发实现：root 算子（MatMul/Add/Relu/MseLoss/optim.SGD）经
 // gotorch.GPUHook 钩到此处。任一操作数驻留即接手（宿主操作数自动
 // H2D 暂存）；驻留但不支持 → error（不漏进读 Data 的 CPU 内核）。
@@ -23,39 +21,11 @@ var traceHook = os.Getenv("GOTORCH_HOOKTRACE") != ""
 // host seed 不经过驻留路径，初次 Backward(nil) 之外的真实训练链会 panic
 // （upsample round-trip 初版即漏于此）。
 
-var dumpTraceOn = os.Getenv("GOTORCH_DUMPTRACE") != ""
-
 func init() {
-	gotorch.DebugSink = func(name string, t *gotorch.Tensor[float32]) {
-		if !dumpTraceOn || t == nil {
-			return
-		}
-		if t.Impl.Dev == nil {
-			c := t.CloneImpl()
-			if len(c.Data) >= 29 {
-				fmt.Println("DUMPTRACE", name, c.Data[4:8], "|", c.Data[12:16], "|", c.Data[20:24], "|", c.Data[76:80])
-			} else {
-				fmt.Println("DUMPTRACE", name, c.Data[:4])
-			}
-			return
-		}
-		f, err := Fetch(t.Contiguous())
-		if err != nil {
-			fmt.Println("DUMPTRACE", name, "err:", err)
-			return
-		}
-		n := 4
-		if n > f.Impl.Numel {
-			n = f.Impl.Numel
-		}
-		d := f.Impl.Data[f.Impl.Offset : f.Impl.Offset+f.Impl.Numel]
-		if len(d) >= 29 {
-			fmt.Println("DUMPTRACE", name, d[4:8], "|", d[12:16], "|", d[20:24], "|", d[76:80])
-		} else {
-			fmt.Println("DUMPTRACE", name, d[:n])
-		}
-	}
-	gotorch.RegisterGPUHook(&gotorch.GPUDispatch{
+	// debug 面镜像：gotorch.SetTrace 写下的区域掩码同步到 internal/gpu
+	//（后者不得反向 import gotorch 包——import cycle；单点注册）。
+	gotorch.SetTracePropagator(func(a gotorch.TraceArea) { igpu.SetTraceAreas(igpu.TraceArea(a)) })
+	gotorch.RegisterGPUHook(wrapHookForDebug(&gotorch.GPUDispatch{
 		ResidentFromHost: Resident,
 		FetchToHost:      Fetch,
 		MatMul:           dispatchMM,
@@ -76,7 +46,40 @@ func init() {
 		ElemLoss:         dispatchElemLoss,
 		Reduce:           dispatchReduce,
 		ClampMin:         dispatchClampMin,
-	})
+	}))
+}
+
+// hookTraceOn reports the per-op dispatch trace switch (AreaHook).
+func hookTraceOn() bool { return gotorch.TraceOn(gotorch.AreaHook) }
+
+// tracefDispatch prints one dispatch trace line to stderr (AreaHook).
+func tracefDispatch(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format, args...)
+}
+
+// wrapHookForDebug wraps dispatch entries with the unified AreaHook trace
+// tap — one registration point replaces the per-site env guards.
+func wrapHookForDebug(h *gotorch.GPUDispatch) *gotorch.GPUDispatch {
+	w := *h
+	if h.MatMul != nil {
+		inner := h.MatMul
+		w.MatMul = func(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+			if hookTraceOn() {
+				tracefDispatch("HOOK MM %v %v %v %v\n", a.Impl.Dev != nil, b.Impl.Dev != nil, a.Impl.Sizes, b.Impl.Sizes)
+			}
+			return inner(a, b)
+		}
+	}
+	if h.Add != nil {
+		inner := h.Add
+		w.Add = func(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
+			if hookTraceOn() {
+				tracefDispatch("HOOK Add %v %v %v %v\n", x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes)
+			}
+			return inner(x, y)
+		}
+	}
+	return &w
 }
 
 // layout 分类驻留张量的存储布局。
@@ -230,9 +233,6 @@ func stage(t *gotorch.Tensor[float32], what string) (*gotorch.Tensor[float32], e
 // 反向按布局映射 GEMM trans 组合：dA = g·opB(B)、dB = opA(A)·g，
 // 转置视图的梯度以转置视图回传（叶子拿到正确物理布局）。
 func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
-	if traceHook {
-		fmt.Println("HOOK MM", a.Impl.Dev != nil, b.Impl.Dev != nil, a.Impl.Sizes, b.Impl.Sizes)
-	}
 	if a.Impl.Dev == nil && b.Impl.Dev == nil {
 		return nil, false, nil
 	}
@@ -329,9 +329,6 @@ func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, 
 
 // dispatchAdd 全同形或 (m,n)+(n) 行广播；反向 passthrough / 列归约。
 func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
-	if traceHook {
-		fmt.Println("HOOK Add", x.Impl.Dev != nil, y.Impl.Dev != nil, x.Impl.Sizes, y.Impl.Sizes)
-	}
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
 	}

@@ -101,7 +101,7 @@ func ownGemm(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb int
 	if err := GemmOwnF32(a, b, c, m, n, k, transA, transB, lda, ldb, af, bf); err != nil {
 		return false // 拒绝静默错值：自有内核不可用即回落 cublas 显式报错路径
 	}
-	if launchSyncOn {
+	if launchSyncOn() {
 		_ = Sync()
 	}
 	return true

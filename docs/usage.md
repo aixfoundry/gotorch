@@ -470,6 +470,43 @@ if err := gotorch.GradCheck(f, []*gotorch.Tensor[float64]{x1, x2},
 自定义 `record` 算子建议入库前过一遍 GradCheck；`opscoverage_test.go` 的
 FD harness 用同一原语守护全部 jvp 白名单算子（83/83）。
 
+
+## 调试面（DebugLevel / TraceArea / anomaly）
+
+三档 per-op 调试 + 区域 trace + anomaly 定位，API-first（`GOTORCH_DEBUG`
+为唯一保留 env，init 读一次作初始分档；运行时一律走 API）。关闭态
+record 热路径仅多一次布尔比较。**性能敏感路径勿开**：值摘要走标量归约
+（GPU 为 3 标量 D2H，绝不全量拷回），全量 dump 只对 numel ≤ 4096 的小
+张量。
+
+```go
+gotorch.SetDebug(gotorch.DebugSummary)  // 0=Off 1=逐op一行 2=+min/max/mean 3=+小张量全量
+gotorch.SetTrace(gotorch.AreaHook | gotorch.AreaLT) // 区域 trace 位掩码
+gotorch.SetAnomaly(true)                // record 存栈；backward 非有限梯度报定位
+gotorch.SetSink(os.Stdout)              // 默认 stderr
+```
+
+区域位：`AreaCapture`（捕获拒绝栈）/ `AreaTrainGraph`（图化训练链阶段）/
+`AreaLT`（cublasLt plan 命中）/ `AreaGather`（strided D2H run）/
+`AreaHook`（GPU 分发入口逐 op）/ `AreaAlloc`（分配/释放生命周期）/
+`AreaFetch`（D2H run 明细）。逐内核 launch 后同步与缓冲涂 0xAA 由
+`internal/gpu.SetLaunchSync` / `SetAllocDiagnostics`（GPUHook 注册方接线）。
+
+anomaly 输出形态（backward 梯度非有限时）：
+
+```
+anomaly: non-finite gradient in slot 0 of 'MatMul': forward trace (op 'MatMul' recorded at /path/user.go:42):
+  main.trainStep
+      /path/user.go:42
+```
+
+Tensor 文本形态（`String`/`GoString`）：驻留自动 D2H 取宿主副本，数据
+每维头尾 3 元素截断（`...` 省略中段），尾行标 dtype/shape/CPU|GPU：
+
+```
+tensor([0, 1, 2, ..., 17, 18, 19]), dtype=f32, shape=[20], CPU
+```
+
 ## 完整示例
 
 - [examples/train_mlp](../examples/train_mlp)——三团簇高斯数据，MLP + Adam，
