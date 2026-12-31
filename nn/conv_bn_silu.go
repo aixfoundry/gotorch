@@ -27,6 +27,9 @@ func ConvBNSiluForward[T gotorch.DType](c *Conv2d[T], b *BatchNorm2d[T], x *goto
 	}
 	// 捕获窗内融合不可图（fold 每调用 D2H×5+H2D×2）：让位给可图的
 	// conv→BN(eval)→SiLU 逐层内核链——图内节点近似零 launch 开销。
+	// hook.Capturing 含测量暖机（true = 捕获窗或准备会话）：测量与捕获
+	// 两遍同一算子序列，窗内 GEMM 形状全部由测量遍登记并完成 cublasLt
+	// 计划构建/捕获流预热。
 	if hook.Capturing != nil && hook.Capturing() {
 		return nil, false, nil
 	}

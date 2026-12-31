@@ -104,12 +104,24 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 	g := &GraphExec{stream: stream, arena: arena, ownsArena: shared == nil}
 	captureTrace("arena installed")
 	installArena(arena)
-	captureStream.Store(stream)
-	captureTrace("stream marked")
+	// captureStream 标记只在真捕获窗（begin..end）置位：窗前预热阶段
+	// 内核 launch 走默认流、Sync/D2H 守卫不误伤（Capturing()==false）；
+	// 捕获流绑定由 cublasBindStream/显式流参数承担。
 	if err := cublasBindStream(stream); err != nil {
 		captureFail(g, 0, err)
 		return nil, err
 	}
+	// 窗前形状预热：测量遍登记的 GEMM 形状在捕获流上回放（cublas 内核
+	// 选择与流绑定相关——测量遍跑过的形状窗内首调仍挂，3090 实证）。
+	// 预热分配走真实路径（arena 此刻已摘），缓冲即刻释放不占容量。
+	uninstallArena()
+	captureTrace("cublas shape warmup")
+	if err := CublasWarmupShapesOnStream(stream); err != nil {
+		captureFail(g, 0, err)
+		return nil, fmt.Errorf("gpu: capture warmup: %w", err)
+	}
+	installArena(arena)
+	captureStream.Store(stream)
 	var graph uintptr
 	err = withCtx(func(a *drvAPI) error {
 		mode := uint32(captureModeGlobal)
@@ -145,12 +157,12 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 			}
 			return nil
 		})
+		captureStream.Store(0) // 窗即刻关闭：守卫/流标记先于收尾清理还原
 		if err == nil {
 			err, graph = eerr, g
 		}
 	}
-	// 现场还原（cublas 流、分配器、捕获标记）无论成败都要做。
-	captureStream.Store(0)
+	// 现场还原（cublas 流、分配器）无论成败都要做。
 	if serr := cublasBindStream(0); serr != nil && err == nil {
 		err = serr
 	}

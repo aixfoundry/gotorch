@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"unsafe"
 
@@ -98,6 +99,7 @@ func GemmF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool, alpha, beta 
 	if err := ensureCublas(); err != nil {
 		return err
 	}
+	gemmShapeNote(m, n, k, transA, transB)
 	return gemm(cbSgemm, 4, a, b, c, m, n, k, transA, transB, float64(alpha), float64(beta))
 }
 
@@ -137,6 +139,14 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 	if transB {
 		opB = cublasOpT
 		ldb = int32(k)
+	}
+	// cublasLt 优先（capture-safe：窗内无内核搜索/内部分配）；窗内计划
+	// 未命中或 Lt 不可用回落 legacy Sgemm（预热后其窗内失败为显式
+	// status 13 而非挂死）。仅 f32 走 Lt（f64 形状计划用 f64 域，暂回落）。
+	if elemSize == 4 {
+		if ok, err := ltMatmul(ltPlanKey{m, n, k, opA, opB, lda, ldb}, a, b, c, alpha, beta); ok {
+			return err
+		}
 	}
 	return withCtx(func(_ *drvAPI) error {
 		af, bf := float32(alpha), float32(beta)
@@ -308,4 +318,325 @@ func cublasBindStream(stream uintptr) error {
 		}
 		return nil
 	})
+}
+
+// ---- cublasLt 路径（CUDA Graph capture-safe GEMM）----
+//
+// 3090/驱动 580.178 实证：legacy cublasSgemm 的部分形状分支在流捕获窗内
+// 首调驱动级挂死；窗前形状预热把挂死转为 status 13（EXECUTION_FAILED）
+// ——该形状内核在捕获语义下根本跑不通。torch 的 CUDA Graph 路径用的是
+// cublasLt：algo 由启发式在窗外选好（显式 workspace 预分配），窗内调用
+// 不再触发内部分配/内核搜索——这是文档明示的 capture-safe 路径。
+//
+// 布局映射与 legacy gemm() 同一套实证公式（列主序镜像 row-major）：
+//	desc TRANSA=opB、TRANSB=opA；A'=b 缓冲 (n,k) ld=ldb、B'=a 缓冲 (k,m)
+//	ld=lda、C'/D'=c 缓冲 (n,m) ld=n；COMPUTE_32F、alpha/beta 宿主指针。
+//
+// 计划缓存：每形状（归一化 op/ld 后）一次 AlgoGetHeuristic——只允许发生在
+// 捕获窗外的首次调用（capture 准备遍保证测量遍先于捕获遍走同一算子序
+// 列）；窗内未命中回落 legacy Sgemm（预热后为显式 status 13 错误而非挂
+// 死，红线：不静默错值）。
+
+const (
+	ltMaxWS                 = 64 << 20 // 启发式 workspace 上限（与 legacy 固定 workspace 同档）
+	ltPrefMaxWorkspaceBytes = 1        // CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES
+	ltDescTransA            = 3        // CUBLASLT_MATMUL_DESC_TRANSA
+	ltDescTransB            = 4        // CUBLASLT_MATMUL_DESC_TRANSB
+)
+
+var (
+	cublasLtOnce         sync.Once
+	cublasLtErr          error
+	cublasLtHdl          uintptr
+	ltWS                 uintptr // 进程生命周期 workspace（图节点引用，不释放）
+	ltWSBytes            uintptr
+	cbLtCreate           func(hdl *uintptr) int32
+	cbLtDescCreate       func(desc *uintptr, computeType, scaleType int32) int32
+	cbLtDescSetAttr      func(desc uintptr, attr uint32, buf unsafe.Pointer, size uint64) int32
+	cbLtLayoutCreate     func(layout *uintptr, dtype int32, rows, cols uint64, ld int64) int32
+	cbLtPrefCreate       func(pref *uintptr) int32
+	cbLtPrefSetAttr      func(pref uintptr, attr uint32, buf unsafe.Pointer, size uint64) int32
+	cbLtAlgoGetHeuristic func(hdl, opDesc, adesc, bdesc, cdesc, ddesc, pref uintptr,
+		count int32, results unsafe.Pointer, returned *int32) int32
+	cbLtMatmul func(hdl, computeDesc uintptr, alpha unsafe.Pointer,
+		a uint64, adesc uintptr, b uint64, bdesc uintptr, beta unsafe.Pointer,
+		c uint64, cdesc uintptr, d uint64, ddesc uintptr,
+		algo unsafe.Pointer, workspace uintptr, workspaceSize uintptr,
+		stream uintptr) int32
+)
+
+// cublasLtMatmulHeuristicResult 镜像头文件结构（algo data[8] uint64 + ws）。
+// 镜像 cublasLtMatmulHeuristicResult_t（cublasLt.h）：algo(64B) +
+// workspaceSize(size_t) + state(int) + wavesCount(float) + reserved(4×u64)。
+type cublasLtMatmulHeuristicResult struct {
+	algo     [8]uint64
+	wsSize   uint64
+	state    int32
+	waves    float32
+	reserved [4]uint64
+}
+
+func ensureCublasLt() error {
+	cublasLtOnce.Do(func() {
+		lib, err := purego.Dlopen("libcublasLt.so.12", purego.RTLD_NOW)
+		if err != nil {
+			if lib, err = purego.Dlopen("libcublasLt.so.11", purego.RTLD_NOW); err != nil {
+				cublasLtErr = err // Lt 不可用 = 回落 legacy（非致命）
+				return
+			}
+		}
+		purego.RegisterLibFunc(&cbLtCreate, lib, "cublasLtCreate")
+		purego.RegisterLibFunc(&cbLtDescCreate, lib, "cublasLtMatmulDescCreate")
+		purego.RegisterLibFunc(&cbLtDescSetAttr, lib, "cublasLtMatmulDescSetAttribute")
+		purego.RegisterLibFunc(&cbLtLayoutCreate, lib, "cublasLtMatrixLayoutCreate")
+		purego.RegisterLibFunc(&cbLtPrefCreate, lib, "cublasLtMatmulPreferenceCreate")
+		purego.RegisterLibFunc(&cbLtPrefSetAttr, lib, "cublasLtMatmulPreferenceSetAttribute")
+		purego.RegisterLibFunc(&cbLtAlgoGetHeuristic, lib, "cublasLtMatmulAlgoGetHeuristic")
+		purego.RegisterLibFunc(&cbLtMatmul, lib, "cublasLtMatmul")
+		if err := withCtx(func(_ *drvAPI) error {
+			if st := cbLtCreate(&cublasLtHdl); st != cublasStat {
+				return fmt.Errorf("gpu: cublasLtCreate failed: status %d", st)
+			}
+			return nil
+		}); err != nil {
+			cublasLtErr = err
+			return
+		}
+		// 固定 workspace：图节点跨回放引用该指针，进程生命周期持有。
+		p, err := Alloc(ltMaxWS)
+		if err != nil {
+			cublasLtErr = err
+			return
+		}
+		ltWS, ltWSBytes = uintptr(p), ltMaxWS
+	})
+	return cublasLtErr
+}
+
+// ltPlan 一个归一化形状的窗内直通计划（desc+layouts+algo）。
+type ltPlan struct {
+	desc, la, lb, lc uintptr
+	algo             [8]uint64
+	wsSize           uintptr
+}
+
+// ltPlans 计划缓存。key = 归一化形状（gemm() 内 op/ld 归一化之后）。
+// 窗外惰性建（测量遍/预热遍首个该形状调用）；窗内只读命中。
+var ltPlans sync.Map
+
+type ltPlanKey struct {
+	m, n, k  int32
+	opA, opB int32
+	lda, ldb int32
+}
+
+// ltGetPlan 返回形状计划；窗内未命中返回 nil（回落 legacy）。
+func ltGetPlan(key ltPlanKey) *ltPlan {
+	if Capturing() {
+		if p, ok := ltPlans.Load(key); ok {
+			return p.(*ltPlan)
+		}
+		return nil // 窗内不跑启发式（cublasLt 内部分配 = 捕获非法）
+	}
+	if p, ok := ltPlans.Load(key); ok {
+		return p.(*ltPlan)
+	}
+	if err := ensureCublasLt(); err != nil {
+		return nil // Lt 不可用：永久回落 legacy
+	}
+	p, err := ltBuildPlan(key)
+	if err != nil {
+		// 启发式无解（形状不支持等）：缓存负结果避免窗内重试
+		ltPlans.Store(key, (*ltPlan)(nil))
+		return nil
+	}
+	ltPlans.Store(key, p)
+	return p
+}
+
+// ltBuildPlan 窗外一次构建：desc/layouts + 启发式选 algo。
+func ltBuildPlan(key ltPlanKey) (*ltPlan, error) {
+	var desc, la, lb, lc, pref uintptr
+	mk := func(st int32, what string) error {
+		if st != cublasStat {
+			return fmt.Errorf("gpu: cublasLt %s: status %d", what, st)
+		}
+		return nil
+	}
+	if err := withCtx(func(_ *drvAPI) error { return mk(cbLtDescCreate(&desc, compute32F, cudaR32F), "MatmulDescCreate") }); err != nil {
+		return nil, err
+	}
+	ta, tb := key.opB, key.opA // Lt 侧 A'=b（op=opB）、B'=a（op=opA）
+	if err := withCtx(func(_ *drvAPI) error {
+		if err := mk(cbLtDescSetAttr(desc, ltDescTransA, unsafe.Pointer(&ta), 4), "SetAttr TRANSA"); err != nil {
+			return err
+		}
+		return mk(cbLtDescSetAttr(desc, ltDescTransB, unsafe.Pointer(&tb), 4), "SetAttr TRANSB")
+	}); err != nil {
+		return nil, err
+	}
+	if err := withCtx(func(_ *drvAPI) error {
+		return mk(cbLtLayoutCreate(&la, cudaR32F, uint64(key.n), uint64(key.k), int64(key.ldb)), "Layout A")
+	}); err != nil {
+		return nil, err
+	}
+	if err := withCtx(func(_ *drvAPI) error {
+		return mk(cbLtLayoutCreate(&lb, cudaR32F, uint64(key.k), uint64(key.m), int64(key.lda)), "Layout B")
+	}); err != nil {
+		return nil, err
+	}
+	if err := withCtx(func(_ *drvAPI) error {
+		return mk(cbLtLayoutCreate(&lc, cudaR32F, uint64(key.n), uint64(key.m), int64(key.n)), "Layout C")
+	}); err != nil {
+		return nil, err
+	}
+	if err := withCtx(func(_ *drvAPI) error { return mk(cbLtPrefCreate(&pref), "PrefCreate") }); err != nil {
+		return nil, err
+	}
+	maxWS := uint64(ltMaxWS)
+	if err := withCtx(func(_ *drvAPI) error {
+		return mk(cbLtPrefSetAttr(pref, ltPrefMaxWorkspaceBytes, unsafe.Pointer(&maxWS), 8), "PrefSetAttr WS")
+	}); err != nil {
+		return nil, err
+	}
+	var res cublasLtMatmulHeuristicResult
+	var returned int32
+	if err := withCtx(func(_ *drvAPI) error {
+		return mk(cbLtAlgoGetHeuristic(cublasLtHdl, desc, la, lb, lc, lc, pref, 1,
+			unsafe.Pointer(&res), &returned), "AlgoGetHeuristic")
+	}); err != nil {
+		return nil, err
+	}
+	if returned < 1 || res.state != cublasStat {
+		return nil, fmt.Errorf("gpu: cublasLt heuristic: no algo for (%d,%d,%d)", key.m, key.n, key.k)
+	}
+	return &ltPlan{desc: desc, la: la, lb: lb, lc: lc, algo: res.algo, wsSize: uintptr(min(res.wsSize, uint64(ltMaxWS)))}, nil
+	// NOTE: pref 描述符进程生命周期小对象，不 Destroy（与 module 同策略）。
+}
+
+// ltMatmul 窗内/窗外直通 GEMM（列主序归一化参数与 legacy gemm() 同口径）。
+// plan 缺失（窗内未命中）返回 handled=false。
+var ltTraceOn = os.Getenv("GOTORCH_LTTRACE") != ""
+
+func ltMatmul(key ltPlanKey, a, b, c DevicePtr, alpha, beta float64) (bool, error) {
+	p := ltGetPlan(key)
+	if ltTraceOn {
+		fmt.Fprintf(os.Stderr, "LTTRACE m=%d n=%d k=%d opA=%d opB=%d plan=%v cap=%v\n",
+			key.m, key.n, key.k, key.opA, key.opB, p != nil, Capturing())
+	}
+	if p == nil {
+		return false, nil
+	}
+	return true, withCtx(func(_ *drvAPI) error {
+		af, bf := float32(alpha), float32(beta)
+		if st := cbLtMatmul(cublasLtHdl, p.desc, unsafe.Pointer(&af),
+			uint64(b), p.la, uint64(a), p.lb, unsafe.Pointer(&bf),
+			uint64(c), p.lc, uint64(c), p.lc,
+			unsafe.Pointer(&p.algo[0]), ltWS, p.wsSize, curStream()); st != cublasStat {
+			return cbStatus("cublasLtMatmul", st)
+		}
+		if launchSyncOn {
+			return Sync()
+		}
+		return nil
+	})
+}
+
+// cublasLtAvailable 报告 Lt 路径是否可用（测试门控用）。
+func cublasLtAvailable() bool { return ensureCublasLt() == nil }
+
+// ---- 窗前形状预热（捕获流 GEMM 首调挂死规避）----
+//
+// 3090/驱动 580.178 实证：测量遍（默认流）已跑过的 GEMM 形状，捕获流上
+// 首调仍可能驱动级挂死（v8n b8 640² 捕获遍 conv1x1 c48→32 160² 与 conv3x3
+// c16→16 160² 两处复现；fresh 操作数对照排除了缓冲依赖，锁定「内核选择/
+// 加载与 stream 绑定相关」的 cublas 内部行为）。规避：开窗前把测量遍记录
+// 的全部 GEMM 形状在捕获流上回放一遍（cublasBindStream 之后），迫使
+// cublas 在该流上完成全部形状分支的内核选择/加载——捕获窗内即无首调。
+// 与「窗前 finalizer 排空」同族：捕获准备遍的应有语义。
+
+// gemmShape 一类 GEMM 形状（逻辑 row-major 口径，op 映射前的 trans）。
+type gemmShape struct {
+	m, n, k        int32
+	transA, transB bool
+}
+
+// gemmShapes 测量会话（AllocSession 且非捕获窗）记录的去重形状集；
+// cublasShapesWarmup 消费后清空。多测一次开销 = 每形状一次小 GEMM。
+var (
+	gemmShapesMu sync.Mutex
+	gemmShapes   []gemmShape
+)
+
+// gemmShapeNote 测量会话期间登记形状（去重，容量上限防异常膨胀）。
+func gemmShapeNote(m, n, k int32, transA, transB bool) {
+	h := allocHookLoad()
+	if h == nil || h.arena != nil { // 仅测量遍登记；捕获窗/常规路径零开销
+		return
+	}
+	s := gemmShape{m, n, k, transA, transB}
+	gemmShapesMu.Lock()
+	defer gemmShapesMu.Unlock()
+	for _, g := range gemmShapes {
+		if g == s {
+			return
+		}
+	}
+	if len(gemmShapes) < 4096 {
+		gemmShapes = append(gemmShapes, s)
+	}
+}
+
+// CublasWarmupShapesOnStream 把已登记的 GEMM 形状在指定流上逐形状回放
+// （小缓冲 β=0 空跑，仅迫使 cublas 完成该流上的内核选择/加载；输出缓冲
+// 即刻释放）。stream 须已 cublasBindStream——这是本预热的目的所在。
+func CublasWarmupShapesOnStream(stream uintptr) error {
+	gemmShapesMu.Lock()
+	shapes := gemmShapes
+	gemmShapes = nil
+	gemmShapesMu.Unlock()
+	if len(shapes) == 0 {
+		return nil
+	}
+	if err := cublasBindStream(stream); err != nil {
+		return err
+	}
+	defer func() { _ = cublasBindStream(0) }()
+	for _, g := range shapes {
+		// 每形状最小合法缓冲：m×k + k×n + m×n（f32）。异常超大形状跳过
+		//（显存保护；测量遍真实跑过、窗内首调已不成立——预热是冗余保险）。
+		const capElems = 1 << 28 // 1G 元素 = 4 GiB 上限单形状
+		if int64(g.m)*int64(g.k) > capElems || int64(g.k)*int64(g.n) > capElems {
+			continue
+		}
+		ab, err := Alloc(uint64(g.m) * uint64(g.k) * 4)
+		if err != nil {
+			return err
+		}
+		bb, err := Alloc(uint64(g.k) * uint64(g.n) * 4)
+		if err != nil {
+			_ = Free(ab)
+			return err
+		}
+		cb, err := Alloc(uint64(g.m) * uint64(g.n) * 4)
+		if err != nil {
+			_, _ = Free(ab), Free(bb)
+			return err
+		}
+		err = gemm(cbSgemm, 4, ab, bb, cb, g.m, g.n, g.k, g.transA, g.transB, 0, 0)
+		_, _ = Free(ab), Free(bb)
+		_ = Free(cb)
+		if err != nil {
+			return fmt.Errorf("gpu: cublas shape warmup (%d,%d,%d,t%t,t%t): %w", g.m, g.n, g.k, g.transA, g.transB, err)
+		}
+	}
+	if err := withCtx(func(a *drvAPI) error {
+		if code := a.cuStreamSynchronize(stream); code != 0 {
+			return cudaErr("cuStreamSynchronize(warmup)", code)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return nil
 }
