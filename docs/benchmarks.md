@@ -72,6 +72,50 @@ mmParallel。
 | goroutine 池 | 不做：门控路径内核 ≥350µs vs spawn µs 级 <2%，带宽墙池无法抬顶 |
 | dotT 大段归约 | 多累加器向量内核（nn/dot_tol_*：simd 构建 8×vl-lane 分段，nosimd 4 路标量分段） |
 
+## GPU 训练链：CUDA Graph 图化（现状）
+
+ CaptureTrainGraph 双窗（fwd+bwd）在 v8n 640² 已达训练可用现状：
+
+| 口径 | 数字 |
+|---|---|
+| v8n b16 640² 双窗 capture + 15 iter replay | 稳定 826-829 ms/iter |
+| v8n b16 640² eager 参考 | ~1010 ms/iter（图化 ~1.22×） |
+
+图化可用性依赖两项窗纪律（缺一即窗失效，均已在代码内固化为默认行为）：
+
+- **捕获窗内 arena 续块**：`Alloc` 持 allocHook 锁调 `bump`，chunk 满续块
+  `appendChunk` 重入同一锁 = 同 goroutine 不可重入死锁（静默挂死）——bump
+  已改为锁外调用（锁内取 arena 快照）
+- **窗间 finalizer 排空**：测量遍产物 Buffer 的 `cuMemFreeAsync`（默认流）
+  与下一窗开窗重叠即 `901 INVALIDATED`——fwd/bwd 窗之间与开窗前均有
+  排空（Gosched×20 + Sync）；record 闭包内 `SetGCPercent(-1)` 作窗内防线
+
+## 自有 f32 GEMM（gemm_own，cublas 之外的独立执行路径）
+
+`gemm()` 形状规则分派：白名单形状与 `GOTORCH_OWN_GEMM=1` 全量模式走
+自有内核；朴素版（每线程一输出，任意形状）与 t64 tiling 版（m≥64 且
+n≥64，64×64 block + 4×4 寄存器分片）。parity 契约 rtol 2e-5·atol 1e-5
+全形状族绿；定位为 cublas 之外的可选路径（性能/确定性收益），非必需件。
+
+BenchmarkOwnGemmVsLt（3090，`-benchtime 30x`，逐迭代 Sync；对照路径 =
+gemm() 公共入口 Lt 优先 legacy 回落）：
+
+| 形状族 (m,n,k,tB) | own | cublas | own/cublas |
+|---|---:|---:|---:|
+| square (1024,1024,1024,N) | 401µs | 323µs | 1.24× |
+| square (256,256,256,N) | 54µs | 33µs | 1.67× |
+| tall (16,25600,144,T) | 460µs | 457µs | ~1.0× |
+| tall (32,25600,48,T) | 210µs | 214µs | ~1.0× |
+| wide (25600,16,144,N) | 86µs | 62µs | 1.39× |
+| dfl (64,144,25600,N) | 4.02ms | 3.75ms | 1.07× |
+| convdw (256,256,4096,T) | 576µs | 271µs | 2.13× |
+| gemm (16,640,64,N) | 46µs | 260µs | **0.18×** |
+
+t64 为基础版（正确性优先，性能可迭代）；小/中形状与长 k 形状朴素路径
+已有优势，大方阵尚落后 cublasLt。
+
+
+
 ## 如何复现
 
 ```bash
