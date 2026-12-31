@@ -149,9 +149,17 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 		if ownGemm(a, b, c, m, n, k, transA, transB, lda, ldb, alpha, beta) {
 			return nil
 		}
-		if os.Getenv("GOTORCH_NO_LT") == "" {
-			if ok, err := ltMatmul(ltPlanKey{m, n, k, opA, opB, lda, ldb}, a, b, c, alpha, beta); ok {
+		if cublasLtOn {
+			ok, err := ltMatmul(ltPlanKey{m, n, k, opA, opB, lda, ldb}, a, b, c, alpha, beta)
+			if ok {
 				return err
+			}
+			// Lt 无解（启发式无 plan，负缓存）→ 自有内核兜底：捕获窗
+			// 内 legacy Sgemm 对部分形状 EXECUTION_FAILED（内核选择与
+			// 捕获流交互，GraphCaptureParity Linear (2,6,512,tB) 实证），
+			// 自有 PTX launch 无 cublas 内部行为——窗内唯一可靠后备。
+			if ownGemm(a, b, c, m, n, k, transA, transB, lda, ldb, alpha, beta) {
+				return nil
 			}
 		}
 	}
@@ -549,6 +557,13 @@ func ltMatmul(key ltPlanKey, a, b, c DevicePtr, alpha, beta float64) (bool, erro
 
 // cublasLtAvailable 报告 Lt 路径是否可用（测试门控用）。
 func cublasLtAvailable() bool { return ensureCublasLt() == nil }
+
+// cublasLtOn Lt 路径启用位（gemm() 的 Lt 优先分派）。
+var cublasLtOn = true
+
+// SetCublasLtEnabled 开关 Lt 路径（诊断：关闭后 gemm() 全量回落
+// legacy cublas——Lt 行为对照/挂死定位用）。
+func SetCublasLtEnabled(v bool) { cublasLtOn = v }
 
 // ---- 窗前形状预热（捕获流 GEMM 首调挂死规避）----
 //

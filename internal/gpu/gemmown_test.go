@@ -219,17 +219,18 @@ func TestGemmOwnVsHostRefTransposed(t *testing.T) {
 	}
 }
 
-// TestGemmOwnDispatchHook gemm() 分派：白名单形状 + GOTORCH_OWN_GEMM 全量
-// 模式均被自有内核接管；普通形状留在 Lt 路径。
+// TestGemmOwnDispatchHook gemm() 分派：白名单形状 + 全量自有模式
+// （SetOwnGemmAllForTest）均被自有内核接管；普通形状留在 Lt 路径。
 func TestGemmOwnDispatchHook(t *testing.T) {
 	if !gemmOwnDispatch(16, 25600, 144, false, true) {
 		t.Fatal("whitelist shape (16,25600,144,false,true) not dispatched to own kernel")
 	}
-	if !ownGemmAll() && gemmOwnDispatch(64, 64, 64, false, false) {
+	if gemmOwnDispatch(64, 64, 64, false, false) {
 		t.Fatal("plain square wrongly dispatched (must stay on Lt)")
 	}
-	t.Setenv("GOTORCH_OWN_GEMM", "1")
+	SetOwnGemmAllForTest(true)
+	defer SetOwnGemmAllForTest(false)
 	if !gemmOwnDispatch(64, 64, 64, false, false) {
-		t.Fatal("GOTORCH_OWN_GEMM=1 must dispatch all shapes to own kernel")
+		t.Fatal("own-all mode must dispatch all shapes to own kernel")
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"time"
 )
@@ -394,7 +393,10 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				// 旧累加缓冲与被并入的分支梯度已死：显式归还（驻留走
 				// 缓冲池——图驻留中间张量不再依赖 GC 时序回收，显存
 				// 水位随步数累积的根源）。同指针无 Reuse 语义，仅池化。
-				if !graphingBackward() && os.Getenv("GOTORCH_ENGINE_RELEASE") != "" {
+				// 引擎显式梯度归还：notReady 累加和产出后，被并入的
+				// 死亡缓冲立即归还（驻留走 internal/gpu 缓冲池语义的
+				// 同流复用；ig==buf 别名去重、createGraph/Out 排除）
+				if !graphingBackward() {
 					freeGradBuffer(buf)
 					if ig != buf {
 						freeGradBuffer(ig)

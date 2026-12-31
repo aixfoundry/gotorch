@@ -61,8 +61,8 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	liveReset()
 	// ---- 测量遍：fwd + bwd 全链真实跑一遍（真实 Backward 逐算子消化
 	// 梯度缓冲/cublas workspace/模块懒加载），两段各计容。liveness 模式
-	// （GOTORCH_LIVENESS=1）逐分配登记 (size,序)——Free 打点回填 death，
-	// 布局器给出压缩 offset（表模式 arena 的容量 = 峰值而非总和）。
+	// 逐分配登记 (size,序)——Free 打点回填 death，布局器给出压缩
+	// offset（表模式 arena 的容量 = 峰值而非总和）。
 	igpu.SetLivenessNoteAlloc(liveNoteAlloc)
 	igpu.SetLivenessNoteUse(liveNoteUse)
 	defer igpu.SetLivenessNoteAlloc(nil)
@@ -121,10 +121,8 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// liveness 模式 = 布局器压缩峰值（sum→peak），offset 表挂到 arena。
 	totalBytes := fwdBytes + bwdBytes
 	res := liveLayout()
-	if liveTrackingEnabled() {
-		fmt.Fprintf(os.Stderr, "INFO traingraph %s\n", liveReport(res))
-	}
-	if liveTrackingEnabled() && res != nil && res.pinned == 0 {
+	fmt.Fprintf(os.Stderr, "INFO traingraph %s\n", liveReport(res))
+	if res != nil && res.pinned == 0 {
 		// 全观测：查表 arena（容量 = 压缩峰值；两窗事件合并为单一序列）
 		totalBytes = res.peak
 	}
@@ -133,7 +131,7 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	if err != nil {
 		return nil, err
 	}
-	if liveTrackingEnabled() && res != nil && res.pinned == 0 {
+	if res != nil && res.pinned == 0 {
 		arena.SetLivenessOffsets(res.offsets)
 	}
 	trainGraphTrace("arena ok, capturing fwd")

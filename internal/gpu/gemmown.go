@@ -1,7 +1,6 @@
 package gpu
 
 import (
-	"os"
 	"sync"
 	"unsafe"
 
@@ -39,8 +38,15 @@ func ensureGemmOwnModule() error {
 	return gemmOwnErr
 }
 
-// ownGemm 全量自有模式开关（测试对拍：自有内核 vs Lt/legacy 同链对照）。
-func ownGemmAll() bool { return os.Getenv("GOTORCH_OWN_GEMM") != "" }
+// ownGemmAll 全量自有模式（测试对拍：自有内核 vs Lt/legacy 同链对照）。
+// 测试专用——SetOwnGemmAllForTest(true) 后 gemm() 分派忽略白名单全走
+// 自有内核；生产路径恒按白名单分派。
+var ownGemmAllForTest bool
+
+func ownGemmAll() bool { return ownGemmAllForTest }
+
+// SetOwnGemmAllForTest 全量自有模式开关（仅测试面使用）。
+func SetOwnGemmAllForTest(v bool) { ownGemmAllForTest = v }
 
 // gemmOwnShape 形状白名单成员资格：已知 cublas 非法形状族走自有内核。
 // 静态表（立项实测清单：捕获窗内核执行挂死/ILLEGAL，双路径同病）+ 分派

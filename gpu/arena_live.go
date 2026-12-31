@@ -2,7 +2,6 @@ package gpu
 
 import (
 	"fmt"
-	"os"
 	"sync"
 
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -35,12 +34,10 @@ type liveTracker struct {
 
 var liveTr liveTracker
 
-func liveTrackingEnabled() bool { return os.Getenv("GOTORCH_LIVENESS") != "" }
-
 func liveReset() {
 	liveTr.mu.Lock()
 	defer liveTr.mu.Unlock()
-	liveTr.active = liveTrackingEnabled()
+	liveTr.active = true
 	liveTr.seq = 0
 	liveTr.ptrs = map[igpu.DevicePtr]int{}
 	liveTr.events = nil
