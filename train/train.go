@@ -11,6 +11,16 @@ import (
 	"github.com/aixfoundry/gotorch/optim"
 )
 
+// progressHook adapts a ProgressFunc to FitHook (WithProgress is sugar over
+// WithHooks).
+type progressHook[T realFloat] struct {
+	fn ProgressFunc[T]
+}
+
+func (h progressHook[T]) OnStart(epoch int) error                      { return nil }
+func (h progressHook[T]) OnStep(e, s int, loss float64) error          { h.fn(e, s, loss); return nil }
+func (h progressHook[T]) OnEpoch(e int, tl, ev float64, he bool) error { return nil }
+
 // ErrEmptyData is returned when a loader yields no batches.
 var ErrEmptyData = errors.New("train: loader produced no batches")
 
@@ -44,10 +54,10 @@ type FitResult struct {
 type FitOption[T realFloat] func(*fitConfig[T])
 
 type fitConfig[T realFloat] struct {
-	loss     LossFunc[T]
-	epochs   int
-	eval     *evalSpec[T]
-	progress ProgressFunc[T]
+	loss   LossFunc[T]
+	epochs int
+	eval   *evalSpec[T]
+	hooks  []FitHook[T]
 }
 
 type evalSpec[T realFloat] struct {
@@ -72,9 +82,11 @@ func WithEval[T realFloat](ds data.Dataset[T], metric MetricFunc[T]) FitOption[T
 }
 
 // WithProgress receives (epoch, global step, loss) after every optimizer
-// step.
+// step — sugar over WithHooks with an OnStep-only adapter.
 func WithProgress[T realFloat](fn ProgressFunc[T]) FitOption[T] {
-	return func(c *fitConfig[T]) { c.progress = fn }
+	return func(c *fitConfig[T]) {
+		c.hooks = append(c.hooks, progressHook[T]{fn: fn})
+	}
 }
 
 // Fit trains model on ds via loader: the standard training loop — per batch
@@ -96,6 +108,9 @@ func Fit[T realFloat](model nn.Forwarder[T], opt optim.Optimizer[T], loader *dat
 	}
 	res := FitResult{Epochs: cfg.epochs}
 	for epoch := 1; epoch <= cfg.epochs; epoch++ {
+		if err := callHooks(cfg.hooks, func(h FitHook[T]) error { return h.OnStart(epoch) }); err != nil {
+			return res, err
+		}
 		batches, err := loader.Batches()
 		if err != nil {
 			return res, err
@@ -127,20 +142,29 @@ func Fit[T realFloat](model nn.Forwarder[T], opt optim.Optimizer[T], loader *dat
 			sum += f
 			steps++
 			res.Steps++
-			if cfg.progress != nil {
-				cfg.progress(epoch, res.Steps, f)
+			if err := callHooks(cfg.hooks, func(h FitHook[T]) error { return h.OnStep(epoch, res.Steps, f) }); err != nil {
+				return res, err
 			}
 		}
 		if steps == 0 {
 			return res, ErrEmptyData
 		}
-		res.TrainLoss = append(res.TrainLoss, sum/float64(steps))
+		mean := sum / float64(steps)
+		res.TrainLoss = append(res.TrainLoss, mean)
+		var evalV float64
+		hasEval := false
 		if cfg.eval != nil {
 			v, err := evaluate(model, cfg.eval, loader)
 			if err != nil {
 				return res, err
 			}
 			res.Eval = append(res.Eval, v)
+			evalV, hasEval = v, true
+		}
+		if err := callHooks(cfg.hooks, func(h FitHook[T]) error {
+			return h.OnEpoch(epoch, mean, evalV, hasEval)
+		}); err != nil {
+			return res, err
 		}
 	}
 	return res, nil
