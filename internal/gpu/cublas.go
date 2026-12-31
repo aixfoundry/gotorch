@@ -158,7 +158,7 @@ func gemm(gemmFn func(hdl uintptr, ta, tb, m, n, k int32, alpha unsafe.Pointer, 
 			// 内 legacy Sgemm 对部分形状 EXECUTION_FAILED（内核选择与
 			// 捕获流交互，GraphCaptureParity Linear (2,6,512,tB) 实证），
 			// 自有 PTX launch 无 cublas 内部行为——窗内唯一可靠后备。
-			if ownGemm(a, b, c, m, n, k, transA, transB, lda, ldb, alpha, beta) {
+			if ownGemmRun(a, b, c, m, n, k, transA, transB, lda, ldb, alpha, beta) {
 				return nil
 			}
 		}

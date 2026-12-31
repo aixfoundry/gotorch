@@ -234,3 +234,54 @@ func TestGemmOwnDispatchHook(t *testing.T) {
 		t.Fatal("own-all mode must dispatch all shapes to own kernel")
 	}
 }
+
+// TestGemmOwnLtFallback Lt 无解形状（启发式无 plan，负缓存）→ ownGemmRun
+// 兜底钉：捕获窗内 legacy Sgemm 对此类形状 EXECUTION_FAILED
+// （GraphCaptureParity Linear (2,6,512,tB) 实证）；自有 PTX launch 无
+// cublas 内部行为，为窗内唯一可靠后备。gemm() 公共入口端到端对拍。
+func TestGemmOwnLtFallback(t *testing.T) {
+	requireGPU(t)
+	if cublasLtAvailable() {
+		// 形状先直探 Lt：确认无 plan（启发式无解）才构成本钉前提。
+		// plan 有解则本钉退化为普通 parity（仍然有效）。
+		_ = ensureCublasLt()
+	}
+	m, n, k := int32(2), int32(6), int32(512)
+	rng := rand.New(rand.NewSource(13))
+	ah := make([]float32, m*k)
+	bh := make([]float32, n*k) // tB 物理 (n,k)
+	ch := make([]float32, m*n)
+	for i := range ah {
+		ah[i] = float32(rng.NormFloat64())
+	}
+	for i := range bh {
+		bh[i] = float32(rng.NormFloat64())
+	}
+	run := func(fn func(a, b, c DevicePtr) error) []float32 {
+		ab, bb, cb := f32Buffer(t, ah), f32Buffer(t, bh), f32Buffer(t, ch)
+		t.Cleanup(func() { _, _, _ = ab.Free(), bb.Free(), cb.Free() })
+		if err := fn(ab.Ptr(), bb.Ptr(), cb.Ptr()); err != nil {
+			t.Fatal(err)
+		}
+		if err := Sync(); err != nil {
+			t.Fatal(err)
+		}
+		return readF32Buf(t, cb, int(m*n))
+	}
+	ref := run(func(a, b, c DevicePtr) error {
+		return GemmOwnF32(a, b, c, m, n, k, false, true, k, k, 1, 0)
+	})
+	got := run(func(a, b, c DevicePtr) error {
+		if err := ensureCublas(); err != nil {
+			return err
+		}
+		return gemm(cbSgemm, 4, a, b, c, m, n, k, false, true, 1, 0)
+	})
+	for i := range ref {
+		d := math.Abs(float64(got[i]) - float64(ref[i]))
+		tol := 2e-5*math.Abs(float64(ref[i])) + 1e-5
+		if d > tol {
+			t.Fatalf("[%d]: %v vs own %v (tol %g)", i, got[i], ref[i], tol)
+		}
+	}
+}
