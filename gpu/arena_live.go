@@ -163,6 +163,15 @@ func CensusResident() (liveBytes uint64, liveCount int) {
 	return igpu.CensusLiveBytes()
 }
 
+// CensusPeak 当前段存活驻留峰值（ResetCensusPeak 后单调；显存对比
+// 矩阵口径 = 段峰值）。
+func CensusPeak() (peak uint64, resets int) {
+	return igpu.CensusPeakBytes()
+}
+
+// ResetCensusPeak 峰值归零（分段测量基准前调用）。
+func ResetCensusPeak() { igpu.ResetCensusPeak() }
+
 // liveReport 量化摘要。
 func liveReport(res *liveResult) string {
 	peak := res.peak

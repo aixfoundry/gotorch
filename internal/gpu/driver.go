@@ -270,8 +270,10 @@ func SetLivenessNoteUse(fn func(ptr DevicePtr)) { livenessNoteUse = fn }
 
 // census 存活驻留字节数口径（Alloc/Free 双打点；诊断常开）。
 var (
-	censusMu   sync.Mutex
-	censusLive = map[DevicePtr]uint64{}
+	censusMu     sync.Mutex
+	censusLive   = map[DevicePtr]uint64{}
+	censusPeak   uint64
+	censusResets int
 )
 
 // CensusLiveBytes 当前存活驻留字节与缓冲数（差分 = 步间累积诊断）。
@@ -282,7 +284,25 @@ func CensusLiveBytes() (uint64, int) {
 	for _, b := range censusLive {
 		total += b
 	}
+	if total > censusPeak {
+		censusPeak = total
+	}
 	return total, len(censusLive)
+}
+
+// CensusPeakBytes 存活驻留峰值（单调；resets = ResetCensusPeak 次数）。
+func CensusPeakBytes() (peak uint64, resets int) {
+	censusMu.Lock()
+	defer censusMu.Unlock()
+	return censusPeak, censusResets
+}
+
+// ResetCensusPeak 峰值归零（分段测量口径：每段基准前调用）。
+func ResetCensusPeak() {
+	censusMu.Lock()
+	censusPeak = 0
+	censusResets++
+	censusMu.Unlock()
 }
 
 // Alloc 分配显存并返回设备指针。捕获会话期间走 bump arena（回放间
