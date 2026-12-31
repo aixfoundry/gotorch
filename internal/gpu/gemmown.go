@@ -66,7 +66,11 @@ func GemmOwnF32(a, b, c DevicePtr, m, n, k int32, transA, transB bool, lda, ldb 
 	if err := ensureGemmOwnModule(); err != nil {
 		return err
 	}
-	fn, err := GetFunction(gemmOwnMod, "gemm_own_f32")
+	fnName := "gemm_own_f32"
+	if m >= 64 && n >= 64 {
+		fnName = "gemm_own_t64_f32"
+	}
+	fn, err := GetFunction(gemmOwnMod, fnName)
 	if err != nil {
 		return err
 	}
