@@ -135,7 +135,9 @@ func TestTrainGraphStepMinimal(t *testing.T) {
 		if err := tg.StepBwd(); err != nil {
 			t.Fatal(err)
 		}
-		tg.SyncGrads()
+		if err := tg.SyncGrads(); err != nil {
+			t.Fatal(err)
+		}
 		p0, g0 := psD[0], psD[0].Grad()
 		pf, err := Fetch(p0)
 		if err != nil {

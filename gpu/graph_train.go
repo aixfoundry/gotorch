@@ -25,28 +25,41 @@ import (
 
 // TrainGraph 一对已实例化的训练链执行图（fwd + bwd）及其 arena 输出。
 type TrainGraph struct {
-	fwd     *igpu.GraphExec
-	bwd     *igpu.GraphExec
-	in      *igpu.Buffer // x 的捕获缓冲
-	inBytes uint64
-	outs    []*gotorch.Tensor[float32] // fwd 图输出（arena 常驻，回放原地刷新）
-	total   *gotorch.Tensor[float32]   // bwd 图 total（arena 常驻，回放原地刷新）
-	slots   []*igpu.Buffer             // 叶子梯度常驻槽（进程生命周期）
-	leaves  []*gotorch.Tensor[float32] // 叶子（参数）——SyncGrads 重挂 Grad 用
-	wraps   []*gotorch.Tensor[float32] // 槽的驻留视图
+	fwd       *igpu.GraphExec
+	bwd       *igpu.GraphExec
+	in        *igpu.Buffer // x 的捕获缓冲
+	inBytes   uint64
+	outs      []*gotorch.Tensor[float32] // fwd 图输出（arena 常驻，回放原地刷新）
+	total     *gotorch.Tensor[float32]   // bwd 图 total（arena 常驻，回放原地刷新）
+	slots     []*igpu.Buffer             // 叶子梯度常驻槽（进程生命周期）
+	leaves    []*gotorch.Tensor[float32] // 叶子（参数）——SyncGrads 重挂 Grad 用
+	wraps     []*gotorch.Tensor[float32] // 槽的驻留视图
+	gradSeen  []bool                     // 本步产生了梯度的叶子（SyncGrads 挂钩依据）
+	leafArena []igpu.DevicePtr           // 每叶子本步梯度的 arena 地址（SyncGrads D2D 源）
 }
 
 // ZeroGrad 图路径 no-op：梯度槽由回放内核覆盖（零累积 acc=1），
 // opt.ZeroGrad 会切断引用——调本方法替代（语义等价 no-op）。
 func (tg *TrainGraph) ZeroGrad() {}
 
-// SyncGrads 把每个叶子的 Grad 重挂到常驻梯度槽（dispatchSGD 的
+// SyncGrads 把本步产生了梯度的叶子 Grad 重挂到常驻槽（dispatchSGD 的
 // set_to_none 清 nil 之后、opt.Step 之前调用——图链调用序：
 // StepFwd → StepBwd → SyncGrads → opt.Step → opt.ZeroGrad）。
-func (tg *TrainGraph) SyncGrads() {
+// 无梯度叶子保持 nil：SGD 按 grad==None 语义跳过（torch 对齐），不产生
+// 旧槽值的错误更新。
+func (tg *TrainGraph) SyncGrads() error {
 	for i := range tg.leaves {
+		if !tg.gradSeen[i] {
+			continue
+		}
+		// arena 梯度 → 常驻槽（窗外阻塞 D2D，回放刚写完 arena）。
+		if err := igpu.D2D(tg.slots[i].Ptr(), tg.leafArena[i],
+			uint64(tg.leaves[i].Impl.Numel)*4); err != nil {
+			return err
+		}
 		tg.leaves[i].Impl.Grad = tg.wraps[i]
 	}
+	return nil
 }
 
 // trainGraphTrace AreaTrainGraph 开启时打印捕获训练链阶段行。
@@ -192,11 +205,13 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// 叶子常驻槽：进程生命周期（非 arena——arena 槽会与回放序内其它
 	// 分配按测量遍语义复用，Grad 的图外引用对布局器不可见）。
 	type leafSlot struct {
-		t    *gotorch.Tensor[float32] // leaf（参数）
-		slot *igpu.Buffer             // 常驻梯度槽
-		wrap *gotorch.Tensor[float32] // 槽的驻留视图（leaf.Grad 恒指向它）
+		t        *gotorch.Tensor[float32] // leaf（参数）
+		slot     *igpu.Buffer             // 常驻梯度槽
+		wrap     *gotorch.Tensor[float32] // 槽的驻留视图（SyncGrads 挂 leaf.Grad 用）
+		arenaPtr igpu.DevicePtr           // 本步梯度的 arena 地址（Backward 后记录）
 	}
 	slots := make([]leafSlot, 0, len(leaves))
+	gradSeen := make([]bool, len(leaves))
 	for _, p := range leaves {
 		numel := 1
 		for _, d := range p.Impl.Sizes {
@@ -233,17 +248,22 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		// 槽——内核进图，回放时覆盖槽（零累积 acc=1）；leaf.Grad 恢复
 		// 指向槽（窗外 opt.Step 读槽）。
 		trainGraphTrace("bwd total gradfn=%v", total.Impl.GradFn != nil)
+		nilLeaves := 0
 		for i := range slots {
 			g := slots[i].t.Impl.Grad
-			trainGraphTrace("leaf %d grad-nil=%v", i, g == nil)
 			if g == nil || g.Impl.Dev == nil {
-				return fmt.Errorf("%w: train graph leaf %d has no resident grad after backward", ErrUnsupported, i)
+				// 无梯度叶子：未参与该次 loss 的参数（合法——调度器
+				// 目标驱动的稀疏参与）或 backward drop；槽保持原值，
+				// Step 按 Grad 引用更新（SyncGrads 挂回 wrap=旧槽值，
+				// SGD 对零变化梯度等价无更新）。
+				nilLeaves++
+				continue
 			}
-			if err := igpu.D2D(slots[i].slot.Ptr(), g.Impl.Dev.Ptr()+igpu.DevicePtr(g.Impl.Offset*4),
-				uint64(g.Impl.Numel)*4); err != nil {
-				return err
-			}
-			slots[i].t.Impl.Grad = slots[i].wrap
+			slots[i].arenaPtr = g.Impl.Dev.Ptr() + igpu.DevicePtr(g.Impl.Offset*4)
+			gradSeen[i] = true
+		}
+		if nilLeaves > 0 {
+			trainGraphTrace("leaf grads: %d/%d nil (skipped)", nilLeaves, len(slots))
 		}
 		return nil
 	})
@@ -262,11 +282,15 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	}
 	tg := &TrainGraph{fwd: ge, bwd: gb,
 		in: x.Impl.Dev, inBytes: uint64(x.Impl.Numel) * 4, outs: outs, total: total,
+		gradSeen: gradSeen,
 	}
 	for i := range slots {
 		tg.slots = append(tg.slots, slots[i].slot)
 		tg.leaves = append(tg.leaves, slots[i].t)
 		tg.wraps = append(tg.wraps, slots[i].wrap)
+	}
+	for i := range slots {
+		tg.leafArena = append(tg.leafArena, slots[i].arenaPtr)
 	}
 	return tg, nil
 }
