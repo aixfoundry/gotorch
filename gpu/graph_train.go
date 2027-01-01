@@ -170,7 +170,9 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	if err != nil {
 		return nil, err
 	}
-	if res != nil && res.pinned == 0 {
+	// 表挂载（pinned 门已随 WinAlloc 移除——窗内分配路由 win 专属区，
+	// 不占表位；表内 pinned 项由布局器尾排独占）。
+	if res != nil {
 		arena.SetLivenessOffsets(res.offsets)
 	}
 	trainGraphTrace("arena ok, capturing fwd")
