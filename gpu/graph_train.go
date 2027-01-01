@@ -23,6 +23,17 @@ import (
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
 )
 
+// allowMissingLeaves：capture 窗内 Backward 后 Grad 仍为 nil 的叶子
+// 处置——false（默认）显式报错（fail-fast：缺梯度应该响，torch 语义）；
+// true 豁免（跳过该叶的梯度槽写与 SyncGrads 挂钩，warn 落
+// AreaTrainGraph 可查）。豁免是用户决定（当前 v8n 有 1 叶 capture
+// 窗内分支梯度 drop 待查根因，豁免保持可用）。
+var allowMissingLeaves bool
+
+// AllowMissingLeaves 设置 nil-Grad 叶子豁免（须在 CaptureTrainGraph
+// 前调用；false = 缺梯度叶子显式报错）。
+func AllowMissingLeaves(v bool) { allowMissingLeaves = v }
+
 // TrainGraph 一对已实例化的训练链执行图（fwd + bwd）及其 arena 输出。
 type TrainGraph struct {
 	fwd       *igpu.GraphExec
@@ -252,10 +263,22 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		for i := range slots {
 			g := slots[i].t.Impl.Grad
 			if g == nil || g.Impl.Dev == nil {
-				// 无梯度叶子：未参与该次 loss 的参数（合法——调度器
-				// 目标驱动的稀疏参与）或 backward drop；槽保持原值，
-				// Step 按 Grad 引用更新（SyncGrads 挂回 wrap=旧槽值，
-				// SGD 对零变化梯度等价无更新）。
+				// 缺梯度叶子：backward drop（torch 语义：缺梯度应该响）
+				// 或调度器稀疏参与。默认 fail-fast 列出定位信息；
+				// AllowMissingLeaves(true) 豁免（warn 落 trace 可查，
+				// 槽保持原值，SyncGrads 不挂该叶，SGD 按 grad==None 跳过）。
+				if !allowMissingLeaves {
+					_ = ge.Free()
+					_ = arena.Release()
+					for _, s := range slots {
+						_ = s.slot.Free()
+					}
+					return fmt.Errorf(
+						"train graph: leaf %d (shape %v) has no grad after backward — "+
+							"backward branch dropped (AllowMissingLeaves(true) to exempt)",
+						i, slots[i].t.Impl.Sizes)
+				}
+				trainGraphTrace("leaf %d grad nil (exempt) shape=%v", i, slots[i].t.Impl.Sizes)
 				nilLeaves++
 				continue
 			}
