@@ -296,6 +296,9 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	for i := range slots {
 		tg.leafArena = append(tg.leafArena, slots[i].arenaPtr)
 	}
+	// 双窗全关后的最终排空（捕获期入队的释放块归还；此后训练循环
+	// 内 non-capture Free 正常直发）。
+	igpu.DrainCaptureFrees()
 	return tg, nil
 }
 

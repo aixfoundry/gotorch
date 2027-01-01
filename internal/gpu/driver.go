@@ -432,6 +432,37 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 // launch 不同步，仍可能引用待释放块；立即 cuMemFree 是 use-after-free
 // （复现为间歇 cuMemcpyDtoDAsync INVALID_VALUE / 段错误）。驱动不支持
 // FreeAsync 时退回立即释放（旧行为）。
+// captureFreeQueue 捕获会话期的显存释放延迟队列：窗内一切 Free
+// （显式与 finalizer 路径同源）只入队不真释放——cuMemFreeAsync 在
+// 捕获流/默认流上都会使开着的窗失效（901 INVALIDATED）或与其竞态
+// （窗内静默挂死族）。窗关闭后的排空点（TrainGraph 窗间排空、
+// capture 尾部）统一 cuMemFree。
+var (
+	captureFreeMu    sync.Mutex
+	captureFreeQueue []DevicePtr
+)
+
+// DrainCaptureFrees 真实释放捕获会话期入队的显存块（窗关闭后排空；
+// 必须在 capture 流/默认流无在途引用时调用——调用方负责 Sync）。
+// 非 capture 会话调用为 no-op 语义兜底（队列空即无事）。
+func DrainCaptureFrees() {
+	captureFreeMu.Lock()
+	q := captureFreeQueue
+	captureFreeQueue = nil
+	captureFreeMu.Unlock()
+	if len(q) == 0 {
+		return
+	}
+	withCtx(func(a *drvAPI) error {
+		for _, p := range q {
+			if a.cuMemFree(uint64(p)) != 0 {
+				break
+			}
+		}
+		return nil
+	})
+}
+
 func Free(p DevicePtr) error {
 	allocTrace("free", p, 0)
 	if livenessNoteUse != nil && p != 0 {
@@ -441,6 +472,14 @@ func Free(p DevicePtr) error {
 	delete(censusLive, p)
 	censusMu.Unlock()
 	if arenaOwned(p) {
+		return nil
+	}
+	// 捕获会话期释放入队：窗内 cuMemFreeAsync 使窗失效（901）或与其
+	// 竞态挂死——队列延迟到窗关闭后排空（captureFreeQueue 语义）。
+	if Capturing() {
+		captureFreeMu.Lock()
+		captureFreeQueue = append(captureFreeQueue, p)
+		captureFreeMu.Unlock()
 		return nil
 	}
 	return withCtx(func(a *drvAPI) error {
