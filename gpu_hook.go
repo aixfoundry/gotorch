@@ -38,6 +38,8 @@ type GPUDispatch struct {
 	// ResidentFromHost 上传宿主张量到设备（H2D；f32 连续）——驻留算子的
 	// CPU fallback 中转（upsample 等）。
 	ResidentFromHost func(*Tensor[float32]) (*Tensor[float32], error)
+	// SyncHook 全流同步（引擎显式归还梯度缓冲前的尾 kernel 排空）。
+	SyncHook func() error
 	// FetchToHost 取回驻留张量的宿主副本（D2H）——同上中转的另一半。
 	FetchToHost func(*Tensor[float32]) (*Tensor[float32], error)
 	// ZerosResident 创建全零驻留张量（优化器设备状态初始化）。

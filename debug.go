@@ -181,6 +181,19 @@ func recalcDebugWindow() {
 // not, import cycle).
 func SetTracePropagator(fn func(TraceArea)) { traceChanged = func() { fn(traceAreas) } }
 
+// SetTrace sets the whole trace-area mask (propagates via
+// SetTracePropagator; nil-safe no-op before gpu's init).
+func SetTrace(a TraceArea) {
+	traceAreas = a
+	traceChanged()
+}
+
+// TraceAreas reports the current mask.
+func TraceAreas() TraceArea { return traceAreas }
+
+// TraceOn reports whether a region is enabled.
+func TraceOn(a TraceArea) bool { return traceAreas&a != 0 }
+
 func init() {
 	if v := os.Getenv(EnvDebug); v != "" {
 		var n int

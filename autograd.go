@@ -289,6 +289,26 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 	if root == nil {
 		return fmt.Errorf("%w: no grad_fn", ErrNoGradFn)
 	}
+	// 死亡梯度缓冲延后归还：立即归还（并入点就地 Free）在跨节点别名
+	// 场景会把仍被引用的驻留缓冲提前归还——同指针被后续 Alloc 复用
+	// 即梯度静默污染（eager 多步训练发散实证）；Backward 尾部统一
+	// 归还保留跨步显存收益，同窗别名风险消除。
+	var pendingFree []*Tensor[T]
+	defer func() {
+		if len(pendingFree) == 0 {
+			return
+		}
+		// 归还前全量同步：异步流的尾部 kernel 仍可能在写这些缓冲，
+		// Free 后指针被下一步 Alloc 复用即数值污染（loss 震荡发散实证）。
+		if GPUHook != nil && GPUHook.SyncHook != nil {
+			if err := GPUHook.SyncHook(); err != nil {
+				return
+			}
+		}
+		for _, t := range pendingFree {
+			freeGradBuffer(t)
+		}
+	}()
 	if seed == nil {
 		if t.Impl.Numel != 1 {
 			return fmt.Errorf("%w: output has %d elements", ErrNonScalarSeed, t.Impl.Numel)
@@ -397,9 +417,9 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				// 死亡缓冲立即归还（驻留走 internal/gpu 缓冲池语义的
 				// 同流复用；ig==buf 别名去重、createGraph/Out 排除）
 				if !graphingBackward() {
-					freeGradBuffer(buf)
+					pendingFree = append(pendingFree, buf)
 					if ig != buf {
-						freeGradBuffer(ig)
+						pendingFree = append(pendingFree, ig)
 					}
 				}
 			} else {
@@ -443,10 +463,17 @@ func engineObserve(ev, name string, g any) {
 // 池化语义 = 缓冲进池等复用，数据不再被引用是调用方契约（引擎在
 // 累加和产出后调用；ig==buf 别名由调用方去重）。
 func freeGradBuffer[T DType](t *Tensor[T]) {
-	if t != nil && t.Impl.Dev != nil {
-		_ = t.Impl.Dev.Free()
-		t.Impl.Dev = nil
+	if t == nil || t.Impl.Dev == nil {
+		return
 	}
+	// 叶子参数不可归还：某些节点 backward 返回的梯度直接引用参数
+	//（bias 恒等类），误归还=销毁参数（Dev.Free + Data 原本 nil，
+	// 参数壳化——后续 forward 读参数即垃圾/panic，训练发散实证）。
+	if t.Impl.GradFn == nil {
+		return
+	}
+	_ = t.Impl.Dev.Free()
+	t.Impl.Dev = nil
 }
 
 // fireGradHooks chains the tensor's hooks over g in registration order; a
