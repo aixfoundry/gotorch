@@ -20,7 +20,9 @@ func init() {
 	}
 	gotorch.GPUHook.AdamStep = dispatchAdamW
 	gotorch.GPUHook.ZerosResident = zerosResident
-	gotorch.SetGenSnapshot(igpu.CurrentAllocGen)
+	// steal 门停用：VA/别名排除修复未落地前启用会造成跨节点视图别名
+	// 污染（V8nGPUGradParity normRel 0.44 实证）——修复后恢复接线。
+	_ = igpu.CurrentAllocGen
 	gotorch.GPUHook.AddInto = func(dst, src *gotorch.Tensor[float32]) error {
 		return AddIntoF32(dst, src)
 	}
