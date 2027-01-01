@@ -50,5 +50,6 @@
 - [快速上手](usage.md)——建张量/算子/autograd/训练循环/保存加载/3D 与
   高维/分数池化/变长序列，配套 [examples/](../examples/) 三个可运行程序
 - [基准报告](benchmarks.md)——根包/nn 核心算子基准快照（默认 vs GOEXPERIMENT=simd 对照）
+- [算子支持矩阵](reference/gpu_ops.md)——全部算子域的 CPU/GPU 支持级别与边界（GPU 面与 `GPUDispatch` 逐字段钉同步）
 
 
