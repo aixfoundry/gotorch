@@ -200,6 +200,8 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 		}
 		// win 区按 chunkSz 分块追加（不要求连续显存——b16 winCap 18.3GB
 		// 单块在 24GB 卡不可达）；当前块放不下则追加新 chunk。
+		// 追加后分配落新 chunk 从块首起（within 从 0 重算），避免
+		// DevicePtr 下溢（off 可能小于新 blkBase→巨大指针→ILLEGAL）。
 		if a.winChunks == nil || off+bytes > uint64(a.winCur+1)*a.chunkSz {
 			h := allocHookLoad()
 			var np DevicePtr
@@ -221,7 +223,9 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 			}
 			a.winChunks = append(a.winChunks, np)
 			a.winCur = len(a.winChunks) - 1
-			// 新块从其全局偏移起点写入（块内偏移 = off - 已覆盖块容量）
+			// 顺序分配语义：推进 off 到新 chunk 块首（旧 chunk 尾空洞
+			// 丢弃）。off 推进到新 blkBase——within 从 0 重算。
+			off = uint64(a.winCur) * a.chunkSz
 			a.winOff = off
 		}
 		// 块内偏移 = off - 本块起始全局偏移

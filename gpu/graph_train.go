@@ -180,7 +180,7 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// 独立块，全部落 win 顺序区；预算耗尽硬失败）。测量遍 liveness
 	// 布局表不再挂载：窗内 Backward 的 death 观测来自 finalizer 时机
 	// 不可靠（stem conv 梯度 0 实证），压缩语义不成立。
-	arena.SetWinCapacity(fwdBytes + bwdBytes + arenaSlack)
+	arena.SetWinCapacity((fwdBytes + bwdBytes) / 2 * 3)
 	trainGraphTrace("arena ok, capturing fwd")
 	ge, err := igpu.CaptureShared(0, arena, func() error {
 		var e error
