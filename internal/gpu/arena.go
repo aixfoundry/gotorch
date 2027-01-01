@@ -45,6 +45,12 @@ type Arena struct {
 	curOff  uint64   // 当前 chunk 内偏移
 	offsets []uint64 // liveness 布局查表（nil = 纯 bump）；元素 ^0 = 独占段 bump 位
 	seq     int      // 查表模式下已服务的分配序号
+	// capture 窗内专属分配区（WinAlloc）：窗内 Backward 的分配不经
+	// 测量遍 death 压缩（death 观测来自 finalizer 时机不可靠），独立
+	// 顺序 bump；窗关闭随 captureFreeQueue 排空语义整块释放。
+	winChunks []DevicePtr
+	winCur    int
+	winOff    uint64
 }
 
 const arenaAlign = 256 // 内核参数/向量加载的自然对齐
@@ -133,7 +139,21 @@ func (a *Arena) appendChunk() error {
 
 // NewArenaForCapture 预建捕获 arena（训练链 fwd+bwd 双窗共享；CaptureShared
 // attach）。须显式 Release 释放。
-func NewArenaForCapture(bytes uint64) (*Arena, error) { return newArena(bytes) }
+func NewArenaForCapture(bytes uint64) (*Arena, error) {
+	a, err := newArena(bytes)
+	if err != nil {
+		return nil, err
+	}
+	// 窗内专属区首 chunk 预建（capture 窗内分配走 WinAlloc——窗内
+	// Backward 的分配不经测量遍 death 压缩）。
+	p, err := Alloc(a.chunkSz)
+	if err != nil {
+		_ = a.release()
+		return nil, err
+	}
+	a.winChunks = append(a.winChunks, p)
+	return a, nil
+}
 
 // SetLivenessOffsets 挂 liveness 压缩布局表（查表 bump；表序 = 测量遍
 // 分配序，两遍序列一致由捕获契约保证）。
@@ -160,6 +180,47 @@ func (a *Arena) Seq() int { return a.seq }
 // liveness 查表模式：第 seq 次分配落布局 offset（跨 chunk 布局要求
 // 单 chunk 覆盖——peak ≤ chunkSz 时单块成立；表内 ^0 = 独占段用 bump 位）。
 func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
+	// capture 窗内分配走窗内专属区（WinAlloc）：窗内 Backward 的分配
+	// 不经测量遍 death 压缩（death 观测来自 finalizer 时机不可靠），
+	// 也不占布局表位（表位 = 测量遍分配序，窗内分配序与测量遍在
+	// Backward 展开处发散）。
+	if Capturing() && a.winChunks != nil {
+		if bytes > a.chunkSz {
+			return 0, fmt.Errorf("%w: %d bytes > chunk %d", ErrArenaExhausted, bytes, a.chunkSz)
+		}
+		off := (a.winOff + arenaAlign - 1) &^ (arenaAlign - 1)
+		if off+bytes > a.chunkSz {
+			// 续块绕过分配 hook（hook 会路由回 bump——无限递归；
+			// appendChunk 同款规避）。
+			// 续块容量 2GB（窗内 Backward 中间量数 GB 级——大块减续块次数）
+			const winChunkSz = 2 << 30
+			h := allocHookLoad()
+			if h != nil {
+				h.mu.Lock()
+				savedArena := h.arena
+				h.arena = nil
+				h.mu.Unlock()
+				p, err := Alloc(winChunkSz)
+				h.mu.Lock()
+				h.arena = savedArena
+				h.mu.Unlock()
+				if err != nil {
+					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, err)
+				}
+				a.winChunks = append(a.winChunks, p)
+			} else {
+				p, err := Alloc(winChunkSz)
+				if err != nil {
+					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, err)
+				}
+				a.winChunks = append(a.winChunks, p)
+			}
+			a.winCur = len(a.winChunks) - 1
+			off = 0
+		}
+		a.winOff = off + bytes
+		return a.winChunks[a.winCur] + DevicePtr(off), nil
+	}
 	if a.offsets != nil {
 		if a.seq >= len(a.offsets) {
 			return 0, fmt.Errorf("%w: liveness table exhausted (alloc %d > %d)", ErrArenaExhausted, a.seq, len(a.offsets))
@@ -206,10 +267,12 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 
 // owns 报告 p 是否落在 arena 范围内（Free 时跳过 cuMemFree）。
 func (a *Arena) owns(p DevicePtr) bool {
-	if len(a.chunks) <= 1 {
-		return p >= a.base && p < a.base+DevicePtr(a.size)
-	}
 	for _, c := range a.chunks {
+		if p >= c && p < c+DevicePtr(a.chunkSz) {
+			return true
+		}
+	}
+	for _, c := range a.winChunks {
 		if p >= c && p < c+DevicePtr(a.chunkSz) {
 			return true
 		}
@@ -229,6 +292,11 @@ func (a *Arena) release() error {
 	arenaMu.Unlock()
 	var first error
 	for _, c := range a.chunks {
+		if err := Free(c); err != nil && first == nil {
+			first = err
+		}
+	}
+	for _, c := range a.winChunks {
 		if err := Free(c); err != nil && first == nil {
 			first = err
 		}
