@@ -34,7 +34,7 @@
   可选 SIMD（GOEXPERIMENT=simd）
 - **并发安全**：`go test -race ./...` 全量通过（零 data race；
   P2 引擎按单 goroutine 设计，测试无并发用例）
-- **近期新增能力**：3D 卷积与池化（Conv3d/ConvTranspose3d/MaxPool3d/
+- **其他能力**：3D 卷积与池化（Conv3d/ConvTranspose3d/MaxPool3d/
   AvgPool3d/自适应 3d/MaxUnpool3d）、变长序列 PackedSequence（pack/pad +
   RNN/LSTM/GRU 单向打包）、分数池化 FractionalMaxPool2d、局部响应归一化
   LocalResponseNorm、CTC 损失、PixelShuffle/ChannelShuffle、EmbeddingBag、

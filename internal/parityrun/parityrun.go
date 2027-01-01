@@ -698,8 +698,8 @@ func RunCase(t *testing.T, pr *Reader, c *Case, gpu bool) (failMsg string) {
 		return fmt.Sprintf("out: %d/%d over tol maxd=%g first=%d", bad, len(ref), maxd, first)
 	}
 	// aux (batch_norm running buffers, mutated in place by the forward;
-	// golden blob = pre-update 值、aux = post-update（P1 618edff 修复
-	// 后语义），views 持有的 buffer 在 forward 后即含更新值，直接对拍）
+	// golden blob = pre-update 值、aux = post-update，views 持有的
+	// buffer 在 forward 后即含更新值，直接对拍）
 	auxName := map[string]string{"running_mean": "rm", "running_var": "rv"}
 	for name, rec := range c.Aux {
 		inName := auxName[name]

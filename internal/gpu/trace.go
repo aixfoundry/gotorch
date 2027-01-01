@@ -7,10 +7,9 @@ import (
 	"runtime"
 )
 
-// trace.go：诊断区域开关（替代原 *_TRACE 单独 env）。gotorch 包级
+// trace.go：诊断区域开关。gotorch 包级
 // SetTrace 写入，internal/gpu 只读；单 goroutine 设计（引擎跑调用方
-// goroutine）。关闭态各调用点一次函数调用内 bool 比较（原 env 版本同为
-// 包级 bool，开销形态不变）。
+// goroutine）。关闭态各调用点一次函数调用内 bool 比较。
 
 // TraceArea is one diagnostic region bitmask (internal view; values match
 // the gotorch package's exported constants — pinned by test).

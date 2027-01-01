@@ -377,8 +377,7 @@ func dispatchMMBatched(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32],
 						beta = 1
 					}
 					// dB = Σ Aᵀ·g_b：C(k,n) = A(k,am)ᵀ·g(am,n)——transA 取
-					// ma 物理布局的反（连续 A 需 transA；T 布局直读）
-					//（fce842d 同族；109 bcast 探针钉）。
+					// ma 物理布局的反（连续 A 需 transA；T 布局直读）。
 					if err := igemmAcc(ap, gp, gb.Impl.Dev.Ptr(), k, n, am, !ma.transposed, false, beta); err != nil {
 						return nil, err
 					}

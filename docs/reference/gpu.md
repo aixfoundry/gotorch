@@ -67,27 +67,24 @@
 5. module 常驻不 unload（连续 load/unload 会触发 201）
 6. **cudaMalloc 不清零**：显存分配是垃圾值起步。优化器动量状态若不显式
    memset，更新方向从垃圾起步被静默毁掉——`ZerosResident` 必须 memset
-   （748d295 调试实证）
 7. **Builder Emit 自动分配寄存器会静默耗尽**：内核程序寄存器上限 16，
    Adam 融合程序 4 输入 + 7 常量 + 临时需 15/16，Emit 自动分配要 23 个，
    alloc 失败回卷寄存器 0 → 静默垃圾输出（不报错）。必须用 EmitInto/
-   LoadConstInto 手工分配（748d295 调试实证）
+   LoadConstInto 手工分配
 8. **compute-cuda 的 col2im_2d_nchw 是 transposed-conv 专用**（stride =
-   input dilation 语义，conv_pool_bn.cu 源码核实），不可用于标准 conv
-   backward——标准 conv 输入梯度走自有 scatter 内核 conv_input_grad.cu
-   （gen_conv_grad.ptx，atomicAdd）（2ec7989）
-9. **Conv2D 内核标定参数易反**：bias 广播 DIV_MOD 参数应为
-   (i/(OH·OW))%cOut（初版误用 (i/W)%C）；db 首次归约是行归约（初版
-   归约轴用反）（2ec7989 调试实证）
-10. **MSELoss 语义核对**：root 层前向曾返回 sum 而非 mean（梯度差 n 倍），
-    上层读出后手除掩盖了错误——融合 GPU 分发后此类语义必须在算子层
-    就位（d18c575 调试实证修复）
+   input dilation 语义），不可用于标准 conv backward——标准 conv 输入
+   梯度走自有 scatter 内核 conv_input_grad.cu（gen_conv_grad.ptx，
+   atomicAdd）
+9. **Conv2D 内核标定参数**：bias 广播 DIV_MOD 参数为 (i/(OH·OW))%cOut；
+   db 首次归约是行归约
+10. **MSELoss 语义**：root 层前向为 mean（融合 GPU 分发下语义必须在
+    算子层就位，上层不得靠手除补语义）
 
 ## GPU 分发钩子（GPUHook）约定
 
 root 算子（MatMul/Add/Relu/MseLoss/SGDStep/AdamStep/Conv2D*）经
-gpu_hook.go 的 GPUDispatch 分发，nn/optim 零改动接入（d18c575/748d295/
-2ec7989）。红线约定（gpu_hook.go 注释为准）：
+gpu_hook.go 的 GPUDispatch 分发，nn/optim 零改动接入。红线约定
+（gpu_hook.go 注释为准）：
 
 - **无操作数驻留 → 回落 CPU**（handled=false），GPU 与 CPU 路径可混跑
 - **任一操作数驻留而不支持 → error**：拒绝静默错值，绝不把驻留张量漏进

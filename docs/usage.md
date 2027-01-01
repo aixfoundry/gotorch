@@ -130,22 +130,20 @@ err := onnx.Export[float32](model, "mlp.onnx", x) // torch.onnx.export 语义：
 // 跑一次 forward 捕获（trace），序列化写文件；sampleInputs 决定输入签名
 ```
 
-首期覆盖 f32/f64 的 matmul+元素级图（Linear/激活族，GELU 按 Erf 精确形分解、
-AddMM→MatMul+Add，共 25 个 record 名）；参数与常量烘焙为 initializer；算子
-映射外 → `onnx.ErrUnsupportedOp` 列名拒绝。验收链=onnx.checker+onnxruntime
-对拍（MLP rel 1.7e-07）。控制流按实际执行路径固化（trace 语义）；导出前
-`model` 应置 eval（dropout 固化）。Conv/Reduce/Softmax 族为二期扩表项。
-
-**D7.2+D7.3 扩表后（66 个 record 名）**：conv1-3d/convtranspose（stride/pad/
-dilation/groups/output_padding 全 attrs）、max/avg/global-avg pool、
-BatchNormalization（eval 五输入）、LayerNormalization、Softmax(axis)、激活族
-（LeakyRelu/ELU/CELU/Selu/Softplus/Hardsigmoid/Hardswish/ReLU6/Clip/软收缩族
-——分解均探针钉等价）、视图族（Reshape/Transpose/Permute/Squeeze/Unsqueeze/
-Narrow→Slice）、Embedding→Gather（int64 索引入图输入）。三个 examples 全部
-端到端验收：train_mlp rel 1.7e-07、train_cnn rel 1.5e-07、train_transformer
-全图 rel 2.5e-07。多输入+动态 shape 用 `ExportN`（transformer 形态：float
-激活+int64 索引多输入；dyn 按图输入名→维序号→dim_param 命名，runtime 自行
-传播符号 shape）：
+覆盖 f32/f64 的 matmul+元素级图与卷积/归一化/激活/视图族，共 66 个
+record 名：Linear/激活族（GELU 按 Erf 精确形分解、AddMM→MatMul+Add）、
+conv1-3d/convtranspose（stride/pad/dilation/groups/output_padding 全
+attrs）、max/avg/global-avg pool、BatchNormalization（eval 五输入）、
+LayerNormalization、Softmax(axis)、激活族（LeakyRelu/ELU/CELU/Selu/
+Softplus/Hardsigmoid/Hardswish/ReLU6/Clip/软收缩族——分解均探针钉等价）、
+视图族（Reshape/Transpose/Permute/Squeeze/Unsqueeze/Narrow→Slice）、
+Embedding→Gather（int64 索引入图输入）。算子映射外 →
+`onnx.ErrUnsupportedOp` 列名拒绝。参数与常量烘焙为 initializer。验收链
+= onnx.checker + onnxruntime 对拍：train_mlp rel 1.7e-07、train_cnn
+rel 1.5e-07、train_transformer 全图 rel 2.5e-07。控制流按实际执行路径
+固化（trace 语义）；导出前 `model` 应置 eval（dropout 固化）。多输入+
+动态 shape 用 `ExportN`（transformer 形态：float 激活+int64 索引多输入；
+dyn 按图输入名→维序号→dim_param 命名，runtime 自行传播符号 shape）：
 
 ```go
 err := onnx.ExportN("cnn.onnx",
@@ -511,8 +509,6 @@ ERROR launch-journal area=launch recent kernel launches (last = suspect):
 开关上做——区域位掩码 internal，无 SetTrace 用户面。
 
 anomaly 输出形态（backward 梯度非有限时，随 DebugOn 自动启用）：
-
-anomaly 输出形态（backward 梯度非有限时）：
 
 ```
 anomaly: non-finite gradient in slot 0 of 'MatMul': forward trace (op 'MatMul' recorded at /path/user.go:42):

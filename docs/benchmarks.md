@@ -1,14 +1,13 @@
 # 基准报告（gotorch CPU/SIMD/GPU vs PyTorch CPU/GPU）
 
 > **注意**：以下数字为**单机快照**（多轮取稳态），仅反映特定硬件与构建下的相对
-> 量级，**不构成性能承诺**。性能测试机为共享机（另有 llama-server 常驻占 4 卡
-> 20-27% util，load ~10-17），绝对值受负载波动 ±30%，相对结论稳定；对比请以
-> 同机复现为准。
+> 量级，**不构成性能承诺**。性能测试机为共享机，绝对值受负载波动 ±30%，
+> 相对结论稳定；对比请以同机复现为准。
 
 - CPU：Intel Xeon E5-2680 v4（2×14C/28T，AVX2，无 AVX-512）
 - GPU：NVIDIA GeForce RTX 3090（fp32；torch CUDA 用 CUDA_VISIBLE_DEVICES 固定单卡）
 - 软件：go1.27.5 linux/amd64（CGO_ENABLED=0 纯 Go 构建）；PyTorch 2.11.0+cu130
-- 日期：2026-12-24（多轮取中位数；v0.5.0 标注数字为高负载快照）
+- 日期：2026-12-24（多轮取中位数）
 - 复现：`bench/perf`（gotorch 三模式）+ `bench/perf_torch.py`（PyTorch 两侧），
   形状/迭代数两侧严格一致，GPU 以末次 Fetch 兜底同步、预热对齐
 
@@ -74,28 +73,33 @@ mmParallel。
 
 ## GPU 训练链：CUDA Graph 图化（现状）
 
- CaptureTrainGraph 双窗（fwd+bwd）在 v8n 640² 已达训练可用现状：
+CaptureTrainGraph 双窗（fwd+bwd）在 v8n 640² 已达训练可用现状：
 
 | 口径 | 数字 |
 |---|---|
-| v8n b16 640² 双窗 capture + 15 iter replay | 稳定 826-829 ms/iter |
-| v8n b16 640² eager 参考 | ~1010 ms/iter（图化 ~1.22×） |
+| v8n b16 640² 双窗 capture + 15 iter replay | 稳定 ~1.96 s/iter（eager ~1.86 s/iter，持平） |
+| v8n b4 640² 55 iter 长跑 | ~547 ms/iter，零 OOM/901/ILLEGAL，param sum 逐 iter 单调递减 |
 
-图化可用性依赖两项窗纪律（缺一即窗失效，均已在代码内固化为默认行为）：
+验收口径 = 参数真实更新 + loss 正常涨落（图链 param sum 逐 iter 单调演化
+断言进常驻钉测 `TestTrainGraphStepMinimal`）。win 区容量 =
+(fwd+bwd)×1.3（测量遍实测 ×1.3 覆盖窗内分配余量）。图化可用性依赖的窗
+纪律已在代码内固化为默认行为：
 
-- **捕获窗内 arena 续块**：`Alloc` 持 allocHook 锁调 `bump`，chunk 满续块
-  `appendChunk` 重入同一锁 = 同 goroutine 不可重入死锁（静默挂死）——bump
-  已改为锁外调用（锁内取 arena 快照）
-- **窗间 finalizer 排空**：测量遍产物 Buffer 的 `cuMemFreeAsync`（默认流）
-  与下一窗开窗重叠即 `901 INVALIDATED`——fwd/bwd 窗之间与开窗前均有
-  排空（Gosched×20 + Sync）；record 闭包内 `SetGCPercent(-1)` 作窗内防线
+- **窗内专属分配区**：capture 窗内分配走 WinAlloc 顺序区（跨 chunk 分块
+  追加 + budget 预算硬失败），非 capture 分配独立块路由，不与 capture
+  查表布局混用
+- **窗内释放延迟队列**：capture 会话期 Free 入 captureFreeQueue，窗关闭
+  后排空；OOM 时先排空再单次重试
+- **图缓冲 keep-alive**：窗内 NewBuffer 分配的图引用缓冲登记进图
+  keep-alive 集合，排空跳过、图 Free 时批量真释（回放图不引用已释放内存）
 
 ## 自有 f32 GEMM（gemm_own，cublas 之外的独立执行路径）
 
-`gemm()` 形状规则分派：白名单形状与 `GOTORCH_OWN_GEMM=1` 全量模式走
-自有内核；朴素版（每线程一输出，任意形状）与 t64 tiling 版（m≥64 且
-n≥64，64×64 block + 4×4 寄存器分片）。parity 契约 rtol 2e-5·atol 1e-5
-全形状族绿；定位为 cublas 之外的可选路径（性能/确定性收益），非必需件。
+`gemm()` 形状规则分派：白名单形状走自有内核（测试面可经
+`SetOwnGemmAllForTest(true)` 全量接管）；朴素版（每线程一输出，任意
+形状）与 t64 tiling 版（m≥64 且 n≥64，64×64 block + 4×4 寄存器分片）。
+parity 契约 rtol 2e-5·atol 1e-5 全形状族绿；定位为 cublas 之外的
+可选路径（性能/确定性收益），非必需件。
 
 BenchmarkOwnGemmVsLt（3090，`-benchtime 30x`，逐迭代 Sync；对照路径 =
 gemm() 公共入口 Lt 优先 legacy 回落）：

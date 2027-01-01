@@ -138,7 +138,7 @@ func dispatchConv2DBackward(x, w, g *gotorch.Tensor[float32], bN, cIn, h, wDim, 
 	}
 	// 与 dispatchConv2DForward 同规：contiguous-offset（Chunk/Narrow 段）与
 	// strided 视图先物化——im2col/depthwise 内核从缓冲基址读全段，裸用
-	// Offset 视图会静默错区（dW 错值；879d246 只修了前向，反向同红线）。
+	// Offset 视图会静默错区（dW 错值），反向同此红线。
 	xR, err := stage(x, "conv backward x")
 	if err != nil {
 		return nil, nil, nil, true, err

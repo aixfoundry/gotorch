@@ -135,7 +135,7 @@ func runTraining(epochs int) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	// D7.1 ONNX export acceptance: dump the trained graph (structure
+	// ONNX export acceptance: dump the trained graph (structure
 	// equivalence — checker + onnxruntime parity are verified in onnx tests).
 	sample, err := gotorch.New([]float32{0.5, -1.25}, 1, 2)
 	if err != nil {
