@@ -86,6 +86,17 @@ func newArena(bytes uint64) (*Arena, error) {
 	return a, nil
 }
 
+// appendChunkFor 独立新块分配（窗外非捕获分配专用：不占查表布局
+// 空间，不切当前块）。
+func (a *Arena) appendChunkFor(bytes uint64) (DevicePtr, error) {
+	p, err := Alloc(bytes)
+	if err != nil {
+		return 0, err
+	}
+	a.chunks = append(a.chunks, p)
+	return p, nil
+}
+
 // appendChunk 申请新 chunk 并切换当前块。绕过分配 hook 直呼真实路径：
 // 捕获窗内 bump 续块若走 Alloc 会被 hook 再路由回 bump——无限递归
 // （fwd 捕获窗首次续块即挂死，GOTORCH_TRAINGRAPH_TRACE 实证）。
@@ -131,6 +142,13 @@ func (a *Arena) SetLivenessOffsets(offsets []uint64) {
 	a.seq = 0
 }
 
+// DetachLiveness 解除布局表挂载（图实例化后调用——此后该 arena 的
+// 分配（若有）走顺序 bump；残留查表 seq 会让非 capture 分配落错位）。
+func (a *Arena) DetachLiveness() {
+	a.offsets = nil
+	a.seq = 0
+}
+
 // Release 释放 NewArenaForCapture 预建的 arena。
 func (a *Arena) Release() error { return a.release() }
 
@@ -152,7 +170,14 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 		if off == ^uint64(0) { // 独占段：顺序 bump 水位（布局器已含其位）
 			return 0, fmt.Errorf("%w: liveness pinned segment %d (layout must inline it)", ErrArenaExhausted, a.seq-1)
 		}
-		return a.base + DevicePtr(off), nil
+		// 全局 offset 跨 chunk 定位：chunks 等分 chunkSz，物理块 =
+		// chunks[off/chunkSz] 内 within 偏移（表 offset 是布局器全局
+		// 视角；base 只指首块——多 chunk 下 base+off 越界）。
+		chunkIdx := int(off / a.chunkSz)
+		if chunkIdx >= len(a.chunks) {
+			return 0, fmt.Errorf("%w: liveness offset %d beyond chunks (%d)", ErrArenaExhausted, off, len(a.chunks))
+		}
+		return a.chunks[chunkIdx] + DevicePtr(off%a.chunkSz), nil
 	}
 	if len(a.chunks) == 1 && a.size > 0 {
 		// 单块路径（推理图）：原语义不变。

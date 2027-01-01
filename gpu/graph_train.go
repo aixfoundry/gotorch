@@ -170,7 +170,7 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	if err != nil {
 		return nil, err
 	}
-	if res != nil {
+	if res != nil && res.pinned == 0 {
 		arena.SetLivenessOffsets(res.offsets)
 	}
 	trainGraphTrace("arena ok, capturing fwd")
@@ -299,6 +299,9 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// 双窗全关后的最终排空（捕获期入队的释放块归还；此后训练循环
 	// 内 non-capture Free 正常直发）。
 	igpu.DrainCaptureFrees()
+	// 解除布局表挂载：表序已耗尽，后续非 capture 分配（训练循环的
+	// eager step 等）若走查表会落错位（ILLEGAL_ADDRESS 实证）。
+	arena.DetachLiveness()
 	return tg, nil
 }
 
