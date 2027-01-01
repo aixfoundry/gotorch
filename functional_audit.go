@@ -5,10 +5,10 @@ import (
 	"math"
 )
 
-// functional_audit.go：nn.functional（features.md 173 行起 92 项）审计收口
-// 批。逐项判定 F.xxx ↔ gotorch 同名/同核函数（完整勾选映射表随任务报告），
-// 真 GAP 的小件在本文件补齐（全部复用既有内核/约定，torch 2.12.1 探针钉值
-// 写在各 doc comment）：
+// functional_audit.go：nn.functional 对齐面（features.md 173 行起 92 项）
+// 的补齐件。逐项判定 F.xxx ↔ gotorch 同名/同核函数（完整勾选映射表见
+// features.md 勾选），真 GAP 的小件在本文件（全部复用既有内核/约定，
+// torch 2.12.1 探针钉值写在各 doc comment）：
 //   - GumbelSoftmax（F.gumbel_softmax：Gumbel(0,1) 噪声 + softmax(t/τ)，
 //     straight-through hard 形态 forward=one-hot、梯度走 soft 值；本仓库
 //     RNG 流与 torch 不同，采样位置靠 Seed 对照 Go 侧流，分布语义同）；
