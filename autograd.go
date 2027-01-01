@@ -236,7 +236,10 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 			// 梯度以连续布局落地：view 反向可能回传非连续视图，
 			// 而 .grad 的读取（Data/Index）假定可寻址连续存储。
 			g = g.Contiguous()
-			if leaf.Impl.Grad == nil {
+			// capture 遍（图链）的 leaf 梯度覆盖语义（AccumulateGrad 窗
+			// 内覆盖 vs 窗外累积）——capturingGradWindow 接线默认停用
+			//（wrap/slot 生命周期专项未闭环，启用见 40af853 期讨论）。
+			if capturingGradWindow() {
 				leaf.Impl.Grad = g
 				return nil, nil
 			}
@@ -410,6 +413,7 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				f32ig, igIsF32 := any(ig).(*Tensor[float32])
 				stealOK := bufIsF32 && igIsF32 &&
 					buf.Impl.Dev != nil && ig.Impl.Dev != nil &&
+					buf.Impl.Offset == 0 && buf.Impl.Contig && ig.Impl.Offset == 0 &&
 					stealGate(uint64(buf.Impl.Dev.Ptr()), buf.Impl.Dev.Bytes(),
 						uint64(ig.Impl.Dev.Ptr()), ig.Impl.Dev.Bytes(),
 						ig.Gen(), genBefore, ig.Impl.Contig, genSnapshotFn != nil)
@@ -484,6 +488,17 @@ var genSnapshotFn func() uint64
 
 // SetGenSnapshot 注入代数快照函数（gotorch/gpu init 接线）。
 func SetGenSnapshot(fn func() uint64) { genSnapshotFn = fn }
+
+// capturingGradWindowFn capture 遍 Backward 的叶子梯度覆盖语义开关
+// （internal/gpu 注入——窗内 AccumulateGrad 覆盖 leaf.Grad，窗外 Add 累积）。
+var capturingGradWindowFn func() bool
+
+// SetCapturingGradWindow 注入 capture 遍判定（gotorch/gpu init 接线）。
+func SetCapturingGradWindow(fn func() bool) { capturingGradWindowFn = fn }
+
+func capturingGradWindow() bool {
+	return capturingGradWindowFn != nil && capturingGradWindowFn()
+}
 
 // stealGate 纯判定（可单测）：本轮新产（gen>快照）+ f32 驻留连续 +
 // AddInto 已接线 + 与累加器存储区间不相交（别名排除——view 家族
