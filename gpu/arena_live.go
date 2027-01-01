@@ -88,41 +88,59 @@ func liveLayout() *liveResult {
 	res := &liveResult{offsets: make([]uint64, n)}
 	var holes []liveHole
 	cur := uint64(0) // bump 水位
-	for i := 0; i < n; i++ {
-		e := liveTr.events[i]
-		res.sum += e.size
-		// 归还 death 已死区间（death < e.birth = 在本分配前已释放）
-		for j := 0; j < i; j++ {
-			if liveTr.events[j].death <= e.birth && !liveFreed(res, j) {
-				liveRetire(res, j, &holes)
+	// 两遍布局：可复用段按原序首适配（空洞 + bump 水位）；pinned 段
+	// （无 death 观测，生命周期跨回放/图外引用）统一追加到尾部独占
+	// 段——穿插布局会把 pinned 的 cur 快照与后续空洞适配错位（bump
+	// 查表按分配序取 offset，pinned 段必须保序且独占）。
+	for pass := 0; pass < 2; pass++ {
+		for i := 0; i < n; i++ {
+			e := liveTr.events[i]
+			if pass == 0 {
+				res.sum += e.size
+				// 归还 death 已死区间（death < e.birth = 在本分配前已释放；
+				// pinned 段 death==birth 不参与——独占生命周期跨回放）
+				for j := 0; j < i; j++ {
+					if liveTr.events[j].death == liveTr.events[j].birth {
+						continue
+					}
+					if liveTr.events[j].death <= e.birth && !liveFreed(res, j) {
+						liveRetire(res, j, &holes)
+					}
+				}
+				if e.death == e.birth {
+					// 无释放观测：独占段（可能被图外引用——绝不复用）
+					res.pinned++
+					continue
+				}
 			}
-		}
-		if e.death == e.birth {
-			// 无释放观测：独占段（可能被图外引用——绝不复用）
-			res.pinned++
-			res.offsets[i] = cur
-			cur += e.size
-			continue
-		}
-		// 首适配空洞
-		best := -1
-		for h, hn := range holes {
-			if hn.size >= e.size {
-				best = h
-				break
+			if pass == 1 && e.death != e.birth {
+				continue
 			}
-		}
-		if best >= 0 {
-			res.offsets[i] = holes[best].off
-			if holes[best].size > e.size {
-				holes[best].off += e.size
-				holes[best].size -= e.size
+			// 首适配空洞（pass1 的 pinned 段跳过空洞，直接尾部水位）
+			if pass == 1 {
+				res.offsets[i] = cur
+				cur += e.size
+				continue
+			}
+			best := -1
+			for h, hn := range holes {
+				if hn.size >= e.size {
+					best = h
+					break
+				}
+			}
+			if best >= 0 {
+				res.offsets[i] = holes[best].off
+				if holes[best].size > e.size {
+					holes[best].off += e.size
+					holes[best].size -= e.size
+				} else {
+					holes = append(holes[:best], holes[best+1:]...)
+				}
 			} else {
-				holes = append(holes[:best], holes[best+1:]...)
+				res.offsets[i] = cur
+				cur += e.size
 			}
-		} else {
-			res.offsets[i] = cur
-			cur += e.size
 		}
 	}
 	res.peak = cur

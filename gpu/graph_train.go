@@ -159,7 +159,10 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	res := liveLayout()
 	fmt.Fprintf(os.Stderr, "INFO traingraph %s\n", liveReport(res))
 	if res != nil && res.pinned == 0 {
-		// 全观测：查表 arena（容量 = 压缩峰值；两窗事件合并为单一序列）
+		// 全观测查表（容量=压缩峰值）。pinned>0 时禁用压缩：测量遍的
+		// death 由 finalizer 驱动（时机不定），过早 death 会把实际存活
+		// 到图外的缓冲判死复用——捕获遍该位置的分配读到被覆写的垃圾
+		//（stem conv 梯度 0 实证）。容量退化为 sum（顺序 bump）。
 		totalBytes = res.peak
 	}
 	trainGraphTrace("allocating arena %.1f MiB", float64(totalBytes+arenaSlack)/(1<<20))
@@ -267,6 +270,7 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		}
 		return nil
 	})
+	trainGraphTrace("bwd capture done arena-seq=%d", arena.Seq())
 	if err != nil {
 		e := ge.Free()
 		_ = arena.Release()

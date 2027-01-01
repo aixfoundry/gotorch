@@ -134,6 +134,10 @@ func (a *Arena) SetLivenessOffsets(offsets []uint64) {
 // Release 释放 NewArenaForCapture 预建的 arena。
 func (a *Arena) Release() error { return a.release() }
 
+// Seq 报告 liveness 查表已消费的分配数（诊断：与布局表长度对照，
+// 捕获遍分配序与测量遍一一对应的对账口径）。
+func (a *Arena) Seq() int { return a.seq }
+
 // bump 顺序分配 bytes 字节；耗尽显式报错（大 arena 自动续块）。
 // liveness 查表模式：第 seq 次分配落布局 offset（跨 chunk 布局要求
 // 单 chunk 覆盖——peak ≤ chunkSz 时单块成立；表内 ^0 = 独占段用 bump 位）。

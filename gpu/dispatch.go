@@ -194,10 +194,9 @@ func stageCached(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		return nil, nil
 	}
 	if measuring {
-		if e, loaded := stageCache.Load(key); loaded && floatEq(e.(stageEntry).host, vals) {
-			// 内容重复（同常量多用点）：复用已上传缓冲
-			return residentWrap(t.Impl.Sizes, e.(stageEntry).buf), nil
-		}
+		// 每个使用点独立上传（不复用已上传缓冲）：布局表按分配序与
+		// 捕获遍一一对应——捕获遍每个使用点都 bump 消费一个表位，
+		// 测量遍复用会造成序错位（v8n b4 表序对账实证）。
 		r, err := Resident(t)
 		if err != nil {
 			return nil, err
