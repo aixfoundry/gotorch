@@ -31,6 +31,22 @@ type TrainGraph struct {
 	inBytes uint64
 	outs    []*gotorch.Tensor[float32] // fwd 图输出（arena 常驻，回放原地刷新）
 	total   *gotorch.Tensor[float32]   // bwd 图 total（arena 常驻，回放原地刷新）
+	slots   []*igpu.Buffer             // 叶子梯度常驻槽（进程生命周期）
+	leaves  []*gotorch.Tensor[float32] // 叶子（参数）——SyncGrads 重挂 Grad 用
+	wraps   []*gotorch.Tensor[float32] // 槽的驻留视图
+}
+
+// ZeroGrad 图路径 no-op：梯度槽由回放内核覆盖（零累积 acc=1），
+// opt.ZeroGrad 会切断引用——调本方法替代（语义等价 no-op）。
+func (tg *TrainGraph) ZeroGrad() {}
+
+// SyncGrads 把每个叶子的 Grad 重挂到常驻梯度槽（dispatchSGD 的
+// set_to_none 清 nil 之后、opt.Step 之前调用——图链调用序：
+// StepFwd → StepBwd → SyncGrads → opt.Step → opt.ZeroGrad）。
+func (tg *TrainGraph) SyncGrads() {
+	for i := range tg.leaves {
+		tg.leaves[i].Impl.Grad = tg.wraps[i]
+	}
 }
 
 // trainGraphTrace AreaTrainGraph 开启时打印捕获训练链阶段行。
@@ -47,10 +63,17 @@ func trainGraphTrace(format string, args ...any) {
 //     （同指针逐 iter 覆盖，窗外 H2D）；
 //   - Backward 前所有叶子 Grad 为 nil（零累积；图路径每步 Step）。
 //
+// leaves 为可训练叶子（模型参数）列表——必传。图路径的梯度写回是
+// 内核化的：bwd 窗内 Backward 后每个叶子的梯度（arena 常驻缓冲）被
+// Copy 内核拷入进程生命周期常驻槽，leaf.Grad 恒指向槽；窗外
+// opt.Step 读槽更新参数，回放时 Copy 覆盖槽（零累积 acc=1 语义，
+// 图路径约定——不要调 opt.ZeroGrad，它会切断 leaf.Grad→槽引用）。
+//
 // 返回 total 为 bwd 图 arena 常驻标量（StepBwd 后读取）。
 func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	forward func(*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error),
-	bwdSeg func(outs []*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)) (*TrainGraph, error) {
+	bwdSeg func(outs []*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error),
+	leaves []*gotorch.Tensor[float32]) (*TrainGraph, error) {
 	if err := igpu.Init(); err != nil {
 		return nil, err
 	}
@@ -166,15 +189,70 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		return nil, e
 	}
 	// ---- 捕获遍（bwd 图）：独立窗口录 loss 链 + 反向（共享 arena）。
+	// 叶子常驻槽：进程生命周期（非 arena——arena 槽会与回放序内其它
+	// 分配按测量遍语义复用，Grad 的图外引用对布局器不可见）。
+	type leafSlot struct {
+		t    *gotorch.Tensor[float32] // leaf（参数）
+		slot *igpu.Buffer             // 常驻梯度槽
+		wrap *gotorch.Tensor[float32] // 槽的驻留视图（leaf.Grad 恒指向它）
+	}
+	slots := make([]leafSlot, 0, len(leaves))
+	for _, p := range leaves {
+		numel := 1
+		for _, d := range p.Impl.Sizes {
+			numel *= d
+		}
+		b, err := igpu.NewBuffer(uint64(numel) * 4)
+		if err != nil {
+			ge.Free()
+			_ = arena.Release()
+			for _, s := range slots {
+				_ = s.slot.Free()
+			}
+			return nil, fmt.Errorf("train graph grad slot: %w", err)
+		}
+		impl := &gotorch.TensorImpl[float32]{Dev: b}
+		// 尺寸复制自合法张量，不会失败。
+		_ = impl.SetSizesAndStrides(p.Impl.Sizes, nil)
+		slots = append(slots, leafSlot{t: p, slot: b,
+			wrap: &gotorch.Tensor[float32]{Impl: impl}})
+	}
 	var total *gotorch.Tensor[float32]
 	gb, err := igpu.CaptureShared(0, arena, func() error {
 		var e error
+		// Backward 前 leaf.Grad 置 nil（零累积录制语义）。
+		trainGraphTrace("pre-zero leaves x%d", len(slots))
+		for _, s := range slots {
+			s.t.Impl.Grad = nil
+		}
 		total, e = bwdSeg(outs)
-		return e
+		if e != nil {
+			return e
+		}
+		// 梯度写回内核化：每个叶子的梯度（arena 常驻缓冲）Copy 进常驻
+		// 槽——内核进图，回放时覆盖槽（零累积 acc=1）；leaf.Grad 恢复
+		// 指向槽（窗外 opt.Step 读槽）。
+		trainGraphTrace("bwd total gradfn=%v", total.Impl.GradFn != nil)
+		for i := range slots {
+			g := slots[i].t.Impl.Grad
+			trainGraphTrace("leaf %d grad-nil=%v", i, g == nil)
+			if g == nil || g.Impl.Dev == nil {
+				return fmt.Errorf("%w: train graph leaf %d has no resident grad after backward", ErrUnsupported, i)
+			}
+			if err := igpu.D2D(slots[i].slot.Ptr(), g.Impl.Dev.Ptr()+igpu.DevicePtr(g.Impl.Offset*4),
+				uint64(g.Impl.Numel)*4); err != nil {
+				return err
+			}
+			slots[i].t.Impl.Grad = slots[i].wrap
+		}
+		return nil
 	})
 	if err != nil {
 		e := ge.Free()
 		_ = arena.Release()
+		for _, s := range slots {
+			_ = s.slot.Free()
+		}
 		return nil, fmt.Errorf("train graph bwd capture: %w (fwd freed: %v)", err, e)
 	}
 	if total == nil || total.Impl.Dev == nil {
@@ -182,8 +260,15 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 		_ = arena.Release()
 		return nil, fmt.Errorf("%w: train graph bwd total not resident (free: %v/%v)", ErrUnsupported, e1, e2)
 	}
-	return &TrainGraph{fwd: ge, bwd: gb,
-		in: x.Impl.Dev, inBytes: uint64(x.Impl.Numel) * 4, outs: outs, total: total}, nil
+	tg := &TrainGraph{fwd: ge, bwd: gb,
+		in: x.Impl.Dev, inBytes: uint64(x.Impl.Numel) * 4, outs: outs, total: total,
+	}
+	for i := range slots {
+		tg.slots = append(tg.slots, slots[i].slot)
+		tg.leaves = append(tg.leaves, slots[i].t)
+		tg.wraps = append(tg.wraps, slots[i].wrap)
+	}
+	return tg, nil
 }
 
 // checkResidents 全部输出驻留（图输出的指针契约）。
@@ -241,6 +326,11 @@ func (tg *TrainGraph) updateIn(input *gotorch.Tensor[float32]) error {
 func (tg *TrainGraph) Free() error {
 	e1 := tg.fwd.Free()
 	e2 := tg.bwd.Free()
+	for _, b := range tg.slots {
+		if err := b.Free(); err != nil && e1 == nil {
+			e1 = err
+		}
+	}
 	if e1 != nil {
 		return e1
 	}

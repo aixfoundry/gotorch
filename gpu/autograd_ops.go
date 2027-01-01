@@ -221,6 +221,9 @@ func SGDStep(lr float32, params ...*gotorch.Tensor[float32]) error {
 	if err := launchSGDMulti(prog, pairs...); err != nil {
 		return err
 	}
+	// set_to_none：就地清 Grad（torch 对齐）。图训练链的常驻梯度槽
+	// 由 TrainGraph.SyncGrads 在每步 Step 前重挂（清 nil 后 Optimizer
+	// 跳过无梯度参数——图链调用方须在 opt.Step 前调 SyncGrads）。
 	for _, p := range params {
 		p.Impl.Grad = nil
 	}
