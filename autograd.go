@@ -237,9 +237,14 @@ func newAccumNode[T DType](leaf *Tensor[T]) *Node[T] {
 			// 而 .grad 的读取（Data/Index）假定可寻址连续存储。
 			g = g.Contiguous()
 			// capture 遍（图链）的 leaf 梯度覆盖语义（AccumulateGrad 窗
-			// 内覆盖 vs 窗外累积）——capturingGradWindow 接线默认停用
-			//（wrap/slot 生命周期专项未闭环，启用见 40af853 期讨论）。
+			// 内覆盖——窗内 Backward 前 leaf.Grad 置 nil，Add 累积会
+			// nil-deref；窗外 Add 累积，非窗常量在 nil 守卫内跳过）。
 			if capturingGradWindow() {
+				leaf.Impl.Grad = g
+				return nil, nil
+			}
+			if leaf.Impl.Grad == nil {
+				// 窗外首累积（torch set_to_none 后重累计语义）
 				leaf.Impl.Grad = g
 				return nil, nil
 			}
