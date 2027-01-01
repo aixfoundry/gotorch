@@ -192,7 +192,7 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 	// capture 窗内分配统一走 win 顺序区（含 2GiB 级 notReady 累加缓冲
 	// ——顺序布局下各分配 offset 独占、回放写序=录制序无交叉复写；
 	// 独立块仅当超 win 区预算时兜底并硬失败）。
-	if Capturing() {
+	if Capturing() && a.winCap > 0 {
 		off := (a.winOff + arenaAlign - 1) &^ (arenaAlign - 1)
 		if off+bytes > a.winCap {
 			return 0, fmt.Errorf("%w: win budget exhausted (need %d bytes, used %d of %d)",
