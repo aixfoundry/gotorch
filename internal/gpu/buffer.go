@@ -33,6 +33,13 @@ func NewBuffer(bytes uint64) (*Buffer, error) {
 	}
 	b := &Buffer{ptr: p, bytes: bytes, gen: allocGen.Add(1)}
 	runtime.SetFinalizer(b, (*Buffer).Free)
+	// 窗内分配的图缓冲登记 keep-alive：实例化图回放重写这些缓冲，
+	// finalizer 触发的 Free 在窗内入 captureFreeQueue，窗关闭排空时
+	// 跳过 keep-alive 块（延迟到图 Free 时随 GraphExec 真实释放）——
+	// 否则排空释放 = 回放写已释放显存（ILLEGAL_ADDRESS 根因）。
+	if Capturing() {
+		CaptureKeepAlive(p, bytes)
+	}
 	return b, nil
 }
 

@@ -278,6 +278,16 @@ func (g *GraphExec) D2DAsync(dst, src DevicePtr, byteSize uint64) error {
 // Free 销毁执行图、捕获流与 arena（共享 arena 归属首图，仅当 owns）。
 // 此后图输出张量（arena 指针）失效。
 func (g *GraphExec) Free() error {
+	// 图引用的窗内分配缓冲 keep-alive 解除并真实释放（keep-alive 集合
+	// 全进程共享：图销毁即其全部窗内缓冲生命周期终点——批量真释）。
+	for p := range KeepAliveList() {
+		if _, ok := KeepAliveRelease(p); ok {
+			_ = withCtx(func(a *drvAPI) error {
+				a.cuMemFree(uint64(p))
+				return nil
+			})
+		}
+	}
 	if g.exec != 0 {
 		if err := withCtx(func(a *drvAPI) error {
 			a.cuGraphExecDestroy(g.exec)

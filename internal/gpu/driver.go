@@ -440,7 +440,38 @@ func allocTrace(kind string, p DevicePtr, bytes uint64) {
 var (
 	captureFreeMu    sync.Mutex
 	captureFreeQueue []DevicePtr
+	// captureKeepAlive 实例化图引用的设备缓冲 keep-alive 集合（窗内
+	// NewBuffer 分配的图中间缓冲——回放重写它们；排空时跳过集合内块，
+	// 延迟到图 Free 时随 GraphExec 释放）。
+	captureKeepAlive = map[DevicePtr]uint64{}
 )
+
+// CaptureKeepAlive 登记窗内分配的设备块为图引用（排空豁免）。
+func CaptureKeepAlive(p DevicePtr, bytes uint64) {
+	captureFreeMu.Lock()
+	captureKeepAlive[p] = bytes
+	captureFreeMu.Unlock()
+}
+
+// KeepAliveRelease 解除登记并返回字节数——图 Free 时真实释放用。
+func KeepAliveRelease(p DevicePtr) (uint64, bool) {
+	captureFreeMu.Lock()
+	defer captureFreeMu.Unlock()
+	b, ok := captureKeepAlive[p]
+	delete(captureKeepAlive, p)
+	return b, ok
+}
+
+// KeepAliveList 全量快照（图 Free 批量真实释放用）。
+func KeepAliveList() map[DevicePtr]uint64 {
+	captureFreeMu.Lock()
+	defer captureFreeMu.Unlock()
+	out := make(map[DevicePtr]uint64, len(captureKeepAlive))
+	for p, b := range captureKeepAlive {
+		out[p] = b
+	}
+	return out
+}
 
 // DrainCaptureFrees 真实释放捕获会话期入队的显存块（窗关闭后排空；
 // 必须在 capture 流/默认流无在途引用时调用——调用方负责 Sync）。
@@ -455,6 +486,11 @@ func DrainCaptureFrees() {
 	}
 	withCtx(func(a *drvAPI) error {
 		for _, p := range q {
+			// keep-alive 块跳过（实例化图引用它们——回放重写；
+			// 图 Free 时随 GraphExec 真实释放）
+			if _, ka := captureKeepAlive[p]; ka {
+				continue
+			}
 			if a.cuMemFree(uint64(p)) != 0 {
 				break
 			}
