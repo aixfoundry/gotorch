@@ -408,11 +408,11 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				// 门不过（旧产/别名风险/宿主/非连续/hook 未接）→ 原路径。
 				f32buf, bufIsF32 := any(buf).(*Tensor[float32])
 				f32ig, igIsF32 := any(ig).(*Tensor[float32])
-				stealOK := genSnapshotFn != nil && !graphingBackward() &&
-					bufIsF32 && igIsF32 &&
+				stealOK := bufIsF32 && igIsF32 &&
 					buf.Impl.Dev != nil && ig.Impl.Dev != nil &&
-					ig.Impl.Contig && ig.Gen() > genBefore &&
-					GPUHook != nil && GPUHook.AddInto != nil
+					stealGate(uint64(buf.Impl.Dev.Ptr()), buf.Impl.Dev.Bytes(),
+						uint64(ig.Impl.Dev.Ptr()), ig.Impl.Dev.Bytes(),
+						ig.Gen(), genBefore, ig.Impl.Contig, genSnapshotFn != nil)
 				// create_graph：缓冲和经 recorded Add（梯度图连通）；
 				// steal 命中：buf += ig 就地累加（零新分配），sum=buf
 				//（notReady 继续持有累加器）；门不过走原路径（正确性
@@ -484,6 +484,20 @@ var genSnapshotFn func() uint64
 
 // SetGenSnapshot 注入代数快照函数（gotorch/gpu init 接线）。
 func SetGenSnapshot(fn func() uint64) { genSnapshotFn = fn }
+
+// stealGate 纯判定（可单测）：本轮新产（gen>快照）+ f32 驻留连续 +
+// AddInto 已接线 + 与累加器存储区间不相交（别名排除——view 家族
+// backward 返回源缓冲视图，区间相交时 dst 写 = 读写别名污染，
+// V8nGPUGradParity normRel 0.44 全线回归实证）。参数为原始地址/
+// 字节数（调用方从 Buffer.Ptr/Bytes 提取）。
+func stealGate(bufLo, bufBytes, igLo, igBytes, igGen, genBefore uint64, igContig, wired bool) bool {
+	if !wired || igGen <= genBefore || !igContig {
+		return false
+	}
+	iHi := igLo + igBytes
+	bHi := bufLo + bufBytes
+	return iHi <= bufLo || bHi <= igLo
+}
 
 func SetEngineObserver(fn func(ev, name string, g any)) { engineObserver = fn }
 
