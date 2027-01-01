@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/aixfoundry/gotorch"
@@ -177,7 +178,13 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// 容量 = 两段测量遍实测×1.1（精确预算，消除递增扩容峰值交错）。
 	// 测量遍 liveness 布局表不再挂载：窗内 Backward 的 death 观测来自
 	// finalizer 时机不可靠（stem conv 梯度 0 实证），压缩语义不成立。
-	arena.SetWinCapacity((fwdBytes + bwdBytes) / 2 * 3)
+	winMult := 1.5
+	if m := os.Getenv("GOTORCH_WIN_CAP_MULT"); m != "" {
+		if v, err := strconv.ParseFloat(m, 64); err == nil && v > 0 {
+			winMult = v
+		}
+	}
+	arena.SetWinCapacity(uint64(float64(fwdBytes+bwdBytes) / 2 * winMult * 2))
 	trainGraphTrace("arena ok, capturing fwd")
 	ge, err := igpu.CaptureShared(0, arena, func() error {
 		var e error
