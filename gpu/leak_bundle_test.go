@@ -30,7 +30,7 @@ func TestLeakAlarm(t *testing.T) {
 		AllocStepBoundary(i)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "WARN leak-alarm area=alloc rate=") {
+	if !strings.Contains(out, "WARN leak-alarm area=alloc step=") {
 		t.Errorf("rising series silent:\n%s", out)
 	}
 	if strings.Count(out, "leak-alarm") != 1 {
@@ -73,7 +73,7 @@ func TestDebugOnBundleGPU(t *testing.T) {
 	t.Cleanup(func() { gotorch.SetDebug(gotorch.DebugOff); gotorch.SetSink(nil) })
 
 	gotorch.SetDebug(gotorch.DebugOn) // 唯一调用
-	x, err := gotorch.New([]float32{1, 2}, 2)
+	x, err := gotorch.New([]float32{1, 2, 3, 4}, 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,12 @@ func TestDebugOnBundleGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := Fetch(xd)
+	// 真算子经 Record（数据面 New/Resident 不产 op 行）
+	y, err := gotorch.MatMul(xd, xd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := Fetch(y)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +110,7 @@ func TestDebugOnBundleGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = Fetch(xd2)
+	_, _ = gotorch.MatMul(xd2, xd2)
 	AllocStepBoundary(2)
 	if out := buf.String(); strings.Contains(out, "DEBUG") || strings.Contains(out, "alloc_summary") {
 		t.Errorf("DebugOff not silent:\n%s", out)

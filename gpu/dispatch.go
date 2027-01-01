@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/aixfoundry/gotorch"
 	igpu "github.com/aixfoundry/gotorch/internal/gpu"
@@ -28,6 +29,29 @@ func init() {
 	gotorch.SetTracePropagator(func(a gotorch.TraceArea) { igpu.SetTraceAreas(igpu.TraceArea(a)) })
 	// 诊断 sink 镜像：internal/gpu 的聚合/生命周期行走 gotorch 统一 sink。
 	igpu.SetSinkGetter(func() io.Writer { return gotorch.DebugSink() })
+	// 窗口联动：SetDebugSteps 进窗自动启用 launch journal（深查模式），
+	// 出窗恢复——容量取用户显式设定（journalUserCap，0=默认 64）。
+	gotorch.SetWindowJournalHooks(
+		func() { igpu.SetLaunchJournal(journalCapForWindow()) },
+		func() { igpu.SetLaunchJournal(journalUserCap) },
+	)
+	// DebugOn bundle GPU 侧接线：开=watchdog 60s + journal 64 + leak
+	// alarm 8MiB/step + alloc 聚合行；关=全关归零。四件事后设施默认随
+	// bundle 在——收益在用户不知道需要它的时候。
+	gotorch.SetDebugBundleHooks(
+		func() {
+			igpu.SetWatchdog(60 * time.Second)
+			igpu.SetLaunchJournal(journalCapForWindow())
+			SetLeakAlarm(8)
+			igpu.SetAllocSummary(true)
+		},
+		func() {
+			igpu.SetWatchdog(0)
+			igpu.SetLaunchJournal(0)
+			SetLeakAlarm(0)
+			igpu.SetAllocSummary(false)
+		},
+	)
 	gotorch.RegisterGPUHook(wrapHookForDebug(&gotorch.GPUDispatch{
 		ResidentFromHost: Resident,
 		FetchToHost:      Fetch,
@@ -65,6 +89,7 @@ func tracefDispatch(op string, kv ...any) {
 // renders as the `@gpu`/`@cpu` tensor tag, not bare bools.
 func wrapHookForDebug(h *gotorch.GPUDispatch) *gotorch.GPUDispatch {
 	w := *h
+	w.SyncHook = func() error { return igpu.Sync() }
 	if h.MatMul != nil {
 		inner := h.MatMul
 		w.MatMul = func(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
@@ -343,6 +368,12 @@ func dispatchMM(a, b *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, 
 func dispatchAdd(x, y *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], bool, error) {
 	if x.Impl.Dev == nil && y.Impl.Dev == nil {
 		return nil, false, nil
+	}
+	if x.Impl.Dev == nil && x.Impl.Data == nil {
+		panic(fmt.Sprintf("DIAG dispatchAdd x: Data-nil host tensor sizes=%v gradfn=%v", x.Impl.Sizes, x.Impl.GradFn != nil))
+	}
+	if y.Impl.Dev == nil && y.Impl.Data == nil {
+		panic(fmt.Sprintf("DIAG dispatchAdd y: Data-nil host tensor sizes=%v gradfn=%v", y.Impl.Sizes, y.Impl.GradFn != nil))
 	}
 	xR, err := stage(x, "Add x")
 	if err != nil {
