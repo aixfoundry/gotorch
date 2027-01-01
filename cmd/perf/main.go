@@ -1,5 +1,5 @@
 // Command perf 五方性能对比基准（gotorch cpu/simd/gpu vs PyTorch cpu/gpu，
-// PyTorch 侧见 bench/perf_torch.py）。形状与迭代数两侧严格一致。
+// PyTorch 侧见 tools/perf_torch.py）。形状与迭代数两侧严格一致。
 //
 // 用法：perf <cpu|gpu>
 // cpu 模式跑纯 Go 路径（SIMD 由构建标志 GOEXPERIMENT=simd 决定，同一份源码

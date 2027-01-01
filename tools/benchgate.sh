@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ci/benchgate.sh — E1 CI 性能门禁（benchstat 显著性回归检验）。
+# tools/benchgate.sh — E1 CI 性能门禁（benchstat 显著性回归检验）。
 #
 # 用法：
-#   ci/benchgate.sh                       # 基线 vs 新跑，回归则非零退出
-#   BENCHGATE_WARN=1 ci/benchgate.sh      # 只告警不阻塞（首期 CI 用此模式）
-#   BENCHGATE_BASELINE=path ci/benchgate.sh
-#   BENCHGATE_OUT=path ci/benchgate.sh    # 保存新结果（默认 /tmp，不入库）
-#   BENCHGATE_UPDATE=1 ci/benchgate.sh    # 用本次结果刷新基线（重建基线用）
+#   tools/benchgate.sh                       # 基线 vs 新跑，回归则非零退出
+#   BENCHGATE_WARN=1 tools/benchgate.sh      # 只告警不阻塞（首期 CI 用此模式）
+#   BENCHGATE_BASELINE=path tools/benchgate.sh
+#   BENCHGATE_OUT=path tools/benchgate.sh    # 保存新结果（默认 /tmp，不入库）
+#   BENCHGATE_UPDATE=1 tools/benchgate.sh    # 用本次结果刷新基线（重建基线用）
 #
 # 生成基线时的环境标签（goos/goarch/pkg/cpu，cpu 行含尾随空格）会作为
 # benchstat 的 config 键参与匹配：两个结果文件的这些标签必须逐字节一致

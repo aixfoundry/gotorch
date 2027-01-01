@@ -28,6 +28,6 @@ jobs:
       - name: install benchstat
         run: go install golang.org/x/perf/cmd/benchstat@latest
 
-      # ci/benchgate.sh 自行在 $(go env GOPATH)/bin 找 benchstat
+      # tools/benchgate.sh 自行在 $(go env GOPATH)/bin 找 benchstat
       - name: benchgate
-        run: ci/benchgate.sh
+        run: tools/benchgate.sh

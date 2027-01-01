@@ -14,7 +14,7 @@ import (
 //   - Backward：autograd 引擎端到端，覆盖反向图执行器。
 //   - nn.Conv2d：nn 包 im2col+matmul 快路径，跨包代表。
 //
-// 噪声控制（见 ci/benchgate.sh）：固定 -benchtime 与 -count，job 环境固定
+// 噪声控制（见 tools/benchgate.sh）：固定 -benchtime 与 -count，job 环境固定
 // GOGC/GOMAXPROCS。基线绑定单机型，不可跨机比较（见 testdata/bench/README）。
 //
 // runner 规格要求：门禁基线在本机（Ryzen 9 7950X, 32 线程）生成；shared

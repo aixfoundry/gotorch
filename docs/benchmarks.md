@@ -8,7 +8,7 @@
 - GPU：NVIDIA GeForce RTX 3090（fp32；torch CUDA 用 CUDA_VISIBLE_DEVICES 固定单卡）
 - 软件：go1.27.5 linux/amd64（CGO_ENABLED=0 纯 Go 构建）；PyTorch 2.11.0+cu130
 - 日期：2026-12-24（多轮取中位数）
-- 复现：`bench/perf`（gotorch 三模式）+ `bench/perf_torch.py`（PyTorch 两侧），
+- 复现：`cmd/perf`（gotorch 三模式）+ `tools/perf_torch.py`（PyTorch 两侧），
   形状/迭代数两侧严格一致，GPU 以末次 Fetch 兜底同步、预热对齐
 
 ## 五方对比（ms/iter）
@@ -124,11 +124,11 @@ t64 为基础版（正确性优先，性能可迭代）；小/中形状与长 k 
 
 ```bash
 # 五方对比（形状/迭代数两侧一致；GPU 需 CUDA_VISIBLE_DEVICES 固定单卡）
-CGO_ENABLED=0 go build -o perf_cpu ./bench/perf
-CGO_ENABLED=0 GOEXPERIMENT=simd go build -o perf_simd ./bench/perf
-CGO_ENABLED=0 go build -o perf_gpu ./bench/perf
+CGO_ENABLED=0 go build -o perf_cpu ./cmd/perf
+CGO_ENABLED=0 GOEXPERIMENT=simd go build -o perf_simd ./cmd/perf
+CGO_ENABLED=0 go build -o perf_gpu ./cmd/perf
 ./perf_cpu && ./perf_simd && CUDA_VISIBLE_DEVICES=N ./perf_gpu gpu
-python3 bench/perf_torch.py cpu && CUDA_VISIBLE_DEVICES=N python3 bench/perf_torch.py cuda
+python3 tools/perf_torch.py cpu && CUDA_VISIBLE_DEVICES=N python3 tools/perf_torch.py cuda
 
 # 内核微基准（go test -bench 族，见各包 _test.go）
 go test -bench 'Cholesky|Svd|Eigh|Solve|Fft8|DataLoader|MseLossBackward' -benchtime 10x -run '^$' .

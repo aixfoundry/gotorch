@@ -1,4 +1,4 @@
-# 五方性能对比的 PyTorch 侧（形状/迭代数与 gotorch bench/perf 严格一致）。
+# 五方性能对比的 PyTorch 侧（形状/迭代数与 gotorch cmd/perf 严格一致）。
 # 用法：perf_torch.py <cpu|cuda>
 import sys
 import time
