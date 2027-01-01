@@ -19,10 +19,10 @@ func init() {
 		gotorch.RegisterGPUHook(&gotorch.GPUDispatch{})
 	}
 	gotorch.GPUHook.AdamStep = dispatchAdamW
-	// capture 遍 Backward 的叶子梯度覆盖语义接线（TrainGraph 捕获遍在
-	// Backward 前 leaf.Grad 置 nil，窗内 AccumulateGrad 必须走覆盖而非
-	// Add 累积——否则 nil-deref；窗外 Add 累积语义不变）
-	gotorch.SetCapturingGradWindow(igpu.Capturing)
+	// capture 遍 Backward 的叶子梯度覆盖语义接线【停用】：wrap/slot
+	// 生命周期未闭环时启用会触发 AccumApply nil-deref（TestAdamGPUVsCPU
+	// 实证）。覆盖语义分支保留（805eca1^），闭环后恢复接线。
+	_ = igpu.Capturing
 	gotorch.GPUHook.ZerosResident = zerosResident
 	// steal 流式累加停用：实测净收益为负（累加器保留到 Backward 尾，
 	// b4/b16 win 区 OOM；消灭的合并临时不占优）。机制保留（gen 戳 +
