@@ -77,6 +77,14 @@ type TensorImpl[T DType] struct {
 	Dev *igpu.Buffer
 }
 
+// Gen 返回设备缓冲的分配代数（steal 门的新产判定；纯宿主张量返回 0）。
+func (t *Tensor[T]) Gen() uint64 {
+	if t.Impl.Dev == nil {
+		return 0
+	}
+	return t.Impl.Dev.Gen()
+}
+
 // gradHookEntry is one registered hook plus its removal flag. Entries are
 // addressed by pointer (Go func values are not comparable), so Remove is
 // idempotent and never mutates the slice during iteration.

@@ -155,26 +155,18 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// ---- 捕获遍：fwd + bwd 双窗共享一个 bump arena（两窗产物互相引用、
 	// 梯度缓冲大——独立 arena 翻倍显存 OOM）。arena 容量 = 两段测量之和；
 	// liveness 模式 = 布局器压缩峰值（sum→peak），offset 表挂到 arena。
-	totalBytes := fwdBytes + bwdBytes
 	res := liveLayout()
 	fmt.Fprintf(os.Stderr, "INFO traingraph %s\n", liveReport(res))
-	if res != nil {
-		// 查表 arena（容量=压缩峰值）。两遍布局把 pinned 段尾排独占，
-		// 可复用段按测量遍 death 区间首适配——death 由 finalizer 驱动
-		// 的过早观测风险由 retire 排除 pinned 兜底（death==birth 不参与
-		// 空洞化）；bwd 链显式归还的 death 是引擎 pendingFree 精确点。
-		totalBytes = res.peak
-	}
-	trainGraphTrace("allocating arena %.1f MiB", float64(totalBytes+arenaSlack)/(1<<20))
-	arena, err := igpu.NewArenaForCapture(totalBytes + arenaSlack)
+	trainGraphTrace("allocating arena %.1f MiB", float64(fwdBytes+bwdBytes+arenaSlack)/(1<<20))
+	arena, err := igpu.NewArenaForCapture(fwdBytes + bwdBytes + arenaSlack)
 	if err != nil {
 		return nil, err
 	}
-	// 表挂载（pinned 门已随 WinAlloc 移除——窗内分配路由 win 专属区，
-	// 不占表位；表内 pinned 项由布局器尾排独占）。
-	if res != nil {
-		arena.SetLivenessOffsets(res.offsets)
-	}
+	// WinAlloc：capture 窗内分配（fwd+bwd 两窗全部）路由窗内专属区，
+	// 容量 = 两段测量遍实测×1.1（精确预算，消除递增扩容峰值交错）。
+	// 测量遍 liveness 布局表不再挂载：窗内 Backward 的 death 观测来自
+	// finalizer 时机不可靠（stem conv 梯度 0 实证），压缩语义不成立。
+	arena.SetWinCapacity((fwdBytes + bwdBytes) / 2 * 3)
 	trainGraphTrace("arena ok, capturing fwd")
 	ge, err := igpu.CaptureShared(0, arena, func() error {
 		var e error
@@ -206,6 +198,9 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	if e := igpu.Sync(); e != nil {
 		return nil, e
 	}
+	// fwd 窗内入队的释放块真实归还（captureFreeQueue 排空——bwd 图引用
+	// 的块全部在 arena 内（arenaOwned Free 不入队），排空安全）。
+	igpu.DrainCaptureFrees()
 	// ---- 捕获遍（bwd 图）：独立窗口录 loss 链 + 反向（共享 arena）。
 	// 叶子常驻槽：进程生命周期（非 arena——arena 槽会与回放序内其它
 	// 分配按测量遍语义复用，Grad 的图外引用对布局器不可见）。

@@ -3,13 +3,18 @@ package gpu
 import (
 	"fmt"
 	"runtime"
+	"sync/atomic"
 )
 
 // Buffer 是一段常驻显存的设备缓冲区。
 type Buffer struct {
 	ptr   DevicePtr
 	bytes uint64
+	gen   uint64 // 分配代数（全局计数快照；steal 门的新产判定依据）
 }
+
+// allocGen 全局分配代数计数器（每次 NewBuffer 自增）。
+var allocGen atomic.Uint64
 
 // NewBuffer 分配 bytes 字节显存。挂 finalizer 兜底：Go 侧引用消失后
 // 由 GC 回收显存（正常路径仍应显式 Free）。
@@ -26,13 +31,20 @@ func NewBuffer(bytes uint64) (*Buffer, error) {
 			return nil, err
 		}
 	}
-	b := &Buffer{ptr: p, bytes: bytes}
+	b := &Buffer{ptr: p, bytes: bytes, gen: allocGen.Add(1)}
 	runtime.SetFinalizer(b, (*Buffer).Free)
 	return b, nil
 }
 
 // Ptr 返回设备指针；空 buffer 返回 0。
 func (b *Buffer) Ptr() DevicePtr { return b.ptr }
+
+// Gen 返回分配代数（steal 门的新产判定依据；只读）。
+func (b *Buffer) Gen() uint64 { return b.gen }
+
+// CurrentAllocGen 返回全局分配代数当前值（快照 API——Backward 引擎
+// steal 门的 genBefore）。
+func CurrentAllocGen() uint64 { return allocGen.Load() }
 
 // Bytes 返回容量。
 func (b *Buffer) Bytes() uint64 { return b.bytes }

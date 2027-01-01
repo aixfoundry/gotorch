@@ -246,3 +246,27 @@ func newResident(n int, shape ...int) (*gotorch.Tensor[float32], error) {
 	impl.Dev = b
 	return &gotorch.Tensor[float32]{Impl: impl}, nil
 }
+
+// AddIntoF32 dst += src 的 GPU 内核直写（ElemVM Add，dst 作输入0与输出
+// ——零新分配的流式累加，Backward 引擎 notReady 合并专用）。
+func AddIntoF32(dst, src *gotorch.Tensor[float32]) error {
+	if dst.Impl.Dev == nil || src.Impl.Dev == nil {
+		return ErrUnsupported
+	}
+	acc := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
+	acc.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
+	acc.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
+	r0, _ := acc.LoadInput(0)
+	r1, _ := acc.LoadInput(1)
+	rr, _ := acc.Emit(igpu.OpAdd, r0, r1)
+	acc.Store(0, rr)
+	prog, err := acc.Program()
+	if err != nil {
+		return err
+	}
+	var ptrs igpu.Ptrs
+	ptrs.InPtrs[0] = uint64(dst.Impl.Dev.Ptr())
+	ptrs.InPtrs[1] = uint64(src.Impl.Dev.Ptr())
+	ptrs.OutPtrs[0] = uint64(dst.Impl.Dev.Ptr())
+	return igpu.LaunchElemVM(prog, &ptrs, uint64(dst.Impl.Numel))
+}

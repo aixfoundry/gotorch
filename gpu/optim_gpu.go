@@ -20,6 +20,10 @@ func init() {
 	}
 	gotorch.GPUHook.AdamStep = dispatchAdamW
 	gotorch.GPUHook.ZerosResident = zerosResident
+	gotorch.SetGenSnapshot(igpu.CurrentAllocGen)
+	gotorch.GPUHook.AddInto = func(dst, src *gotorch.Tensor[float32]) error {
+		return AddIntoF32(dst, src)
+	}
 	gotorch.GPUHook.IndexScatterAdd = func(g *gotorch.Tensor[float32], idx []int64, outShape []int) (*gotorch.Tensor[float32], bool, error) {
 		o, err := IndexScatterAddResident(g, idx, outShape)
 		return o, o != nil, err

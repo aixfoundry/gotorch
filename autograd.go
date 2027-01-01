@@ -289,6 +289,12 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 	if root == nil {
 		return fmt.Errorf("%w: no grad_fn", ErrNoGradFn)
 	}
+	// steal 门代数快照：本轮开始时的分配代数——快照之后分配的驻留
+	// 梯度为引擎本轮新产（无图外别名），notReady 合并点可流式收编。
+	genBefore := uint64(0)
+	if genSnapshotFn != nil {
+		genBefore = genSnapshotFn()
+	}
 	// 死亡梯度缓冲延后归还：立即归还（并入点就地 Free）在跨节点别名
 	// 场景会把仍被引用的驻留缓冲提前归还——同指针被后续 Alloc 复用
 	// 即梯度静默污染（eager 多步训练发散实证）；Backward 尾部统一
@@ -395,15 +401,35 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 			if buf, ok := notReady[fn]; ok {
 				var sum *Tensor[T]
 				var err error
+				// steal 门（流式累加）：ig 是本轮 Backward 新产驻留梯度
+				//（gen > 快照）且连续 → notReady 首入时收编 buf 为累加
+				// 器（零拷贝），后续 AddInto dst 写——消灭 2k-1 份全量
+				// 合并临时缓冲（capture 窗内显存峰值 22GB 实证）。
+				// 门不过（旧产/别名风险/宿主/非连续/hook 未接）→ 原路径。
+				f32buf, bufIsF32 := any(buf).(*Tensor[float32])
+				f32ig, igIsF32 := any(ig).(*Tensor[float32])
+				stealOK := genSnapshotFn != nil && !graphingBackward() &&
+					bufIsF32 && igIsF32 &&
+					buf.Impl.Dev != nil && ig.Impl.Dev != nil &&
+					ig.Impl.Contig && ig.Gen() > genBefore &&
+					GPUHook != nil && GPUHook.AddInto != nil
 				// create_graph：缓冲和经 recorded Add（梯度图连通）；
-				// 普通路径维持原内核逐字节不变。
-				if graphingBackward() {
+				// steal 命中：buf += ig 就地累加（零新分配），sum=buf
+				//（notReady 继续持有累加器）；门不过走原路径（正确性
+				// 优先，steal 是优化非依赖）。
+				switch {
+				case graphingBackward():
 					sum, err = buf.Add(ig)
-				} else if buf.Impl.Dev != nil || ig.Impl.Dev != nil {
+				case stealOK:
+					if err = GPUHook.AddInto(f32buf, f32ig); err != nil {
+						return err
+					}
+					sum = buf
+				case buf.Impl.Dev != nil || ig.Impl.Dev != nil:
 					// 驻留梯度：走 Add 分发（GPU 钩子或 CPU 内核），
 					// 宿主 binaryOp 遍历假定 Data 可寻址
 					sum, err = buf.Add(ig)
-				} else {
+				default:
 					sum, err = binaryOp(nil, buf, ig, arith[T]().add)
 				}
 				if err != nil {
@@ -417,7 +443,9 @@ func (t *Tensor[T]) Backward(seed *Tensor[T]) error {
 				// 死亡缓冲立即归还（驻留走 internal/gpu 缓冲池语义的
 				// 同流复用；ig==buf 别名去重、createGraph/Out 排除）
 				if !graphingBackward() {
-					pendingFree = append(pendingFree, buf)
+					if !stealOK {
+						pendingFree = append(pendingFree, buf)
+					}
 					if ig != buf {
 						pendingFree = append(pendingFree, ig)
 					}
@@ -449,6 +477,13 @@ func (n *Node[T]) hookOwner() *Tensor[T] {
 // 遍）据此得出每个中间张量的 alloc→last-read 区间。nil（默认）=
 // 单次函数指针比较，逐算子路径零开销。
 var engineObserver func(ev, name string, g any)
+
+// genSnapshotFn 返回全局分配代数当前值（internal/gpu 注入；nil 时
+// 返回 0 = steal 门全关，回落 Add-sum 路径）。
+var genSnapshotFn func() uint64
+
+// SetGenSnapshot 注入代数快照函数（gotorch/gpu init 接线）。
+func SetGenSnapshot(fn func() uint64) { genSnapshotFn = fn }
 
 func SetEngineObserver(fn func(ev, name string, g any)) { engineObserver = fn }
 

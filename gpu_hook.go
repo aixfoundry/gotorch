@@ -42,6 +42,9 @@ type GPUDispatch struct {
 	SyncHook func() error
 	// FetchToHost 取回驻留张量的宿主副本（D2H）——同上中转的另一半。
 	FetchToHost func(*Tensor[float32]) (*Tensor[float32], error)
+	// AddIntoF32 dst += src 的设备内核直写（引擎 notReady 流式累加：
+	// 零新分配的梯度合并——steal 门命中时的合并路径）。
+	AddInto func(dst, src *Tensor[float32]) error
 	// ZerosResident 创建全零驻留张量（优化器设备状态初始化）。
 	ZerosResident func(shape []int) (*Tensor[float32], error)
 	// IndexScatterAdd 索引散布累加（驻留 f32 连续 g → [outShape] 驻留
