@@ -56,7 +56,7 @@ func AllocStepBoundary(step int) {
 	if top == "" {
 		top = "-"
 	}
-	fmt.Fprintf(sinkOf(), "INFO alloc_summary step=%d allocs=%d bytes=%d frees=%d live_delta=%+d top=%s\n",
+	fmt.Fprintf(sinkOf(), "INFO alloc_summary area=alloc step=%d allocs=%d bytes=%d frees=%d live_delta=%+d top=%s\n",
 		step, aggAllocs, aggBytes, aggFrees, int64(aggLive), top)
 	aggAllocs, aggFrees, aggBytes, aggLive, aggTop, aggTopN = 0, 0, 0, 0, "", 0
 }
@@ -68,6 +68,9 @@ var sinkGetter func() io.Writer = func() io.Writer { return os.Stderr }
 func SetSinkGetter(fn func() io.Writer) { sinkGetter = fn }
 
 func sinkOf() io.Writer { return sinkGetter() }
+
+// SinkGetter 当前诊断 sink（gpu 包 leak-alarm 行同源落点）。
+func SinkGetter() io.Writer { return sinkGetter() }
 
 // SetTraceAreas 写入区域掩码（gotorch.SetTrace 调用）。
 func SetTraceAreas(a TraceArea) { traceAreas = a }

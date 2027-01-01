@@ -30,7 +30,7 @@ func TestAllocSummaryRow(t *testing.T) {
 	if strings.Count(out, "alloc_summary") != 1 {
 		t.Fatalf("want exactly one summary row:\n%s", out)
 	}
-	want := "INFO alloc_summary step=12 allocs=2 bytes=31457280 frees=1 live_delta=+20971520 top="
+	want := "INFO alloc_summary area=alloc step=12 allocs=2 bytes=31457280 frees=1 live_delta=+20971520 top="
 	if !strings.HasPrefix(strings.TrimSpace(out), want) {
 		t.Errorf("row %q missing prefix %q", strings.TrimSpace(out), want)
 	}

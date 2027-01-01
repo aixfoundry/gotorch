@@ -471,57 +471,46 @@ if err := gotorch.GradCheck(f, []*gotorch.Tensor[float64]{x1, x2},
 FD harness 用同一原语守护全部 jvp 白名单算子（83/83）。
 
 
-## 调试面（DebugLevel / TraceArea / anomaly）
+## 调试面
 
-分级调试：DEBUG（逐 op 值摘要）/ TRACE（逐 op 流量行）/ INFO（生命周期）/
-WARN（降级与可疑）/ ERROR（已吞但值得留痕），加区域 trace 位掩码与 anomaly
-定位。API-first：`GOTORCH_DEBUG` 是唯一 env（init 读一次作初始分档；运行时
-一律走 API）。输出统一为 `<LEVEL> <op> key=value…`，全部经 `SetSink` 落到
-一个 writer（默认 stderr；无任何诊断直写 stdout/stderr）。张量摘要记法
-`in0=[4,16,160,160]@gpu:f32`（shape@dev:dtype，多输入 in0/in1/in2）。关闭态
-record 热路径仅多一次布尔比较。**性能敏感路径勿开**：值摘要走标量归约
-（GPU 为 3 标量 D2H，绝不全量拷回），全量 dump 只对 numel ≤ 4096 的小
-张量。
+**调试 = 一键**：`gotorch.SetDebug(gotorch.DebugOn)`（或 env
+`GOTORCH_DEBUG=1`）——全部事件类默认全开：逐 op 算子行（值摘要，窗口内）
++ Info/Warn 生命周期事件 + 捕获窗看门狗（60s 全栈 dump）+ census 泄漏
+报警（8MiB/step）+ 内核 launch 环形日志（64 条，CUDA error 自动附第一
+现场）+ alloc/fetch 高流量流自动 step 末聚合 + anomaly 定位。
+`SetDebug(gotorch.DebugOff)` 静默归零。输出统一 `<LEVEL> <op> area=…
+key=value…`，落 `SetSink`（默认 stderr，建议包一层 bufio.Writer）。
+
+高级面（定向排查用，DebugOn 已含等价能力，通常不用碰）：
 
 ```go
-gotorch.SetDebug(gotorch.DebugSummary)  // 0=Off 1=Trace 2=+min/max/mean 3=+小张量全量
-gotorch.SetTrace(gotorch.AreaHook | gotorch.AreaLT) // 区域 trace 位掩码
-gotorch.SetAnomaly(true)                // record 存栈；backward 非有限梯度报定位
-gotorch.SetSink(os.Stdout)              // 默认 stderr
-gotorch.SetDebugSteps(10, 50)           // level 门只在 step ∈ [10,50) 生效
-gotorch.SetDebugSample(4)               // 每 4 step 放行 1 step 全量
-gotorch.SetDump(true)                   // 小张量全量 dump（输出体量开关）
-log := gotorch.Slogger()                // slog 桥：severity 主轴直写统一 sink
+gotorch.SetDebug(gotorch.DebugOn) // 唯一必学：整套诊断全开
+gotorch.SetDebugSteps(10, 50)     // 时机轴（可选）：level 门只在 step ∈ [10,50)
+gotorch.SetDebugSample(4)         // 时机轴（可选）：每 4 step 放行 1 step 全量
+gotorch.SetSink(w)                // 输出重定向（nil 归 stderr）
 ```
 
-窗口/采样语义：`SetDebugSteps(first, last)` 只影响 level 门（窗口外
-level 视为 Off，sink 与区域 trace filter 不变）；`SetDebugSample(n)` 每
-n step 放行 1 step，与窗口叠加（窗外仍静默）。step 计数由训练循环
-`AdvanceDebugStep()` 推进（Fit/Trainer 内建）；不推进即无 step 语境
-（推理），窗口默认全开。`SetDebug` 三档语义：Trace=逐 op 流量行、
-Summary=值摘要、Dump=输出体量（`SetDump` 独立开关）——severity 主轴
-Trace/Debug/Info/Warn/Error 与 slog 桥（`LevelTrace=-8`，`Slogger()`）
-共用一套 sink。
+窗口/采样语义：窗口外算子行降为形状-only（值摘要的 D2H 同步贵，免费
+模式不丢行）；进窗自动启用 launch journal（深查模式），出窗恢复。
+`SetDebugSteps/Sample` 计数由训练循环 `AdvanceDebugStep()` 推进
+（Fit/Trainer 内建）；不推进即无 step 语境（推理），窗口默认全开。
 
-输出样例：
+输出样例（真实 GPU 流）：
 
 ```
-TRACE MM in0=@gpu in1=@gpu shape=[16,64]·[64,32]
-DEBUG MatMul in0=[2,2]@cpu:f32 in1=[2,2]@cpu:f32 -> out=[2,2]@cpu:f32 min=-3 max=11 mean=3 finite=yes
-INFO traingraph sum=512.0 MiB peak=380.2 MiB ratio=1.35 pinned=0/72
-WARN alloc oom-retry bytes=268435456
+DEBUG gpu.MatMul area=op in0=[2,16]@gpu:f32 in1=[16,8]@gpu:f32 -> out=[2,8]@gpu:f32 min=0 max=0 mean=0 finite=yes zero=true
+INFO alloc_summary area=alloc step=7 allocs=15 bytes=67110308 frees=1 live_delta=+67110308 top=gpu.NewBuffer
+WARN leak-alarm area=alloc step=96 rate=+198.0MiB/step threshold=8.0 window=32
+ERROR watchdog area=watchdog expired what=capture window timeout=1m0s
+ERROR launch-journal area=launch recent kernel launches (last = suspect):
+==> LAUNCH-JOURNAL area=launch fn=0x7f… grid=[9 1 1] block=[256 1 1] shared=0 stream=0x0
 ```
 
 值摘要含 `finite=yes|no`（min/max 归约结果判定，零额外遍历）与
-`zero=true`（min==max==0）；norm 只在 dump 档出现。区域位：
-`AreaCapture`（捕获拒绝栈 + 捕获阶段）/ `AreaTrainGraph`（图化训练链阶段）/
-`AreaLT`（cublasLt plan 命中）/ `AreaHook`（GPU 分发入口逐 op）/
-`AreaAlloc`（分配/释放生命周期）/ `AreaFetch`（D2H run 明细）。逐内核
-launch 后同步与缓冲涂 0xAA 由 `internal/gpu.SetLaunchSync` /
-`SetAllocDiagnostics`（GPUHook 注册方接线）。分配/释放事件量大的训练链
-用聚合模式：`gpu.SetAllocSummary(true)` 后逐事件行折叠，step 边界汇一行
-`INFO alloc_summary step=N allocs=… bytes=… frees=… live_delta=+… top=…`
-（trainer.Fit 内建接线）。
+`zero=true`（min==max==0）。检索在结果里做（`area=` 字段 grep），不在
+开关上做——区域位掩码 internal，无 SetTrace 用户面。
+
+anomaly 输出形态（backward 梯度非有限时，随 DebugOn 自动启用）：
 
 anomaly 输出形态（backward 梯度非有限时）：
 

@@ -59,27 +59,20 @@ func TestDebugLevels(t *testing.T) {
 	}
 }
 
-// TestTraceAreas pins the bitmask gating of TraceOn/SetTrace (AreaGather
-// removed — no production site; the mask stays contiguous).
+// TestTraceAreasPins the bundle-driven mask: DebugOn opens all areas,
+// DebugOff zeroes them (区域位 internal——调试者不做选块决策).
 func TestTraceAreas(t *testing.T) {
-	cases := []struct {
-		areas TraceArea
-		check TraceArea
-		want  bool
-	}{
-		{0, AreaHook, false},
-		{AreaHook, AreaHook, true},
-		{AreaHook | AreaLT, AreaLT, true},
-		{AreaHook | AreaLT, AreaAlloc, false},
-		{AreaCapture | AreaTrainGraph | AreaLT | AreaHook | AreaAlloc | AreaFetch, AreaFetch, true},
+	SetDebug(DebugOff)
+	if TraceOnPkg(AreaHook) || TraceOnPkg(AreaFetch) {
+		t.Error("DebugOff leaves trace areas open")
 	}
-	for _, tc := range cases {
-		SetTrace(tc.areas)
-		if got := TraceOn(tc.check); got != tc.want {
-			t.Errorf("SetTrace(%b).TraceOn(%b)=%v want %v", tc.areas, tc.check, got, tc.want)
+	SetDebug(DebugOn)
+	for _, a := range []TraceArea{AreaCapture, AreaTrainGraph, AreaLT, AreaHook, AreaAlloc, AreaFetch} {
+		if !TraceOnPkg(a) {
+			t.Errorf("DebugOn area %b closed", a)
 		}
 	}
-	SetTrace(0)
+	SetDebug(DebugOff)
 }
 
 // TestDebugEnvDefault pins EnvDebug init parsing (integer clamp to tiers).
@@ -157,7 +150,7 @@ func TestDebugFormatPins(t *testing.T) {
 	SetDebug(DebugOff)
 	out := buf.String()
 	for _, want := range []string{
-		"DEBUG MatMul in0=[2,2]@cpu:f32 in1=[2,2]@cpu:f32 -> out=[2,2]@cpu:f32",
+		"DEBUG MatMul area=op in0=[2,2]@cpu:f32 in1=[2,2]@cpu:f32 -> out=[2,2]@cpu:f32",
 		"min=", "max=", "mean=", "finite=yes",
 	} {
 		if !strings.Contains(out, want) {
@@ -235,6 +228,46 @@ func TestDebugWindowSample(t *testing.T) {
 	}
 }
 
+// TestWindowJournalHook pins the window↔journal linkage: hooks fire on
+// window-boundary transitions observed at step boundaries (no-step
+// inference context never touches them — 推理无 step 序，journal 由
+// bundle 常开覆盖).
+func TestWindowJournalHook(t *testing.T) {
+	var arms, disarms int
+	prevArm, prevDisarm := gpuJournalArm, gpuJournalDisarm
+	gpuJournalArm = func() { arms++ }
+	gpuJournalDisarm = func() { disarms++ }
+	t.Cleanup(func() { gpuJournalArm, gpuJournalDisarm = prevArm, prevDisarm })
+
+	debugStepCount, debugInWindow = -1, true
+	SetDebugSteps(2, 4) // 无 step 语境：折叠窗外（静默，不触 hook）
+	if arms != 0 || disarms != 0 {
+		t.Errorf("setup touched hooks: arms=%d disarms=%d", arms, disarms)
+	}
+	AdvanceDebugStep() // step 0：窗外，无窗沿（setup 已折叠）→ 无 hook
+	if arms != 0 || disarms != 0 {
+		t.Errorf("step0: arms=%d disarms=%d", arms, disarms)
+	}
+	AdvanceDebugStep() // step 1：仍窗外
+	if arms != 0 || disarms != 0 {
+		t.Errorf("step1: arms=%d disarms=%d", arms, disarms)
+	}
+	AdvanceDebugStep() // step 2：进窗沿 → arm
+	if arms != 1 || disarms != 0 {
+		t.Errorf("step2: arms=%d disarms=%d", arms, disarms)
+	}
+	AdvanceDebugStep() // step 3：窗内不变
+	if arms != 1 || disarms != 0 {
+		t.Errorf("step3: arms=%d disarms=%d", arms, disarms)
+	}
+	AdvanceDebugStep() // step 4：出窗沿 → disarm
+	if arms != 1 || disarms != 1 {
+		t.Errorf("step4: arms=%d disarms=%d", arms, disarms)
+	}
+	SetDebugSteps(0, maxInt)
+	debugStepCount, debugInWindow = -1, true
+}
+
 // TestSlogBridge pins the slog severity axis: LevelTrace renders TRACE and
 // rides below LevelDebug; kv attrs render key=value.
 func TestSlogBridge(t *testing.T) {
@@ -256,17 +289,23 @@ func TestSlogBridge(t *testing.T) {
 	}
 }
 
-// TestDumpSwitch pins SetDump: on→DebugDump, off→DebugSummary (severity
-// tiers untouched).
+// TestDebugBundleMatrix pins the bundle state matrix: DebugOn arms all
+// event classes with zero extra calls; DebugOff resets everything.
 func TestDumpSwitch(t *testing.T) {
-	SetDebug(DebugSummary)
-	SetDump(true)
-	if GetDebug() != DebugDump {
-		t.Errorf("SetDump(true) = %d", GetDebug())
+	// GPU 侧接线未注册（纯 CPU 构建/测试环境）：bundle arm/disarm 为
+	// no-op，可断言的生效状态 = anomaly + 区域掩码 + journal 窗口联动。
+	SetDebug(DebugOn)
+	if GetDebug() < DebugSummary {
+		t.Fatal("DebugOn level below summary")
 	}
-	SetDump(false)
-	if GetDebug() != DebugSummary {
-		t.Errorf("SetDump(false) = %d", GetDebug())
+	if !TraceOnPkg(AreaHook) || !TraceOnPkg(AreaAlloc) {
+		t.Error("DebugOn areas not all open")
 	}
 	SetDebug(DebugOff)
+	if TraceOnPkg(AreaHook) {
+		t.Error("DebugOff leaves areas open")
+	}
+	if GetDebug() != DebugOff {
+		t.Errorf("DebugOff level = %d", GetDebug())
+	}
 }

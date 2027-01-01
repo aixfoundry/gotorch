@@ -31,7 +31,9 @@ import (
 type DebugLevel int
 
 const (
-	// DebugOff disables all per-op debug output (production default).
+	// DebugOff disables all diagnostics (production default): per-op lines,
+	// lifecycle events, watchdog, leak alarm, launch journal, alloc summary
+	// — everything resets.
 	DebugOff DebugLevel = iota
 	// DebugTrace prints one line per record: op name, input shapes,
 	// residency, output dtype.
@@ -43,6 +45,13 @@ const (
 	// DebugDump additionally dumps small tensors fully (numel ≤
 	// dumpMaxNumel); larger tensors stay summary-only.
 	DebugDump
+
+	// DebugOn is the one-switch diagnostic bundle (值摘要行 + Info/Warn
+	// 生命周期 + watchdog 60s + leak alarm 8MiB/step + launch journal 64
+	// 条 + alloc 聚合行 + anomaly)。用户只需 SetDebug(DebugOn) 或
+	// GOTORCH_DEBUG=1；定向排查（区域过滤/窗口采样/dump 体量）见
+	// SetTrace/SetDebugSteps/SetDebugSample/SetDump 高级面。
+	DebugOn = DebugSummary
 )
 
 // dumpMaxNumel bounds the full-dump tier (DebugDump): larger tensors keep
@@ -93,6 +102,20 @@ var (
 // language; arithmetic overflow unreachable at step counts).
 const maxInt = int(^uint(0) >> 1)
 
+// gpuJournalArm / gpuJournalDisarm 窗口联动的 journal 接线（注册点由
+// gpu 包 init 写入；nil-safe no-op——纯 CPU 构建或未链接 gpu 包）。
+var (
+	gpuJournalArm    = func() {}
+	gpuJournalDisarm = func() {}
+)
+
+// SetWindowJournalHooks 注册窗口→journal 联动钩子（gotorch/gpu init 调用；
+// arm 进窗启用 journal，disarm 出窗恢复）。internal 布线点：debug 包不得
+// import gpu（上层依赖方向）。
+func SetWindowJournalHooks(arm, disarm func()) {
+	gpuJournalArm, gpuJournalDisarm = arm, disarm
+}
+
 // SetDebugSteps restricts the level gate to [first, last) steps (torch
 // profiler schedule 先例): outside the window debugActive reads Off, the
 // sink and trace-area filters stay live. last<=first disables the level
@@ -126,16 +149,31 @@ func AdvanceDebugStep() {
 // Steps never advanced (debugStepCount<0) ride the window gate too, but
 // with the default open window (first=0,last=maxInt) they are always in —
 // the inference-with-no-step-context case.
+//
+// 窗口=深查模式联动：进窗自动启用 launch journal（容量取当前 SetLaunch-
+// Journal 设定或默认 64），出窗恢复——深查窗内的 CUDA error 自动带
+// 第一现场，无需预先手工开 journal。
 func recalcDebugWindow() {
-	if debugStepCount < 0 {
-		debugInWindow = 0 < debugLast && debugFirst <= 0
-		return
+	var in bool
+	noStepCtx := debugStepCount < 0
+	if noStepCtx {
+		in = 0 < debugLast && debugFirst <= 0
+	} else {
+		in = debugStepCount >= debugFirst && debugStepCount < debugLast
+		if debugSample > 1 {
+			in = in && debugStepCount%debugSample == 0
+		}
 	}
-	in := debugStepCount >= debugFirst && debugStepCount < debugLast
-	if debugSample > 1 {
-		in = in && debugStepCount%debugSample == 0
+	if in != debugInWindow {
+		debugInWindow = in
+		if !noStepCtx { // 无 step 语境的推理不联动（窗语义属训练步）
+			if in {
+				gpuJournalArm()
+			} else {
+				gpuJournalDisarm()
+			}
+		}
 	}
-	debugInWindow = in
 }
 
 // SetTracePropagator registers the internal/gpu mirror callback (called
@@ -148,6 +186,11 @@ func init() {
 		var n int
 		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n >= 0 && n <= int(DebugDump) {
 			debugLevel = DebugLevel(n)
+			if debugLevel >= DebugSummary { // env=1（或 2/3）触发整套 bundle
+				SetAnomaly(true)
+				traceAreas = AreaCapture | AreaTrainGraph | AreaLT | AreaHook | AreaAlloc | AreaFetch
+				traceChanged()
+			}
 		}
 	}
 }
@@ -220,42 +263,58 @@ func Slogger() *slog.Logger { return slog.New(NewDebugHandler()) }
 // SetDebug shim mapping（slog 化后的兼容面）：Trace→LevelTrace 流量行、
 // Summary→LevelDebug 值摘要、Dump→独立 SetDump（改变输出体量而非事件
 // 重要性）。
-func SetDebug(l DebugLevel) { debugLevel = l }
-
-// SetDump toggles the small-tensor full-payload dump (output volume, not
-// event severity).
-func SetDump(on bool) {
-	if on {
-		debugLevel = DebugDump
-	} else if debugLevel == DebugDump {
-		debugLevel = DebugSummary
+//
+// DebugOn/DebugOff 是整套诊断 bundle 的开关（不只是 per-op 分档）：
+// DebugOn 同时启用 Info/Warn 生命周期事件、watchdog（60s）、leak alarm
+// （8MiB/step）、launch journal（64 条）、alloc 聚合行与 anomaly——
+// 事后第一现场四件套默认随 bundle 在，用户不需要知道它们存在；
+// DebugOff 全关归零。bundle 的 GPU 侧接线经 debugBundleHooks 注册点
+// （gotorch/gpu init 写入，纯 CPU 构建 nil-safe）。
+func SetDebug(l DebugLevel) {
+	prevOff, nowOff := debugLevel == DebugOff, l == DebugOff
+	debugLevel = l
+	switch {
+	case l >= DebugSummary:
+		SetAnomaly(true)
+		traceAreas = AreaCapture | AreaTrainGraph | AreaLT | AreaHook | AreaAlloc | AreaFetch
+		traceChanged()
+		if !prevOff { // 已在 bundle：只调档，不重挂设施
+			return
+		}
+		if fn := bundleHooks.arm; fn != nil {
+			fn()
+		}
+	case nowOff:
+		SetAnomaly(false)
+		traceAreas = 0
+		traceChanged()
+		if fn := bundleHooks.disarm; fn != nil {
+			fn()
+		}
 	}
 }
 
-// SetTrace semantics: an optional second-level filter on the trace-area
-// mask (default all-on via TraceAll; SetLevel gates independently — the
-// debugger does not need to know module names). Passing 0 disables all
-// areas.
-func SetTrace(areas TraceArea) {
-	traceAreas = areas
-	traceChanged()
-}
+// bundleHooks DebugOn/DebugOff 的 GPU 侧接线（arm=启用 watchdog/journal/
+// alarm/alloc 聚合；disarm=全关归零）。gpu 包 init 注册。
+var bundleHooks struct{ arm, disarm func() }
+
+// SetDebugBundleHooks 注册 bundle GPU 侧接线（gotorch/gpu init 调用；
+// internal 布线点，非用户面）。
+func SetDebugBundleHooks(arm, disarm func()) { bundleHooks.arm, bundleHooks.disarm = arm, disarm }
 
 // GetDebug reports the current verbosity tier.
 func GetDebug() DebugLevel { return debugLevel }
 
-// TraceOn reports whether a region is enabled (hot-path guard for other
-// packages).
-func TraceOn(a TraceArea) bool { return traceAreas&a != 0 }
-
-// TraceAreas returns the full active mask (composition for multi-package
-// trace flags sharing the same bitmask).
-func TraceAreas() TraceArea { return traceAreas }
+// TraceOnPkg 区域守卫（gpu 层间接守卫；区域位掩码 internal——调试者
+// 不做「选哪块」决策，DebugOn 全区域全事件。DebugOn 时掩码全开，
+// DebugOff 全零——守卫结果随 bundle 走）。
+func TraceOnPkg(a TraceArea) bool { return traceAreas&a != 0 }
 
 // SetAnomaly toggles anomaly detection: every record stores its call stack
 // on the graph node (bounded cost — one runtime.Callers per op), and a
 // non-finite backward result reports "Error in 'X': forward trace: ..."
-// (torch.autograd.set_detect_anomaly analogue).
+// (torch.autograd.set_detect_anomaly analogue). Bundle 接线点：DebugOn
+// 自动置 true（internal 化——非用户面）。
 func SetAnomaly(on bool) { anomalyMode = on }
 
 // SetSink redirects debug/trace output (default stderr). nil resets to
@@ -461,7 +520,7 @@ func debugDumpTensor[T DType](name string, t *Tensor[T]) {
 }
 
 // tracef writes one `TRACE <op> key=value…` line to the sink (guard at the
-// call site via TraceOn; this helper only formats).
+// call site via TraceOnPkg; this helper only formats).
 func tracef(op string, kv ...any) {
 	fmt.Fprintf(debugSink, "TRACE %s %s\n", op, kvLine(kv...))
 }
@@ -531,20 +590,21 @@ func dtypeNameOf[T DType](t *Tensor[T]) string {
 }
 
 // debugRecordLine is the DebugTrace/DebugSummary/DebugDump per-op line from
-// the record dispatcher: `DEBUG <op> in0=[…]@cpu:f32 in1=… -> out=[…]@gpu:f32`
+// the record dispatcher: `DEBUG <op> area=op in0=[…]@cpu:f32 … -> out=…`
 // plus the value digest at summary tier (`finite=yes|no` from the reduction
-// results, `zero=true` when min==max==0; norm only on the dump tier).
+// results, `zero=true` when min==max==0). 时机轴：窗口外（debugInWindow
+// false）值摘要的 D2H 同步贵——行降为形状-only，窗口内全摘要。
 func debugRecordLine[T DType](opName string, inputs []*Tensor[T], out *Tensor[T]) {
 	if debugInside {
 		return // digest reductions re-entering Record
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "DEBUG %s", opName)
+	fmt.Fprintf(&sb, "DEBUG %s area=op", opName)
 	for i, in := range inputs {
 		fmt.Fprintf(&sb, " in%d=%s", i, tensorTag(in))
 	}
 	fmt.Fprintf(&sb, " -> out=%s", tensorTag(out))
-	if debugLevel >= DebugSummary {
+	if debugLevel >= DebugSummary && debugInWindow {
 		debugInside = true
 		d, derr := digestOf(out)
 		debugInside = false
@@ -559,7 +619,7 @@ func debugRecordLine[T DType](opName string, inputs []*Tensor[T], out *Tensor[T]
 		}
 	}
 	debugf("%s\n", sb.String())
-	if debugLevel >= DebugDump && out.Impl.Numel <= dumpMaxNumel {
+	if debugLevel >= DebugDump && debugInWindow && out.Impl.Numel <= dumpMaxNumel {
 		debugDumpTensor(opName+".out", out)
 	}
 }

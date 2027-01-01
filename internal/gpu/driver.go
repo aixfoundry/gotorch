@@ -598,6 +598,7 @@ func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []un
 		return nil
 	}
 	stream := curStream()
+	journalNote(fn, gridDim, blockDim, sharedMem, stream)
 	err := withCtx(func(a *drvAPI) error {
 		var params unsafe.Pointer
 		if len(args) > 0 {
@@ -609,6 +610,9 @@ func Launch(fn uintptr, gridDim, blockDim [3]uint32, sharedMem uint32, args []un
 		}
 		return nil
 	})
+	if err != nil {
+		journalDump() // CUDA error 返回路径自动附最近 launch 记录
+	}
 	if err == nil && launchSyncOn() {
 		// 调试：逐启动同步——异步窗口会把 ILLEGAL_ADDRESS 挪到后面的
 		// 首个同步点，定位坏内核时打开

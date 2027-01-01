@@ -126,6 +126,7 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 	captureStream.Store(stream)
 	// 生命周期事件：开窗 Info（windows/arena 口径）
 	captureEvent(g, "INFO", "capture begin")
+	armWatchdog("capture window")
 	var graph uintptr
 	err = withCtx(func(a *drvAPI) error {
 		mode := uint32(captureModeGlobal)
@@ -166,6 +167,7 @@ func CaptureShared(arenaBytes uint64, shared *Arena, record func() error) (*Grap
 			return nil
 		})
 		captureStream.Store(0) // 窗即刻关闭：守卫/流标记先于收尾清理还原
+		disarmWatchdog()
 		if err == nil {
 			err, graph = eerr, g
 		}

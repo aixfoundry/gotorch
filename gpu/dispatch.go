@@ -53,7 +53,7 @@ func init() {
 }
 
 // hookTraceOn reports the per-op dispatch trace switch (AreaHook).
-func hookTraceOn() bool { return gotorch.TraceOn(gotorch.AreaHook) }
+func hookTraceOn() bool { return gotorch.TraceOnPkg(gotorch.AreaHook) }
 
 // tracefDispatch prints one dispatch trace line to stderr (AreaHook).
 func tracefDispatch(op string, kv ...any) {

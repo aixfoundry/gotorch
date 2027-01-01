@@ -35,7 +35,7 @@ type TrainGraph struct {
 
 // trainGraphTrace AreaTrainGraph 开启时打印捕获训练链阶段行。
 func trainGraphTrace(format string, args ...any) {
-	if gotorch.TraceOn(gotorch.AreaTrainGraph) {
+	if gotorch.TraceOnPkg(gotorch.AreaTrainGraph) {
 		fmt.Fprintf(os.Stderr, "TRACE traingraph "+format+"\n", args...)
 	}
 }

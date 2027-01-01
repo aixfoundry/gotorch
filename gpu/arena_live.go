@@ -160,12 +160,26 @@ func CensusResident() (liveBytes uint64, liveCount int) {
 	return igpu.CensusLiveBytes()
 }
 
-// SetAllocSummary 开关 alloc 事件聚合（SetAllocSummary(true) 后 Alloc/Free
-// 不逐事件打行，AllocStepBoundary 每 step 汇一行）。
+// SetAllocSummary 开关 alloc 事件聚合（bundle arm/disarm 内部接线——
+// 高流量流自动聚合，非用户面）。
 func SetAllocSummary(on bool) { igpu.SetAllocSummary(on) }
 
 // AllocStepBoundary 输出当前步聚合行并清零（聚合模式关闭时 no-op）。
-func AllocStepBoundary(step int) { igpu.AllocStepBoundary(step) }
+func AllocStepBoundary(step int) {
+	igpu.AllocStepBoundary(step)
+	leakNote(step) // 同点采样：水位增长率报警
+}
+
+// journalUserCap 用户显式 journal 容量（窗口联动恢复用；0=关）。
+var journalUserCap int
+
+// journalCapForWindow 进窗容量：用户显式设定优先，否则默认 64。
+func journalCapForWindow() int {
+	if journalUserCap > 0 {
+		return journalUserCap
+	}
+	return 64
+}
 
 // CensusPeak 当前段存活驻留峰值（ResetCensusPeak 后单调；显存对比
 // 矩阵口径 = 段峰值）。

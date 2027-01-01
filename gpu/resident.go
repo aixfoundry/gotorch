@@ -49,7 +49,7 @@ func Resident(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 
 // residentTraceOn AreaAlloc 守卫（驻留/回迁行走 AreaAlloc 域——同一
 // 显存生命周期视角）。
-func residentTraceOn() bool { return gotorch.TraceOn(gotorch.AreaAlloc) }
+func residentTraceOn() bool { return gotorch.TraceOnPkg(gotorch.AreaAlloc) }
 
 // Fetch 把驻留张量拷回宿主（D2H），返回宿主张量；原张量不变。
 func Fetch(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
@@ -201,7 +201,7 @@ func ToHost(m *nn.Module[float32]) error {
 // one D2H per contiguous innermost run (stride 1), scalar D2H otherwise.
 // Runs are rare — softpermute outputs keep stride 1 on the inner dim.
 // debugFetch AreaFetch 开关（原 GOTORCH_FETCHDEBUG，走 SetTrace）。
-func debugFetch() bool { return gotorch.TraceOn(gotorch.AreaFetch) }
+func debugFetch() bool { return gotorch.TraceOnPkg(gotorch.AreaFetch) }
 
 func fetchStrided(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 	st, sz := x.Impl.Strides, x.Impl.Sizes
