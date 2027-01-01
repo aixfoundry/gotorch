@@ -253,6 +253,12 @@ func AddIntoF32(dst, src *gotorch.Tensor[float32]) error {
 	if dst.Impl.Dev == nil || src.Impl.Dev == nil {
 		return ErrUnsupported
 	}
+	// dst 写按【缓冲基址全量连续】假设（ElemVM ModeFull 从 Ptr() 起）：
+	// 视图（Offset≠0/非连续）会写错位污染父缓冲——视图/非连续返回
+	// 错误（调用方门关闭回落 Add-sum）。
+	if dst.Impl.Offset != 0 || !dst.Impl.Contig || !src.Impl.Contig {
+		return ErrUnsupported
+	}
 	acc := igpu.NewBuilder(igpu.DomainF32, igpu.DTF32)
 	acc.SetInput(0, igpu.DTF32, igpu.ModeFull, 0, 0)
 	acc.SetInput(1, igpu.DTF32, igpu.ModeFull, 0, 0)
