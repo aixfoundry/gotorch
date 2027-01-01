@@ -3,6 +3,7 @@ package gpu
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 )
@@ -51,6 +52,7 @@ type Arena struct {
 	winChunks []DevicePtr
 	winCur    int
 	winOff    uint64
+	winCap    uint64 // win 区总预算（测量遍 bwd 实测×1.1）
 }
 
 const arenaAlign = 256 // 内核参数/向量加载的自然对齐
@@ -162,6 +164,10 @@ func (a *Arena) SetLivenessOffsets(offsets []uint64) {
 	a.seq = 0
 }
 
+// SetWinCapacity 设置 capture 窗内专属区总预算（测量遍 bwd 实测×1.1；
+// bump 续块按剩余预算精确切分）。须在窗开前调用。
+func (a *Arena) SetWinCapacity(bytes uint64) { a.winCap = bytes }
+
 // DetachLiveness 解除布局表挂载（图实例化后调用——此后该 arena 的
 // 分配（若有）走顺序 bump；残留查表 seq 会让非 capture 分配落错位）。
 func (a *Arena) DetachLiveness() {
@@ -186,39 +192,88 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 	// Backward 展开处发散）。
 	if Capturing() && a.winChunks != nil {
 		if bytes > a.chunkSz {
-			return 0, fmt.Errorf("%w: %d bytes > chunk %d", ErrArenaExhausted, bytes, a.chunkSz)
-		}
-		off := (a.winOff + arenaAlign - 1) &^ (arenaAlign - 1)
-		if off+bytes > a.chunkSz {
-			// 续块绕过分配 hook（hook 会路由回 bump——无限递归；
-			// appendChunk 同款规避）。
-			// 续块容量 2GB（窗内 Backward 中间量数 GB 级——大块减续块次数）
-			const winChunkSz = 2 << 30
+			// 大块直呼独立新块（不占 bump 水位；Backward 的 2GB 级
+			// 单分配）。分配必须绕 hook（hook 路由回 bump→本分支→
+			// appendChunkFor→无限递归）。
 			h := allocHookLoad()
 			if h != nil {
 				h.mu.Lock()
 				savedArena := h.arena
 				h.arena = nil
 				h.mu.Unlock()
-				p, err := Alloc(winChunkSz)
+				np, nerr := Alloc(bytes)
 				h.mu.Lock()
 				h.arena = savedArena
 				h.mu.Unlock()
-				if err != nil {
-					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, err)
+				if nerr != nil {
+					return 0, fmt.Errorf("%w: win large alloc: %v", ErrArenaExhausted, nerr)
 				}
-				a.winChunks = append(a.winChunks, p)
-			} else {
-				p, err := Alloc(winChunkSz)
-				if err != nil {
-					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, err)
-				}
-				a.winChunks = append(a.winChunks, p)
+				a.winChunks = append(a.winChunks, np)
+				return np, nil
 			}
-			a.winCur = len(a.winChunks) - 1
-			off = 0
 		}
-		a.winOff = off + bytes
+		off := (a.winOff + arenaAlign - 1) &^ (arenaAlign - 1)
+		if off+bytes > a.chunkSz {
+			// 续块容量 = winCap 剩余预算精确切分（测量遍 bwd 实测×1.1，
+			// NewArenaForCapture 已按 winCap 预建首块）——精确预算消除
+			// 递增扩容在高水位的峰值交错（b16 OOM 根因）。续块绕过分配
+			// hook（hook 会路由回 bump——无限递归）。
+			remain := uint64(0)
+			if a.winCap > a.winOff {
+				remain = a.winCap - a.winOff
+			}
+			winChunkSz := uint64(2) << 30 // 固定 2GB 大块（减续块次数）
+			if winChunkSz > remain {
+				winChunkSz = remain
+			}
+			if winChunkSz < bytes {
+				// 预算耗尽：硬失败（静默超预算会让显存峰值不可控——
+				// 22GB OOM 实证）
+				return 0, fmt.Errorf("%w: win budget exhausted (need %d, remain %d)", ErrArenaExhausted, bytes, remain)
+			}
+			h := allocHookLoad()
+			var p DevicePtr
+			allocWinChunk := func() (DevicePtr, error) {
+				if h == nil {
+					return Alloc(winChunkSz)
+				}
+				h.mu.Lock()
+				savedArena := h.arena
+				h.arena = nil
+				h.mu.Unlock()
+				ptr, aerr := Alloc(winChunkSz)
+				h.mu.Lock()
+				h.arena = savedArena
+				h.mu.Unlock()
+				return ptr, aerr
+			}
+			p, aerr := allocWinChunk()
+			if aerr != nil {
+				// OOM 兜底：排空捕获期延迟释放队列（队列块语义=「本窗
+				// 不再使用」——无在途引用，排空安全），然后以独立新块
+				// 追加 win 区（appendChunkFor 不经 bump/hook）。
+				DrainCaptureFrees()
+				np, nerr := a.appendChunkFor(winChunkSz)
+				if nerr != nil {
+					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, nerr)
+				}
+				a.winChunks = append(a.winChunks, np)
+				a.winCur = len(a.winChunks) - 1
+				off = 0
+				a.winOff += (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
+				return a.winChunks[a.winCur] + DevicePtr(off), nil
+			} else {
+				pp, aerr := Alloc(winChunkSz)
+				if aerr != nil {
+					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, aerr)
+				}
+				p = pp
+			}
+			a.winChunks = append(a.winChunks, p)
+		}
+		a.winCur = len(a.winChunks) - 1
+		a.winOff += (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
+		fmt.Fprintf(os.Stderr, "TRACE win-alloc bytes=%d winTotal=%d\n", bytes, a.winOff)
 		return a.winChunks[a.winCur] + DevicePtr(off), nil
 	}
 	if a.offsets != nil {
