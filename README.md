@@ -17,7 +17,8 @@
   `nn.Parameters` 自动参数收集 + DataLoader（range-over-func 批迭代）
 - **ONNX 导出**：`onnx.Export/ExportN`（66 个算子映射，opset 17，动态 shape
   支持），验收链 = onnx.checker + onnxruntime 三示例端到端对拍
-- **设备**：CPU 优先，多线程内核（输出分区，结果与串行**逐位一致**）
+- **设备**：CPU 多线程内核（输出分区，结果与串行**逐位一致**）+ **GPU**
+  （纯 Go CUDA driver，无 CGO；显式 opt-in 驻留，CUDA Graph 图化训练）
 
 ## 状态
 

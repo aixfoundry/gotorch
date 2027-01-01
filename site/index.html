@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gotorch — PyTorch-style deep learning in pure Go</title>
-<meta name="description" content="gotorch is a zero-third-party-dependency Go deep learning framework with PyTorch semantics: tensors, dynamic autograd (first + second order, JVP, autocast), NN modules, 13 optimizers, train.Fit, ONNX export — no CGO, no libtorch.">
+<meta name="description" content="gotorch is a zero-third-party-dependency Go deep learning framework with PyTorch semantics: tensors, dynamic autograd (first + second order, JVP, autocast), NN modules, 13 optimizers, train.Fit, ONNX export, plus a pure-Go CUDA GPU path — no CGO, no libtorch.">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f5f0">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a111e">
 <link rel="stylesheet" href="style.css">
@@ -51,11 +51,11 @@
         <p class="lede rise r4">Dynamic autograd with first- and second-order gradients, forward-mode
         JVP, autocast + GradScaler; NN modules from Linear to Transformer/SDPA; 13 optimizers and 15
         schedulers; a one-line <code>train.Fit</code>; ONNX export — implemented on the Go standard
-        library alone. No CGO, no libtorch, no BLAS.</p>
+        library alone, with an opt-in pure-Go CUDA GPU path. No CGO, no libtorch, no BLAS.</p>
 
         <div class="install rise r5" role="group" aria-label="Install command">
           <span class="prompt" aria-hidden="true">$</span>
-          <code>go get github.com/aixfoundry/gotorch@v0.3.0</code>
+          <code>go get github.com/aixfoundry/gotorch@v0.5.0</code>
         </div>
         <p class="micro rise r5">Requires Go 1.27 or later.</p>
 
@@ -141,6 +141,13 @@
           never changes a value. NaN/tie semantics match torch, not folklore.</p>
         </article>
         <article class="card">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <h3>Pure-Go CUDA GPU</h3>
+          <p>Opt-in resident tensors on NVIDIA GPUs via a pure-Go CUDA driver — no CGO, no
+          toolchain requirements. Matmul matches cuBLAS; resident-chain training and CUDA Graph
+          capture included. Unsupported resident ops error out, never fall back silently.</p>
+        </article>
+        <article class="card">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3 5 13h5l-1 8 8-10h-5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
           <h3>Opt-in <code>GOEXPERIMENT=simd</code></h3>
           <p>Two build modes: a default pure-Go build with multi-threaded kernels, and an opt-in SIMD
@@ -193,21 +200,8 @@
       <aside class="simd-callout" aria-labelledby="simd-title">
         <h3 id="simd-title">With <code>GOEXPERIMENT=simd</code></h3>
         <p class="simd-note">Go 1.27's experimental <code>simd</code> package is wired into matmul,
-        conv, unary and elementwise kernels; bitwise-identical results in both builds.</p>
-        <div class="table-scroll">
-          <table class="simd-table">
-            <caption class="sr-only">Benchmarks with the opt-in GOEXPERIMENT=simd build versus the default build</caption>
-            <thead>
-              <tr><th scope="col">Benchmark</th><th scope="col" class="r">Default build</th><th scope="col" class="r">GOEXPERIMENT=simd</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">MatMul 2048³ f32</th><td class="r mono">156 ms</td><td class="r mono">157 ms (packed panels)</td></tr>
-              <tr><th scope="row">Conv2d fwd B16·64ch·56²</th><td class="r mono">198 ms</td><td class="r mono">178 ms (axpy SIMD)</td></tr>
-              <tr><th scope="row">Softmax 4096×1024</th><td class="r mono">95.3 ms</td><td class="r mono">99.2 ms (row-parallel, exp fixed)</td></tr>
-              <tr><th scope="row">Elementwise Add 4096²</th><td class="r mono">24.8 ms</td><td class="r mono">26.5 ms (memory-bandwidth bound)</td></tr>
-            </tbody>
-          </table>
-        </div>
+        conv, unary and elementwise kernels — speedups are largest on the big-kernel conv sizes
+        (see the SIMD column above); bitwise-identical results in both builds.</p>
       </aside>
     </div>
   </section>
@@ -262,8 +256,8 @@
 }</code></pre>
       </div>
       <p class="footnote">Numerical correctness is verified against golden fixtures generated from
-      real PyTorch 2.4; a small set of surfaces are intentionally out of scope
-      (<code>torch.compile</code>, GPU devices) — see the
+      real PyTorch; a small set of surfaces are intentionally out of scope
+      (<code>torch.compile</code>) — see the
       <a href="https://github.com/aixfoundry/gotorch/blob/main/docs/reference/features.md">feature parity notes</a>
       and the <a href="https://github.com/aixfoundry/gotorch/blob/main/examples">runnable examples</a>
       (MLP / CNN / Transformer, each exporting ONNX).</p>
@@ -274,13 +268,18 @@
   <section class="section section-alt" aria-labelledby="pkg-title">
     <div class="wrap">
       <p class="kicker">packages</p>
-      <h2 id="pkg-title">Nine packages, torch module by module</h2>
+      <h2 id="pkg-title">Ten packages, torch module by module</h2>
       <div class="pkg-grid">
         <article class="pkg">
           <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch">gotorch</a>
           <p><code>Tensor[T]</code> with the full dtype spectrum, broadcasting, views; dynamic
           autograd (reverse first/second order, JVP, autocast, GradScaler); 2000+ ops in method +
           function dual forms</p>
+        </article>
+        <article class="pkg">
+          <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/gpu">gotorch/gpu</a>
+          <p>Pure-Go CUDA driver (no CGO): resident tensors, kernel dispatch, cuBLAS/cublasLt,
+          CUDA Graph capture for training loops</p>
         </article>
         <article class="pkg">
           <a class="pkg-name" href="https://pkg.go.dev/github.com/aixfoundry/gotorch/nn">gotorch/nn</a>

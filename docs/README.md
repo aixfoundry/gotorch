@@ -16,14 +16,14 @@
 
 ## 当前状态（对照 reference/ 清单，逐项 grep 核实）
 
-- **算子**：ops.md 勾选 **2002** 个（全量 2599，见 [reference/ops.md](reference/ops.md)）
+- **算子**：ops.md 勾选 **2067** 个（全量 2599，见 [reference/ops.md](reference/ops.md)）
 - **优化器**：13 类全齐——SGD/Adam/AdamW/Adadelta/Adagrad/Adamax/ASGD/
   NAdam/RAdam/RMSProp/Rprop/LBFGS（SparseAdam 不做）
 - **学习率调度器**：15 个——StepLR/ExponentialLR/CosineAnnealingLR/
   MultiStepLR/LambdaLR/ConstantLR/LinearLR/MultiplicativeLR/PolynomialLR/
   CosineAnnealingWarmRestarts/CyclicLR/OneCycleLR/SequentialLR/
   ChainedScheduler/ReduceLROnPlateau
-- **nn 模块**：features.md 勾选 304/307 项（含全部 Module 类与损失函数，
+- **nn 模块**：features.md 勾选 306/307 项（含全部 Module 类与损失函数，
   未做项 autocast/torch.compile 均 N/A，见 [reference/features.md](reference/features.md)
   与 [usage.md](usage.md) 速查表）；覆盖 Linear/Sequential/Conv(1d/2d/3d/
   转置)/池化(2d/3d/自适应/LP/分数)/BatchNorm/LayerNorm/RNN 系/Transformer/
