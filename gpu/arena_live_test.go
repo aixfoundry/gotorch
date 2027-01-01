@@ -31,9 +31,9 @@ func TestLiveLayout(t *testing.T) {
 	if res.pinned != 1 {
 		t.Fatalf("pinned %d", res.pinned)
 	}
-	// C 独占 → sum == peak（无压缩空间）
+	// 顺序布局：peak == sum（无空洞复用，压缩留待 death 语义专项）
 	if res.peak != res.sum {
-		t.Fatalf("pinned-only must not compress: sum=%d peak=%d", res.sum, res.peak)
+		t.Fatalf("sequential layout: sum=%d peak=%d", res.sum, res.peak)
 	}
 	t.Logf("sum=%d peak=%d offsets=%v", res.sum, res.peak, res.offsets)
 }
@@ -52,7 +52,7 @@ func TestLiveLayoutPinned(t *testing.T) {
 		t.Fatalf("pinned %d", res.pinned)
 	}
 	if res.sum != res.peak {
-		t.Fatalf("pinned-only layout must not compress: sum=%d peak=%d", res.sum, res.peak)
+		t.Fatalf("sequential layout: sum=%d peak=%d", res.sum, res.peak)
 	}
 }
 
@@ -71,11 +71,13 @@ func TestLiveLayoutReuse(t *testing.T) {
 	liveNoteAlloc(igpu.DevicePtr(3), 256) // c（b 已死 → 归还 → c 落 0）
 	liveNoteUse(igpu.DevicePtr(3))
 	res := liveLayout()
-	if res.peak != 256 {
-		t.Fatalf("reuse peak=%d want 256", res.peak)
+	// 顺序布局（无空洞复用）：三段顺序落 0/256/512——capture 窗内
+	// Backward 场景空洞复用与回放写序冲突（leaf 梯度 0 实证），压缩
+	// 收益留待 death 语义专项。
+	if res.peak != 768 {
+		t.Fatalf("reuse peak=%d want 768", res.peak)
 	}
-	// a/b 已被归还（^0 标记），c 终态落空洞 0——三段顺序复用同一位
-	if res.offsets[2] != 0 || res.offsets[0] != ^uint64(0) || res.offsets[1] != ^uint64(0) {
+	if res.offsets[0] != 0 || res.offsets[1] != 256 || res.offsets[2] != 512 {
 		t.Fatalf("offsets %v", res.offsets)
 	}
 }
