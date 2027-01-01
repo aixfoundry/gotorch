@@ -3,7 +3,6 @@ package gpu
 import (
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 )
@@ -190,91 +189,46 @@ func (a *Arena) bump(bytes uint64) (DevicePtr, error) {
 	// 不经测量遍 death 压缩（death 观测来自 finalizer 时机不可靠），
 	// 也不占布局表位（表位 = 测量遍分配序，窗内分配序与测量遍在
 	// Backward 展开处发散）。
-	if Capturing() && a.winChunks != nil {
-		if bytes > a.chunkSz {
-			// 大块直呼独立新块（不占 bump 水位；Backward 的 2GB 级
-			// 单分配）。分配必须绕 hook（hook 路由回 bump→本分支→
-			// appendChunkFor→无限递归）。
+	// capture 窗内分配统一走 win 顺序区（含 2GiB 级 notReady 累加缓冲
+	// ——顺序布局下各分配 offset 独占、回放写序=录制序无交叉复写；
+	// 独立块仅当超 win 区预算时兜底并硬失败）。
+	if Capturing() {
+		off := (a.winOff + arenaAlign - 1) &^ (arenaAlign - 1)
+		if off+bytes > a.winCap {
+			return 0, fmt.Errorf("%w: win budget exhausted (need %d bytes, used %d of %d)",
+				ErrArenaExhausted, bytes, a.winOff, a.winCap)
+		}
+		// win 区按 chunkSz 分块追加（不要求连续显存——b16 winCap 18.3GB
+		// 单块在 24GB 卡不可达）；当前块放不下则追加新 chunk。
+		if a.winChunks == nil || off+bytes > uint64(a.winCur+1)*a.chunkSz {
 			h := allocHookLoad()
+			var np DevicePtr
+			var aerr error
 			if h != nil {
 				h.mu.Lock()
 				savedArena := h.arena
 				h.arena = nil
 				h.mu.Unlock()
-				np, nerr := Alloc(bytes)
+				np, aerr = Alloc(a.chunkSz)
 				h.mu.Lock()
 				h.arena = savedArena
 				h.mu.Unlock()
-				if nerr != nil {
-					return 0, fmt.Errorf("%w: win large alloc: %v", ErrArenaExhausted, nerr)
-				}
-				a.winChunks = append(a.winChunks, np)
-				return np, nil
-			}
-		}
-		off := (a.winOff + arenaAlign - 1) &^ (arenaAlign - 1)
-		if off+bytes > a.chunkSz {
-			// 续块容量 = winCap 剩余预算精确切分（测量遍 bwd 实测×1.1，
-			// NewArenaForCapture 已按 winCap 预建首块）——精确预算消除
-			// 递增扩容在高水位的峰值交错（b16 OOM 根因）。续块绕过分配
-			// hook（hook 会路由回 bump——无限递归）。
-			remain := uint64(0)
-			if a.winCap > a.winOff {
-				remain = a.winCap - a.winOff
-			}
-			winChunkSz := uint64(2) << 30 // 固定 2GB 大块（减续块次数）
-			if winChunkSz > remain {
-				winChunkSz = remain
-			}
-			if winChunkSz < bytes {
-				// 预算耗尽：硬失败（静默超预算会让显存峰值不可控——
-				// 22GB OOM 实证）
-				return 0, fmt.Errorf("%w: win budget exhausted (need %d, remain %d)", ErrArenaExhausted, bytes, remain)
-			}
-			h := allocHookLoad()
-			var p DevicePtr
-			allocWinChunk := func() (DevicePtr, error) {
-				if h == nil {
-					return Alloc(winChunkSz)
-				}
-				h.mu.Lock()
-				savedArena := h.arena
-				h.arena = nil
-				h.mu.Unlock()
-				ptr, aerr := Alloc(winChunkSz)
-				h.mu.Lock()
-				h.arena = savedArena
-				h.mu.Unlock()
-				return ptr, aerr
-			}
-			p, aerr := allocWinChunk()
-			if aerr != nil {
-				// OOM 兜底：排空捕获期延迟释放队列（队列块语义=「本窗
-				// 不再使用」——无在途引用，排空安全），然后以独立新块
-				// 追加 win 区（appendChunkFor 不经 bump/hook）。
-				DrainCaptureFrees()
-				np, nerr := a.appendChunkFor(winChunkSz)
-				if nerr != nil {
-					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, nerr)
-				}
-				a.winChunks = append(a.winChunks, np)
-				a.winCur = len(a.winChunks) - 1
-				off = 0
-				a.winOff += (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
-				return a.winChunks[a.winCur] + DevicePtr(off), nil
 			} else {
-				pp, aerr := Alloc(winChunkSz)
-				if aerr != nil {
-					return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, aerr)
-				}
-				p = pp
+				np, aerr = Alloc(a.chunkSz)
 			}
-			a.winChunks = append(a.winChunks, p)
+			if aerr != nil {
+				return 0, fmt.Errorf("%w: win chunk alloc: %v", ErrArenaExhausted, aerr)
+			}
+			a.winChunks = append(a.winChunks, np)
+			a.winCur = len(a.winChunks) - 1
+			// 新块从其全局偏移起点写入（块内偏移 = off - 已覆盖块容量）
+			a.winOff = off
 		}
-		a.winCur = len(a.winChunks) - 1
-		a.winOff += (bytes + arenaAlign - 1) &^ (arenaAlign - 1)
-		fmt.Fprintf(os.Stderr, "TRACE win-alloc bytes=%d winTotal=%d\n", bytes, a.winOff)
-		return a.winChunks[a.winCur] + DevicePtr(off), nil
+		// 块内偏移 = off - 本块起始全局偏移
+		blkBase := uint64(a.winCur) * a.chunkSz
+		within := off - blkBase
+		a.winOff = off + bytes
+		return a.winChunks[a.winCur] + DevicePtr(within), nil
 	}
 	if a.offsets != nil {
 		if a.seq >= len(a.offsets) {

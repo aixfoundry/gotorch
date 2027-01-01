@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strconv"
 	"time"
 
 	"github.com/aixfoundry/gotorch"
@@ -169,22 +168,19 @@ func CaptureTrainGraph(x *gotorch.Tensor[float32],
 	// liveness 模式 = 布局器压缩峰值（sum→peak），offset 表挂到 arena。
 	res := liveLayout()
 	fmt.Fprintf(os.Stderr, "INFO traingraph %s\n", liveReport(res))
-	trainGraphTrace("allocating arena %.1f MiB", float64(fwdBytes+bwdBytes+arenaSlack)/(1<<20))
-	arena, err := igpu.NewArenaForCapture(fwdBytes + bwdBytes + arenaSlack)
+	// 主 arena 只做非窗分配后备（capture 窗内分配全部走 WinAlloc 顺序
+	// 区——不重复预分配 fwd/bwd 双份测量遍实测）。
+	trainGraphTrace("allocating arena %.1f MiB", float64(512<<20)/(1<<20))
+	arena, err := igpu.NewArenaForCapture(512 << 20)
 	if err != nil {
 		return nil, err
 	}
-	// WinAlloc：capture 窗内分配（fwd+bwd 两窗全部）路由窗内专属区，
-	// 容量 = 两段测量遍实测×1.1（精确预算，消除递增扩容峰值交错）。
-	// 测量遍 liveness 布局表不再挂载：窗内 Backward 的 death 观测来自
-	// finalizer 时机不可靠（stem conv 梯度 0 实证），压缩语义不成立。
-	winMult := 1.5
-	if m := os.Getenv("GOTORCH_WIN_CAP_MULT"); m != "" {
-		if v, err := strconv.ParseFloat(m, 64); err == nil && v > 0 {
-			winMult = v
-		}
-	}
-	arena.SetWinCapacity(uint64(float64(fwdBytes+bwdBytes) / 2 * winMult * 2))
+	// WinAlloc：capture 窗内分配（fwd+bwd 两窗全部）路由窗内专属顺序区，
+	// 容量 = 两段测量遍实测×1.1（精确预算——2GiB 级累加缓冲不再直呼
+	// 独立块，全部落 win 顺序区；预算耗尽硬失败）。测量遍 liveness
+	// 布局表不再挂载：窗内 Backward 的 death 观测来自 finalizer 时机
+	// 不可靠（stem conv 梯度 0 实证），压缩语义不成立。
+	arena.SetWinCapacity(fwdBytes + bwdBytes + arenaSlack)
 	trainGraphTrace("arena ok, capturing fwd")
 	ge, err := igpu.CaptureShared(0, arena, func() error {
 		var e error

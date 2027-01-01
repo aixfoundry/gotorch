@@ -188,3 +188,9 @@ func liveReport(res *liveResult) string {
 		float64(res.sum)/(1<<20), float64(res.peak)/(1<<20),
 		float64(res.sum)/float64(peak), res.pinned, len(res.offsets))
 }
+
+// SetAllocDiagnostics 开关分配/释放追踪（ALLOCTRACE 诊断口径；探针/长跑
+// 定位用）。内部转 igpu.SetAllocDiagnostics。
+func SetAllocDiagnostics(trace, scribbleNew bool) {
+	igpu.SetAllocDiagnostics(trace, scribbleNew)
+}
